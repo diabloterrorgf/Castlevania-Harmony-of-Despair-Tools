@@ -3010,6 +3010,14 @@ Checked against the generated code (`recomps/wrexxial/HarmonyRecomp/generated/de
   axes: x to its column, and y on landing (`y = floor((y + 9) / 16) * 16 - 8`: the probe at y + 9 stops the block
   1 px high, or at a fraction, otherwise its box spans two cells); then `hod.solid_box(owner, x - 8, y - 8, x + 8,
   y + 8, ticks)`.
+- **`shape`** (7th argument, Dana's request 2026-12-04: a Cubus block on a half ledge): `"full"` (default, 0x03) or
+  `"bottom"`, the stock bottom half block 0x33 (rows 8-15 solid: `COLLISION_SHAPES_SCOPE.md` §1, game-tested; every
+  walker's floor, wall and ceiling probe already knows it). The half ledges 0x21 / 0x31 have their top 8 px into the
+  cell, so a block resting on one has its top 8 px into the cell above: a `"bottom"` cell there is flush with the
+  block's drawn top. The overlay byte holds the code (0x03 or 0x33), and clear / held test for that same byte; a cell
+  this owner holds in the other shape is changed (dropped and filled afresh). An older proxy ignores the argument and
+  makes a full cell, which a script sees with `hod.cell`. WASM: `solid_box_shape(owner, x0, y0, x1, y1, ticks, shape)`
+  ("i(iFFFFii)", shape 0 full, 1 bottom, another value traps).
 - **`hod.solid_clear(owner [, x0, y0, x1, y1]) -> n`**: this mod's cells of that owner (nil: the mod's own), all or
   those in the box, emptied; n cleared.
 - **`hod.cell(x, y) -> code, script` or nil**: what the cell read answers at (x, y) (0x03 off the grid) and whether a

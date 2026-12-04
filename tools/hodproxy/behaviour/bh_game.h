@@ -220,11 +220,12 @@ struct GameBridge {
   uint32_t (*soul_orb)(void* ctx, uint8_t* base, uint32_t enemy, uint32_t player, double x, double y);
   int (*object_kind)(uint8_t* base, uint32_t object);
   // Solid cells (bh_solid.h): one stage cell (cx, cy) of the stage map [0x8291D918] (+16 header w/h, +20 the u16
-  // grid, +24 the overlay byte layer), plain guest reads and writes. SOLID_READ: the cell read 823C31D8's answer (the
-  // overlay byte when non-zero, else the grid's low byte; 3 off the grid or without the grid). SOLID_FILL: on the grid,
-  // grid low byte 0 and overlay 0: overlay = 3 and *stamp = the overlay's address -> 1; else 0. SOLID_CLEAR: the
-  // overlay still at *stamp, on the grid and holding 3: overlay = 0 -> 1; else 0. SOLID_HELD: the same test as CLEAR,
-  // no write. -1: no stage map (or no overlay, for FILL / CLEAR / HELD).
+  // grid, +24 the overlay byte layer), plain guest reads and writes. op's low byte is the SolidOp, bits 8-15 the fill's
+  // code (0 = 0x03; bh_solid.h kSolidCodes: 0x03 full, 0x33 bottom half). SOLID_READ: the cell read 823C31D8's answer
+  // (the overlay byte when non-zero, else the grid's low byte; 3 off the grid or without the grid). SOLID_FILL: on the
+  // grid, grid low byte 0 and overlay 0: overlay = code and *stamp = the overlay's address -> 1; else 0. SOLID_CLEAR:
+  // the overlay still at *stamp, on the grid and holding code: overlay = 0 -> 1; else 0. SOLID_HELD: the same test as
+  // CLEAR, no write. -1: no stage map (or no overlay, for FILL / CLEAR / HELD).
   int (*cell)(uint8_t* base, int op, int32_t cx, int32_t cy, uint32_t* stamp);
   // Dana's request 7b: this machine's camera view in stage pixels (x0, y0, x1, y1; y down); false: no camera now
   bool (*camera)(uint8_t* base, double* r);

@@ -507,6 +507,9 @@ static bool behaviour_game_stage_name(uint8_t* b, char* out, size_t n) {
 // collision's ports: collshapes.h cell_raw). The stage load 823C1DB8 allocates it with the grid (width x height bytes,
 // zeroed) and 823C1FF0 frees it and stores 0 at +24; native terrain objects write 3 / 0 into it through 823C21A8.
 static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint32_t* stamp) {
+  uint8_t code = (uint8_t)(op >> 8);   // (the fill's byte: bh_solid.h kSolidCodes; 0 = 0x03, as before shapes)
+  if (!code) code = 3;
+  op &= 0xFF;
   uint32_t m = gc::rd(b, gc::kStageManager);
   if (m < 0x10000) return -1;
   uint32_t hdr = gc::rd(b, m + 16), grid = gc::rd(b, m + 20), lay = gc::rd(b, m + 24);
@@ -519,11 +522,11 @@ static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint3
   if (lay < 0x10000) return -1;
   if (op == bh::SOLID_FILL) {
     if (!on || grid < 0x10000 || main || ov) return 0;
-    hubcore::wr8(b, lay + at, 3);
+    hubcore::wr8(b, lay + at, code);
     *stamp = lay;
     return 1;
   }
-  if (!on || lay != *stamp || ov != 3) return 0;   // (SOLID_CLEAR / SOLID_HELD: still the fill's byte in this overlay)
+  if (!on || lay != *stamp || ov != code) return 0;   // (SOLID_CLEAR / SOLID_HELD: still the fill's byte in this overlay)
   if (op == bh::SOLID_CLEAR) hubcore::wr8(b, lay + at, 0);
   return 1;
 }

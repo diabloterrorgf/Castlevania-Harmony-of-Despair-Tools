@@ -2131,6 +2131,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"item_text", "i(ii)", &wapi_item_text}, {"menu_footer", "i(iii)", &wapi_menu_footer},
                               {"input_suppress", "i(iii)", &wapi_input_suppress},
                               {"solid_box", "i(iFFFFi)", &wapi_solid_box}, {"solid_clear", "i(iFFFF)", &wapi_solid_clear},
+                              {"solid_box_shape", "i(iFFFFii)", &wapi_solid_box_shape},
                               {"cell", "i(FF)", &wapi_cell},
                               {"ceiling_push", "F(FF)", &wapi_ceiling_push},   // (Lua/WASM parity, 2026-12-03)
                               {"key", "i(*i)", &wapi_key}, {"collision_boxes", "i(*i)", &wapi_collision_boxes},

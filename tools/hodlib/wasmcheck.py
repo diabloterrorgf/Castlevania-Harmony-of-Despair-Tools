@@ -67,6 +67,7 @@ HOD_IMPORTS = {
     "input_suppress": "i(iii)",
     # Dana's request 1 (bh_solid.h): script-made solid cells, the cell read
     "solid_box": "i(iFFFFi)", "solid_clear": "i(iFFFF)", "cell": "i(FF)",
+    "solid_box_shape": "i(iFFFFii)",   # (the same with a shape: 0 full, 1 bottom half)
     # Lua/WASM parity (bh_debugview.h, bh_game_api.h): the debug view and the ceiling push-out
     "ceiling_push": "F(FF)", "key": "i(*i)", "collision_boxes": "i(*i)", "cells": "i(FFFF*i*)",
     "cell_runs": "i(FFFF**i)", "cell_mask": "i(FF*)",

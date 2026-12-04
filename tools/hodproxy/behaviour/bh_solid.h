@@ -1,22 +1,28 @@
 // bh_solid.h: script-made solid terrain (spec "Solid cells", Dana's request 1: Order of Ecclesia's Cubus as a script
 // mod), included by bh_api.h inside namespace bh after bh_inputsup.h. Lua:
-//   hod.solid_box(owner, x0, y0, x1, y1, ticks) -> n: every 16x16 stage cell the box [x0, x1) x [y0, y1) (world
-//     pixels) covers is made solid (attribute 0x03) for every walker (players, enemies, items: the game's own push-out,
+//   hod.solid_box(owner, x0, y0, x1, y1, ticks [, shape]) -> n: every 16x16 stage cell the box [x0, x1) x [y0, y1)
+//     (world pixels) covers is made solid for every walker (players, enemies, items: the game's own push-out,
 //     landing, wall and head-bump rules) for `ticks` stage frames (1-3600), by the game's own terrain overlay layer
 //     (stage + 24, a byte per cell that the cell read 823C31D8 answers before the main grid); only cells the stage
 //     leaves empty (main attribute 0, overlay 0) are filled, so real terrain is never weakened. A cell this owner
 //     already holds gets the new time (a refresh). n: the cells of the box this owner now holds (0 for a stale owner,
 //     no stage, every cell taken or the cap reached). owner: a player, enemy, actor or shot handle, or nil (the mod
-//     itself); its cells go when it does. At most 64 cells per box.
+//     itself); its cells go when it does. At most 64 cells per box. shape: "full" (default: attribute 0x03, the whole
+//     cell) or "bottom" (0x33, the stock bottom half block: rows 8-15 solid, its top 8 px into the cell), so a block
+//     resting on a half ledge (0x21 / 0x31, also 8 px in) can stand flush on it. Asking for a cell this owner holds in
+//     the other shape changes it. An older proxy ignores the argument and makes full cells: a script can tell by
+//     reading the cell back with hod.cell.
 //   hod.solid_clear(owner [, x0, y0, x1, y1]) -> n: this mod's cells of that owner (nil: the mod's own), all or those
 //     in the box, made empty again; n cleared.
 //   hod.cell(x, y) -> code, script or nil: what the cell read answers at (x, y) (the overlay byte when non-zero, else
 //     the main grid's low byte; 0x03 off the grid) and whether a script's solid cell is there; nil without a stage.
-// WASM: solid_box(owner, x0, y0, x1, y1, ticks) -> i32 n; solid_clear(owner, x0, y0, x1, y1) -> i32 n (a NaN x0: all);
+// WASM: solid_box(owner, x0, y0, x1, y1, ticks) -> i32 n; solid_box_shape(owner, x0, y0, x1, y1, ticks, shape) -> i32 n
+//   (shape 0 full, 1 bottom; another value traps); solid_clear(owner, x0, y0, x1, y1) -> i32 n (a NaN x0: all);
 //   cell(x, y) -> i32 code | 0x100 when a script cell, -1 without a stage. owner 0: the mod itself.
 // Cells go: when their time is used, their owner's handle goes stale or their mod goes off (the sweep at each stage
 // frame mark), at stage start and stage end, on the mod's unload, and on hod.solid_clear. A clear writes 0 only when
-// the byte still holds 0x03 and the stage still has the overlay the fill wrote into (no write into another map's).
+// the byte still holds the fill's code (0x03 or 0x33) and the stage still has the overlay the fill wrote into (no
+// write into another map's).
 // Caps: 64 cells per mod, 256 in all. Each machine runs its own scripts, so each fills its own cells: nothing is synced
 // (the game's own terrain queries answer locally for every walker, as Dana's compiled Cubus).
 // Locks: one SRW leaf lock (g_solid_lk); under it only plain guest byte reads and writes (the bridge's cell op) and
@@ -27,12 +33,18 @@
 
 static const int kSolidMax = 256, kSolidPerMod = 64, kSolidBoxMax = 64, kSolidMaxTicks = 3600;
 static const int kSolidStatMods = 64;   // (bh_loader.h's kMaxMods)
+// The cell codes a script may fill, by shape (0 full, 1 bottom): COLLISION_SHAPES_SCOPE.md 1, 0x20 = a half cell and
+// 0x10 its bottom half, game-tested. The bridge takes the code in op's bits 8-15 (solid_op; 0 there means 0x03).
+static const uint8_t kSolidCodes[] = {0x03, 0x33};
+static const int kSolidShapes = (int)(sizeof(kSolidCodes) / sizeof(kSolidCodes[0]));
+static inline int solid_op(int op, uint8_t code) { return op | (int)code << 8; }
 struct SolidCell {
   const Mod* mod;     // null: free
   uint64_t owner;     // the object handle, 0 = the mod itself
   int32_t cx, cy;     // the cell
   uint32_t stamp;     // the overlay the fill wrote into (stage + 24)
   uint32_t until;     // the stage frame mark (g_frame_no) it goes at
+  uint8_t code;       // the byte the fill wrote (kSolidCodes)
 };
 static SolidCell g_solid[kSolidMax];
 static int g_solid_used;   // live entries
@@ -51,7 +63,7 @@ static void solid_drop(int i, uint8_t* base) {
   if (!c.mod) return;
   if (base && g_game.cell) {
     uint32_t st = c.stamp;
-    g_game.cell(base, SOLID_CLEAR, c.cx, c.cy, &st);
+    g_game.cell(base, solid_op(SOLID_CLEAR, c.code), c.cx, c.cy, &st);
   }
   c.mod = nullptr;
   g_solid_used--;
@@ -76,9 +88,10 @@ static bool solid_range(double x0, double y0, double x1, double y1, int32_t r[4]
   return true;
 }
 
-// hod.solid_box's work: the cells of range r this owner holds after the call
-static int solid_fill(const Mod* mod, uint64_t owner, const int32_t r[4], int ticks) {
+// hod.solid_box's work: the cells of range r this owner holds after the call (shape: kSolidCodes' index)
+static int solid_fill(const Mod* mod, uint64_t owner, const int32_t r[4], int ticks, int shape = 0) {
   uint8_t* base = game_read_base();
+  uint8_t code = kSolidCodes[shape >= 0 && shape < kSolidShapes ? shape : 0];
   if (!base || !g_game.cell || !solid_owner_live(owner)) return 0;
   uint32_t until = g_frame_no.load(std::memory_order_relaxed) + (uint32_t)ticks;
   int held = 0;
@@ -100,12 +113,12 @@ static int solid_fill(const Mod* mod, uint64_t owner, const int32_t r[4], int ti
           continue;
         }
         stamp = c.stamp;
-        if (g_game.cell(base, SOLID_HELD, cx, cy, &stamp) == 1) {
+        if (c.code == code && g_game.cell(base, solid_op(SOLID_HELD, code), cx, cy, &stamp) == 1) {
           c.until = until;
           held++;
           continue;
         }
-        solid_drop(have, base);   // (the byte was changed under it, or another map: filled afresh below if empty)
+        solid_drop(have, base);   // (the other shape asked, the byte changed under it, or another map: filled afresh)
         mine--;
       }
       int slot = -1;
@@ -115,11 +128,11 @@ static int solid_fill(const Mod* mod, uint64_t owner, const int32_t r[4], int ti
         if (st) st->refused_cap++;
         continue;
       }
-      if (g_game.cell(base, SOLID_FILL, cx, cy, &stamp) != 1) {   // (stage terrain there, off the grid, or no stage)
+      if (g_game.cell(base, solid_op(SOLID_FILL, code), cx, cy, &stamp) != 1) {   // (stage terrain there, off the grid, or no stage)
         if (st) st->refused_taken++;
         continue;
       }
-      g_solid[slot] = {mod, owner, cx, cy, stamp, until};
+      g_solid[slot] = {mod, owner, cx, cy, stamp, until, code};
       g_solid_used++, mine++, held++;
       if (st) st->made++;
     }
@@ -227,9 +240,15 @@ static int api_solid_box(lua_State* L) {
   int isnum = 0;
   lua_Integer t = lua_tointegerx(L, 6, &isnum);
   if (!isnum || t < 1 || t > kSolidMaxTicks) return luaL_error(L, "%s: ticks must be a whole number from 1 to 3600", fn);
+  int shape = 0;
+  if (!lua_isnoneornil(L, 7)) {
+    const char* s = lua_type(L, 7) == LUA_TSTRING ? lua_tostring(L, 7) : nullptr;
+    if (s && !strcmp(s, "bottom")) shape = 1;
+    else if (!s || strcmp(s, "full")) return luaL_error(L, "%s: shape must be \"full\" or \"bottom\"", fn);
+  }
   lm_charge(L, kGetCost * (1 + 4 * (r[2] - r[0] + 1) * (r[3] - r[1] + 1)));
   bh_engine_enter(L);
-  int n = solid_fill(lm_of(L)->mod, owner, r, (int)t);
+  int n = solid_fill(lm_of(L)->mod, owner, r, (int)t, shape);
   bh_engine_leave(L);
   lua_pushinteger(L, n);
   return 1;
@@ -275,6 +294,20 @@ static bool wsolid_owner(int32_t wh, uint64_t* out) {   // (false: not an object
   *out = h;
   return true;
 }
+// solid_box and solid_box_shape: n (>= 0), or a trap's text in *trap
+static int32_t wsolid_box(IM3Runtime runtime, int32_t wh, double x0, double y0, double x1, double y1, int32_t ticks,
+                          int32_t shape, const char** trap) {
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  uint64_t owner = 0;
+  if (!wsolid_owner(wh, &owner)) return *trap = "hod.solid_box: the owner must be a player, enemy, actor or shot handle, or 0", 0;
+  int32_t r[4];
+  const char* why = nullptr;
+  if (!solid_range(x0, y0, x1, y1, r, &why)) return *trap = "hod.solid_box: a bad box (x1 > x0, y1 > y0, at most 64 cells)", 0;
+  if (ticks < 1 || ticks > kSolidMaxTicks) return *trap = "hod.solid_box: ticks must be from 1 to 3600", 0;
+  if (shape < 0 || shape >= kSolidShapes) return *trap = "hod.solid_box: shape must be 0 (full) or 1 (bottom)", 0;
+  if (!wm_pay(runtime, kGetCost * (1 + 4 * (r[2] - r[0] + 1) * (r[3] - r[1] + 1)))) return *trap = wm_pay_trap(runtime), 0;
+  return owner == ~0ull ? 0 : solid_fill(wm->mod, owner, r, ticks, shape);
+}
 m3ApiRawFunction(wapi_solid_box) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
@@ -283,15 +316,24 @@ m3ApiRawFunction(wapi_solid_box) {
   m3ApiGetArg(double, x1);
   m3ApiGetArg(double, y1);
   m3ApiGetArg(int32_t, ticks);
-  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
-  uint64_t owner = 0;
-  if (!wsolid_owner(wh, &owner)) m3ApiTrap("hod.solid_box: the owner must be a player, enemy, actor or shot handle, or 0");
-  int32_t r[4];
-  const char* why = nullptr;
-  if (!solid_range(x0, y0, x1, y1, r, &why)) m3ApiTrap("hod.solid_box: a bad box (x1 > x0, y1 > y0, at most 64 cells)");
-  if (ticks < 1 || ticks > kSolidMaxTicks) m3ApiTrap("hod.solid_box: ticks must be from 1 to 3600");
-  if (!wm_pay(runtime, kGetCost * (1 + 4 * (r[2] - r[0] + 1) * (r[3] - r[1] + 1)))) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(owner == ~0ull ? 0 : solid_fill(wm->mod, owner, r, ticks));
+  const char* trap = nullptr;
+  int32_t n = wsolid_box(runtime, wh, x0, y0, x1, y1, ticks, 0, &trap);
+  if (trap) m3ApiTrap(trap);
+  m3ApiReturn(n);
+}
+m3ApiRawFunction(wapi_solid_box_shape) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(double, x0);
+  m3ApiGetArg(double, y0);
+  m3ApiGetArg(double, x1);
+  m3ApiGetArg(double, y1);
+  m3ApiGetArg(int32_t, ticks);
+  m3ApiGetArg(int32_t, shape);
+  const char* trap = nullptr;
+  int32_t n = wsolid_box(runtime, wh, x0, y0, x1, y1, ticks, shape, &trap);
+  if (trap) m3ApiTrap(trap);
+  m3ApiReturn(n);
 }
 m3ApiRawFunction(wapi_solid_clear) {
   m3ApiReturnType(int32_t);
