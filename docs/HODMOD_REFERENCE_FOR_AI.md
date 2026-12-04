@@ -878,7 +878,7 @@ Needs `behaviour`; any mod may have it. Spec: `docs/research/behaviour_api/BEHAV
 | `enemies` | ≤16 `{"id", "slot" (or `"auto"` with `"module"`: a module of the mod's own `enemy_kit`, whose slot it takes; an explicit slot beside a `module` must equal the kit's), "think": "instead" \| "beside", "base": "bat" \| "legion", "options", "fields", "preload_shots": [{"category", "id"}]}`. `base` is a template of the enemy catalogue `tools/enemyhost/catalogue.json` (kind `enemy`). `fields` (spec v0.30 B): ≤32 field lines `"<moment>[:before\|:after] <name> <op> [<value>]"`, names from the catalogue's base `enemy` fields or the `base` template's (`layer[1..30].shown`, `floor_probe[2]`), ops `set` / `or` / `clear` / `copy <name> [k]`; checked as the proxy checks them. `options` keeps `own_shots_only` (needs a base) and `bank`; its old `poison_touch`, `floor_walker`, `no_collision_dying`, `no_corpses`, `hide_layers` become field lines (spec v0.30 F, before the enemy's own; this release only). A HoD proxy with `hodfields 1` gets `field` lines; an older one gets the old option lines, and a mod with its own `fields` stays off |
 | `shots` | `{"id", "slot", "think", "base": "legion_body"}`; with `enemies` ≤16 per mod, 48 in all, slots and ids unique |
 | `store_from`, `families` | other mods' stores to take over (≤4 UUIDs); the builds it runs on |
-| `collision_shapes`, `gimmick_tags`, `menu_icons` | engine kinds (10.4). A block with any of them may have 0 scripts, and then only `api`, `families` and the kinds |
+| `collision_shapes`, `gimmick_tags`, `menu_icons`, `menu_labels` | engine kinds (10.4). A block with any of them may have 0 scripts, and then only `api`, `families` and the kinds |
 
 The loader adds the option `behaviour-debug` (Debug mode) and writes the files for the start into
 `HOD_FEATURE_DATA\behaviour\<mod id>\`. Two mods adding one skill row or one clone slot stop the start.
@@ -974,7 +974,7 @@ own cells (nothing is synced; a glyph cast runs the script on every machine). Fo
 `hod.floor_push(x, y + 9)` (it also sees every solid cell, so it finds a landed block below), or keep your own list of
 landed blocks for an exact "block directly below" test, as the proof does.
 
-### 10.4 Engine kinds: `collision_shapes`, `gimmick_tags`, `menu_icons` (in `behaviour`; need a proxy with `hodkinds 1`)
+### 10.4 Engine kinds: `collision_shapes`, `gimmick_tags`, `menu_icons`, `menu_labels` (in `behaviour`; need a proxy with `hodkinds 1`)
 
 Tables the markup fills and the HoD proxy applies natively (no script). Spec v0.28 "level and menu kinds"; plan
 `COMPILED_MODS_TO_LUA_PLAN.md` §3, §8, §9 (the mod-maker guide); the loader's code: `tools/hodlib/kinds.py`.
@@ -986,15 +986,16 @@ mirror tags are `kinds.ELEF_SHAPES` / `ELEF_TAGS` (version 7 of the mod, built w
 | `collision_shapes` | ≤64 `{"id", "name"?, "kind", "rects" \| "mask" \| "height", "water"?, "default_code"?}`. `id` `^[a-z0-9][a-z0-9-]{0,39}$`, unique in the mod. `kind`: `solid`, `platform`, `hazard`, `hazard-platform` (`walls` comes with v1b). `rects`: 1-16 `[x0, y0, x1, y1]` in the 16×16 cell, ends exclusive; or `mask`: 16 strings of 16 `#`/`.`; or `height`: the id of one of the block's `pure` entries of kind `cell_height`, which makes the body at the start (the same body rules; a refused body or a failed function makes the shape act like its stock code, with a log line; needs `hodkinds 3`; the Level Editor shows a hatched placeholder); exactly one of the three. Bodies: each column is seen by halves (a half counts when 4+ of its 8 rows are body); v1 bodies are exactly empty, full, rows 0-7 or rows 8-15; v2 bodies (free heights) are any body whose every column lies within 4 rows of its halves view and back, and need a HoD proxy with `hodkinds 2`; columns 0-7 alike by halves and 8-15 alike; not empty, not the whole cell. `water` (bool) only with `solid` / `platform`; `hazard-platform` has no rows-8-15 column. `default_code` 0x11-0x1F only for levels made before shapes had ids (two enabled mods with one code stop the start). `slopes` is reserved (v3) |
 | `gimmick_tags` | ≤32 `{"gimmick": "warpMirror", "tag": 4 printable ASCII, "draw"?: bool (true), "activation"?: "prompt" \| "touch", "prompt_text"?: group << 16 \| line}`. The tag is word 3 of the mirror's params (big-endian); `prompt_text` must be in the game's text table |
 | `menu_icons` | ≤5 `{"slot": "enchanted", "characters": [2, 12-15] (1-5, not 1 Soma), "frame", "dim_frame"}` (frame numbers, or a frame named `"<values id>/<key>"`, e.g. `"card-icon/card_frame"`: the number a resource recipe of the mod computes (card-icon-art), worked out at each Start; the mod needs no card-icon feature for it) |
+| `menu_labels` | ≤10 `{"slot": "rb" \| "enchanted", "characters": [2, 12-15] (1-5, not 1 Soma; or a character reference `{"character": UUID, "as": "id"}` of the mod's own), "text"}`: the equipment list's header for that slot while that character is equipping (the game's own: RB "Personal Skill", Enchanted "Enchantment Soul"). `text`: 1-24 printable ASCII characters, no space at either end. Needs a proxy with `hodlabels 1`; an older one shows the game's headers (a Start summary line says so, the start goes on). E.g. `[{"slot": "rb", "characters": [12], "text": "Action Card"}, {"slot": "enchanted", "characters": [12], "text": "Attribute Card"}]` |
 
 Shapes are identified as `<mod UUID>/<shape id>`. A level gives each shape a room uses a code 0x11-0x1F, then 0x10
 (16 per room; no library or official DLC stage uses 0x10-0x1F), and carries the table `collision_shapes: [{room, code,
 mod (UUID), shape}]` per stage (`.hodchapter` manifest, installed `mod.json`). At Start the loader merges every enabled
 mod's kinds, resolves the installed chapters' tables (a chapter with no table that needs a mod with `default_code`s gets
 those codes in every room), and writes `HOD_FEATURE_DATA\kinds\collision_shapes.txt`, `gimmick_tags.txt`,
-`menu_icons.txt` (formats in `kinds.py`'s docstring; stale ones go). It names the hub rows `gimmick-tags` /
-`menu-icons` in `HOD_FEATURES` when their table has rows. Refused: a proxy without `hodkinds 1` ("update the HoD
-proxy"), one tag or one character's icon with other options from two mods (identical rows are fine), a chapter's shape
+`menu_icons.txt`, `menu_labels.txt` (formats in `kinds.py`'s docstring; stale ones go). It names the hub rows
+`gimmick-tags` / `menu-icons` in `HOD_FEATURES` when their table has rows (menu_labels too names `menu-icons`). Refused: a proxy without `hodkinds 1` ("update the HoD
+proxy"), one tag, one character's icon or one character's list header with other options from two mods (identical rows are fine), a chapter's shape
 that no enabled mod defines, two chapters with one stage name. A manifest that still names the old features
 `collision-shapes` / `hidden-warp` runs as Enhanced Level Editor Features' kinds on a kinds proxy, with a note (one
 release). `needs_hodmods: ["hidden-warp"]` counts as `collision-shapes`. The proxy's `kinds:` log lines show as the

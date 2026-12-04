@@ -793,6 +793,8 @@ class Mods:
                     str(c) if not isinstance(c, dict) else c.get("name") or "of its own"
                     for i in ((plan or {}).get("behaviour") or {}).get("menu_icons") or k["menu_icons"]
                     for c in i["characters"]))
+            if k.get("menu_labels"):
+                what.append("equipment list headers %s" % ", ".join('"%s"' % i["text"] for i in k["menu_labels"]))
             out.append("; ".join(what) + " (run by the HoD proxy next to the game, from the next start)")
         if "behaviour" in (feats or []) and p.m.get("behaviour"):
             out.append("runs its scripts (%s) in the HoD proxy's behaviour engine, where they can use only its API "
@@ -1542,6 +1544,7 @@ class Mods:
             ({"kinds3"} if kinds.PROXY_MARK3 in b else set()) | \
             ({"kinds4"} if kinds.PROXY_MARK4 in b else set()) | \
             ({"gates"} if kinds.GATES_MARK in b else set()) | \
+            ({"labels"} if kinds.LABELS_MARK in b else set()) | \
             ({"fields"} if behaviourmod.FIELDS_MARK in b else set())   # (engine kinds: it reads HOD_FEATURE_DATA\kinds\;
         #   field lines: it reads behaviour.txt's "field" lines, spec v0.30)
         cls._hub_key = key

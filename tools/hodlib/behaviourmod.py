@@ -129,7 +129,7 @@ CHARACTERS_DATA = "characters"                       # the block's "characters" 
 LOADER_DATA = (ITEMS_DATA, ASSETS_DATA, CHARACTERS_DATA)   # (data names only the loader writes; in this order)
 COMPILE = ("auto", "never")   # (a wasm script's "compile": never keeps it on wasm3; WASM_LOADTIME_COMPILE.md §13)
 BLOCK_KEYS = {"api", "scripts", "data", "bins", "rows", "families", "store_from", "enemies", "shots", "assets",
-              "characters", "pure", "collision_shapes", "gimmick_tags", "menu_icons"}   # (the last three: engine kinds,
+              "characters", "pure", "collision_shapes", "gimmick_tags", "menu_icons", "menu_labels"}   # (the last four: engine kinds,
 #                                                                                   hodlib/kinds.py)
 # "data" and "bins" values: a file the mod carries, or {"build": {kind, params, output}, "sha256"}: a resource recipe's
 # output made at each start (audit C3; hodmod checks the build: a data build's output must be a "data" output of its

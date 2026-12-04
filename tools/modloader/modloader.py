@@ -685,9 +685,10 @@ def _kinds_plan(act, feats, ready):
                                                                           " and ".join(sorted(old))))
             for f in old:
                 feats.pop(f, None)
-        got = (((m.get("check") or {}).get("plan") or {}).get("behaviour") or {}).get("menu_icons")
-        if k and got:   # (characters named by reference: the check resolved them to this start's ids)
-            k = dict(k, menu_icons=got)
+        for key in ("menu_icons", "menu_labels"):
+            got = (((m.get("check") or {}).get("plan") or {}).get("behaviour") or {}).get(key)
+            if k and got:   # (characters named by reference: the check resolved them to this start's ids)
+                k = dict(k, **{key: got})
         if k and kinds.frame_refs(k.get("menu_icons")):   # (frames a recipe's values name: this start's numbers, A9)
             try:
                 k = dict(k, menu_icons=kinds.resolve_frames(
@@ -758,6 +759,11 @@ def _kinds_tables(cfg, plan, pkgs, ready):
     except kinds.KindsError as e:
         raise chapterpack.PackError("the game was not started: %s" % e) from None
     plan["summary"] = kinds.summary(merged, tables)
+    if merged.get("menu_labels") and not ready("labels"):   # (cosmetic: the start goes on with the game's own headers)
+        plan["texts"].pop(kinds.FILES["menu_labels"], None)
+        merged = dict(merged, menu_labels=[])
+        plan["summary"].append("kinds: menu_labels not shown: this tools' HoD proxy (dxgi.dll) can't run them (update "
+                               "the HoD proxy)")
     if plan["texts"].get(kinds.FILES["collision_shapes"], "").startswith("kinds 2") and not ready("kinds2"):
         raise chapterpack.PackError("the game was not started: a chapter of this start uses collision shapes with free "
                                     "heights (v2) from %s, which this tools' HoD proxy (dxgi.dll) can't run: update "

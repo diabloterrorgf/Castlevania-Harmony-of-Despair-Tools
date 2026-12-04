@@ -4502,6 +4502,8 @@ static const hub::Spec kSpecs[] = {
 #ifndef HOD_RETIRED_NATHAN
     {"card-icon", 0x823E0410, 0x390, 0x23E7C1BC5B945B49ull, 50, &cardicon::slot_frame, "icon frame", &cardicon::boot_settings},
     {"card-icon", 0x823E6958, 0x860, 0xF45038F63D5BF635ull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
+    {"card-icon", 0x823E5950, 0x1E00, 0xC32B9E9474A82FA4ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
+    {"card-icon", 0x823ECAE0, 0xF90, 0x1457117A12EC7B12ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
     {"card-icon", 0x823EA810, 0xB50, 0xB5E13D40F1392C5Full, 50, &cardicon::column_456, "icon column", &cardicon::boot_settings},
     {"card-icon", 0x823ED418, 0x8B0, 0x9E10DDBB86314B7Dull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
     {"card-icon", 0x823F46A8, 0x860, 0xD37FEE722C2F9688ull, 50, &cardicon::column_224, "icon column", &cardicon::boot_settings},
@@ -4510,10 +4512,14 @@ static const hub::Spec kSpecs[] = {
     // the engine kind menu_icons (spec v0.28 D; the same handlers: one chain entry when both are named)
     {"menu-icons", 0x823E0410, 0x390, 0x23E7C1BC5B945B49ull, 50, &cardicon::slot_frame, "icon frame", &cardicon::boot_settings},
     {"menu-icons", 0x823E6958, 0x860, 0xF45038F63D5BF635ull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
+    {"menu-icons", 0x823E5950, 0x1E00, 0xC32B9E9474A82FA4ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
+    {"menu-icons", 0x823ECAE0, 0xF90, 0x1457117A12EC7B12ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
     {"menu-icons", 0x823EA810, 0xB50, 0xB5E13D40F1392C5Full, 50, &cardicon::column_456, "icon column", &cardicon::boot_settings},
     {"menu-icons", 0x823ED418, 0x8B0, 0x9E10DDBB86314B7Dull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
     {"menu-icons", 0x823F46A8, 0x860, 0xD37FEE722C2F9688ull, 50, &cardicon::column_224, "icon column", &cardicon::boot_settings},
     {"menu-icons", 0x823F47C8, 0x860, 0xC6F2B43F5B5D4EA5ull, 50, &cardicon::column_224, "icon column", &cardicon::boot_settings},
+    // the engine kind menu_labels (the equipment list's header per character; read with menu_icons, cardicon.h)
+    {"menu-icons", 0x823EAC40, 0x1940, 0x2A94236BC040655Full, 50, &cardicon::list_header, "list header", &cardicon::boot_labels},
     // hidden warp mirrors (hiddenwarp.h): the legacy switch hidden-warp, Enhanced Level Editor Features' three tags
     {"hidden-warp", 0x823ADF68, 0x2A0, 0x52B787C7B2AF72C7ull, 50, &hiddenwarp::params, "warp mirror parameters", &hiddenwarp::boot_tags},
     {"hidden-warp", 0x823AEBF8, 0x5B30, 0xE243D7A787734FF2ull, 50, &hiddenwarp::draw, "warp mirror draw", &hiddenwarp::boot_tags},

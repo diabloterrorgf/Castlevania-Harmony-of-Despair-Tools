@@ -1702,10 +1702,11 @@ def parse_manifest(m, names=(), frozen=None):
             if set(ref) & {"as", "plus"}:
                 raise PatchError("%s: {character, name, tested} (the data file has its id, bit, index and base)" % w)
             probe(_ref_only(ref, "id"), w)
-        for i, ic in enumerate((p["behaviour"].get("kinds") or {}).get("menu_icons") or []):   # (a character named by
-            for c in ic["characters"]:                                         # reference: one of the mod's own, its id)
-                if isinstance(c, dict):
-                    probe(c, "behaviour.menu_icons[%d].characters" % i)
+        for key in ("menu_icons", "menu_labels"):   # (a character named by reference: one of the mod's own, its id)
+            for i, ic in enumerate((p["behaviour"].get("kinds") or {}).get(key) or []):
+                for c in ic["characters"]:
+                    if isinstance(c, dict):
+                        probe(c, "behaviour.%s[%d].characters" % (key, i))
         if bh_items is not None:
             p["behaviour"]["items"] = bh_items
         if raw_rows is not None:
@@ -3058,12 +3059,13 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                     i = resolve({"item": it.get("uuid") or it["id"], "as": "index"}, "item_slots %s" % it["id"])
                     item_rows.append((itemslots.KINDS["consumable"].type, i))
             plan["behaviour"] = {"rows": rows, "items": data, "characters": bh_chars, "item_rows": item_rows}
-            icons = (bh.get("kinds") or {}).get("menu_icons")
-            if icons and any(isinstance(c, dict) for ic in icons for c in ic["characters"]):   # (character references:
-                try:                                                                            # this start's ids)
-                    plan["behaviour"]["menu_icons"] = kinds.resolve_characters(icons, resolve, "behaviour.menu_icons")
-                except kinds.KindsError as e:
-                    raise PatchError(str(e)) from None
+            for key in ("menu_icons", "menu_labels"):
+                icons = (bh.get("kinds") or {}).get(key)
+                if icons and any(isinstance(c, dict) for ic in icons for c in ic["characters"]):   # (character
+                    try:                                                                  # references: this start's ids)
+                        plan["behaviour"][key] = kinds.resolve_characters(icons, resolve, "behaviour." + key)
+                    except kinds.KindsError as e:
+                        raise PatchError(str(e)) from None
         plan["files"], infos = _overlays(patch, values, game_data, stack or Stack(game_data), packages_root, notes,
                                          resources, {}, plan["names"], plan["feature_data"], plan["features"],
                                          plan["feature_values"], resolve, plan["behaviour_data"], record)
