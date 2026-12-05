@@ -1,19 +1,20 @@
 # Releases and release fixes: start here
 
-**Status 2026-12-05: latest published release is 0.7.3-SUPERALPHA** (2026-12-04, GitHub `v0.7.3-SUPERALPHA`, prerelease;
-snapshot 7e642cc): 0.7.2 plus its game tests, notes keep 0.7.2's. Release branch `release/0.7.3-superalpha` 442b6ba
-(worktree `work/release073`); main b048674. Proxy: 0.7.2's boot-checked dxgi.dll, kept by build_exe (md5 8e353029).
-v0.7.2 stays on GitHub (cancelled, kept). Owed: two players online. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
+**Status 2026-12-05 ~23:00 KST: latest published release is 0.8.0-SUPERALPHA** (GitHub `v0.8.0-SUPERALPHA`, prerelease;
+snapshot 0c7f135; planned as 0.7.4, the user named it 0.8.0). Branch `release/0.8.0-superalpha` 76e7557d (worktree
+`work/release074`, junctions inside); main was fast-forwarded to it. Proxy md5 6d455549, boot-checked (41 hooks). v0.7.2
+stays on GitHub. Owed: two players on two PCs online. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
 A new release needs a new OK from the user.
 
-History: RELEASES_HISTORY.md (old status, handover, releases table 0.5.1-0.7.3, what was wrong in 0.5.x, not-tested list, release gate 2026-12-01).
+History: RELEASES_HISTORY.md (old status, handover, releases table 0.5.1-0.8.0, what was wrong in 0.5.x, not-tested list, release gate 2026-12-01).
 
 **2026-12-02: Dana's five mods no longer ship** (the user: fixes go to Dana as pull requests). From the next release: make_package refuses them and make_github_release no longer strips them; built into
 `tools/dana_mods/` (never packaged); players add Dana's release; `hodlib/shippedmods.py` `FORMER` gives those files
 the last shipped version's powers, never more (reference 11.2; `modloader/test_former_dana_mods.py`).
 **2026-12-05: non-Castlevania art and sound sources stay built in while they add 10 MB or less** (the user: "Make all
 the non-Castlevania games besides Rusty an optional download if it becomes more than 10mb"). Measured or estimated,
-unpacked in the package: DxLib (Rosenkreuzstilette, Freudenstachel) 0.6 MB (dxlib.py compiled alone by Nuitka:
+unpacked in the package (0.8.0: the FSB5 table ships at 172 KB, the Gal Guardians codec is inside `inti.py`; still well
+under 10 MB): DxLib (Rosenkreuzstilette, Freudenstachel) 0.6 MB (dxlib.py compiled alone by Nuitka:
 490 KB); Gestalt and Luna Nights (`pcgames.py`) about 0.8 MB, plus about 1 MB for the FMOD Vorbis setup-header table;
 Cave Story+ and La-Mulana about 0.5 MB with the Organya synth; Bloodstained: Curse of the Moon 1 and 2 (`inti.py`)
 about 0.5 MB. The total is about 3.5 MB, which leaves about 6.5 MB. None of them adds a third-party or native
@@ -65,8 +66,11 @@ in with a private index; main's CHANGELOG keeps `## Unreleased` on top and gets 
    **Now tested (the user's standing rule, 2026-12-05):** "if we stated something wasn't tested before, if we tested it
    now, mention it." The notes and the Discord text get a "Now tested" list, and the release's CHANGELOG section a
    `### Tested since <last release>` block (Unreleased keeps a running one): every item an earlier release called
-   untested that has passed a test since. Check the earlier notes' untested lists against `game-test-results.md`. So far
-   since 0.7.3: the `characters` key, the Japanese select cue, `cell_height`, DoS/PoR/OoE art and the enemy VXJ_ bank.
+   untested that has passed a test since. Check the earlier notes' untested lists against `game-test-results.md`.
+   **make_package's tracked-data check** stops a build whose package lacks a data file the tools read (0.8.0: the move
+   library, ROM enemy tables, hod_names.json, the FSB5 table): add the folder to build_exe `DATA` (a `.bin` file needs
+   `DATA_FILES`: Nuitka's data-dir include skips `.bin`) or skip it in make_package `DATA_SKIP`. publish_snapshot refuses a
+   file that spells the user name in a form the placeholder misses (0.8.0: an escaped one in a work/ harness).
 4. Check the packaged Mod Loader on a game copy: `hodtools.exe loader-server --port <free port>` (confirm the
    listener PID is yours), `GET /api/state`; POSTs need `X-HoD-Loader: 1`.
 5. Commit on the branch, then onto main with a private index (`GIT_INDEX_FILE`, `read-tree HEAD`, `checkout <commit>

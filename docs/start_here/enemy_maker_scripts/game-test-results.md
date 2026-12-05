@@ -4631,3 +4631,69 @@ Kit work/mi_kit (HEAD tools 4ef9bc1e, proxy 8d8df416 md5 62e7b3fe), copy game_mi
 | ST6b | not run | Steam sandbox batch only |
 
 - State: all games, pad daemons, kit Mod Loader and room server closed by own PIDs; lock released 22:28. mi_kit: chapter 12 = GT-2b4 level, proxy 5098c091 (HEAD a90a84aa); game_gt / gt_kit kept.
+
+## 2026-12-05 ~22:50 KST - 0.8.0-SUPERALPHA release proxy boot check (Release 0.8.0, local_de363c0a; user: "finish up and release")
+- Setup: `work/behaviour_dev/bh_boot.py` (through a scratchpad wrapper that points its DLL at the release build) on a fresh copy
+  `recomps/wrexxial/game_bhboot`, the release's `tools/bin/hodproxy/dxgi.dll` md5 6d455549 (branch release/0.8.0-superalpha;
+  the packaged dll has the same md5), 45 s, lock taken and released.
+- Result: **PASS.** `engine api 1 (Lua 5.4.9, wasm3 28ecb9af)`, self-check passed (Lua ok, WebAssembly ok), demo Lua + WASM
+  loaded, 1 of 1 mods, `features: on (behaviour: 41 hooks, 18 thunks; 41 hooked functions ... self-check passed)`, event
+  hooks ok; 13 samples, none not responding. Game closed by its own PID.
+
+## 2026-12-06 03:08-03:21 KST - Gabriel Belmont report fixes (proxy ba59e56c, coordinator 14; user: "Run game, then push to github as hotfix.")
+- Setup: copy `recomps\wrexxial\game_gab` with kit `work\gab_kit` (both removed afterwards), proxy
+  `work\gabriel_report_1206\proxy\dxgi.dll` md5 909112a77da5373d9f91bd63d0f953d0 (release build of ba59e56c), test mod
+  `work\gabriel_report_1206\test_mod` (draws `data/opd/skill/uy/p_uy00.opd` above the player, `hod.menu_footer(item, 7, 3)`
+  on 2221-2231, logs `test:` lines), custom chapter 12 "Gabriel fixes test" (`work\game_testing\mklevel_gab.py`: flat
+  floor, outer walls, no enemies), save owning arts 2221-2231. `--no-mnk`, one ViGEm pad, pad-message-box on, no window
+  focus (PrintWindow shots). Shots and log: `work\game_testing\results\GAB\`.
+
+| Case | Result | Notes |
+|---|---|---|
+| 0 Boot | **PASS** | `features: game code: all 62 hooked functions are Wrexxial v0.6.0's (title update 2)`; "Martial Arts cursor detail" and "Martial Arts page update" listed, no fingerprint warning |
+| 1 Art, stage 1 | **PASS** | `art requested (attempt 1)`, `art found as "p_uy00"`, `sprite_ready now true`; sprite drawn above Richter (c1_stage1.png) |
+| 2 Art, same stage again (the bug) | **PASS** | Exit Game to the title, chapter 12 again, twice (runs 2 and 3, Soma): each new `stage_start` was followed by a new `art requested (attempt 1)`, `sprite_ready now false`, then `true`, and the sprite was drawn (c2_stage2.png, c2_stage3.png). Note: inside the `stage_start` handler `hod.sprite_ready` still read true (the previous stage's value); it reads false from the first update |
+| 3 Martial Arts page before a stage | **PASS** | Richter, lobby Main Menu > Martial Arts: the cost line reads `LV. 7  MP 3` and fits the widget, following the cursor (Uppercut, Tackle, Spin Kick); description unchanged; `test: menu event, screen 6`. Without the mod: `MP 5` (c3_*.png) |
+| 4 Pause menu in a stage | **n/a** | START in a stage: Resume Game, Help & Options (How to Play, Controls, Settings, compendiums), Achievements, Leaderboards, Download Content, Exit Game. No Martial Arts page (the user: it is only on the pre-mission equipment screen); no `test: menu event` while open. Known limit, nothing to fix |
+| 5 No regression | **PASS** | Offensive Gear footer is the game's own (`HP +3` for the Axe); the Martial Arts input rows look as before |
+
+- Martial Arts is greyed out for characters whose martial mask leaves them out (base mask 0x1C: Jonathan, Julius, Richter).
+- State: game, pad daemon closed by their own PIDs; copy and kit removed; lock released 03:21.
+
+
+## 2026-12-06 03:39-03:58 KST - Instance 2 strips mod items from equipment (Ender Belmont report, coordinator 14; user: "Run game, then push to github as hotfix.")
+- Setup: multi-instance copy `recomps\wrexxial\game_mi` + kit `work\mi_kit` (kit Mod Loader started from the shell,
+  `--no-browser`, own pads on, two ViGEm pads, no window focus, PrintWindow shots). Proxy: the hotfix build
+  `work\gabriel_report_1206\proxy\dxgi.dll` (md5 909112a77da5373d9f91bd63d0f953d0). Mods: Gabriel Belmont v130 (the
+  author's), Enhanced Level Editor Features (an installed test chapter needs it), pad-message-box. The main save's seat 14
+  (Gabriel) seeded offline with Gabriel's Coat 0x321 (word 3) and sub-weapons 0x637-0x63A (words 8-11), owned
+  (`work\game_testing\inst_setup.py seat`); instance 2's profile removed before each run so Start Instance 2 copied it.
+  Equipment read from guest memory (`work\game_testing\memeq.py`, model 0x829345A0). Lobby menus only: no stage.
+
+| Run | Result | Notes |
+|---|---|---|
+| Control: kit Mod Loader code of HEAD 5101c434 | **bug reproduced** | Instance 1, Single Player: seat 14 `173 0 0 321 0 0 0 0 637 638 639 63A`; instance 2 with the same save: `173 0 0 0 0 ...` (coat and sub-weapons gone) right after the save loaded |
+| Fix: `instances.redirects_env` | **PASS** | Instance 2's `redirects-instance2.txt` has `root content ...\instances\2\user\0000000000000000\58410A7A\00000002`; both instances keep `321` and `637-63A`; instance 2 as Gabriel: Offensive Gear lists Silver Daggers, Axe, Holy Water, Cross and Gabriel's Coat, and the equipment in memory is unchanged after opening Offensive and Defensive Gear (`work\game_testing\results\INST\`) |
+
+- Limits (reviewer notes, not changed): with five or more character mods (a bench), a benched character swapped in
+  inside an instance keeps the seat holder's files (roster.txt's root is Play's); mod save data (`hod.store`) is off in
+  instances (its root is Play's content folder).
+- State: both games, the kit Mod Loader and the pads stopped by their own PIDs; game_mi's proxy, the kit's code, mod list,
+  main save and instance 2's profile restored from backup; lock released.
+
+## 2026-12-06 04:08-04:13 KST - Per-instance saves and mod saves, Copy my saves (0.8.1 feature; user asks in the instance hotfix session)
+- Setup: as the Instance 2 check above (game_mi + mi_kit with the worktree's Mod Loader code, hotfix proxy md5
+  909112a77da5373d9f91bd63d0f953d0, own pads, no window focus), mods pad-message-box, Enhanced Level Editor Features and
+  a test mod `work\instance2_items_report_1206\zz-test-instance-store.hodmod` (on the first footer-screen `menu` event
+  with the store ready: logs `count`, stores `count + 1`, `flush()`). Instance 2's profile and mod saves removed first.
+
+| Check | Result | Notes |
+|---|---|---|
+| Instance 1's store | **PASS** | Offensive Gear: `store event loaded, status new`, `count was 0`, `flush true`; Play's `user\hodmods\7c2e...-SAVES\B13EBABEBABEBABE\store.json` holds `{"count":1}` |
+| Instance 2: its own stores | **PASS** | Its log: `store: on (...; root ...\instances\2\user ...)`, no `store.lock is held` line; `status ok`, `count was 1` (copied at its first start), `flush true`; its own store.json `{"count":2}`, Play's still `{"count":1}` |
+| Copy my saves while games run | **PASS** | `/api/instances/copy_saves` refused: "close the games first (Play's and the instances')..." |
+| Copy my saves, games closed | **PASS** | Instance 2's store back to `{"count":1}`; its own `{"count":2}` in `instances\2\old-saves\20261206-041145\hodmods\...` |
+| Settings page | **PASS** | `test_instances_page.py` (headless Edge, worktree): the Copy row (instances 2-6), asks first naming the instance, No does nothing, Yes shows the loader's answer |
+
+- State: games, kit Mod Loader, pads stopped by their own PIDs; game_mi's proxy, the kit's code, mods and saves
+  restored; lock released.

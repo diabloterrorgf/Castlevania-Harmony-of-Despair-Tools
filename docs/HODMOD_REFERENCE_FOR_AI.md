@@ -1015,8 +1015,8 @@ the loader reads `hodshotmodules 3`). Don't write a mod that relies on a switch 
 `proxyrelease.py` refuses a release proxy that holds any.
 
 **Several copies on one PC (Start Instance 2-6, proxy after 0.7.3).** Each instance is its own game with its own
-saves, settings and logs (`loader_data\instances\<n>`) and gets the same game mods as Play, kept in its own game while
-it runs. Per-copy options in `hodmods\copy.txt` (also for copies started by hand): `game_port 0`, `pad <1-4>` or `pad
+saves, mod saves (`hod.store`, 0.8.1), settings and logs (`loader_data\instances\<n>`) and gets the same game mods as
+Play, kept in its own game while it runs; Settings > Instances can copy Play's saves and mod saves to one (0.8.1). Per-copy options in `hodmods\copy.txt` (also for copies started by hand): `game_port 0`, `pad <1-4>` or `pad
 4f`, `audio_device <id>`, `instance <n>`; `HOD_PAD=<n>` in the environment does the same as `pad`. A mod sees nothing of
 this: `hod.key`'s pad buttons read this copy's pad (all pads without the option), so write input code for one player
 per copy, never "the window in front".
@@ -1611,6 +1611,12 @@ find on your own game (section 14 and `MARKUP_AND_BUILD.md` §14-§15).
   game's files, the files the loader serves, or else the one installed HoD package that holds it (loaded from that
   package's mount, as a package sound bank is); `hodproxy.log` names the package, and a file in two packages is not
   drawn. Proxy 0.7.3 and older: only game files and served files ("no art (... is not there)").
+- **Script art loads again at every stage start** (0.8.1, spec v0.32). `hod.sprite_ready` is false until the art is
+  found in this stage; before 0.8.1 a second run of a stage (or a later stage) could draw nothing.
+- **`hod.menu_footer` shows on the Martial Arts page** (0.8.1, spec v0.32; the lobby menu before a mission only, a
+  stage's pause menu has no such page). The page has no footer, so the row of the art under the cursor replaces its
+  cost line ("LV. n  MP n" in the game's labels; a nil side left out). The `menu` event for screen `"martial"` fires
+  every frame while the page is open, so a row set there shows at once.
 - **Claim a recipe run's whole folder.** A `rom-sprite` run also writes the `.csr` pages and the `.col`, a `rom-sound`
   run the `.xsb` beside the `.xwb`: a package that names only the `.opd` (or `.xwb`) is refused ("rom-sprite also
   made ..., which the package does not take"). Name the folder the run writes into (`"data/oos/"`,

@@ -68,6 +68,24 @@ SUITE = r"""
     const r = await api('/api/instances', {});
     ok('read back: instance 2 on that device, own pads', r.settings.devices['2'] === opts[1].value && r.settings.own_pads === true, JSON.stringify(r.settings));
   }
+  // Copy my saves and mod saves to an instance
+  const cn = $('su-copy-n'), cb = $('btn-copy-saves'), cm = $('su-copy-msg');
+  ok('the Copy tool: instances 2-6 and a button', cn && cb && cm &&
+     JSON.stringify([...cn.options].map((o) => o.value)) === JSON.stringify(['2', '3', '4', '5', '6']));
+  if (cn && cb && cm) {
+    const conf = window.confirm;
+    let asked = '';
+    window.confirm = (t) => { asked = t; return false; };
+    cn.value = '4';
+    cb.click();
+    await sleep(300);
+    ok('it asks first, naming the instance; No does nothing', /instance 4/.test(asked) && cm.textContent === '', asked + ' / ' + cm.textContent);
+    window.confirm = () => true;
+    cb.click();
+    for (let i = 0; i < 50 && !cm.textContent; i++) await sleep(100);
+    ok('Yes asks the loader and shows its answer (no game set here: refused)', /choose the game|close the games|no save/i.test(cm.textContent), cm.textContent);
+    window.confirm = conf;
+  }
   $('dlg-setup').close();
   return out;
 })()

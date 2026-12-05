@@ -2203,11 +2203,11 @@ static void behaviour_art_init() {
 static void behaviour_art_keep(void* c, uint8_t* b, uint32_t owner, double dt) {
   if (!g_bh_art_on.load(std::memory_order_relaxed) || !owner || !(gc::rd(b, owner + 8) & 2) || !(dt > 0)) return;
   AcquireSRWLockExclusive(&g_bh_art_lk);
-  uint32_t manager = gc::rd(b, gc::kResourceManager);
+  uint32_t manager = gc::rd(b, gc::kResourceManager), stage = bh::g_stage_gen.load(std::memory_order_relaxed);
   for (int i = 0; i < g_bh_nart; i++) {
     gc::Art& a = g_bh_art[i];
     if (!a.on.load(std::memory_order_relaxed)) continue;
-    gc::art_keep(a, c, b, owner, (float)dt);
+    gc::art_keep(a, c, b, owner, (float)dt, stage);   // (a new stage: requested again, Gabriel Belmont report 2026-12-06)
     bh::sprite_set_ready(i, manager && a.found_for == manager);
   }
   ReleaseSRWLockExclusive(&g_bh_art_lk);
@@ -4646,6 +4646,110 @@ static void behaviour_martial_page(const hub::Next& next, void* c, uint8_t* b) {
   }
   behaviour_martial_rows(c, b, page);
 }
+// hod.menu_footer on the Martial Arts page (Gabriel Belmont report, 2026-12-06). That page never calls the footer
+// 823E4AB0 (its callers are the five footer screens only). Its cursor detail 823ED1C8 (r3 the page; run when the page
+// is built and by the page's update 823EC8C8 when the cursor moves) sets the cursor art's description on the widget at
+// page+0x58 and its cost line on page+0x5C: "%s %d" of text 0x100263 ("MP") and the art's cost (823CA298). An art
+// with a footer row gets that line as the footer's layout 1 reads it, on one widget: "<text 0x100269> <lv>  <text
+// 0x100263> <mp>" (the labels the footer screens use, the game's text lookup 823DC188 (buf, 0x100, id); a hidden side
+// left out). The cursor art: page+0xC4 + 4 * cursor (page+0xB4), cursor below min(page+0xB8, 5). The update hook also
+// fires the `menu` event for screen "martial" every frame before the page's own update, and after it writes the line
+// again when the art's row changed since the last write (a handler's row shows the same frame, the cursor still);
+// a row withdrawn: the page's own 823ED1C8 called again to put the game's line back.
+static const uint32_t kBhFnMartialDetail = 0x823ED1C8, kBhFnTextGet = 0x823DC188, kBhTextLv = 0x100269,
+                      kBhTextMp = 0x100263;
+struct BhMartialCost {
+  uint32_t page, item;   // the page and cursor art the line was last written for (0: none of ours shown)
+  int32_t lv, mp;
+};
+static BhMartialCost g_bh_mcost;
+static SRWLOCK g_bh_mcost_lk = SRWLOCK_INIT;
+static uint32_t behaviour_martial_cursor_item(uint8_t* b, uint32_t page) {
+  if (!page || !hubcore::block_ok(b, page + 0x58, 0x80)) return 0;
+  uint32_t count = gc::rd(b, page + 0xB8), cur = gc::rd(b, page + 0xB4);
+  return cur < count && cur < 5 ? gc::rd(b, page + 0xC4 + 4 * cur) : 0;
+}
+// the cost line widget's set-text (label, text, 1), as 823ED1C8's own (vtable entry 2 of *(*(widget + 0x10)))
+static bool behaviour_martial_set_line(void* c, uint8_t* b, uint32_t page, uint32_t text) {
+  uint32_t widget = gc::rd(b, page + 0x5C);
+  uint32_t holder = widget && hubcore::block_ok(b, widget + 0x10, 4) ? gc::rd(b, widget + 0x10) : 0;
+  uint32_t label = holder && hubcore::block_ok(b, holder, 4) ? gc::rd(b, holder) : 0;
+  uint32_t vt = label && hubcore::block_ok(b, label, 4) ? gc::rd(b, label) : 0;
+  uint32_t fn = vt && hubcore::block_ok(b, vt + 8, 4) ? gc::rd(b, vt + 8) : 0;
+  if (!fn) return false;
+  uint64_t a[3] = {label, text, 1};
+  return hub::call(c, b, fn, a, 3);
+}
+// a game text into the guest buffer at (0x100 bytes; empty when the lookup fails); its bytes, at most 0xFF
+static std::string behaviour_game_text(void* c, uint8_t* b, uint32_t at, uint32_t id) {
+  hubcore::wr8(b, at, 0);
+  uint64_t a[3] = {at, 0x100, id};
+  hub::call(c, b, kBhFnTextGet, a, 3);
+  std::string s;
+  for (uint32_t i = 0; i < 0xFF; i++) {
+    uint8_t ch = hubcore::rd8(b, at + i);
+    if (!ch) break;
+    s += (char)ch;
+  }
+  return s;
+}
+// write the cursor art's footer line on the page (g_bh_mcost_lk held). detail: 823ED1C8 has just written the game's
+// line (always written then); else only when the art's row differs from the last write. True: the game's own line is
+// owed back (the caller calls 823ED1C8 after releasing the lock: that call runs this file's hook on it again)
+static bool behaviour_martial_cost(void* c, uint8_t* b, uint32_t page, bool detail) {
+  uint32_t item = behaviour_martial_cursor_item(b, page);
+  int32_t lv = -1, mp = -1;
+  bool row = item && bh::menu_item_get(bh::MI_FOOTER, item, &lv, &mp) && (lv >= 0 || mp >= 0);
+  BhMartialCost& last = g_bh_mcost;
+  if (!row) {
+    if (detail) {
+      if (last.page == page) last = {};
+    } else if (last.page == page && last.item) {   // (withdrawn, or the cursor art has none: the game's own line)
+      last = {};
+      return true;
+    }
+    return false;
+  }
+  if (!detail && last.page == page && last.item == item && last.lv == lv && last.mp == mp) return false;
+  uint32_t s = hub::block("behaviour-mcost", 0x300, c, b);
+  if (!s || s == hub::kRefused) return false;
+  char line[0x100];
+  int n = 0;
+  if (lv >= 0) n = snprintf(line, sizeof line, "%s %d", behaviour_game_text(c, b, s, kBhTextLv).c_str(), (int)lv);
+  if (mp >= 0 && n >= 0 && n < (int)sizeof line)
+    n += snprintf(line + n, sizeof line - n, "%s%s %d", n ? "  " : "", behaviour_game_text(c, b, s + 0x100, kBhTextMp).c_str(),
+                  (int)mp);
+  if (n <= 0) return false;
+  if (n >= (int)sizeof line) n = (int)sizeof line - 1;
+  for (int i = 0; i < n; i++) hubcore::wr8(b, s + 0x200 + i, (uint8_t)line[i]);
+  hubcore::wr8(b, s + 0x200 + n, 0);
+  if (behaviour_martial_set_line(c, b, page, s + 0x200)) last = {page, item, lv, mp};
+  return false;
+}
+static void behaviour_martial_detail(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t page = (uint32_t)reg(c, 3);
+  next(c, b);
+  if (!bh::g_mitems_n.load(std::memory_order_relaxed) && !g_bh_mcost.page) return;
+  AcquireSRWLockExclusive(&g_bh_mcost_lk);
+  behaviour_martial_cost(c, b, page, true);
+  ReleaseSRWLockExclusive(&g_bh_mcost_lk);
+}
+static void behaviour_martial_update(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t page = (uint32_t)reg(c, 3);
+  if (bh::ev_has(bh::EV_MENU)) {
+    bh::GameScope scope(c, b);
+    bh::ev_menu(bh::MS_MARTIAL, -1);
+  }
+  next(c, b);
+  if (!bh::g_mitems_n.load(std::memory_order_relaxed) && !g_bh_mcost.page) return;
+  AcquireSRWLockExclusive(&g_bh_mcost_lk);
+  bool restore = behaviour_martial_cost(c, b, page, false);
+  ReleaseSRWLockExclusive(&g_bh_mcost_lk);
+  if (restore) {
+    uint64_t a[1] = {page};
+    hub::call(c, b, kBhFnMartialDetail, a, 1);
+  }
+}
 // The strikes' collider methods (hub thunks in each strike's vtable copy; shieldrod.h's thunk_prepare/attack)
 static bool behaviour_strike_ours(uint8_t* b, uint32_t col) {
   return hubcore::block_ok(b, col, gc::kColliderBytes) && gc::rd(b, col + 0x190) == kBhStrikeTag &&
@@ -4926,6 +5030,8 @@ static const hub::Spec kSpecs[] = {
     {"behaviour", 0x823C90C0, 0xC20, 0xC49E480E91A38729ull, 5, &behaviour_item_text, "item description (item_text)"},
     {"behaviour", 0x823C31D8, 0x5C0, 0xFA9F7C194CD06211ull, 5, &behaviour_cell_read, "cell read (solid_box bottom)"},
     {"behaviour", 0x823ED2E0, 0x700, 0x1B1176073E7525C9ull, 5, &behaviour_martial_page, "Martial Arts page (G7)"},
+    {"behaviour", 0x823ED1C8, 0x530, 0x3F6CD9476EEA1428ull, 5, &behaviour_martial_detail, "Martial Arts cursor detail"},
+    {"behaviour", 0x823EC8C8, 0xB70, 0x6A89142BE4038348ull, 5, &behaviour_martial_update, "Martial Arts page update"},
     // (strikes, guard boxes, enemy centres: bh_strike.h; with hubcore.h's collision lock and request guard, as the
     //  ports that make colliders; a handler shared at one order runs once)
     {"behaviour", 0x823C4C40, 0x8D0, 0x47B6892A5C21A373ull, 5, &behaviour_attack_shape, "shape register (attack cancel)"},
