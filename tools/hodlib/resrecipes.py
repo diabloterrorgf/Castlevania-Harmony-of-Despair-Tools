@@ -46,7 +46,13 @@ Kinds (one run makes every output of the kind; an overlay or a feature's data fi
                          (the game's own, changed; composes like item-icon-art): SLUS_00067, the SotN disc's 16x16 item
                          icons (by relic, or icon and palette number; sotn-convert, reads DRA.BIN); AAME, a Circle of
                          the Moon OAM frame (cotm-convert, the whole ROM); PC98-RUSTY, a frame of Rusty's .TBL sheets,
-                         cropped and shrunk (pc98-convert, the files it names)
+                         cropped and shrunk (pc98-convert, the files it names); RKS-STEAM, RKSF-STEAM, a rect of a
+                         .bmp in an installed Rosenkreuzstilette's or Freudenstachel's archives, shrunk (rks-convert);
+                         CSPLUS-STEAM, LAMULANA-STEAM, a rect of a .png in an installed Cave Story+ or La-Mulana,
+                         shrunk (csplus-convert, lamulana-convert)
+                         COTM-STEAM, COTM2-STEAM, GGDP-STEAM, GGSD-STEAM, a frame of an installed Curse of the Moon's
+                         or Gal Guardians' sprite bank, cropped and shrunk (inti-convert); OOS-J2ME, a frame or rect of
+                         a picture in Castlevania: Order of Shadows's .jar, shrunk (oos-convert)
   ooe-refectio-art       {Refectio's frame layout: ooe_glyphs.REFECTIO_LAYOUT}   the Refectio glyph's art
                          (hodlib/ooe_glyphs.py): from the player's Order of Ecclesia (USA) ROM when its source is ready,
                          else Dana's generated art; new files data/opd/skill/rfx/p_rfx00.opd, f_rfx00[_k].csr, c_rfx00.col
@@ -140,6 +146,14 @@ of the mod's author it carries, here Dana's).
                          data/opd/weapon/wp/<name>. The game loads a DLC weapon row's sprite only from the package that
                          owns the row, and a host character's package owns its weapon row. Never shipped: the mod names
                          the kind, the loader copies. Capability "packages"
+  host-body-art          {"from": <character>, "host": <frame template>, "sha256": <its body .opd's sha256>}
+                         another base character's body art for a host character (hodlib/hostparts.py,
+                         docs/research/charhost/CHARACTER_PARTS_DESIGN.md §3): its body .opd and the pages and palette
+                         it names, byte for byte from the player's game, in data/opd/player/hostbody/ (the host package
+                         takes them at its placeholder names). Capability "packages"
+  host-voice-bank        {"from": <voiced character>, "host": <frame template>, "seat": 12-15}   its VX_/VXJ_ banks with
+                         the cues renamed to the frame's seat cue names and the banks to VX_CH<seat> (hostparts, §4):
+                         data/sound/VX_CH.xsb/.xwb, VXJ_CH.xsb/.xwb. Capability "packages"
 
 Inputs: `disc`, anything with read_file(path) and sha256(path) over the disc files the kind reads (KINDS[kind]["disc"];
 resources.Reader.dump gives one over the mod's raw/ files, never the disc itself), or for a ROM kind (KINDS[kind]["rom"])
@@ -194,6 +208,8 @@ ITEM_DRAWING = "item_icon.png"   # (item-icon-art's carried drawing; its sheets 
 MAX_ITEM_DRAWINGS = 8   # (item_icon.png + cell, then item_icon<k>.png + cell<k> for k = 2 to 8, as rom-icon's 8 icons)
 ITEM_DRAWINGS = (ITEM_DRAWING,) + tuple("item_icon%d.png" % k for k in range(2, MAX_ITEM_DRAWINGS + 1))
 ITEM_CELLS = ("cell",) + tuple("cell%d" % k for k in range(2, MAX_ITEM_DRAWINGS + 1))
+ITEM_IDS = ("id",) + tuple("id%d" % k for k in range(2, MAX_ITEM_DRAWINGS + 1))   # (optional: the drawing may move to a
+# free cell, and the mod's rows name it {"icon": id}: item_icons.place_icons)
 ICON_SHEETS, ICON_CELLS = ("item", "sub", "armor", "weapon"), 128   # (item_icons.SHEETS; 16 x 8 cells a base sheet)
 SIMON_DATA = "dlc:15/data/"               # (Simon (8-bit)'s official DLC package, as hodmod.Stack reads it)
 CARRIED_RE = re.compile(r"files/[A-Za-z0-9_\-./]{1,200}\Z")
@@ -318,6 +334,9 @@ KINDS = {
     "module-clone": {"game": True, "kit": True, "package": ("dll/shot/",)},   # (generic, audit A2)
     # (a host character's weapon art, CHARACTER_HOST_DESIGN.md 12g: the game's own files, copied, never shipped)
     "host-weapon-art": {"game": True, "package": (HOST_WEAPON,)},
+    # (a host character's body art and voices from another base character, hodlib/hostparts.py: copied, never shipped)
+    "host-body-art": {"game": True, "package": ("data/opd/player/hostbody/",)},
+    "host-voice-bank": {"game": True, "package": (SOUND,)},
     # (the generic ROM art kind: its ROM, inputs, fallback, carried files, capability and package folders are its
     # params', hodlib/romart.py; "package" here only lists it among the kinds a package's make may name)
     "rom-sprite": {"generic": True, "package": ()},
@@ -420,6 +439,13 @@ def _code_key(dump_kind):
     return "volume_id" if dump_kind == "ps1-disc" else "game_code"
 
 
+def rom_codes(rom):
+    """The game codes a ROM kind's run reads (rom_of's): its own, and the releases that keep its offsets (a generic
+    kind's game_codes, hodlib/gba_art.codes: Circle of the Moon and Harmony of Dissonance's European ROMs run the USA
+    code's recipes)."""
+    return tuple(rom.get("game_codes") or (rom["game_code"],))
+
+
 def source_of(spec, kind, p=None):
     """The id of the source of a parsed resources block (resources.Resources.spec) that a ROM or disc kind reads:
     the first one of its dump kind (accepting its game code, for a ROM) that is required, or optional when the kind
@@ -430,7 +456,7 @@ def source_of(spec, kind, p=None):
     for s in spec["sources"]:
         if s["kind"] != source_kind(kind, p) or (not s.get("required", True) and not fallback(kind, p)):
             continue
-        if rom is not None and not any(a.get(_code_key(s["kind"])) == rom["game_code"] for a in s["accept"]):
+        if rom is not None and not any(a.get(_code_key(s["kind"])) in rom_codes(rom) for a in s["accept"]):
             continue
         have = {f["get"]["path"] if "path" in f["get"] else _og.range_key(f["get"]["offset"], f["get"]["size"])
                 for f in spec["files"] if f["from"] == s["id"]}
@@ -454,11 +480,14 @@ CODE_FILES = ("resrecipes.py", "sotn_sprites.py", "sotn_trace.py", "sotn_shieldr
               "cotm_nathan.py", "cotm_dss_art.py", "cotm_trace.py", "arm7.py", "nathan_dss_data.py",
               "cotm_nathan_audio.py", "gba_m4a.py", "xexclone.py", "enemyclone.py", "nathan_menu_art.py", "dds.py",
               "card_icon_art.py", "cotm_gfx.py", "cotm_enemy_art.py", "cotm_cerberus_art.py", "cotm_bomber_art.py",
+              "gba_art.py",   # (the GBA releases and readers: romart, item_icons and romsound run on it)
               "cotm_enemy_audio.py", "moduleclone.py", "gamepaths.py",   # (gamepaths: nathan_menu_art imports it)
               "item_icons.py", "romart.py", "rom_art/refectio.json", "rom_art/arma_custos.json", "rom_art/cotm_worm.json",
-              "romsound.py", "pc98.py", "rom_art/nathan_bank.json", "rom_art/cotm_voices.json", "xact.py",
+              "romsound.py", "pc98.py", "dxlib.py", "pcgames.py", "fsb5vorbis.py", "fsb5/vorbis_headers.bin", "cavestory_lamulana.py", "j2me.py", "inti.py", "nes_gfx.py", "nes_sound.py", "nes_cpu.py", "rom_art/nathan_bank.json", "rom_art/cotm_voices.json", "xact.py",
               "rom_art/shield_rod_bank.json", "rom_art/familiar_bank.json", "rom_art/sotn_card_icon.json",
               "romweapon.py", "rom_art/shield_rod_sprite.json", "debug_font_art.py")
+CODE_FILES += ("hostparts.py",)   # (host-body-art, host-voice-bank)
+CODE_FILES += ("../import_music.py",)   # (its built-in MIDI synthesizer renders rom-sound j2me-midi: hodlib/j2me.py)
 # (the old kinds that run rom-sprite, or rom-sound, with canned params: kind -> its file in rom_art/)
 CANNED = {"ooe-refectio-art": "refectio.json", "ooe-arma-custos-art": "arma_custos.json",
           "cotm-worm-art": "cotm_worm.json", "cotm-nathan-bank": "nathan_bank.json",
@@ -547,16 +576,27 @@ def parse(kind, p):
         fl, sheet = p.get("files"), p.get("sheet")
         n = len(fl) if isinstance(fl, dict) else 0   # (drawings 1 to n: item_icon.png, item_icon2.png, ... in order,
         names, cells = ITEM_DRAWINGS[:n], ITEM_CELLS[:n]   # each with its own cell, cell2, ...)
-        if not 1 <= n <= MAX_ITEM_DRAWINGS or set(fl) != set(names) or set(p) != {"files", "sheet"} | set(cells) or \
+        ids = [k for k in ITEM_IDS[:n] if k in p]
+        try:
+            for k in ids:
+                _ii.check_id(p[k], "item-icon-art %s" % k)
+        except _ii.IconError as e:
+            raise RecipeError(str(e)) from None
+        if len({p[k] for k in ids}) != len(ids):
+            raise RecipeError("item-icon-art: an icon id is used twice")
+        if not 1 <= n <= MAX_ITEM_DRAWINGS or set(fl) != set(names) or \
+                set(p) != {"files", "sheet"} | set(cells) | set(ids) or \
                 sheet not in ICON_SHEETS or not all(_whole(p[c], 0, ICON_CELLS - 1) for c in cells) or \
                 len({p[c] for c in cells}) != n or \
                 not all(isinstance(fl[d], str) and CARRIED_RE.match(fl[d]) and
                         not any(x in ("", ".", "..") for x in fl[d].split("/")) for d in names):
             raise RecipeError("item-icon-art: params are {files: {%s: the mod's file, files/...}, sheet: %s, cell: 0 "
-                              "to %d} (up to %d drawings: %s ... %s with cell2 ... cell%d, every cell different)" % (
+                              "to %d} and optionally id (up to %d drawings: %s ... %s with cell2 ... cell%d and id2 ... "
+                              "id%d, every cell different)" % (
                                   ITEM_DRAWING, " | ".join(ICON_SHEETS), ICON_CELLS - 1, MAX_ITEM_DRAWINGS,
-                                  ITEM_DRAWING2, ITEM_DRAWINGS[-1], MAX_ITEM_DRAWINGS))
-        return {"files": {d: fl[d] for d in names}, "sheet": sheet, **{c: p[c] for c in cells}}
+                                  ITEM_DRAWING2, ITEM_DRAWINGS[-1], MAX_ITEM_DRAWINGS, MAX_ITEM_DRAWINGS))
+        return {"files": {d: fl[d] for d in names}, "sheet": sheet, **{c: p[c] for c in cells},
+                **{k: p[k] for k in ids}}
     if kind == "rom-sprite":   # (the generic ROM art kind: hodlib/romart.py checks and normalises its params)
         try:
             return _ra.parse(p)
@@ -622,6 +662,8 @@ def parse(kind, p):
             raise RecipeError("host-weapon-art: params are {host: a character host template whose equipment weapon "
                               "lists its art}")
         return {"host": p["host"]}
+    if kind in ("host-body-art", "host-voice-bank"):   # (hodlib/hostparts.py)
+        return _host_parts_params(kind, p)
     seat = None
     if kind == "nathan-menu-art" and "seat" in p:   # (the character's seat 12-15: names the textures, NN = seat - 1)
         seat = p["seat"]
@@ -693,6 +735,8 @@ def output(kind, p, name):
     elif kind == "item-icon-art":
         if name == "icon00_%s.dds" % p["sheet"]:
             return ("file", ICONS + name, False)
+        if name == _ii.cells_name(p["sheet"]) and any(k in p for k in ITEM_IDS):   # (where its icons with an id went)
+            return ("cells", p["sheet"])
     elif kind == "cotm-nathan-art":   # (("package", path in the mod's package): never a game file)
         if re.fullmatch(r"p_nathan\.opd|c_nath\.col|f_nathan\d\d\.csr|f_ndss\d{1,3}\.csr", name):
             return ("package", NATHAN_BODY + name)
@@ -754,6 +798,14 @@ def output(kind, p, name):
     elif kind == "host-weapon-art":
         if name in {n for _path, n, _sha in _host_art(p["host"])}:
             return ("package", HOST_WEAPON + name)
+    elif kind == "host-body-art":
+        from . import hostparts as hp
+        if hp.PAGE_RE.match(name) or (hp.BODY_RE.match(name) and name == hp.body_path(p["from"]).rpartition("/")[2]):
+            return ("package", hp.BODY_FOLDER + name)
+    elif kind == "host-voice-bank":
+        from . import hostparts as hp
+        if name in hp.VOICE_OUTPUTS:
+            return ("package", SOUND + name)
     elif kind in GENERIC_KINDS:
         dst = _gen(kind).outputs(_generic(kind, p)).get(name)
         if dst:
@@ -997,6 +1049,12 @@ def run(kind, p, disc, read, carried_files=None):
             return _cotm_enemies(kind, p, disc, read)
         if kind == "host-weapon-art":
             return _host_weapon_art(p, read)
+        if kind in ("host-body-art", "host-voice-bank"):
+            from . import hostparts as hp
+            try:
+                return hp.body_art(p, read) if kind == "host-body-art" else hp.voice_banks(p, read)
+            except hp.HostPartsError as e:
+                raise RecipeError("%s: %s" % (kind, e)) from None
         if kind == "module-clone":
             from . import moduleclone
             spec = moduleclone.clone_spec(p, kind)
@@ -1022,11 +1080,12 @@ def run(kind, p, disc, read, carried_files=None):
             name = "icon00_%s.dds" % p["sheet"]
             try:
                 sheet = read(ICONS[5:] + name)
-                for d, c in zip(ITEM_DRAWINGS, ITEM_CELLS):
-                    if d in mine:
-                        sheet = ii.with_drawing(sheet, p[c], mine[d], p["sheet"])
+                sheet, got = ii.place_icons(sheet, [(p[c], ii.png_icon(mine[d]), p.get(k)) for d, c, k in
+                                                    zip(ITEM_DRAWINGS, ITEM_CELLS, ITEM_IDS) if d in mine], p["sheet"])
             except ii.IconError as e:
                 raise RecipeError("item-icon-art: %s" % e) from None
+            if any(k in p for k in ITEM_IDS):
+                return {name: sheet, ii.cells_name(p["sheet"]): json.dumps(got, sort_keys=True).encode("utf-8")}
             return {name: sheet}
         if kind == "debug-font-art":
             from . import debug_font_art as dfa
@@ -1126,6 +1185,34 @@ def _host_art(name):
     except behaviourmod.BehaviourError:
         return []
     return behaviourmod.charhost_template().weapon_art(t)
+
+
+HOST_CHARACTERS = ("simon", "soma", "maria", "charlotte", "shanoa", "julius", "jonathan", "alucard", "yoko", "richter",
+                   "fuma", "axearmor")   # (the 12 base characters, by their host template's name)
+
+
+def _host_parts_params(kind, p):
+    """host-body-art / host-voice-bank params checked (hodlib/hostparts.py)."""
+    from . import hostparts as hp
+    keys = {"from", "host", "sha256"} if kind == "host-body-art" else {"from", "host", "seat"}
+    if not isinstance(p, dict) or set(p) != keys or p.get("from") not in HOST_CHARACTERS or \
+            p.get("host") not in HOST_CHARACTERS:
+        raise RecipeError("%s: params are {%s}: from and host each one of %s" % (
+            kind, ", ".join(sorted(keys)), ", ".join(HOST_CHARACTERS)))
+    if kind == "host-body-art":
+        if not isinstance(p["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", p["sha256"]):
+            raise RecipeError("host-body-art: sha256 is the donor body .opd's sha256 (64 lower-case hex digits)")
+        return {"from": p["from"], "host": p["host"], "sha256": p["sha256"]}
+    if not _whole(p["seat"], 12, 15):
+        raise RecipeError("host-voice-bank: seat is a character seat, 12 to 15")
+    try:
+        if not hp.voiced(p["from"]):
+            raise RecipeError("host-voice-bank: %s has no voice banks" % p["from"])
+        if hp.cue_prefix(hp._template(p["host"])) == (None, None, None):
+            raise RecipeError("host-voice-bank: the %s frame plays no voices" % p["host"])
+    except hp.HostPartsError as e:
+        raise RecipeError("host-voice-bank: %s" % e) from None
+    return {"from": p["from"], "host": p["host"], "seat": p["seat"]}
 
 
 def _host_weapon_art(p, read):
@@ -1362,6 +1449,10 @@ class DiscFiles:
     def read_file(self, path):
         return self.disc.read_file(path)
 
+    def program_shas(self):
+        f = getattr(self.disc, "program_shas", None)
+        return f() if callable(f) else []
+
     def sha256(self, path):
         if path not in self._sha:
             self._sha[path] = _sha(self.disc.read_file(path))
@@ -1384,6 +1475,10 @@ class RomFiles:
     def read_file(self, key):
         r = _range(key)
         return self.rom.read_range(*r) if r else self.rom.read_file(key)
+
+    def program_shas(self):
+        f = getattr(self.rom, "program_shas", None)
+        return f() if callable(f) else []
 
     def sha256(self, key):
         if key not in self._sha:
@@ -1411,6 +1506,18 @@ class ResourceFiles:
 
     def read_file(self, key):
         return self.reader.read(self._name(key))
+
+    def program_shas(self):
+        """The sha256s the recorded variant of the source accepts its files by (an inti-game's program: the keys kept
+        for it hold Gal Guardians' sound codec tables, inti.sound_tables)."""
+        r = self.reader.res.record().get("sources", {}).get(self.source)
+        v = r.get("variant") if isinstance(r, dict) else None
+        for s in self.reader.res.spec["sources"]:
+            if s["id"] == self.source:
+                for a in s["accept"]:
+                    if a["id"] == v:
+                        return [x for x in (a.get("files") or {}).values() if isinstance(x, str)]
+        return []
 
     def sha256(self, key):
         return self.reader.sha256(self._name(key))

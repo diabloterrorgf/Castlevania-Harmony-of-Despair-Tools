@@ -1,101 +1,46 @@
 # Releases and release fixes: start here
 
-**Status 2026-12-04 ~22:15 KST: 0.7.2-SUPERALPHA published, then cancelled by the user but kept** (GitHub
-`v0.7.2-SUPERALPHA` unchanged; "cancel this release", "dont delete"). **Next: 0.7.3-SUPERALPHA** once the CotM/PC-98
-icon test and the other owed game tests pass; its notes keep 0.7.2's ("release as 0.7.3 but notes should have the old
-.2 notes too"; drafts in `docs/release_drafts/`). 0.7.2 details: its table row. Git Bash `sed -i` strips
-CHANGELOG.md's CRLF.
+**Status 2026-12-05: latest published release is 0.7.3-SUPERALPHA** (2026-12-04, GitHub `v0.7.3-SUPERALPHA`, prerelease;
+snapshot 7e642cc): 0.7.2 plus its game tests, notes keep 0.7.2's. Release branch `release/0.7.3-superalpha` 442b6ba
+(worktree `work/release073`); main b048674. Proxy: 0.7.2's boot-checked dxgi.dll, kept by build_exe (md5 8e353029).
+v0.7.2 stays on GitHub (cancelled, kept). Owed: two players online. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
+A new release needs a new OK from the user.
+
+History: RELEASES_HISTORY.md (old status, handover, releases table 0.5.1-0.7.3, what was wrong in 0.5.x, not-tested list, release gate 2026-12-01).
+
 **2026-12-02: Dana's five mods no longer ship** (the user: fixes go to Dana as pull requests). From the next release: make_package refuses them and make_github_release no longer strips them; built into
 `tools/dana_mods/` (never packaged); players add Dana's release; `hodlib/shippedmods.py` `FORMER` gives those files
 the last shipped version's powers, never more (reference 11.2; `modloader/test_former_dana_mods.py`).
+**2026-12-05: non-Castlevania art and sound sources stay built in while they add 10 MB or less** (the user: "Make all
+the non-Castlevania games besides Rusty an optional download if it becomes more than 10mb"). Measured or estimated,
+unpacked in the package: DxLib (Rosenkreuzstilette, Freudenstachel) 0.6 MB (dxlib.py compiled alone by Nuitka:
+490 KB); Gestalt and Luna Nights (`pcgames.py`) about 0.8 MB, plus about 1 MB for the FMOD Vorbis setup-header table;
+Cave Story+ and La-Mulana about 0.5 MB with the Organya synth; Bloodstained: Curse of the Moon 1 and 2 (`inti.py`)
+about 0.5 MB. The total is about 3.5 MB, which leaves about 6.5 MB. None of them adds a third-party or native
+library. Compressed audio (Ogg Vorbis; CRI ADX or HCA if a source uses them, which ffmpeg 5.1 and later reads) is
+decoded by the tools' own on-demand ffmpeg (`hodlib/ffmpegtools.py`), never by a bundled decoder. Each source keeps its decode code in its own module, so it can move to an add-on.
+**At each release**, re-add these numbers. If they pass 10 MB, build the optional add-on (a separate archive
+installed into the tools folder; the Mod Loader names what to download when a mod needs a missing source).
 
-Handover from the "Nathan release fix" side session (2026-11-25 to 2026-11-28, started by the CVHDmods plan session).
-It found why the released tools broke Dana's ported mods for players, made the fixes, and built 0.5.1, 0.5.2 and
-0.5.5-SUPERALPHA (0.5.3 and 0.5.4 were built by another session; summarised here so the list is whole). Everything
-below is committed (never pushed); nothing is left uncommitted. The project's entry point is
-`MAIN_COORDINATOR_START_HERE.md`.
 
 **Compiled WASM tier (2026-12-01):** the next release ships it (user rule met: in-game B5 >= 2x). `build_exe.py`
 needs `work\wamr_build_2.4.6\wamrc.exe` (built by `tools\hodproxy\behaviour\wamr\build_wamrc.cmd`; from a release
 worktree the main checkout's is found, or pass `--wamrc`) and fills `tools\bin\wamr`; `make_package.py` stops without
 it. The rebuilt proxy needs its boot check. WASM_LOADTIME_COMPILE.md section 12.
 
-**Release gate (2026-12-01, K7, 08b5594):** the built-in Glyphs (v7), Shield Rod (v6) and Familiars (v8) mods now run
-as behaviour scripts. The next release must ship a proxy with the behaviour engine + hodkinds 1 + menu-icons, or these
-three mods stop working. The release switches are flipped on main (2026-12-01): NATHAN_HOST_IN_MOD (9bafa05),
-JUMP_BOOTS_IN_MOD, KINDS_IN_MOD and cotmkit.SCRIPTED; collision-shapes.hodmod (v8) and cotm-enemies.hodmod (v4,
-scripted, no compiled code) are rebuilt. They all need the release proxy (engine + hodkinds 1 + menu-icons).
-tools/hodproxy/build.cmd (the tools' installed proxy in tools/bin) built without the engine until 6ff374b (2026-12-01);
-it now builds with HOD_FEATURE_BEHAVIOUR + Lua/wasm3 like work/behaviour_dev/build_proxy.cmd (sections identical to the K7
-test DLL md5 e45f9377). tools/bin is still the old 03:07 build; the next tools/build_exe.py run rebuilds it.
-
-## Releases
-
-| Version | What it fixed | Built from | On main | Outputs |
-|---|---|---|---|---|
-| 0.5.1-SUPERALPHA | module sources missing from the package; the proxy's masked fingerprints | branch `release/0.5.1-superalpha` aa46896 (worktree `work/release051`) | 8d71c5f (proxy 2f297f8, bef9b3d, 050f72c before it) | `dist/`: zip/7z, `github-release-0.5.1-SUPERALPHA/`, DISCORD_, RELEASE_NOTES_ |
-| 0.5.2-SUPERALPHA | chest chances /10; Sword Card arrows (`font-glyphs`); familiar card icon (`sotn-card-icon`) | branch `fix/chest-chances-arrows` b89007b (worktree `work/fix052`) | abab642 + 6173e70 | `dist/`: zip/7z (7z sha256 8843bdb7...), `github-release-0.5.2-SUPERALPHA/`, DISCORD_, RELEASE_NOTES_ |
-| 0.5.3-SUPERALPHA (other session) | XMA music import in the Level Editor's Music dialog; a re-exported level (`name (1).hodchapter`) replaces its older export in the Mod Loader, so new music no longer needs another chapter number | branch `release/0.5.3-superalpha` 21195ec (worktree `work/release053`) | f0619d5 (cf9b348, 82a0cf8 before it) | `work/release053/dist/` only: zip/7z, DISCORD_ (no GitHub folder, no release notes) |
-| 0.5.4-SUPERALPHA (other session) | CotM enemies: Cerberus' fight starts the level's boss music | same branch 75b2d4a (9607244 + release) | e36aa19 (3022e5a) | `work/release053/dist/`: zip/7z, DISCORD_, `HoD-Editor-Cerberus-boss-music-hotfix.zip` |
-| 0.5.5-SUPERALPHA | clone building maps folders' 8.3 forms (a player's module was refused for leaking `C:\Users\NAME~1\...`); the privacy error names the leaked path, redacted | branch `release/0.5.5-superalpha` c97b2f6 = 0.5.4's 75b2d4a + 70ca2a9 + release (worktree `work/release055`) | a3779be + 553acb9 | `dist/`: zip/7z (7z sha256 a00d7e74...), `github-release-0.5.5-SUPERALPHA/` (its description also covers 0.5.3/0.5.4), DISCORD_, RELEASE_NOTES_ |
-| 0.6.0-SUPERALPHA (coordinator 9) | the whole Unreleased list: behaviour engine + WASM AOT tier, host-only Lua Nathan v7, scripted CotM v4, collision-shapes v8, no compiled Dana code; 4 Opus max reviewers, 8 MAJOR fixed (9373944, ddc859d, 73c19cc) | branch `release/0.6.0-superalpha` 37e0760, built **from main** | 1af2bc0 + 37e0760 | `dist/`: zip 83.5 MB, 7z (sha256 f89a7015...60ae), `github-release-0.6.0-SUPERALPHA/`, DISCORD_ (3 messages), RELEASE_NOTES_ |
-| 0.6.1-SUPERALPHA (hotfix) | `host-module-func` finds leaf functions (Dana's dllShanoa report, 5ec8b1b); Add takes an update of a built-in mod (cc9f4da, 05535b5, 1ae5747); package ships examples/wasm and five research specs | branch `release/0.6.1-superalpha` 1d70318 = 37e0760 + cherry-picks (worktree `work/release061`) | 9c7d782 | `dist/`: zip 84 MB, 7z (sha256 996dd74f...beeb), `github-release-0.6.1-SUPERALPHA/`, DISCORD_ (1 message), RELEASE_NOTES_; packaged loader smoke-checked (11 built-ins) |
-| 0.7.0-SUPERALPHA (published 2026-12-03) | the Unreleased list after 0.6.1 (see its RELEASE_NOTES_) | branch `release/0.7.0-superalpha` e95f7f8, built **from main** (worktree `work/release070`) | c1755c4 | `dist/`: zip 85 MB, 7z (sha256 0ed3c57c...1719), RELEASE_NOTES_, DISCORD_; GitHub `v0.7.0-SUPERALPHA`, source snapshot 04534d8 |
-| 0.7.1-SUPERALPHA (published 2026-12-04) | everything after 0.7.0: patrol paths, enemy-switch groups, one-way collision, statuses, armour abilities; 0.7.0's boss rules and gimmick tags that were off; co-op sync of scripted enemies. Opus max review 69354b2: 3 MAJOR fixed (97f9d50, d252657, 18a74f2) | branch `release/0.7.1-superalpha` f787d68 = main 284983e + the version commit, built **from main** (worktree `work/release071`) | 102b83d | `dist/`: zip 85 MB (sha256 5c767c04...3426), 7z 50 MB (sha256 30c1c8a5...8700), RELEASE_NOTES_, DISCORD_ (3 messages); release proxy boot-checked in the game; packaged loader answers `/api/state`; GitHub `v0.7.1-SUPERALPHA`, source snapshot 6c2a19e |
-| 0.7.2-SUPERALPHA (published 2026-12-04, then cancelled by the user; kept on GitHub) | everything after 0.7.1: online `hod.draw` (online players get owner slots 8-15, 726c9cc), `air_jumps` restarts on every landing, pre-loader familiar cards moved to their numbers, Julius-host whip art, seat 12 pooled, host `select_voice` + menu `select-confirm`, CotM/Rusty `rom-icon`, `item_slots` sub-weapon characters, evmod.c committed (bb154d6). Opus max review 102b83d..726c9cc (4 reviewers + a Sonnet test run): 0 MAJOR | branch `release/0.7.2-superalpha` 285e9f0 = main 726c9cc + the version commit, built **from main** (worktree `work/release072`, junctions inside: unlink them before removing it) | 042e978 | `dist/`: zip 85 MB (sha256 d8909a48...29bf), 7z 50 MB (sha256 4edbe055...bdf4), RELEASE_NOTES_, DISCORD_ (2 messages); release proxy boot-checked in the game (37 hooks); packaged loader smoke-checked; GitHub `v0.7.2-SUPERALPHA`, source snapshot 207e552 |
-
 **Engine tests not in git:** `work/behaviour_dev/test_bh_game/char/api.cpp`, `build_events.cmd` and
 `wasm_test/defmod.c` (test_bh_timing's module) are only on disk (gitignored `/work`): copy them into a
 review export (the 0.7.2 review did).
 
-Also made: `dist/HoD-Editor-0.5.0-SUPERALPHA-hotfix2.7z` (0.5.0 players: the two src folders and three .py files;
-superseded by 0.5.1). Investigation log for 0.5.0-0.5.2: `docs/start_here/releases/RELEASE_050_NATHAN_MISSING.md`.
+**Proxy reuse (0.7.3):** when `tools/hodproxy`, `tools/enemyai/*.h` and `tools/vsenv.cmd` are unchanged since
+the last boot-checked release, copy its worktree's `tools/bin/hodproxy/dxgi.dll` and `dxgi.dll.sources`
+(mtime kept) into the new worktree before build_exe: it keeps that dll ("the tested one is kept"), so no
+new boot check is needed. Check the build log for "kept" and the packaged dll's md5.
 
 **Release pattern since 0.5.4:** a release branch is cut from the **previous release's built tree**, not from main,
 and only the fix commits are cherry-picked onto it. Main carries dev-only work under `## Unreleased` (the HoD proxy's
 behaviour engine, behind `-DHOD_FEATURE_BEHAVIOUR`), which must not ship. On main the same fix and release commits go
 in with a private index; main's CHANGELOG keeps `## Unreleased` on top and gets the release section under it.
-
-## What was wrong, and the fixes
-
-1. **Nathan / CotM enemies "can't be on" (0.5.0: [Errno 2] ...nathan_module.cpp, then ...playermodule.py).** The
-   compiled package shipped neither `tools/nathanmodule/src` nor `tools/cotmmodule/src`, and
-   `playerhost.build_step_files` hashed .py files the compiled program doesn't have. Fixed in 0.5.1: build_exe
-   `DATA`/`MODULES`, `make_package.BUILD_INPUTS` + `missing_build_inputs` (the build refuses a package without them;
-   `tools/test_make_package.py`), `playerhost._step_file_digest` (compiled program: keyed by the version),
-   `code_missing` / "reinstall the tools".
-2. **The HoD proxy's features off on almost every PC (0.5.0).** The hub fingerprinted hooked functions over raw host
-   bytes, and each player's Setup build embeds its own `__FILE__` paths, so displacements differ. Fixed by the HoD
-   proxy session (masked fingerprints, `hubmasks.h`, `gen_hubmasks.py`; a changed function is hooked anyway with a
-   `features: warning:` line). The Mod Loader shows those lines under each mod that is on (`hodmods.proxy_note`).
-   Boot-checked 2026-11-25 on `game_release`.
-3. **Chest chances 10x (0.5.2):** the game multiplies a treasureBox chance by 10 (`sub_823AA600`: `mulli r11,r11,10`)
-   and rolls out of max(total, 10000). All ported chest entries divided by 10; the guides say a chance counts in
-   thousandths.
-4. **Sword Card arrows (0.5.2):** recipe kind `font-glyphs` (`hodlib/font_glyphs.py`, Dana's font_arrows.py) adds the
-   eight arrows to the three Latin fonts of the player's font.arc.
-5. **Familiar cards' icon (0.5.2):** resource kind `sotn-card-icon` (`hodlib/item_icons.py`) puts SotN's card icon into
-   free cell 81 of the base `data/gimmick/icon/icon00_sub.dds`.
-6. **Clone module refused for privacy (0.5.4 report, fixed in 0.5.5):** "the built module still holds the path of your
-   user folder and your Windows user name". A player's user name was longer than 8 characters; the packaged tools saw
-   their own folder under 8.3 names, and `enemymodule._prefix_maps` mapped folders in their long form only, so the
-   CotM Poison Worm module kept `C:\Users\NAME~1\...\HODEDI~1\tools\cotmmodule\src\...` in `__FILE__`. Now every
-   folder (user folder, tools, clone kit, toolchain) is mapped as given, long and 8.3; the error shows the leaked path
-   with `%USERPROFILE%` / `<user name>` (`private_found`, `leak_message`; `tools/hodlib/test_leak_message.py`).
-   Reproduced with the bundled clang (old maps leak, new don't).
-
-Music reports handled along the way (no code change by this session): the save's per-chapter music is cleared on
-install since 0.5.0 (`66a796e`, savemusic.py); 0.5.3's re-export fix covers the "only another chapter number helps"
-case. A player's savedata.dat had no saved music for their chapter 12; the Level Editor music session's leads were
-sound memory (big PCM tracks; "Bigger sound memory", or 0.5.3's XMA import) and old copies of a level.
-
-## Not tested
-
-- In the game: 0.5.2's arrows and card icon on screen, the new chest rates in play.
-- A clone build (Nathan or the CotM enemies) from a packaged install on a PC whose Windows user name is longer than
-  8 characters (this PC's is short): 0.5.5's fix is proven only by the clang repro.
-- A full clone build of Nathan from a fresh packaged install.
-- The HoD proxy is unchanged since the 0.5.1 boot check (0.5.2-0.5.5 didn't touch it).
 
 ## Open tasks
 
@@ -107,12 +52,6 @@ sound memory (big PCM tracks; "Bigger sound memory", or 0.5.3's XMA import) and 
 - **Given to other sessions:** the item icon-sheet merge must be a capability of the Lua/WebAssembly behaviour API
   (user: "make sure the new LUA/WebAssembly version can and does it"); Nathan's CotM card icon can use `item_icons`
   (Dana used cell 80).
-- **GitHub:** 0.5.3 and 0.5.4 have no GitHub folder; 0.5.5's covers them. Nothing has been uploaded by these sessions.
-- **Worktrees to clean up:** `work/release051`, `work/fix052`, `work/fixleak` (its `fix/leak-message` 6de9422 is on
-  main as a3779be), `work/release053` (the other session's; its `dist/` holds the only 0.5.3/0.5.4 outputs: copy them
-  to `dist/` first), `work/release055`. Each holds junctions (toolchain, external; fix052 also recomps and
-  work/cvhdmods_dl) and fix052 hard links to the SotN CHD and two ROM zips: delete junctions with
-  `[System.IO.Directory]::Delete` before `git worktree remove`. The branches `release/*` and `fix/*` can go after.
 
 ## How a release is made (works)
 
@@ -123,6 +62,11 @@ sound memory (big PCM tracks; "Bigger sound memory", or 0.5.3's XMA import) and 
 2. Version (`tools/hodlib/version.py`) and the CHANGELOG heading `## X (date)` on top; `touch` the guide PDF.
 3. `build_exe.py`, `build_host.py`, `make_package.py` (main .venv python), `7z -mx=9`, `make_github_release.py`; the
    GitHub description and HOW_TO from the previous one's; Discord text under 2000 characters.
+   **Now tested (the user's standing rule, 2026-12-05):** "if we stated something wasn't tested before, if we tested it
+   now, mention it." The notes and the Discord text get a "Now tested" list, and the release's CHANGELOG section a
+   `### Tested since <last release>` block (Unreleased keeps a running one): every item an earlier release called
+   untested that has passed a test since. Check the earlier notes' untested lists against `game-test-results.md`. So far
+   since 0.7.3: the `characters` key, the Japanese select cue, `cell_height`, DoS/PoR/OoE art and the enemy VXJ_ bank.
 4. Check the packaged Mod Loader on a game copy: `hodtools.exe loader-server --port <free port>` (confirm the
    listener PID is yours), `GET /api/state`; POSTs need `X-HoD-Loader: 1`.
 5. Commit on the branch, then onto main with a private index (`GIT_INDEX_FILE`, `read-tree HEAD`, `checkout <commit>

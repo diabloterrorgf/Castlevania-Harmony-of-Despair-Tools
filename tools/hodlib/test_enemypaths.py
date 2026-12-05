@@ -197,8 +197,8 @@ _sim = enemyai.simulate(_bc, seconds=1.0)
 ok("the preview stands on `move path` (no level, no path)", len(_sim) > 3 and len({round(f[1], 3) for f in _sim}) == 1,
    _sim[:3])
 from hodlib import sharepack, version  # noqa: E402
-ok("a level with linked paths: level format 10, share pack 8", sharepack._level_format(p) == 10 == version.LEVEL_FORMAT
-   and sharepack.pack_version_of(p) == 8 == version.SHARE_PACK_VERSION)
+ok("a level with linked paths: level format 10, share pack 8", sharepack._level_format(p) == 10 <= version.LEVEL_FORMAT
+   and sharepack.pack_version_of(p) == 8 <= version.SHARE_PACK_VERSION)
 ok("a level with paths but no linked enemy keeps its format", sharepack._level_format(
     {"normal": {"enemies": [], "paths": [PATH]}}) < 10)
 

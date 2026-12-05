@@ -1175,9 +1175,8 @@ def prepare_fastplay(exe, market, proxy=None, keep_proxy=False):
         except FileNotFoundError:
             pass
     log = os.path.join(hm, "hodproxy.log")   # (Play reads this start's log to know which steps the proxy took on:
-    # never the last one's, so it is moved aside, else removed, else emptied)
-    for step in (lambda: os.replace(log, os.path.join(hm, "hodproxy.prev.log")), lambda: os.remove(log),
-                 lambda: open(log, "w").close()):
+    # never the last one's, so it is moved aside as the proxy does (the last 5 starts kept), else removed, else emptied)
+    for step in (lambda: rotate_proxy_logs(hm), lambda: os.remove(log), lambda: open(log, "w").close()):
         if not os.path.exists(log):
             break
         try:
@@ -1331,7 +1330,17 @@ def _make_and_lock(hm, best_effort, last):
                         "up to date there" % (hm, e))
 
 
-TIDY = {"sync.lock", "modules", "hodproxy.log", "hodproxy.prev.log", "fastplay.used"}   # (what a sync leaves when nothing is needed)
+OLD_LOGS = ("hodproxy.prev.log",) + tuple("hodproxy.%d.log" % k for k in range(1, 5))   # (the proxy keeps 5 starts)
+TIDY = {"sync.lock", "modules", "hodproxy.log", "fastplay.used"} | set(OLD_LOGS)   # (what a sync leaves when nothing is needed)
+
+
+def rotate_proxy_logs(hm):
+    """Shifts the HoD proxy's logs as the proxy does at its start (hodproxy.cpp): hodproxy.log becomes hodproxy.1.log,
+    1 becomes 2, up to hodproxy.4.log (the oldest goes). The proxy then finds no hodproxy.log and moves nothing."""
+    for k in range(3, -1, -1):
+        src = os.path.join(hm, "hodproxy.%d.log" % k if k else "hodproxy.log")
+        if os.path.exists(src):
+            os.replace(src, os.path.join(hm, "hodproxy.%d.log" % (k + 1)))
 
 
 def _tidy_ready(hm, exe):
@@ -1351,7 +1360,7 @@ def _tidy_ready(hm, exe):
             return False
         if "modules" in names and os.listdir(os.path.join(hm, "modules")):
             return False
-        for f in ("hodproxy.log", "hodproxy.prev.log", "fastplay.used"):
+        for f in ("hodproxy.log", "fastplay.used") + OLD_LOGS:
             if f in names:
                 os.remove(os.path.join(hm, f))
         if "modules" in names:

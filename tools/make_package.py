@@ -42,13 +42,17 @@ BUILD_INPUTS = ("enemyai",)
 DATA_SKIP = ("hodlib/rom_art/*.png",       # (generated test art: ooe_glyphs.refectio_generated makes it in code)
              "modloader/builtin/*",        # (make_hodmods.py's inputs: built into the .hodmod files of modloader/mods)
              "modloader/k7_golden.json",   # (test_k7_builtins.py's record of the compiled versions)
-             "enemyai/*_test.cpp")         # (the AI engine's own tests)
+             "enemyai/*_test.cpp",         # (the AI engine's own tests)
+             "charhost/moves/offline/*")   # (the move library's offline test bench: engine_test.cpp, lua_run.c)
 MOD_DOCS = ("research/behaviour_api/BEHAVIOUR_API_SPEC.md", "research/ROM_ART_RECIPES.md",   # (docs\ beside the
             "research/CHARACTER_HOST_DESIGN.md", "research/ITEM_SLOTS_SPEC.md",              #  reference, at the
             "research/CHEST_POOLS.md")                                                     #  paths it names them by)
+EXAMPLE_LEVELS = ("Group Switch Example.json",)   # (examples/levels: examples/build_group_switch_example.py)
 WAMR_FILES = ("hodwasmprep.exe", "wamrc.exe", "WAMR-LICENSE.txt", "LLVM-LICENSE.txt", "README.txt")   # (tools/bin/wamr)
 PY_SKIP = {"test", "tests", "idlelib", "ensurepip", "turtledemo", "site-packages", "__pycache__", "venv", "lib2to3"}
-SITE_PACKAGES = ("numpy", "numpy.libs", "PIL", "pillow.libs", "capstone")   # (capstone: enemies made from scratch)
+SITE_PACKAGES = ("numpy", "numpy.libs", "PIL", "pillow.libs", "capstone",   # (capstone: enemies made from scratch)
+                 "ordlookup")   # (pefile's: the Mod Loader reads the game's exe with pefile to turn code mods on)
+SITE_MODULES = ("pefile.py", "peutils.py")   # (pefile is plain modules, not a package folder)
 
 EXE_DIST = os.path.join(ROOT, "work", "exe", "tools")   # what tools/build_exe.py makes
 HOST_EXE = os.path.join(ROOT, "work", "host", "HoD Tools.exe")   # what tools/build_host.py makes: the window with both tools
@@ -135,7 +139,8 @@ Optional: ffmpeg.exe in "HoD Editor Files" lets the editor import mp3/ogg/flac m
 without it); VLC (videolan.org) renders MIDI with SoundFonts.
 
 GNU GPL version 3 or later (LICENSE.txt), the docs CC BY-SA 4.0 (LICENSE-docs.txt); levels, music packs and mods you make with it are yours (NOTICE.txt). An unofficial fan tool, not affiliated with Konami; it contains no game files and works
-with your own copy of the game. NOTICE.txt lists the third-party parts (Python, NumPy, Pillow, pefile, Nuitka, Lua, wasm3, WAMR and LLVM) and their licenses.
+with your own copy of the game. NOTICE.txt lists the third-party parts (Python, NumPy, Pillow, pefile, Nuitka, Lua, wasm3, WAMR, LLVM and python-fsb5's
+Vorbis table) and their licenses.
 CHANGELOG.txt lists what changed in each version.
 """
 
@@ -269,8 +274,13 @@ def python_runtime():
     for p in SITE_PACKAGES:
         if os.path.isdir(os.path.join(site, p)):
             copy_tree(os.path.join(site, p), os.path.join(dst, "Lib", "site-packages", p), skip=("tests",))
+    lack = [m for m in SITE_MODULES + ("ordlookup",) if not os.path.exists(os.path.join(site, m))]
+    if lack:   # (without pefile every code mod is off at each start: never ship that)
+        raise SystemExit("this Python has no pefile (%s missing in %s): pip install pefile" % (", ".join(lack), site))
+    for m in SITE_MODULES:
+        shutil.copy2(os.path.join(site, m), os.path.join(dst, "Lib", "site-packages", m))
     for d in os.listdir(site):   # licences of the bundled packages
-        if d.lower().startswith(("numpy-", "pillow-", "capstone-")) and d.endswith(".dist-info"):
+        if d.lower().startswith(("numpy-", "pillow-", "capstone-", "pefile-")) and d.endswith(".dist-info"):
             copy_tree(os.path.join(site, d), os.path.join(dst, "Lib", "site-packages", d))
 
 
@@ -363,12 +373,19 @@ def main():
         raise SystemExit("the package lacks what clone building compiles on the player's PC: %s%s (tools/build_exe.py "
                          "DATA, TOOL_DIRS here)" % (", ".join(gone[:8]), " ..." if len(gone) > 8 else ""))
     proxy_licenses(os.path.join(FILES, "licenses"))   # (Lua and wasm3 are compiled into the proxy both kinds ship)
+    shutil.copy2(os.path.join(TOOLS, "hodlib", "fsb5", "LICENSE.txt"),   # (python-fsb5's table: hodlib/fsb5vorbis.py)
+                 os.path.join(FILES, "licenses", "python-fsb5-LICENSE.txt"))
     sf = os.path.join(FILES, "toolchain", "soundfonts")
     os.makedirs(sf)
     for f in ("README.md", "demo_castle.mid"):
         shutil.copy2(os.path.join(ROOT, "toolchain", "soundfonts", f), sf)
     for d in ("projects", "tilesets"):
         os.makedirs(os.path.join(FILES, d))
+    # example levels: the editor copies each into projects/ once (server.py add_example_levels), so an update
+    # unzipped over the old folder never overwrites a player's edited copy
+    os.makedirs(os.path.join(FILES, "examples", "levels"))
+    for f in EXAMPLE_LEVELS:
+        shutil.copy2(os.path.join(ROOT, "examples", "levels", f), os.path.join(FILES, "examples", "levels"))
     # enemies made from scratch read the game's enemy contract here (hodlib/scratch/guestlib.py CONTRACT: ROOT/docs/research)
     os.makedirs(os.path.join(FILES, "docs", "research"))
     shutil.copy2(os.path.join(ROOT, "docs", "research", "enemy_contract.json"), os.path.join(FILES, "docs", "research"))

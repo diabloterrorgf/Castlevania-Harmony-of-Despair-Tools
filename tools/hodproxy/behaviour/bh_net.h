@@ -10,6 +10,10 @@
 //   hod.net.on(name, fn(sender, value)): at load or in stage_start (as hod.on); sender is the player who sent it (its
 //     handle on this machine; sender.is_local says whether it was this machine). Payloads are untrusted: check them.
 // WASM: net_send(p, name ptr, n, i32 value) -> i32 1 sent / 0 not (a bad name or value traps). WASM can't receive yet.
+// hod.debug.net(true) (debug mode, bh_debugx.h; follow-up B part 7) logs the mod's sends and receives on this machine
+// only: "[info] <secs> t=<tick> <owner> net send: name=<name> value=<v> size=2 from=p<N>: sent | not sent (<why>)" and
+// "... net recv: name=<name> value=<v> size=2 from=p<N> (local|remote)" (a name the mod never registered nor sent shows
+// as #<tag>). Logging only: what is sent, and when, is the same with it on or off.
 #pragma once
 // (included by bh_api.h inside namespace bh)
 
@@ -47,25 +51,71 @@ static bool net_name_ok(const char* s, size_t n) {
   return true;
 }
 
-// Phase 2 of send: p's own update, its live local player, the rate, then the game's spawn event
-static bool net_send_now(Mod& m, uint64_t h, uint32_t name_tag, uint32_t value) {
-  if (api_is_deferred(h)) return false;
+// hod.debug.net's names: a message name the mod registers or sends (append-only, 16; the drain reads them lock-free)
+static void dnet_name_add(Mod& m, const char* s, size_t n) {
+  DebugStats& d = m.dstats;
+  int k = d.nnet.load(std::memory_order_acquire);
+  uint16_t tag = (uint16_t)net_name_tag(s, n);
+  for (int i = 0; i < k; i++)
+    if (d.net[i].tag == tag) return;
+  if (k >= kNetNames || n > 40) return;
+  d.net[k].tag = tag;
+  memcpy(d.net[k].name, s, n);
+  d.net[k].name[n] = 0;
+  d.nnet.store(k + 1, std::memory_order_release);
+}
+static void dnet_name_of(const Mod& m, uint32_t tag, char* out, size_t n) {
+  int k = m.dstats.nnet.load(std::memory_order_acquire);
+  for (int i = 0; i < k; i++)
+    if (m.dstats.net[i].tag == (tag & 0xFFFF)) return (void)snprintf(out, n, "%s", m.dstats.net[i].name);
+  snprintf(out, n, "#%04X", (unsigned)(tag & 0xFFFF));
+}
+// One net line in the mod's log (a script line, inside the debug log cap)
+static void dnet_log(Mod& m, const char* fmt, ...) {
+  char text[256], cols[24];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(text, sizeof text, fmt, ap);
+  va_end(ap);
+  log_cols(cols, sizeof cols);
+  mod_log_script(m, "[info] %.3f %s net %s", g_log_t0 ? qpc_to_ms(qpc_now() - g_log_t0) / 1000.0 : 0.0, cols, text);
+}
+
+// Phase 2 of send: p's own update, its live local player, the rate, then the game's spawn event. why: what stopped it
+static bool net_send_now(Mod& m, uint64_t h, uint32_t name_tag, uint32_t value, const char** why = nullptr) {
+  const char* dummy;
+  const char*& w = why ? *why : dummy;
+  w = nullptr;
+  if (api_is_deferred(h)) return w = "not inside the player's own update", false;
   int32_t owner = -1;
   uint32_t g = player_guest(h, &owner);
   double local = 0, alive = 0;
   if (!g || owner < 0 || owner >= kMaxNetOwners || !game_field(g, PF_LOCAL, &local) || local != 1 ||
       !game_field(g, PF_ALIVE, &alive) || alive != 1)
-    return false;
+    return w = "not this machine's live player", false;
   uint64_t now = now_ms(), *t = m.net_times[owner];
   int k = 0;
   for (int i = 1; i < kNetPerSecond; i++)
     if (t[i] < t[k]) k = i;   // (the oldest of the last 4 sends)
-  if (t[k] && now - t[k] < 1000) return false;
+  if (t[k] && now - t[k] < 1000) return w = "rate: 4 a second", false;
   uint64_t args[8] = {g, value, 11, 1, 0, 0, net_mod_tag(m), name_tag};
   double zero = 0;
-  if (!game_call(GF_SPAWN_EVENT, args, 8, &zero)) return false;
+  if (!game_call(GF_SPAWN_EVENT, args, 8, &zero)) return w = "the game call can't be made now", false;
   t[k] = now ? now : 1;
   return true;
+}
+// A send through net_send_now, logged when hod.debug.net is on (debug mode)
+static bool net_send_logged(Mod& m, uint64_t h, const char* name, size_t n, uint32_t value) {
+  const char* why = nullptr;
+  bool ok = net_send_now(m, h, net_name_tag(name, n), value, &why);
+  if (m.debug && m.dstats.net_on) {
+    dnet_name_add(m, name, n);
+    HandleSlot hs;
+    int owner = handle_get(g_handles, h, K_PLAYER, &hs) ? hs.owner : -1;
+    dnet_log(m, "send: name=%.*s value=%u size=2 from=p%d: %s%s%s", (int)n, name, (unsigned)value, owner + 1,
+             ok ? "sent" : "not sent (", ok ? "" : why ? why : "?", ok ? "" : ")");
+  }
+  return ok;
 }
 
 static int api_net_send(lua_State* L) {
@@ -80,7 +130,7 @@ static int api_net_send(lua_State* L) {
   if (!isint || v < 0 || v > 65535) return luaL_error(L, "%s: the value must be an integer from 0 to 65535", fn);
   lm_charge(L, kGameCallCost);
   // (phase 2 holds no engine section: the game call runs inside it, as the int field's getter)
-  lua_pushboolean(L, net_send_now(*lm_of(L)->mod, h, net_name_tag(name, n), (uint32_t)v));
+  lua_pushboolean(L, net_send_logged(*lm_of(L)->mod, h, name, n, (uint32_t)v));
   return 1;
 }
 
@@ -102,6 +152,7 @@ static int api_net_on(lua_State* L) {
   lua_setfield(L, -2, "filter");
   lm_of(L)->net_reg = true;   // (read and cleared by api_on first thing)
   lua_call(L, 3, 0);
+  dnet_name_add(*lm_of(L)->mod, name, n);   // (hod.debug.net's lines name it)
   return 0;
 }
 
@@ -130,6 +181,5 @@ m3ApiRawFunction(wapi_net_send) {
   uint64_t h = wg_player(wh);
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(net_send_now(*((WasmMod*)m3_GetUserData(runtime))->mod, h, net_name_tag(name, (size_t)n), (uint32_t)value)
-                  ? 1 : 0);
+  m3ApiReturn(net_send_logged(*((WasmMod*)m3_GetUserData(runtime))->mod, h, name, (size_t)n, (uint32_t)value) ? 1 : 0);
 }

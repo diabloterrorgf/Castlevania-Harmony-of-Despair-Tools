@@ -12,14 +12,21 @@
   <span id="game-state" class="pill"></span>
   <button id="set-code" class="pill code hidden" type="button" title="">set ····-····</button>
   <span class="grow"></span>
-  <button id="btn-play" class="primary" title="Check the installed chapters, start the game, then check that they all loaded (the way to play with mods)">▶ Start the game</button>
+  <span id="play-split" class="split">
+    <button id="btn-play" class="primary" title="Check the installed chapters, start the game, then check that they all loaded (the way to play with mods)">▶ Start the game</button>
+    <button id="btn-play-more" class="primary split-more" type="button" aria-haspopup="menu" aria-expanded="false" title="Start another instance of the game on this PC (2-6), each in its own window, after Play: they meet in an online room">▾</button>
+    <div id="play-menu" class="split-menu hidden" role="menu" aria-label="Start another instance"></div>
+  </span>
   <button id="btn-wait-cancel" class="ghost hidden" type="button" title="Start is waiting for a build on this PC and then starts the game by itself: Cancel calls it off">Cancel the waiting start</button>
   <button id="btn-export" class="ghost" title="Save the chapters (with their package and chapter numbers) and the game mods that are on, so others can set up the same">Export list…</button>
   <button id="btn-import" class="ghost" title="Set up the chapters and game mods of someone else's mod list (.hodlist)">Import list…</button>
   <button id="btn-online" class="ghost" title="Play online with a room code over Steam (nobody sees anyone's IP)">Online…</button>
   <a id="btn-hodmods" class="small" href="/hodmods" target="_blank" title="Look inside any game mod (.hodmod), read-only: files, code, pictures, sounds">HoD Mods</a>
   <a id="btn-characters" class="small" href="/characters" target="_blank" title="Every state of a player character with its animation, hit and hurt boxes and sounds, read from your game files (the 12 characters and custom ones from installed mods)">Characters</a>
+  <button id="btn-romchar" class="ghost" title="Make a playable character from your own Dawn of Sorrow, Portrait of Ruin or Order of Ecclesia ROM: its poses on a host character's moves, in one click">Character from a ROM…</button>
+  <a id="btn-artbrowser" class="small" href="/artbrowser" target="_blank" title="Browse the sprites, animations, icons and sounds of your own copies of the games the art and sound recipes read (ROMs, discs, PC installs), hear and see them, and get a ready recipe snippet for a mod">Art &amp; Sounds</a>
   <button id="btn-saves" class="ghost" title="Choose what to reset of what the save keeps for mods: custom chapters, music choices, new characters, mod items, kill counts, mod save data">Clear Save Data Options…</button>
+  <button id="btn-log" class="ghost" title="The game's log while it runs: what script mods print, their warnings and errors (the last 5 starts are kept)">Mod log…</button>
   <button id="btn-settings" class="ghost" title="Game location">Settings…</button>
 </header>
 <div id="snd-banner" role="status" class="hidden"></div>
@@ -89,6 +96,11 @@
     <h3>Save backups</h3>
     <div class="row"><label for="su-keep">Keep the last</label><input id="su-keep" type="number" min="1" max="100" step="1" style="width:5em" title="How many save backups made before starts are kept (1-100)"><span>backups made before starts</span><span id="su-keep-msg" class="small"></span></div>
     <p id="su-keep-note" class="muted small"></p>
+    <h3>Instances</h3>
+    <p class="muted small">Play starts instance 1; the arrow next to it starts instances 2-6, each in its own window with its own saves and logs (loader_data\instances). They meet in an online room: host in one, join by the room code in the others (F6 &gt; Online).</p>
+    <label class="small opt"><input type="checkbox" id="su-own-pads"> Each instance plays with its own pad (instance n: the pad with player light n; uses the game's XInput pad mode)</label>
+    <div id="su-instances"></div>
+    <p id="su-inst-msg" class="muted small"></p>
     <h3>Open in Explorer</h3>
     <div class="row su-reveal" id="su-reveal">
       <button type="button" class="ghost" data-reveal="saves" title="The save played last, selected in its folder (its profile's other saves are next to it)">Save files</button>
@@ -110,6 +122,21 @@
       <button id="rm-track" type="button" class="primary">Remove from the loader only</button>
       <button id="rm-file" type="button" class="danger">Delete the file too</button>
       <button id="rm-cancel" type="button" class="ghost">Cancel</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-romchar">
+  <form method="dialog" onsubmit="return false">
+    <h3>Character from a ROM</h3>
+    <p class="muted small">Pick your own copy of a DS Castlevania (a .nds ROM or a .zip of one), a character in it and the host whose moves it plays. The Mod Loader makes a game mod that holds only recipes: the character's poses are drawn from your ROM on this PC, on every animation of the host (its timing and hit boxes kept). Then turn it on under Game mods and press Install.</p>
+    <p><button id="rc-pick" type="button" class="ghost">Choose the ROM…</button> <span id="rc-rom" class="small muted">no ROM chosen</span></p>
+    <p><label>Character <select id="rc-char" disabled></select></label></p>
+    <p><label>Host <select id="rc-host" disabled></select></label> <span class="muted small">(its own host matches it pose for pose)</span></p>
+    <p id="rc-note" class="small"></p>
+    <menu>
+      <button id="rc-build" type="button" class="primary" disabled>Make the character</button>
+      <button id="rc-close" type="button" class="ghost">Close</button>
     </menu>
   </form>
 </dialog>
@@ -143,6 +170,28 @@
     <p class="muted small">Moving a save to another PC: Export it here, then Import it there (it brings the item, chapter
       and enemy numbers it was played with, so the next Start updates it to that PC's numbers and nothing is lost).</p>
     <menu><button id="sv-stores" type="button" class="ghost" title="Game mods' own progress, kept next to this save">Mod save data…</button><button id="sv-export" type="button" class="ghost">Export save</button><button id="sv-import" type="button" class="ghost">Import a save</button><button id="sv-clear" type="button" class="danger" disabled>Clear ticked…</button><button id="sv-close" type="button" class="ghost">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-log">
+  <form method="dialog" onsubmit="return false">
+    <h3>Mod log</h3>
+    <p class="muted small">What script mods print (hod.log, print) and what the engine says about them, live while the
+      game runs. Turn a mod's <b>Debug</b> option on for its debug lines, the hod.debug calls and a 1 MB log.</p>
+    <div class="row log-filters">
+      <select id="lg-start" title="Which start of the game"><option value="0">this start</option><option value="1">the start before</option><option value="2">2 starts back</option><option value="3">3 starts back</option><option value="4">4 starts back</option></select>
+      <select id="lg-mod" title="Only one mod's lines"><option value="">every mod</option><option value="-">the proxy's own lines</option></select>
+      <select id="lg-level" title="The lowest level shown"><option value="debug">debug and up</option><option value="info" selected>info and up</option><option value="warn">warnings and errors</option><option value="error">errors only</option></select>
+      <input id="lg-find" type="search" placeholder="find" size="12">
+      <label class="small"><input id="lg-follow" type="checkbox" checked> follow</label>
+    </div>
+    <div class="row" id="lg-reload-row" hidden>
+      <select id="lg-reload-mod" title="A script mod with Debug on, in the running game"></select>
+      <button id="lg-reload" type="button" class="ghost" title="Takes the mod's scripts and data from its .hodmod as it is now (rebuild or add it again first), without restarting the game: at the next stage start, or at once for a mod whose behaviour block says &quot;reload&quot;: &quot;now&quot;. Changes to anything else need a new start.">Reload</button>
+    </div>
+    <pre id="lg-out" class="small log-out"></pre>
+    <p id="lg-msg" class="small muted"></p>
+    <menu><button id="lg-copy" type="button" class="ghost" title="Copy the lines shown">Copy shown</button><button id="lg-clear" type="button" class="ghost" title="Hide the lines read so far (the file is not changed)">Clear view</button><button id="lg-close" type="button" class="ghost">Close</button></menu>
   </form>
 </dialog>
 
@@ -219,6 +268,8 @@
         <tbody id="on-players"></tbody></table>
       <p class="muted small">Start the game from here, then use Search in the game's online menu: the host's team shows up there.
         Players who join later get a place too.</p>
+      <div id="on-guest-row" class="row hidden"><button id="on-guest" type="button" class="ghost" title="Starts another copy of the game on this PC (an instance, as Play's arrow does) with its own place in this room, its own window, saves and pad (Settings &gt; Instances). It uses Search in its online menu like any player.">+ Add a local guest</button>
+        <span id="on-guest-note" class="muted small"></span></div>
     </div>
     <p id="on-msg" class="small"></p>
     <menu><button id="on-launch" type="button" class="primary hidden" title="Write the online settings, start the Steam bridge, then start the game">▶ Start the game online</button>
@@ -236,5 +287,6 @@
 </dialog>
 
 <script src="/loader.js"></script>
+<script src="/instances.js"></script>
 </body>
 </html>

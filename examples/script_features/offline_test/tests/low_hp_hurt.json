@@ -1,0 +1,10 @@
+{
+ "name": "hits under a third of max HP are halved",
+ "fields": {"hp": 150, "hp_max": 200},
+ "steps": [
+  {"event": "hurt", "amount": 40, "expect": {"amount": 40, "cancel": false, "no_log": ["halved"]}},
+  {"event": "update"},
+  {"event": "hurt", "amount": 40, "fields": {"hp": 50}, "expect": {"amount": 20, "log": ["low HP (50 of 200): hit 40 halved"]}},
+  {"event": "hurt", "amount": 40, "fields": {"is_local": false}, "expect": {"amount": 40}}
+ ]
+}

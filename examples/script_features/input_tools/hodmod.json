@@ -1,0 +1,21 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-input-tools",
+ "uuid": "4a614b17-9a4d-4d91-bac4-55041b81780a",
+ "version": 1,
+ "title": "Example: input and trace tools",
+ "summary": "Example for mod makers: the jump-kick input-order fix with hod.input.hold_for (Down a read after Jump in the air still makes a dive kick), hod.input.history logged on each jump, and hod.trace of the next second. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
+ }
+}

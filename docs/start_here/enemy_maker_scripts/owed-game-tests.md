@@ -1,15 +1,15 @@
 # Game tests owed by the Enemy Maker session (no launches until the user says so, 2026-11-14)
 
-1. Flyer walls box check: a bat/Gaibon/Legion clone turning walls on at floor level, beside a wall, under a low
+1. (clone-kit part tested 2026-12-05: bat PASS, Gaibon no box under a ceiling lower than its 72 px box, flew on through a wall meanwhile as designed; re-check with a ceiling at row 40 PASS 2026-12-05 slot 21, Dracula mode 1/2 stand PASS; Legion not run; see results) (triage 2026-12-05: STILL OWED, single PC (never run; walls-off items 151/163/169 are not this check)) Flyer walls box check: a bat/Gaibon/Legion clone turning walls on at floor level, beside a wall, under a low
    ceiling; landing with gravity on; walls off/on retry; Dracula (mode 1 and 2) standing on floors.
-2. Official-AI presets: Medusa Head wave, Count Dracula, Merman leap, shot angles/speeds (skeleton, axe armor,
+2. (triage 2026-12-05: still owed, low priority (never run: the presets need DLC modules)) Official-AI presets: Medusa Head wave, Count Dracula, Merman leap, shot angles/speeds (skeleton, axe armor,
    Gaibon, Ukoback, Legion, Beelzebub), jumpers' heights, flyers diving below floors.
-3. Shot cap: a clone with a tight shoot loop (at most 3 a frame, 8 a second; no slowdown or crash).
-4. Base-game copies other than the zombie (a skeletal class such as ent/troop, armc02 bat), and a second stage in
+3. (triage 2026-12-05: done in part (game-test-results.md part 2 row 23: a zombi copy shooting every frame, no crash); the 3-a-frame / 8-a-second count is not measured) Shot cap: a clone with a tight shoot loop (at most 3 a frame, 8 a second; no slowdown or crash).
+4. (triage 2026-12-05: done in part (non-zombie classes ent, armc02, axe_am, halfh, fm68, buer ran on Wrexxial in parts 5-8); the second-stage half is items 16 / 20) Base-game copies other than the zombie (a skeletal class such as ent/troop, armc02 bat), and a second stage in
    one game session ("present" path); both recomps.
-5. Play refusal for base-game levels without the proxy / with a stale modules.txt (in game: the level starts only
+5. (triage 2026-12-05: OBSOLETE (Play puts the proxy beside the game at every launch now, parts 32 / 34; the refusal path was rewritten)) Play refusal for base-game levels without the proxy / with a stale modules.txt (in game: the level starts only
    when the proxy is set up for the game version).
-6. Clone kit on Wrexxial: a kit made on a non-system drive without 8.3 names (CMake run there), and the portable
+6. (triage 2026-12-05: NEEDS THE USER (the portable Microsoft-components path needs the user to accept Microsoft's license; the kit itself was set up in part 29)) Clone kit on Wrexxial: a kit made on a non-system drive without 8.3 names (CMake run there), and the portable
    Microsoft-components path for players without Visual Studio (needs the user to accept Microsoft's license).
 7. (tested 2026-11-15: PASS in use (fast Play 11.2-11.6 s all night; minors not targeted), see results) Fast Play after the round-22 minors (A-F) on both recomps (cursor fallback, title box).
 
@@ -27,7 +27,7 @@ memory reads for behaviour.
     the original's obj+0 is still 0x821E55F0, the clone's is the copy; "object ... made with the copied vtable".
 11. (tested 2026-11-15: PASS, see results) Mode 1 movement AI (move toward / forward / hover, face, jump, gravity/walls) on zombi, armc02, axe_am: the AI's
     velocity wins after the class's own think; facing (+120) flips the sprite; on_ground (sub_82240348) answers right.
-12. Mode 2 on zombi, ya_skl, axe_am, armc02: visible at the start (the zombie's own rise does not run), anim N plays
+12. (triage 2026-12-05: superseded by items 24-26 (part 2, PASS partial) and parts 3-6; nothing left to run) Mode 2 on zombi, ya_skl, axe_am, armc02: visible at the start (the zombie's own rise does not run), anim N plays
     (sub_8225CEC0 arguments, phase 2: loop as the class's code plays N, force 1, r7 1, start time 0.0), anim_done
     fires, attack N hurts players (frame hitboxes through the class's vt+156), the bat floats (gravity off), the
     death plays (own think while +466). (Superseded in part by 24-26 below.)
@@ -38,19 +38,19 @@ memory reads for behaviour.
 14. (tested 2026-11-15: PASS partial (HP from record only), see results) Kill a clone of each mode: HP from its record, kill count at its own index, the destructor runs through the
     original slot 0 (leaving the stage and returning: no crash).
 15. (tested 2026-11-15: PASS, see results) A spawner of clones (group path sub_822498E8 -> sub_8224CA78 -> our factory thunk).
-16. A second stage in the same session (copy block persists; "present" / "now with its own settings"; settings
+16. (triage 2026-12-05: STILL OWED, single PC, for base-game copies (only the from-scratch Snort did a second stage, parts 19 / 20)) A second stage in the same session (copy block persists; "present" / "now with its own settings"; settings
     file re-read when changed between stages).
-17. (tested 2026-11-15: NOT RUN (Play rewrites the file), see results) Without the proxy: the enemies are missing, nothing crashes. With a hand-damaged hodmods\baseclones.txt: the
+17. (triage 2026-12-05: still owed, low priority (needs a launch outside Play, which rewrites the file)) (tested 2026-11-15: NOT RUN (Play rewrites the file), see results) Without the proxy: the enemies are missing, nothing crashes. With a hand-damaged hodmods\baseclones.txt: the
     line is refused in the log and the clone appears data only.
 18. (tested 2026-11-15: PASS, see results) say "..." in an AI writes "ai <obj>: ..." to hodproxy.log (at most 200 lines).
-19. Zombie revival with mode 1 (and mode 2): kill a zombi clone with an AI and let it rise again. Does obj+466
+19. (triage 2026-12-05: STILL OWED, single PC (never answered; ENEMY_AI.md still has the revive question open)) Zombie revival with mode 1 (and mode 2): kill a zombi clone with an AI and let it rise again. Does obj+466
     (dying) go back to 0 when it revives? If it stays set, mode 1 runs no AI after the first death (the AI rests
     while +466 is set): then the revive needs another signal. Memory reads of +466, +152 (HP) and the AI's state.
-20. Stage entry and AI state: a second stage in one session, and a clone object alive across a stage entry (if
+20. (triage 2026-12-05: STILL OWED, single PC (run with item 16)) Stage entry and AI state: a second stage in one session, and a clone object alive across a stage entry (if
     there is one: the proxy keeps the state of an object that still holds its handle and record, drops the rest,
     and a new object at an old address starts fresh). Check that clones in the second stage start their AI from the
     beginning and that nothing left from the first stage runs with a stale state.
-21. Own sprites failing midway (hard to force: a package whose copied folder lacks p_<stem>.opd is refused by the
+21. (triage 2026-12-05: NO GAME NEEDED (can't be forced: the tools refuse such a package; part 25 item 223 covers the stock-look fallback)) Own sprites failing midway (hard to force: a package whose copied folder lacks p_<stem>.opd is refused by the
     tools now): the clone is drawn in the stock look, never invisible and never half from our folder.
 
 ## Base-game clones, phase 2 (shoot, probes, patrol, walls, the four replace classes; added 2026-11-14)
@@ -226,13 +226,13 @@ named. Log: no "own turn code is not as the tools know it" line, no "face helper
 
 ## Round 43 (DLC modules call the clone's own library functions; added 2026-11-15)
 Code: hodai_engine.cpp (Lib: s123 / s122 / s163 / s75 / s186 / s187 / s192 / s199 through the clone's vtable, the base's own turn function and PushEffect, enemyclone.TURN / PUSH_EFFECT; DLC modules must be rebuilt). Read per frame (fast memory reads) the fields named.
-66. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: partial (frames only), see results) A DLC zombie clone (mode 2) with `move patrol 2`, then `every 2: turn`: it walks and turns as before; after each turn +17608 (its own side) is -1.0 / 1.0 with part 0's flip 0 / 2, and +568 = side x 4, +616 = 1 (its own turn function ran). Same in mode 1: after an AI turn its own walk goes the new way (it used to walk on its old side).
-67. (owed) A DLC Warg clone (mode 2), `every 2: turn`: part 0 flips with each turn, +17608 = -1.0 / 1.0, part 0's +104 = -1 (its turn calls s178). It walks the way it is drawn.
-68. (owed) A Ryukotsu clone (mode 2), `move patrol 2` and `anim` 4..10 in between: with those animations part 0's flip stays 0 (its own turn function's rule), +17640 follows the side, and patrol still turns at walls (the engine reads the side from +17640, not the flip).
-69. (owed) A Dracula clone (mode 2), `every 2: turn`: +17704 = -1.0 / 1.0 and the parts of his form now flip (form +17624: 0/1 parts 1 and 2, 2 part 0, 4 all). Report what is drawn: whether the visible body turns.
-70. (owed) Speeds through s123: any DLC clone, `move forward 2` (mode 2): x grows 2 px a frame (fast captures); `jump 48` rises 48 px; `gravity on` / `off` on a walker: +553 follows; `walls off` on a walker: it drops through the floor (+689 sent through s75).
-71. (owed) `anim 3` on a zombie clone (mode 2): part 0's animation 3 plays (SetAnim s199 with its own mode +43 and speed +84 kept); the "only my AI" start shows part 0 full size (s187, s192).
-72. (owed) Shots through PushEffect: a Death or Ryukotsu clone (mode 2) with `every 2: shoot "fireball" speed 2 angle 0`: the fireball comes out as before (the request went through the base's own PushEffect); a zombie clone (no PushEffect) shoots as before (the engine's own push).
+66. (tested 2026-12-05 on a clone-kit build: PASS mode 1 and 2; see results) (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: partial (frames only), see results) A DLC zombie clone (mode 2) with `move patrol 2`, then `every 2: turn`: it walks and turns as before; after each turn +17608 (its own side) is -1.0 / 1.0 with part 0's flip 0 / 2, and +568 = side x 4, +616 = 1 (its own turn function ran). Same in mode 1: after an AI turn its own walk goes the new way (it used to walk on its old side).
+67. (tested 2026-12-05: partial, flips and side PASS, +104 not -1 at the samples, walking not run; see results) (triage 2026-12-05: still owed, low priority (DLC clone engine, memory reads; batch with 66-72 / 85)) (owed) A DLC Warg clone (mode 2), `every 2: turn`: part 0 flips with each turn, +17608 = -1.0 / 1.0, part 0's +104 = -1 (its turn calls s178). It walks the way it is drawn.
+68. (tested 2026-12-05: PASS; see results) (triage 2026-12-05: still owed, low priority (batch with 66-72 / 85)) (owed) A Ryukotsu clone (mode 2), `move patrol 2` and `anim` 4..10 in between: with those animations part 0's flip stays 0 (its own turn function's rule), +17640 follows the side, and patrol still turns at walls (the engine reads the side from +17640, not the flip).
+69. (tested 2026-12-05: side and part flips PASS; the visible body did not turn: engine fixed the same day (the start shows his form's parts), re-check PASS 2026-12-05 slot 21: the drawn body turns; see results) (triage 2026-12-05: still owed, low priority (batch with 66-72 / 85)) (owed) A Dracula clone (mode 2), `every 2: turn`: +17704 = -1.0 / 1.0 and the parts of his form now flip (form +17624: 0/1 parts 1 and 2, 2 part 0, 4 all). Report what is drawn: whether the visible body turns.
+70. (tested 2026-12-05: PASS on a zombie; see results) (triage 2026-12-05: still owed, low priority (batch with 66-72 / 85)) (owed) Speeds through s123: any DLC clone, `move forward 2` (mode 2): x grows 2 px a frame (fast captures); `jump 48` rises 48 px; `gravity on` / `off` on a walker: +553 follows; `walls off` on a walker: it drops through the floor (+689 sent through s75).
+71. (tested 2026-12-05: PASS; see results) (triage 2026-12-05: still owed, low priority (batch with 66-72 / 85)) (owed) `anim 3` on a zombie clone (mode 2): part 0's animation 3 plays (SetAnim s199 with its own mode +43 and speed +84 kept); the "only my AI" start shows part 0 full size (s187, s192).
+72. (tested 2026-12-05: PASS with Ryukotsu and a zombie, Death not run; see results) (triage 2026-12-05: still owed, low priority (batch with 66-72 / 85)) (owed) Shots through PushEffect: a Death or Ryukotsu clone (mode 2) with `every 2: shoot "fireball" speed 2 angle 0`: the fireball comes out as before (the request went through the base's own PushEffect); a zombie clone (no PushEffect) shoots as before (the engine's own push).
 73. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: partial: Ghost patrols, facing too small to judge,; DLC 95b6eae1: Ghost PASS (frames: drawn the way it moves, facing the player), Medusa Head not judged; see results) Flip convention (enemyclone.FLIP): a Ghost, a Medusa Head and a Fleaman (Nomi) clone, mode 2, with `face player` and then `move patrol 2`: each is drawn facing the player, and walks the way it is drawn (part 0's flip is 0 facing right, 2 facing left: their art faces right). Also a Death or Bone Pillar clone with `face player` (same convention). A zombie clone with `face player` as before (2 right).
 
 ## Base clones' turning, review round 41's fixes (exe engine: hodai_exe.h + hodproxy.cpp kTurn; added 2026-11-15)
@@ -251,7 +251,7 @@ Code: hodai_engine.cpp (turn function only with its parts, the fallback turn by 
 82. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: not judged (frames not reviewed),; later DLC build: turns and holds every 2 s (frames, weak); see results) A Dracula clone in mode 1 (beside his own AI) with `every 2: turn`: right after each AI turn +17640 = 1 facing right / 0 facing left and +17704 = 1.0 / -1.0; over the next frames his own think does not turn him back (both stay until the next AI turn) and what is drawn faces that side.
 83. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: partial: body whole in frames,; 95b6eae1: PASS (frames); see results) A Kyokotsu (Oxocutioner) clone, mode 2, `every 2: turn`: after each turn parts 0 and 2 have flip 0 / 2 and part 1 the other (its own turn function); the body looks right both ways.
 84. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: inconclusive: wobble near walls in frame tracking,; 95b6eae1: PASS, reverses once per wall, pauses ~2.5 s at the right wall; see results) A Legion clone, mode 2, `move patrol 2` in a room with two walls: it turns once at each wall and goes back across (x reverses once per wall, no back-and-forth at a wall); its picture never mirrors. A Phantom Bat clone with `face player`: its picture never mirrors either (the AI only keeps its side).
-85. (owed) After the frame change for pointer arguments: a Death or Ryukotsu clone still shoots through PushEffect (item 72 again), any clone still moves with s123 (`move forward 2`: 2 px a frame), and a bat clone with `walls on` still gets its box after the box check (the cell answer byte goes back through s44).
+85. (tested 2026-12-05: PASS; see results) (triage 2026-12-05: still owed, low priority (batch with 66-72)) (owed) After the frame change for pointer arguments: a Death or Ryukotsu clone still shoots through PushEffect (item 72 again), any clone still moves with s123 (`move forward 2`: 2 px a frame), and a bat clone with `walls on` still gets its box after the box check (the cell answer byte goes back through s44).
 
 ## Base clones' turning, review round 42's fixes and game items 58 / fm68 (exe engine; added 2026-11-15, round 44)
 
@@ -262,7 +262,7 @@ Code: hodai_engine.cpp (turn function only with its parts, the fallback turn by 
 90. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: PASS (frames), see results) (game item fm68 again) fm68 mode 1, `face player` (player on one side, as run r43c): in 14 s no frame shows its other side (reads and frame crops: the drawn flip faces the player in every read while it walks); it walks toward the player (vx sign = drawn side) instead of its home patrol. Compare armc02 `face player` still steady.
 91. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: PASS halfh / pros; evil not seen (stood still), see results) The hold vs. classes that move as they turn, mode 1, one `face left` in a long state (`state a: face left` then `wait 20`): halfh walks left and at the wall turns by itself and walks away (no pushing into the wall); evil likewise (its +0xF3C8 sign changes once per wall, never twice); pros in its walk state walks the way it faces (no moonwalk) after the face.
 92. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: PASS, see results) dula00, mode 1, `every 2: turn`: each AI turn flips it with NO animation 6 (+8 of its first sprite stays what its state plays; an attack is not cut). While it turns by itself (+0xF3B8 = 9 / 10) an AI turn waits and comes after. (Replaces item 79's expectation.)
-93. (owed) halfh / syoku polarity when their own turn code can't be used (no way to force it in game: covered by the harness, R42 7 / R44 4): nothing to run unless a log says "halfh's own turn code is not as the tools know it"; then a turned halfh / syoku must still look the way it walks.
+93. (triage 2026-12-05: NO GAME NEEDED (can't be forced in game; the harness covers it)) (owed) halfh / syoku polarity when their own turn code can't be used (no way to force it in game: covered by the harness, R42 7 / R44 4): nothing to run unless a log says "halfh's own turn code is not as the tools know it"; then a turned halfh / syoku must still look the way it walks.
 94. (tested 2026-11-15 with proxy 06:16 / DLC engine af801e53: PASS (short sessions), see results) The proxy log under load: a stage with several clones (run r43a's set): no two "baseclones:" or "bcx:" lines run together in hodproxy.log.
 
 ## Round 45 (review round 43 of both engines; added 2026-11-15)
@@ -276,7 +276,7 @@ Code: hodai_exe.h (ClassInfo::no_turn / Enemy::side for boosk and ent; fm68 stat
 101. (tested 2026-11-15 with proxy 08:25: partial (own-turn case not hit), see results) dula00 hold through its own turn, mode 1: `face right` (once, `wait 20` after) given while it turns by itself (+0xF3B8 9 / 10): after its own turn (state 7) it is turned to the side the AI chose (no animation 6), and that holds until its state moves on.
 102. (tested 2026-11-15 with proxy 08:25: PASS, see results) pros in its walk state 6, mode 1, one `face left` with its target on its right: when its own turn toward the target comes (+0x127E8 back to (1, 0)) it stays turned that way (the hold ended) and walks toward the target.
 103. (tested 2026-11-15 with proxy 07:25: PASS both recomps (chain dll not tried), see results) Proxy stack at load: the game starts and the log's first lines appear as before with the 07:25 proxy (proxy_attach's frame is now under 4 KB: the read buffers moved to the heap); both recomps; also with a dxgi.chain.dll present (its mark check reads it on the heap).
-104. (owed) DLC fallback stores (rebuilt modules): a Kyokotsu clone with one part removed is not possible in game; instead a zombie / Warg clone in a crowded stage (to see whether a turn ever falls back: log not available in modules): after each AI turn +568 = side x 4, +616 = 1 (zombie), part 0's +104 = -1 (Warg), whether the turn function ran or the fallback did.
+104. (triage 2026-12-05: NO GAME NEEDED (can't be forced; the 66-72 batch's reads of +568 / +616 / +104 cover what can be seen)) (owed) DLC fallback stores (rebuilt modules): a Kyokotsu clone with one part removed is not possible in game; instead a zombie / Warg clone in a crowded stage (to see whether a turn ever falls back: log not available in modules): after each AI turn +568 = side x 4, +616 = 1 (zombie), part 0's +104 = -1 (Warg), whether the turn function ran or the fallback did.
 
 ## Round 46 (review round 44's MAJOR: the wall / ledge block now takes effect for the Axe Knight and fm68; added 2026-11-15)
 Code: hodai_exe.h (ExeHost::walk_side: the side from the class's walk field, not its drawn flip, in note_own and own_block; a refused move keeps the class's own vx; note_own probes as far as the class's own check, Services::own_reach; the block ends once the goal is no longer beyond the x where it turned; wall_ahead also says the wall it turned away from while the block holds a move back) + hodai_game.h (reach parameters, defaults unchanged) + hodproxy.cpp (kReach: fm68's probe sub_822E18E0, 8.0 at 0x821C0328, word-checked; proxy rebuilt 08:25); hodai_engine.cpp (Ryukotsu's fallback reads part 0's animation through s228: DLC modules must be rebuilt for it). Item 99's earlier "PASS partial" was with the round-45 block, which never took effect for the Axe Knight (models of its own order): run it again. Fast captures or per-frame memory reads; frames must FOLLOW THE CAMERA (crop around the enemy as the camera scrolls, or read +88 every frame), not a fixed screen region.
@@ -293,7 +293,7 @@ Code: hodai_exe.h (ExeHost::own_check_at: fm68's sub_822E18E0 and the axe knight
 112. (tested 2026-11-15 with proxy 09:57, both recomps, no crash: PASS, see results) An AI with `move toward 1` and `if wall_ahead: turn` on a mode 1 Axe Knight and on a mode 1 fm68 with the player beyond a wall: no turning back and forth (the drawn flip changes at most a few times in 7 s), fm68 walks away from the wall as its own AI does (MAJOR 2 of review 45).
 113. (tested 2026-11-15 with proxy 09:57, both recomps, no crash: not seen: no bounce, stood at the wall x with +0xF3E0 0,; 11:13: state 0 stops at the wall now (861 vs wall 880); bounce still not reached; see results) Malachi (evil) at a wall, mode 1, `state a: move toward 1` (the player beyond the wall): its own state-1 bounce off the wall stands (it bounces once and goes away; its +0xF3E0 grows by 0.75 once per arrival, not every frame), not pushed back into the wall by the chase.
 114. (tested 2026-11-15 with proxy 09:57, both recomps, no crash: PASS (backend), see results) Enemy Maker (no game needed): with "Its base's AI plus mine" and `face player`, the AI check's note and the AI note say the wall / ledge waiting only for the Merman, the Axe Knight, Malachi and Buer (not the Succubus, the Dead Warrior or the Zombie), by those names (never "axe_am"); `move fly toward player 2` gets it too. The Bat with `walls on` is named "Bat".
-115. Chimyriad (Ryukibi) clone, DLC engine (modules rebuilt): when its own turn code can't be called (a part missing), the fallback turn still copies part 0's flip to its second part list (now through the library's s212): its second picture faces the same way as its body after an AI turn.
+115. (triage 2026-12-05: NO GAME NEEDED (needs a part removed; the Fixed Clone of Chimyriad ran in the Fuma trio checks FT1-FT3, runners 24 / 25)) Chimyriad (Ryukibi) clone, DLC engine (modules rebuilt): when its own turn code can't be called (a part missing), the fallback turn still copies part 0's flip to its second part list (now through the library's s212): its second picture faces the same way as its body after an AI turn.
 
 ## Round 48 (review round 46's majors: the airborne own turns, Malachi and the feet-only classes at walls; added 2026-11-15)
 Code: hodai_exe.h (ExeHost::air_now: while airborne note_own notes nothing, own_block holds nothing back, walk_side / ahead are the drawn side, walk_agrees holds; the AI's `jump` ends the block; evil's own check sub_822DEA40 (OWN_EVIL) for note_own and in place of the fixed wall probe; ExeHost::feet_only: no AI move into a wall ahead for evil / snip0 / disk00 / fu_sg; the own checks of fm68 and evil not asked on a frame with no hitbox; evil's walk field in walk_agrees and its turn) + hodproxy.cpp (kOwnEvil, kOwnBox, evil in kOwnCheck) + enemyai.py (the feet-only warning for Lerajie / Disc Armor / Skeleton Gunman). Proxy rebuilt 11:08. Fast captures or per-frame memory reads that FOLLOW THE CAMERA (or read +88 every frame).
@@ -401,14 +401,14 @@ the game after each run; fast captures or memory reads for the animation.
 174. (tested 2026-11-16: PASS (10 damage, knockback), see results) Touching one hurts the player (contact damage and knockback).
 175. (tested 2026-11-16: partial: hits land; HP-1 copy dies, vanishes, drops a Potion; full 30-HP kill not done, see results) It takes hits, dies after a few (HP 30), disappears, drops a Potion every time, gives points; no leftover box
      that can still be hit; no crash afterwards or when leaving the stage.
-176. (tested 2026-11-16: not run, see results) The Monster Compendium lists "Gloop" (portrait, description "A one-eyed slime ..."); its kill count goes up per
+176. (triage 2026-12-05: still owed as part of item 207 (compendium after a real save)) (tested 2026-11-16: not run, see results) The Monster Compendium lists "Gloop" (portrait, description "A one-eyed slime ..."); its kill count goes up per
      kill (record index 246 when installed as package 20).
 177. (tested 2026-11-16: not run (5 fresh loads OK), see results) A second load of the stage, another stage, then back: no crash; the slimes appear again (module released with
      s10 and loaded again).
 178. (tested 2026-11-16: partial (Wrexxial loads; no input reached), see results) Items 172-177 on the other recomp too.
 179. (tested 2026-11-16: not run, see results) Optional memory reads: the DLL object (stand-in +62424) has its vtable at +0 (0x87F01000-0x87F02000) and +56 ->
      "DLL_Gloop"; the main descriptor +17452 gets a box id >= 0 each frame; part 0 +41 = 0 after the death.
-180. Optional, only if the user has Xenia with their own game and DLC: the installed package folder in Xenia's
+180. (triage 2026-12-05: NEEDS THE USER (only with the user's own Xenia, game and DLC)) Optional, only if the user has Xenia with their own game and DLC: the installed package folder in Xenia's
      content: the module loads (XexLoadImage of dll\enemy\DLL_gloop.dll), no unimplemented-instruction or
      invalid-access lines, same behaviour (our real PowerPC run by Xenia's JIT, no recompiler).
 
@@ -438,7 +438,7 @@ test hit); X on Dojutsu is Start. Close the game after each run; fast captures o
 187. (tested 2026-11-16: PASS both (4 hits, Potion, no box); points not checked, see results part 17) The full kill (M1's 175 left over): about 4 hits with L / R kill a 30-HP Fungo; it vanishes, drops a Potion every
      time and gives 150 points; no leftover box (walk through the spot and swing: no damage, no hit); it does not
      slide or fall after death; no crash.
-188. (tested 2026-11-16: NOT RUN again (part 18), see results part 18) (part 21: same as 200: Fungo/Snort kills count in memory, lost on Exit Game) (tested 2026-11-16: NOT RUN, see results part 17) Compendium (M1's 176): "Fungo" with its portrait and text; the kill count goes up per kill (record index 236 for
+188. (triage 2026-12-05: still owed as part of item 207) (tested 2026-11-16: NOT RUN again (part 18), see results part 18) (part 21: same as 200: Fungo/Snort kills count in memory, lost on Exit Game) (tested 2026-11-16: NOT RUN, see results part 17) Compendium (M1's 176): "Fungo" with its portrait and text; the kill count goes up per kill (record index 236 for
      package 19).
 189. (tested 2026-11-16: NOT RUN again (part 18), see results part 18) (part 20: Wrexxial PASS too: the exit box is the runtime's ImGui message box, confirmed by a mouse click on Yes) (part 19: Dojutsu PASS: Chapter 1 then back, fresh Snorts acting; Wrexxial exit box not confirmed by keys) (tested 2026-11-16: NOT RUN, see results part 17) A second stage and back (M1's 177): restart the stage, another stage, then back: no crash; the Fungos appear and
      walk again.
@@ -446,7 +446,7 @@ test hit); X on Dojutsu is Start. Close the game after each run; fast captures o
 191. (tested 2026-11-16: PARTIAL: +17600 is an int not +/-1.0f; +188 always -1.0, see results part 17) Optional memory reads: the DLL object (stand-in +62424): +0 = 0x87D01160, +56 -> "DLL_Fungo" (0x87D01634),
      +668..+680 = (-9, -35, 9, 1), +688 = 0, +553 = 1, stand-in +293 = 1; +17600 dir +/-1 flipping at each turn,
      +17620 / +17624 turn and pause counts rising, +172 = +/-40.0 walking, 0 pausing.
-192. (tested 2026-11-16: NOT RUN, see results part 17) Optional (as 180): the package in Xenia, if the user has it: the module loads, no unimplemented-instruction
+192. (triage 2026-12-05: NEEDS THE USER (Xenia, as 180)) (tested 2026-11-16: NOT RUN, see results part 17) Optional (as 180): the package in Xenia, if the user has it: the module loads, no unimplemented-instruction
      lines, the same walking.
 
 ## From-scratch enemies: milestone M3, an AI compiled to PowerPC, "Snort" (added 2026-11-16; nothing run in game yet)
@@ -480,7 +480,7 @@ test the new one: item 203).
      stays there (rest, run, rest), so the hits land; it dies after its 40 HP (Soma did 9 a hit: about 5 hits),
      vanishes, drops a Potion, gives 200 points; no leftover box (swing at the spot: no hit); no crash.
 199. (tested 2026-11-16: PASS bite/run contact, see results part 18) (part 19: pacing/trotting contact still not run) Touch hurts (as 186) in every state, and the bite's forward box hurts too.
-200. (tested 2026-11-16: NOT RUN (kill-count array unchanged in memory), see results part 18) (part 21: kill counts in memory at death (kills[136] for the Play slot, package 9); Exit Game reloads the save and drops it; compendium screen still not seen) (part 19: SKIPPED (not in the pause or main menu; behind the lobby)) Compendium: "Snort" with its portrait and text; the kill count rises (record index 236 for package 19).
+200. (triage 2026-12-05: still owed as part of item 207) (tested 2026-11-16: NOT RUN (kill-count array unchanged in memory), see results part 18) (part 21: kill counts in memory at death (kills[136] for the Play slot, package 9); Exit Game reloads the save and drops it; compendium screen still not seen) (part 19: SKIPPED (not in the pause or main menu; behind the lobby)) Compendium: "Snort" with its portrait and text; the kill count rises (record index 236 for package 19).
 201. (tested 2026-11-16: PASS for 193-198, see results part 18) (part 20: second stage and back PASS on Wrexxial) Wrexxial: 193-199 there too, at least the chase, the pen kill and no crash (attack R).
 202. (tested 2026-11-16: PASS, see results part 18) Optional memory reads: DLL object (stand-in +62424): +0 = 0x87C012B0 (vtable), +56 -> "DLL_Snort" (0x87C01784);
      the AI's fields (doubles unless said): +17632 time (s, rising 1/60 a frame), +17640 entered, +17648 wait_until,
@@ -493,7 +493,7 @@ test the new one: item 203).
      never pauses perched on its rear foot at the foot of the 45 degree slope (it walks on until its centre foot is on
      the floor, then may pause). Resting y may still be up to ~1.5 px into the floor's top row after a slope or a fall
      (1007.5, 960.5): that is the game's own collision (the offline model gives 1007.7 / 1008.6 after jumps too).
-204. (tested 2026-11-16: NOT RUN, see results part 18) Optional (as 180): the package in Xenia, if the user has it: our AI's PowerPC runs there unrecompiled.
+204. (triage 2026-12-05: NEEDS THE USER (Xenia, as 180)) (tested 2026-11-16: NOT RUN, see results part 18) Optional (as 180): the package in Xenia, if the user has it: our AI's PowerPC runs there unrecompiled.
 
 ## Added 2026-11-16 (after part 22)
 205. (tested 2026-11-16: GENERAL: one sprite set per class per stage, from the first-placed instance; stock first -> copy looks stock, copy first -> stock takes the copy's colours, see results part 23) (prepared 2026-11-16 09:29, NOT RUN: stopped because the user may be at the PC. Levels projects/zz_test_col_z_stockfirst.json, zz_test_col_z_copyfirst.json, zz_test_col_z_alone.json: copy 'tzc' of zombi with rows 0-9 all #ff00ff; run with scratchpad gt15/run_col.py TAG spec_z_*.json) **Base-game copy with own colours beside a stock enemy of the same class: general or fu_he only?** In part 22 the
@@ -502,7 +502,7 @@ test the new one: item 203).
      If it's general, the Enemy Maker needs a warning for every base-game copy with own colours (or a proxy fix).
 206. (tested 2026-11-16: blob uses rows 7 and 8 only (alternating ~0.3-0.6 s holds); rows 2-6, 9, 10 never seen in 11 s, see results part 23) (prepared 2026-11-16 09:29, NOT RUN: user may be at the PC. Level projects/zz_test_col_fh_rainbow.json: fu_he copy 'tfh' alone, rows 2 red, 3 green, 4 blue, 5 yellow, 6 magenta, 7 cyan, 8 white, 9 orange, 10 grey; gt15/run_col.py TAG spec_fh_rainbow.json grabs every 0.03 s for 11 s) **Ectoplasm palette cycling:** which rows the blob cycles through (2-8?) and in what order, so the recolour can
      cover the cycle (memory reads of the draw row, or colour each row 2..8 a different loud colour and capture).
-207. **The compendium screen after a real save** (stage clear) shows a from-scratch enemy's entry.
+207. (triage 2026-12-05: STILL OWED, single PC (the 238 run only opened the list; kills are lost on Exit Game without a save, part 21)) **The compendium screen after a real save** (stage clear) shows a from-scratch enemy's entry.
 
 ## From-scratch enemies: M4 step 4, the Enemy Maker end to end, "M4 Spikelet" (added 2026-11-16; nothing run in game yet)
 
@@ -601,28 +601,28 @@ for movement. The proxy at tools/bin/hodproxy/dxgi.dll (2026-11-22 17:18) reache
      alive after ~25 s; hodproxy.log has "collshapes: on (self-check: 1596036 comparisons equal in N ms; ...)"
      (N about 200-400), before "baseclones: stage hook in place". FAIL notes: "collshapes: off (...)" with its reason;
      a crash at boot (then test 224 decides whether it is ours).
-226. **The base game's Chapter 1 with the mod on** (as 225): walk, jump, slopes, one-way ledges, ladders/water if
+226. (triage 2026-12-05: still owed, low priority (no run of stock Chapter 1 with Extended collision on)) **The base game's Chapter 1 with the mod on** (as 225): walk, jump, slopes, one-way ledges, ladders/water if
      any, an enemy or two walking and turning at walls. PASS: nothing differs from 224 (the ports equal the game's
      functions; only the six codes behave differently, and no stock stage uses them).
-227. **Each block from each side** (a test level with 0x11-0x16 on a flat floor, Extended collision on, Play):
+227. (triage 2026-12-05: tested 2026-11-22, part 31: PASS) **Each block from each side** (a test level with 0x11-0x16 on a flat floor, Extended collision on, Play):
      walk into each from the left and from the right (stops at its solid part's edge; a quarter also blocks a body
      point up to 4 rows past its own rows, see "Proxy part (built)"), land on each from above (stands on
      its part's top: row 0 for halves and top quarters, row 8 for bottom quarters, only over its x half), jump into
      each from below (head stops just under its part: under the cell for halves and bottom quarters, at row 8 for
      top quarters), stand on each and walk off both sides (falls where the part ends, x 8 for the halves' open side).
      Fast captures per approach.
-228. **A block next to a slope** (a slope cell then a half block, both directions): walking up the slope onto the
+228. (triage 2026-12-05: tested 2026-11-22, part 31: PASS (slope joints as before)) **A block next to a slope** (a slope cell then a half block, both directions): walking up the slope onto the
      block and back; no snag or fall-through at the joint.
-229. **An enemy with a box walking onto a half block** (a zombie or skeleton copy patrolling across a right half block
+229. (triage 2026-12-05: tested 2026-11-22, part 31: PASS (stepping up onto a quarter not covered, minor)) **An enemy with a box walking onto a half block** (a zombie or skeleton copy patrolling across a right half block
      on the floor and under a top quarter): it climbs or turns as with a full block of its part (enemy wall points
      are 16 px apart; the extra rows at y +- 4 are what makes it see the quarters); its edge checks (cell reads) see
      the blocks as solid cells (0x03).
-230. **Two players online** with the mod on for both (same set): both see the same collision on the blocks. Note
+230. (tested 2026-12-05: PASS online, runner 5 GT-2b3, see results) (triage 2026-12-05: ONLINE, goes to the online test kit) **Two players online** with the mod on for both (same set): both see the same collision on the blocks. Note
      what happens when only one of them has it on (expected: the Mod Loader's set code differs).
-231. **Another build** (optional): the setup-style copy game_v060_tag (same code bytes: should be "on"), and any
+231. (triage 2026-12-05: still owed, low priority (part 33 booted game_v060_tag without collision shapes only)) **Another build** (optional): the setup-style copy game_v060_tag (same code bytes: should be "on"), and any
      non-v0.6.0 Wrexxial if one is around (should log "collshapes: off (sub_... is not the one of Wrexxial v0.6.0
      ...)" and play with the blocks as plain codes, which the Mod Loader refuses to start anyway).
-232. **Play leaves another install's game running** (fix 2026-11-22: procs.kill_exe by full path; offline tests in
+232. (triage 2026-12-05: tested 2026-11-22, part 33: PASS (the other install stayed alive)) **Play leaves another install's game running** (fix 2026-11-22: procs.kill_exe by full path; offline tests in
      tools/hodlib/test_procs_paths.py). Start two installs' games (e.g. recomps\wrexxial\game and game_v060_tag),
      point the editor at one, press Play: only that install's game closes and restarts into the level; the other
      stays open and untouched (no keys, no memory writes). Then press Stop in the editor: the other still runs.
@@ -667,10 +667,10 @@ stair going up to the right and one going up to the left, free-standing between 
 walkway; Play on Wrexxial v0.6.0 with the ViGEm pad.
 
 239. (tested 2026-12-03: FAIL, the player falls off free-standing stairs; see results) **Walk the stairs:** walk up and down both stairs; at the top and bottom you step on and off without a bump.
-240. **Through from below:** jump up through a stair from under it (head never stops) and land on it on the way
+240. (triage 2026-12-05: tested 2026-12-04 (round 2, run 2): PASS (walked under every flight both ways, full jumps up through landed on it)) **Through from below:** jump up through a stair from under it (head never stops) and land on it on the way
      down; walk along the walkway under the crossing stair without touching it.
-241. **Drop through:** Down + jump on a stair drops through it like a 0x21 platform.
-242. **Stair foot from behind:** walk on the floor into the back of a stair's lowest cell: expected blocked (a
+241. (triage 2026-12-05: tested 2026-12-04 (round 2, 260): PASS (Down + jump dropped through)) **Drop through:** Down + jump on a stair drops through it like a 0x21 platform.
+242. (triage 2026-12-05: tested 2026-12-04 (round 2, run 2): not blocked, a 10 px step onto the lowest piece, the same for player-only and stock-code: accepted) **Stair foot from behind:** walk on the floor into the back of a stair's lowest cell: expected blocked (a
      16 px step; note it if the player instead steps up or passes).
 
 ## One-way walls and ceilings (added 2026-12-03; nothing run in game yet)
@@ -685,9 +685,9 @@ one of "... stops going left", a row of "One-way ceiling" 3 cells above a floor;
      the player is pushed.
 245. (re-run 2026-12-03: from above PASS too) (tested 2026-12-03: from below PASS, from above not run; see results) **Ceiling, player:** jump into it from below: the head stops. It is no floor:
      drop onto it from above: you fall through. Jump while standing inside it: note the push.
-246. **Enemy:** an Axe Armor (or a zombie) patrolling into a one-way wall from each side: blocked one way, through the
+246. (triage 2026-12-05: STILL OWED, single PC (never run)) **Enemy:** an Axe Armor (or a zombie) patrolling into a one-way wall from each side: blocked one way, through the
      other (memory read of x).
-247. **Shots:** a whip / sub-weapon and an enemy shot through each wall both ways: note which stop.
+247. (tested 2026-12-05: Knife not stopped by one-way walls either way nor by a stock wall in the same room; whip reaches over; enemy shots not run; see results) (triage 2026-12-05: STILL OWED, single PC (never run)) **Shots:** a whip / sub-weapon and an enemy shot through each wall both ways: note which stop.
 
 ## Player-only stairs (added 2026-12-03; nothing run in game yet)
 
@@ -700,9 +700,9 @@ cells), rising and falling, plus one in water if there is room; penned enemies a
 249. (tested 2026-12-03: inconclusive, every enemy dropped incl. enemies-use; see results) **Enemies, player-only:** a zombie / axe armor walking into the foot of a player-only flight passes under it (no
      climbing); one placed on top falls through it (memory read of the enemy's y).
 250. (tested 2026-12-03: FAIL, the axe armor on the enemies-use peak dropped; see results) **Enemies, enemies-use:** the same enemies on the enemies-use flight climb / stand on it as in the base game.
-251. **Others:** an item drop (heart) landing on a player-only flight: note whether it rests or falls (falls is
+251. (tested 2026-12-05: PASS, a Potion falls through the player-only peak; see results) (triage 2026-12-05: still owed, low priority ("Not run: 251" in round 2)) **Others:** an item drop (heart) landing on a player-only flight: note whether it rests or falls (falls is
      expected, §5).
-252. **Room codes:** a room with both kinds and other shapes: the level starts (no kinds error), each cell behaves as
+252. (triage 2026-12-05: done in effect: the round-2 master level held stock flights, player-only flights, walls, a ceiling and a one-way floor in one room and started with no kinds error) **Room codes:** a room with both kinds and other shapes: the level starts (no kinds error), each cell behaves as
      drawn.
 
 ## One-way collision re-run (added 2026-12-03 after the fixes; nothing run in game yet)
@@ -745,7 +745,7 @@ owed with it (they failed on the first re-run).
 267. **Switched mirror:** a SWON warpMirror under a group switch: not drawn and no prompt before the group is beaten; drawn and warps (RT) after.
 268. **Stock switch:** a plain enemySwitch (no group) on a penned enemy still opens its door when that enemy dies.
 269. **Retry:** retry the stage after the door opened: the door is shut again and the group waits again.
-270. **Online (needs two players):** the group door opens for both.
+270. (tested 2026-12-05: PASS online, runner 5 GT-2b3, see results) **Online (needs two players):** the group door opens for both.
 
 ## Enemy patrol paths (added 2026-12-04; docs/research/ENEMY_PATROL_PATHS.md §4)
 
@@ -755,24 +755,24 @@ owed with it (they failed on the first re-run).
 274. (tested 2026-12-04: PASS, see results) **Player seen:** walking up to each pathed enemy, it leaves the path and fights exactly as a stock one (log `left its idle state`); with resume on it goes back to its path once it is idle again.
 275. (tested 2026-12-04: PASS, see results) **Control:** an enemy of the same class with no path in the same level stands and acts as in a stock stage.
 276. (tested 2026-12-04: PASS, see results) **Default chapters stay vanilla:** with the patrol level's kind file still in place, start a default chapter: no `recorded on path` line in the log and its enemies act as usual.
-277. **Online (needs two players):** the host's enemies walk their paths; the guest sees what the host sends (only the host drives them).
+277. **Online (needs two players):** (expectation corrected 2026-12-05, ENEMY_PATROL_PATHS.md §6.1: each machine walks its own copy, and only the host's type-15 commands of succ / imp / sakyu and deaths are shared) both players see each pathed enemy walk its path at about the same place: note the largest gap between the two screens for a Skeleton and an Axe Knight after 1 and 5 minutes, and whether they wake at the same moment when one player walks up. A guest with Enhanced Level Editor Features off sees them stand.
 
 ## Catacombs ("The Moonlight Within") online, tester report (added 2026-12-04; docs/research/ONLINE_COOP_REPORT_2026-12-04.md)
 
 278. **Single player, scripted CotM (0.6.1's `cotm-enemies` v4) in the real chapter:** the boss chest is NOT there before Cerberus dies; Cerberus is visible from the start, wakes in its room, read its HP and max HP (stand-in +152 / +156) right after spawn, before any hit (expected 300 if Legion's 25 % core share applies, 240 with placement flags 0, 1200 if not) and the placement's flags word; the chest comes after its death. Log: think thunks for pworm/sbomb/cerbs, no `first death` for cerbs before the fight.
-279. **Two players, same package and chapter file, host = player A (needs the user + the tester):** both start the Catacombs through the Mod Loader's Online. Before the boss room, B writes down whether Cerberus is in the boss room on B's screen (go in, look, leave). Expected with 0.6.1: it may stand in different places on A and B (the scripts run on each PC). Collect both `hodproxy.log` files.
-280. **Same, B fights alone:** A waits away from the boss room; B fights Cerberus. Does it die on A's screen at the same moment (type-9 death), and does the chest appear for A?
-281. **Same, A fights alone:** swap roles of 280.
-282. **Early chest:** at the stage start both players report whether the boss chest is already shown on their map/boss room; if yes, note who saw it first and whether `first dying` for cerbs is in that player's log.
+279. (tested 2026-12-05: PASS, Catacombs v2, see results) **Two players, same package and chapter file, host = player A (needs the user + the tester):** both start the Catacombs through the Mod Loader's Online. Before the boss room, B writes down whether Cerberus is in the boss room on B's screen (go in, look, leave). Expected with 0.6.1: it may stand in different places on A and B (the scripts run on each PC). Collect both `hodproxy.log` files.
+280. (tested 2026-12-05: PASS, Catacombs v2, see results) **Same, B fights alone:** A waits away from the boss room; B fights Cerberus. Does it die on A's screen at the same moment (type-9 death), and does the chest appear for A?
+281. (tested 2026-12-05: PASS, Catacombs v2, see results) **Same, A fights alone:** swap roles of 280.
+282. (tested 2026-12-05: PASS, Catacombs v2, see results) **Early chest:** at the stage start both players report whether the boss chest is already shown on their map/boss room; if yes, note who saw it first and whether `first dying` for cerbs is in that player's log.
 283. **Lag:** the same two players play stock Chapter 1 and then the Catacombs through the Mod Loader's Online with "Steadier connection" on; note where spikes happen (both maps, or only the Catacombs).
 
 ## Scripted enemies online: the host's position record (added 2026-12-04; spec "Scripted enemies online", enemysync.h; dev DLL workehaviour_dev\out\enemysync_proxy\dxgi.dll)
 
 284. **Single player, no regression (lock, --no-mnk):** boot check (alive ~25 s), then a level with a scripted `instead` enemy (the CotM proof's pworm/sbomb or `cotm-enemies`) and a default chapter. Expected: the enemies act exactly as before; offline the log has no `online role` line and no `first enemy following` line (the role stays offline, and the default chapter never asks it).
 285. **Two players, same package and chapter (user + tester), host = A:** both start the Catacombs through the Mod Loader's Online. A's `hodproxy.log` must show `behaviour: online role host (scripted enemies: this machine sends their positions)`, B's `online role guest (... following the host's positions)` and, once a scripted enemy is near, `first enemy following the host's record (net id N)`.
-286. **Same place on both screens:** both stand in the Poison Worm / Skeleton Bomber rooms and in Cerberus's room, side by side on a voice call; each says where the enemy is (left/right wall, mid-air, which platform) for about 30 s. Expected: the same spot on both, at most a short lag (under ~0.3 s) and no lasting gap; a gap that keeps growing or an enemy teleporting back and forth every second is a FAIL (note which enemy).
-287. **Cerberus once, chest at the end:** at the stage start the boss chest is NOT shown on either PC. B fights Cerberus while A watches from inside the room: it is in the same place on both, its HP bar falls on both, it dies once on both at the same moment, and the chest appears only then on both. Then swap roles in a second run (A fights, B watches).
-288. **Guest without records (older build check):** B uses the 0.6.1 package's dxgi.dll while A uses the new one (or the other way round). Expected: no crash on either; the old side behaves as before (its enemies are its own), the new side logs its role. This only checks that the record is harmless to an old proxy.
+286. (tested 2026-12-05: PASS, Catacombs v2, see results) **Same place on both screens:** both stand in the Poison Worm / Skeleton Bomber rooms and in Cerberus's room, side by side on a voice call; each says where the enemy is (left/right wall, mid-air, which platform) for about 30 s. Expected: the same spot on both, at most a short lag (under ~0.3 s) and no lasting gap; a gap that keeps growing or an enemy teleporting back and forth every second is a FAIL (note which enemy).
+287. (tested 2026-12-05: PASS, Catacombs v2, see results) **Cerberus once, chest at the end:** at the stage start the boss chest is NOT shown on either PC. B fights Cerberus while A watches from inside the room: it is in the same place on both, its HP bar falls on both, it dies once on both at the same moment, and the chest appears only then on both. Then swap roles in a second run (A fights, B watches).
+288. (dropped 2026-12-05 by the user: the old 0.6.1 proxy is irrelevant) **Guest without records (older build check):** B uses the 0.6.1 package's dxgi.dll while A uses the new one (or the other way round). Expected: no crash on either; the old side behaves as before (its enemies are its own), the new side logs its role. This only checks that the record is harmless to an old proxy.
 
 ## Enemy patrol paths, more classes, copies and stairs (added 2026-12-04, patrol paths session)
 
@@ -810,8 +810,28 @@ Axe Knight copy with a gravity setting, and stock walkers over filled, enemies-u
 ## Enemy patrol paths phase 2, still owed (added 2026-12-04 03:30, patrol paths session)
 
 302. **Scripted enemy on a path:** a game mod's own enemy (e.g. a test mod's pworm) placed with a patrol path, its think calling `hod.enemy_path(e)` and passing vx, vy to `hod.enemy_move`: it walks the path, pauses at the points, and the WASM `enemy_path` does the same.
+    **Tested 2026-12-05 00:09-00:11: PASS** (Lua and WASM, test mod zz-path-enemy; see results "Owed 302"). 303 is still owed.
 303. **Own AI hands back:** an Enemy Maker copy whose AI chases when the player is near and says `move path` when they are far again: it walks back onto its path and on along it.
+    **Tested 2026-12-05 00:27-00:33: PASS on position** (penned copy; see results "owed 303"): it walks back onto its path and on along it, but in its standing picture (animation 2), not its walk.
+    **Re-run 2026-12-05 02:22-02:24 after the fix: PASS** (it walks back with its walk picture, animation 0, and stands at the points; pauses 0.48-0.53 s for 0.5 s; see results "Slide check").
 
 ## Untested-features sweep 2026-12-04, chest slot
 
 304. (tested 2026-12-04: PASS, see results) **Item 301, chest remove in the game:** Alucard opened the Ch1 gold chest with sw-chest-test on and got dark magic 2 (global 0x73D), the added entry.
+
+## Triage 2026-12-05 (owed-tests triage session for coordinator 14)
+
+Every item that had no result was checked against game-test-results.md, CHANGELOG and git log; each one got a
+"(triage 2026-12-05: ...)" mark. Short list:
+- Done later (marked above or already marked): 3 and 4 (in part), 12, 100-102, 172-223, 225, 227-229, 232-245,
+  248-250, 252-264; character-host checks G2, C2-C9 and S6 (results runners 3-9, 12-04 sweep).
+- Obsolete: 5 (Play syncs the proxy), 179 / 191 (optional reads, covered by later ones).
+- No game needed: 21, 93, 104, 115.
+- Needs the user: 6 (Microsoft license), 180 / 192 / 204 (Xenia).
+- Online (online test kit): 230, character-host C1 (Simon's remote copy).
+- Still owed, single PC: 1, 16, 19, 20, 207 (with 176 / 188 / 200), 246, 247; low priority: 2, 17, 66-72 / 85
+  (DLC clone engine memory reads), 226, 231, 251. Results of the run that follows go to game-test-results.md.
+
+## Results 2026-12-05 01:04-01:35 (same triage session)
+
+246 PASS; 19 PASS (killed copies never revive); 16 / 20 PASS (second start re-reads `baseclones.txt`, scripts start afresh); 207 PASS (compendium entry No. 93 with name, picture, kills, description). 247 NOT JUDGED (needs a knife or axe equipped). Item 1's base-game bat part acts as documented (no collision on base flyers); item 1 proper (DLC clones) stays owed with 66-72 / 85. Details: game-test-results.md, the 2026-12-05 01:04-01:35 section.

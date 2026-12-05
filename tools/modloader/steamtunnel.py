@@ -20,10 +20,12 @@ import re
 import select
 import socket
 import struct
+import sys
 import threading
 import time
+import unicodedata
 
-from modloader import desync, readiness, roomshare
+from modloader import desync, instances, netem, readiness, roomshare
 
 APP_ID = 480   # Spacewar, Valve's test app (the user's choice, 2026-11-29): players show as "Playing Spacewar"
 LOBBY_PORT, GAME_PORT = 47658, 49000
@@ -94,9 +96,35 @@ def unpack(msg, ports=PORTS):
     return port, bytes(msg[HEADER_BYTES:])
 
 
+# Version 2 (several copies of the game per Steam account, spec section 8.4): the port, then the source and target
+# slots. Sent only to a member whose Mod Loader says it reads it (member data tun = 2); the control channel stays
+# version 1, so older Mod Loaders keep their heartbeats and room share.
+PACKET_V2 = 2
+_HEAD2 = struct.Struct(">BHBB")
+HEADER2_BYTES = _HEAD2.size
+
+
+def pack2(port, src, dst, data):
+    return _HEAD2.pack(PACKET_V2, port, src, dst) + bytes(data)
+
+
+def unpack_any(msg, ports=PORTS):
+    """(port, datagram, source slot, target slot) of a version 1 or 2 packet (the slots None for version 1), or None
+    for anything else (another version, an unknown port or slot, too short)."""
+    if len(msg) >= 1 and msg[0] == PACKET_VERSION:
+        got = unpack(msg, ports)
+        return None if got is None else (got[0], got[1], None, None)
+    if len(msg) < HEADER2_BYTES or msg[0] != PACKET_V2:
+        return None
+    _v, port, src, dst = _HEAD2.unpack_from(msg)
+    if port not in ports or not 1 <= src <= MAX_PLAYERS or not 1 <= dst <= MAX_PLAYERS:
+        return None
+    return port, bytes(msg[HEADER2_BYTES:]), src, dst
+
+
 # ---------------------------------------------------------------- the game's settings (harmonyrecomp.toml)
 SETTINGS = "online_settings.json"   # (the Online dialog's own switches: {"desync_check": bool})
-KEYS = ("netplay_enabled", "netplay_server", "netplay_ip", "netplay_peers", "netplay_name")
+KEYS = ("netplay_enabled", "netplay_server", "netplay_ip", "netplay_peers", "netplay_name", "netplay_remote_port")
 BACKUP = "online_toml_backup.json"
 SIDE_BACKUP = ".hodtools-online-backup.json"   # (a second copy next to the toml, in the game folder: <toml>+this. Online
 # Start's netplay_* edits are the user's accepted exception to "never write the install" (2026-12-01): this copy puts
@@ -120,10 +148,34 @@ def cut_name(name, limit=NAME_BYTES):
     return name
 
 
+# The characters the game can draw in a gamer card's name: the Latin fonts' glyphs (data/arc/font.arc: garricob,
+# arrab and mlscv all have these 198; read from the Wrexxial install 2026-12-05). Text in the European languages draws
+# only from those fonts, so any other character shows as nothing (a CJK Steam name was blank on the gamer cards).
+DRAWABLE = frozenset(map(chr, range(0x20, 0x7F))) | frozenset(
+    "\u00a0¡¢£¤¥§¨©ª«¬®¯°±´µ¶¸º»¿"
+    "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜß"
+    "àáâãäåæçèéêëìíîïñòóôõö÷øùúûüÿ"
+    "ŒœŸƒˆ˜–—‘’‚“”„†‡•…‰‹›™∙")
+
+
+def drawable_name(name, slot):
+    """The name as the game can draw it: each character the Latin fonts lack becomes its look-alike (full-width or
+    styled letters, a letter without its accent: NFKC, then NFKD's base letters) or is left out. With no letter or
+    digit left, "Player N" (N = the slot)."""
+    out = []
+    for ch in unicodedata.normalize("NFKC", str(name or "")):
+        if ch in DRAWABLE:
+            out.append(ch)
+        else:
+            out.extend(c for c in unicodedata.normalize("NFKD", ch) if c in DRAWABLE and not c.isspace())
+    text = re.sub(r"\s+", " ", "".join(out)).strip()
+    return text if any(c.isalnum() for c in text) else "Player %d" % slot
+
+
 def unique_names(personas):
-    """{slot: persona} -> {slot: name}: names the game takes, different for everyone (a name more than one player
-    has gets ~N, N = the slot)."""
-    base = {s: cut_name(p) for s, p in personas.items()}
+    """{slot: persona} -> {slot: name}: names the game can draw (drawable_name), different for everyone (a name more
+    than one player has gets ~N, N = the slot)."""
+    base = {s: cut_name(drawable_name(p, s)) for s, p in personas.items()}
     out = {}
     for s, b in base.items():
         if sum(1 for o in base.values() if o.casefold() == b.casefold()) > 1:
@@ -132,12 +184,27 @@ def unique_names(personas):
     return out
 
 
-def netplay_values(own_slot, name):
+def netplay_values(own_slot, name, remote_port):
     """The toml values for a player in slot own_slot: serverless LAN mode, the own stand-in address pinned, every
-    other slot as a peer (all six from the start: netplay_peers is read once, and late joiners need a known one)."""
-    peers = ",".join(VIP % n for n in range(1, MAX_PLAYERS + 1) if n != own_slot)
+    other slot as a peer (all six from the start: netplay_peers is read once, and late joiners need a known one).
+    Each peer carries the bridge's lobby port, and netplay_remote_port is a port no game listens on (remote_port):
+    the game's search broadcasts on the real LAN go there and find nobody, so two players on one network (or a
+    Windows Sandbox on the same PC) can't join each other directly around the tunnel. The peers keep their own port
+    (netplay.cpp ParsePeers), and a host's answer is followed back to the port it came from (lobby.cpp host_ports)."""
+    peers = ",".join("%s:%d" % (VIP % n, LOBBY_PORT) for n in range(1, MAX_PLAYERS + 1) if n != own_slot)
     return {"netplay_enabled": "true", "netplay_server": '""', "netplay_ip": _toml_str(VIP % own_slot),
-            "netplay_peers": _toml_str(peers), "netplay_name": _toml_str(cut_name(name))}
+            "netplay_peers": _toml_str(peers), "netplay_name": _toml_str(cut_name(name)),
+            "netplay_remote_port": str(int(remote_port))}
+
+
+def remote_port_for(toml_path):
+    """A netplay_remote_port nobody's game listens on: the first of instances.SEARCH_PORTS that isn't the player's
+    own netplay_port (no game uses those: instances 2-6 listen on 47663-47667, the room server on 47660)."""
+    try:
+        own = instances.toml_values("\n".join(_read(toml_path)[0])).get("netplay_port", "")
+    except (OSError, UnicodeDecodeError):
+        own = ""
+    return instances.search_port(own)
 
 
 def _read(path):
@@ -212,6 +279,13 @@ def write_netplay(toml_path, values, data_dir):
     _write(toml_path, _set_lines(lines, {k: "%s = %s" % (k, v) for k, v in values.items()}), nl, bom, final)
 
 
+def set_values(toml_path, values):
+    """Write `values` ({key: toml literal}) into a settings file the Mod Loader owns (a local guest's own
+    loader_data/instances/<n>/harmonyrecomp.toml, written afresh before each start): no backup."""
+    lines, nl, bom, final = _read(toml_path)
+    _write(toml_path, _set_lines(lines, {k: "%s = %s" % (k, v) for k, v in values.items()}), nl, bom, final)
+
+
 def pending(data_dir, toml_path=None):
     """Whether a backup waits to be put back (in data_dir, or next to toml_path)."""
     return os.path.isfile(os.path.join(data_dir, BACKUP)) or bool(toml_path) and os.path.isfile(side_backup(toml_path))
@@ -242,11 +316,12 @@ def _restore_one(bp, path=None):
         os.replace(bp, bp + ".bad")   # (kept for a look; never blocks the next start)
         return None
     path = path or named
+    held = [k for k in KEYS if k in old]   # (an older version's backup lacks the keys it never changed: kept as they are)
     old = {k: v for k, v in old.items() if k in KEYS and (v is None or isinstance(v, str) and _key_of(v) == k and
                                                           not re.search(r"[\r\n]", v))}   # (one line of its own key)
     if os.path.isfile(path):
         lines, nl, bom, final = _read(path)
-        _write(path, _set_lines(lines, {k: old.get(k) for k in KEYS}), nl, bom, final)
+        _write(path, _set_lines(lines, {k: old.get(k) for k in held}), nl, bom, final)
     for f in {bp, side_backup(path)}:   # (both copies of this file's backup)
         if os.path.isfile(f):
             os.remove(f)
@@ -315,33 +390,66 @@ class FakeTransport:
 
 # ---------------------------------------------------------------- the bridge
 class Bridge:
-    """Loopback sockets for every other player's stand-in address <-> the transport.
+    """Loopback sockets for the room's stand-in addresses <-> the transport.
 
     transport: send(peer, data, reliable), receive() -> [(peer, data)], from any thread.
-    own_slot: this player's N. Sockets for every other slot are bound at once (start), so a game packet to a slot
-    nobody has yet lands here and is dropped: never a port-unreachable reset on the game's own socket.
-    set_peers({slot: peer}) says who is in which slot as players come and go."""
+    own_slot: this PC's instance 1 (Play). Sockets for every slot not on this PC are bound at once (start), so a game
+    packet to a slot nobody has yet lands here and is dropped: never a port-unreachable reset on the game's own
+    socket. With two or more copies of the game on this PC (Start Instance 2-6 in the room: spec section 8), their
+    slots are bound too: a copy's packet to another copy here goes through the bridge, which tells the sender by its
+    source port.
+    set_peers({slot: peer}, first, v2) says who is in which slot as players and their copies come and go;
+    set_local({slot: {wire port: real port}}) which slots are this PC's copies and where each one listens."""
 
     def __init__(self, transport, own_slot, game_host=GAME_HOST, ports=PORTS, vip=VIP, lobby_port=LOBBY_PORT,
                  log=None, slots=None):
         self.transport, self.own, self.game_host, self.ports = transport, own_slot, game_host, tuple(ports)
-        self.bind_slots = [n for n in (slots or range(1, MAX_PLAYERS + 1)) if n != own_slot]
+        self.all_slots = list(slots or range(1, MAX_PLAYERS + 1))
         self.vip, self.lobby_port, self.log = vip, lobby_port, log or (lambda m: None)
         self.lock = threading.Lock()
-        self.peers, self.slots, self.socks = {}, {}, {}   # slot -> peer, peer -> slot, (slot, port) -> socket
-        self.stats = {"out": 0, "in": 0, "dropped": 0, "big": 0}
+        self.peers, self.slots, self.socks = {}, {}, {}   # slot -> peer, peer -> its instance-1 slot, (slot, port) -> socket
+        self.v2 = set()   # (peers that read version-2 packets)
+        self.local = {own_slot: {p: p for p in self.ports}}   # (this PC's copies: slot -> {wire port: real port})
+        self.stats = {"out": 0, "in": 0, "dropped": 0, "big": 0, "local": 0, "unknown_source": 0}
         self.errors = {}   # slot -> why its sockets could not be bound
         self._stop = threading.Event()
         self._thread = None
         self._big_logged = False
         self.on_control = None   # on_control(peer, data): a control-channel message from a player in the room
+        self.netem = netem.from_env(self.log)   # (fake network conditions: tests only, HOD_TUNNEL_NETEM; else None)
+
+    @property
+    def bind_slots(self):
+        """The slots whose sockets this bridge holds: every slot not on this PC; all of them with two copies or more."""
+        return list(self.all_slots) if len(self.local) > 1 else [n for n in self.all_slots if n not in self.local]
 
     # -- players
-    def set_peers(self, mapping):
-        mapping = {int(s): p for s, p in mapping.items() if p is not None and int(s) != self.own}
+    def set_peers(self, mapping, first=None, v2=None):
+        """mapping {slot: peer} (slots on this PC are left out); first {peer: its instance-1 slot} (default: each
+        peer's lowest slot); v2: the peers that read version-2 packets."""
+        mapping = {int(s): p for s, p in mapping.items() if p is not None}
+        if first is None:
+            first = {}
+            for n, p in sorted(mapping.items()):
+                first.setdefault(p, n)
         with self.lock:
+            mapping = {n: p for n, p in mapping.items() if n not in self.local}
             self.peers = dict(mapping)
-            self.slots = {p: s for s, p in mapping.items()}
+            self.slots = {p: n for p, n in first.items() if mapping.get(n) == p}
+            self.v2 = set(v2 or ())
+
+    def set_local(self, mapping):
+        """{slot: {wire port: real port}}: this PC's copies (instance 1 always among them). Binds what that needs."""
+        with self.lock:
+            local = {int(n): dict(m) for n, m in mapping.items()} or {self.own: {p: p for p in self.ports}}
+            if local == self.local:   # (called at every lobby refresh: binds only when the copies change)
+                return
+            self.local = local
+            for n in self.local:
+                self.peers.pop(n, None)
+            self.slots = {p: n for p, n in self.slots.items() if n not in self.local}
+        if self._thread is not None:
+            self._bind()
 
     def _bind(self):
         with self.lock:
@@ -367,9 +475,9 @@ class Bridge:
 
     # -- running
     def start(self):
-        self._bind()
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="steam-bridge", daemon=True)
+        self._bind()
         self._thread.start()
 
     def stop(self):
@@ -393,8 +501,18 @@ class Bridge:
                 self.log("bridge: %s: %s" % (type(e).__name__, e))
                 time.sleep(0.01)
 
+    def _source(self, port, src_port):
+        """The local copy that sent a datagram from src_port to a bridge socket on `port` (lobby or game), or None.
+        One copy on this PC: that copy, whatever the port (as before)."""
+        with self.lock:
+            if len(self.local) == 1:
+                return next(iter(self.local))
+            return next((n for n, m in self.local.items() if m.get(port) == src_port), None)
+
     def pump(self, wait=0.0):
         """One round: datagrams from the game out to the transport, messages from the transport in to the game."""
+        if self.netem is not None:   # (the test conditions' datagrams whose time has come)
+            self.netem.run_due()
         with self.lock:
             socks = dict(self.socks)
         if socks:
@@ -417,19 +535,52 @@ class Bridge:
                     if not src[0].startswith("127."):
                         self.stats["dropped"] += 1
                         continue
-                    self._out(slot, port, data)
+                    sender = self._source(port, src[1])
+                    if sender is None:   # (two copies here, and not from either's port: spec 8.2)
+                        self.stats["unknown_source"] += 1
+                        self.stats["dropped"] += 1
+                        continue
+                    self._out(sender, slot, port, data)
         elif wait:
             time.sleep(wait)
         for peer, msg in self.transport.receive():
             self._in(peer, msg)
 
-    def _out(self, slot, port, data):
+    def _out(self, src, slot, port, data):
         with self.lock:
+            here = self.local.get(slot)
+            k = self.socks.get((src, port))
             peer = self.peers.get(slot)
+            v2 = peer in self.v2
+            first = self.slots.get(peer)
+        if here is not None:   # (to another copy on this PC: from the sender's own stand-in socket)
+            if k is None:
+                self.stats["dropped"] += 1
+                return
+            to = (self.game_host, here.get(port, port))
+
+            def deliver():
+                try:
+                    k.sendto(data, to)
+                    self.stats["local"] += 1
+                except OSError:
+                    self.stats["dropped"] += 1
+            if self.netem is None:
+                deliver()
+            else:   # (as if the copies were apart: the lobby port reliable, the game port as the transport sends it)
+                self.netem.submit((src, slot), port == self.lobby_port, bool(getattr(self.transport, "gentle", False)),
+                                  deliver)
+            return
         if peer is None:   # (a slot nobody has yet: a search to it just gets no answer)
             self.stats["dropped"] += 1
             return
-        msg = pack(port, data)
+        if v2:
+            msg = pack2(port, src, slot, data)
+        elif src == self.own and slot == first:   # (an older Mod Loader: only instance 1 to its one slot)
+            msg = pack(port, data)
+        else:
+            self.stats["dropped"] += 1
+            return
         reliable = port == self.lobby_port
         if not reliable and len(msg) > UNRELIABLE_MAX:
             reliable = True
@@ -437,34 +588,49 @@ class Bridge:
             if not self._big_logged:
                 self._big_logged = True
                 self.log("bridge: a %d-byte game packet goes reliable (over %d bytes)" % (len(msg), UNRELIABLE_MAX))
-        if self.transport.send(peer, msg, reliable):
-            self.stats["out"] += 1
+
+        def send():
+            if self.transport.send(peer, msg, reliable):
+                self.stats["out"] += 1
+            else:
+                self.stats["dropped"] += 1
+        if self.netem is None:
+            send()
         else:
-            self.stats["dropped"] += 1
+            self.netem.submit((src, slot), reliable, bool(getattr(self.transport, "gentle", False)), send)
 
     def send_control(self, data):
-        """A message for every other player's bridge (reliable; their game never sees it)."""
+        """A message for every other player's bridge (reliable; their game never sees it). Version 1: every Mod
+        Loader reads it. Once per player, however many copies it runs."""
         with self.lock:
-            peers = list(self.peers.values())
+            peers = list(dict.fromkeys(self.peers.values()))
         msg = pack(CONTROL_PORT, data)
         for peer in peers:
             self.transport.send(peer, msg, True)
 
     def _in(self, peer, msg):
+        got = unpack_any(msg, self.ports + (CONTROL_PORT,))
         with self.lock:
-            slot = self.slots.get(peer)
-            got = unpack(msg, self.ports + (CONTROL_PORT,))
+            first = self.slots.get(peer)
             handler = self.on_control
-            k = self.socks.get((slot, got[0])) if slot is not None and got and got[0] != CONTROL_PORT else None
-        if slot is not None and got and got[0] == CONTROL_PORT:
-            if handler is not None:
+            k = here = None
+            if got is not None and got[0] != CONTROL_PORT:
+                port, _data, src, dst = got
+                if src is None:   # (version 1: the member's instance 1 to this PC's instance 1)
+                    src, dst = first, self.own
+                elif self.peers.get(src) != peer:   # (a slot that isn't that member's)
+                    src = None
+                here = self.local.get(dst)
+                k = self.socks.get((src, port)) if src is not None and here is not None else None
+        if got is not None and got[0] == CONTROL_PORT:
+            if first is not None and got[2] is None and handler is not None:
                 handler(peer, got[1])
             return
-        if k is None:   # (not a player in the room, or an unknown port)
+        if k is None:   # (not a player in the room, an unknown port, or a slot not on this PC)
             self.stats["dropped"] += 1
             return
         try:
-            k.sendto(got[1], (self.game_host, got[0]))
+            k.sendto(got[1], (self.game_host, here.get(got[0], got[0])))
             self.stats["in"] += 1
         except OSError:
             self.stats["dropped"] += 1
@@ -488,6 +654,97 @@ def allocate(members, current):
             used.add(free)
             seen[m] = free
     return seen
+
+
+# Several copies per Steam account (spec section 8.3): member data tun = 2 and copies = "1,2,4" (the instances
+# that want a slot); lobby data vip:<id> = instance 1's slot (every version reads it) and vips:<id> = "1:1,2:3".
+TUN_KEY, TUN_VERSION, COPIES_KEY = "tun", "2", "copies"
+INSTANCE_GAME_BASE, INSTANCE_GAME_STEP = 49100, 16   # (instance n's HOD_GAME_PORT: 49100 + 16 n, 49132-49196)
+
+
+def instance_ports(n, main_lobby_port=LOBBY_PORT):
+    """{wire port: real port} of this PC's instance n: where the bridge delivers its lobby and game packets."""
+    if n == 1:
+        return {LOBBY_PORT: int(main_lobby_port), GAME_PORT: GAME_PORT}
+    return {LOBBY_PORT: instances.LOBBY_BASE + n, GAME_PORT: INSTANCE_GAME_BASE + INSTANCE_GAME_STEP * n}
+
+
+def parse_copies(text):
+    """The instances a member wants slots for: sorted, 1-6, always with 1."""
+    out = {1}
+    for part in str(text or "").split(","):
+        try:
+            n = int(part)
+        except ValueError:
+            continue
+        if 1 <= n <= MAX_PLAYERS:
+            out.add(n)
+    return sorted(out)
+
+
+def format_vips(table):
+    """{instance: slot} -> "1:1,2:3"."""
+    return ",".join("%d:%d" % (i, n) for i, n in sorted(table.items()))
+
+
+def parse_vips(text):
+    out = {}
+    for part in str(text or "").split(","):
+        i, _, n = part.partition(":")
+        try:
+            i, n = int(i), int(n)
+        except ValueError:
+            continue
+        if 1 <= i <= MAX_PLAYERS and 1 <= n <= MAX_PLAYERS:
+            out[i] = n
+    return out
+
+
+def read_table(data, members):
+    """{(member, instance): slot} from the lobby data. Instance 1's slot is vip:<id> (every version writes it). A
+    member's other slots come from vips:<id>, and only when that gives instance 1 the vip: slot, and no slot is any
+    member's vip: slot or another extra one: an older owner hands out vip: slots alone and never touches vips:, so a
+    stale extra can never share a slot with a player (spec 8.3)."""
+    vip = {}
+    for m in members:
+        try:
+            n = int(data.get("vip:%d" % m, ""))
+        except ValueError:
+            continue
+        if 1 <= n <= MAX_PLAYERS and n not in vip.values():
+            vip[m] = n
+    out = {(m, 1): n for m, n in vip.items()}
+    used = set(vip.values())
+    for m in sorted(vip):
+        ex = parse_vips(data.get("vips:%d" % m, ""))
+        if ex.get(1) != vip[m]:
+            continue
+        for i, n in sorted(ex.items()):
+            if i != 1 and n not in used:
+                used.add(n)
+                out[(m, i)] = n
+    return out
+
+
+def allocate_copies(wants, current):
+    """The owner's table {(member, instance): slot}. wants: {member: [instances]} in the lobby's member order;
+    current: read_table's. Pairs keep their slot; pairs gone free theirs; new pairs take the lowest free slot, every
+    member's instance 1 first (a pair over six gets none)."""
+    out, used = {}, set()
+    for k, n in sorted(current.items(), key=lambda x: (x[0][1] != 1, x[1])):
+        if k[0] in wants and k[1] in wants[k[0]] and 1 <= n <= MAX_PLAYERS and n not in used:
+            used.add(n)
+            out[k] = n
+    order = [(m, 1) for m in wants] + [(m, i) for m in wants for i in wants[m] if i != 1]
+    for k in order:
+        if k in out:
+            continue
+        free = next((n for n in range(1, MAX_PLAYERS + 1) if n not in used), None)
+        if free is None:
+            continue
+        used.add(free)
+        out[k] = free
+    return out
 
 
 # ---------------------------------------------------------------- heartbeat: keeps routes warm, measures loss
@@ -667,6 +924,18 @@ def setup_diff(mine, theirs):
 
 
 # ---------------------------------------------------------------- the Online panel's controller
+def _print_log(m):
+    """The default log: print, never raising on a console that can't show a name (a CJK Steam name in cp1252)."""
+    line = "[online] %s" % m
+    try:
+        print(line)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(line.encode(enc, "replace").decode(enc, "replace"))
+    except (OSError, ValueError, AttributeError):   # (no console)
+        pass
+
+
 class Online:
     """Host / join / launch / leave, the Steam lobby, and the bridge while the game runs.
 
@@ -678,12 +947,19 @@ class Online:
 
     def __init__(self, data_dir, steam_factory, game, log=None):
         self.data_dir, self.factory, self.game = data_dir, steam_factory, game
-        self.log = log or (lambda m: print("[online]", m))
+        self.log = log or _print_log
         self.lock = threading.RLock()
         self.steam, self.steam_error = None, ""
         self.lobby, self.phase, self.msg = None, "idle", ""
         self.joining = None   # (lobby id while JoinLobby is pending)
-        self.slots, self.names = {}, {}
+        self.slots, self.names = {}, {}   # (slots: each member's instance-1 slot)
+        self.table = {}      # ((member, instance) -> slot: every copy in the room, spec 8.3)
+        self.v2 = set()      # (members whose Mod Loader runs copies: member data tun = 2)
+        self.copies = {1}    # (this PC's instances that want a slot: instance 1 and local guests, Start Instance 2-6)
+        self._copy_at = {}   # (instance -> when it asked: one not running a while later leaves the room)
+        self.main_lobby = LOBBY_PORT   # (instance 1's netplay_port: where the bridge hands it lobby packets)
+        self.launch_host = None   # ((member, name) of the room's host when this player's game started, if not this one)
+        self._logged_table = None   # (the slot table last written to the log)
         self.bridge = None
         self._restorer = None
         self.seen_game, self.launched_at = False, 0.0
@@ -1146,6 +1422,9 @@ class Online:
                     self._look_setup(time.monotonic())
             if self.phase == "playing":
                 self._watch_game()
+                if self.phase == "playing":
+                    self._watch_guests()
+                    self._watch_host()
 
     def _event(self, ev):
         kind = ev.get("kind")
@@ -1158,6 +1437,7 @@ class Online:
                 self.lobby, self.phase, self.msg = ev["lobby"], "hosting", ""
                 self.steam.set_lobby_data(self.lobby, LOBBY_TAG, "1")
                 self.steam.set_lobby_data(self.lobby, "ver", game_version(self.game["exe"]()))
+                self._announce()
                 self.log("room %s made" % encode_code(self.lobby))
             else:
                 self.phase, self.msg = "idle", "Steam could not make the room (%s)" % ev.get("why", "error")
@@ -1177,34 +1457,98 @@ class Online:
                 self.phase, self.msg = "idle", "that code is not a Harmony of Despair room"
                 return
             self.lobby, self.phase, self.msg = ev["lobby"], "joined", ""
+            self._announce()
+
+    def _announce(self):
+        """This Mod Loader's member data: it runs copies (tun = 2), and which of its instances want a slot."""
+        self.steam.set_member_data(self.lobby, TUN_KEY, TUN_VERSION)
+        self.steam.set_member_data(self.lobby, COPIES_KEY, ",".join(str(n) for n in sorted(self.copies)))
 
     def _refresh(self):
         members = self.steam.members(self.lobby)
         me = self.steam.my_id()
         if me not in members:   # (left, or kicked: Steam's own view)
             return
-        if self.steam.owner(self.lobby) == me:
-            current = self._read_slots()
-            want = allocate(members, current)
-            for m, n in want.items():
-                if current.get(m) != n:
-                    self.steam.set_lobby_data(self.lobby, "vip:%d" % m, str(n))
-            for m in current:
-                if m not in want:
-                    self.steam.delete_lobby_data(self.lobby, "vip:%d" % m)
-            self.slots = want
+        data = self.steam.lobby_data(self.lobby)
+        self.v2 = {m for m in members if self.steam.get_member_data(self.lobby, m, TUN_KEY) == TUN_VERSION} | {me}
+        if self.steam.owner(self.lobby) == me:   # (its own wants from memory: never waits on Steam's copy of them)
+            wants = {m: sorted(self.copies) if m == me else
+                     parse_copies(self.steam.get_member_data(self.lobby, m, COPIES_KEY)) if m in self.v2 else [1]
+                     for m in members}
+            want = allocate_copies(wants, read_table(data, members))
+            for m in members:
+                first = want.get((m, 1))
+                mine = {i: n for (x, i), n in want.items() if x == m}
+                for key, val in (("vip:%d" % m, None if first is None else str(first)),
+                                 ("vips:%d" % m, format_vips(mine) if mine else None)):
+                    if val is None:
+                        if key in data:
+                            self.steam.delete_lobby_data(self.lobby, key)
+                    elif data.get(key) != val:
+                        self.steam.set_lobby_data(self.lobby, key, val)
+            for key in data:   # (members who left)
+                if key.startswith(("vip:", "vips:")):
+                    try:
+                        gone = int(key.partition(":")[2]) not in members
+                    except ValueError:
+                        gone = False
+                    if gone:
+                        self.steam.delete_lobby_data(self.lobby, key)
+            self.table = want
         else:
-            self.slots = {m: n for m, n in self._read_slots().items() if m in members}
+            self.table = read_table(data, members)
+        self.slots = {m: n for (m, i), n in self.table.items() if i == 1}
         self.names = {m: self.steam.persona(m) for m in members}
+        if self.table != self._logged_table:   # (for testers: who has which stand-in address, guests too)
+            self._logged_table = dict(self.table)
+            self.log("room slots: " + (", ".join(row["text"] for row in self._slot_rows()) or "none"))
         self.steam.allow_peers(set(members) - {me})
         self._share_round(members, me)
         if self.bridge is not None:
-            self.bridge.set_peers({n: m for m, n in self.slots.items() if m != me})
+            self._bridge_tables(me)
         self.heartbeat.keep_only(set(members) - {me})
         if self.watch is not None:
             self.watch.keep_only(set(members) - {me})
 
+    def _slot_rows(self):
+        """The slot table for the page and the log: [{slot, address, member, name, instance, text}] by slot."""
+        out = []
+        for (m, i), n in sorted(self.table.items(), key=lambda x: x[1]):
+            name = self.names.get(m) or str(m)
+            out.append({"slot": n, "address": VIP % n, "member": str(m), "name": name, "instance": i,
+                        "text": "%s %s%s" % (VIP % n, name, "" if i == 1 else " (local guest %d)" % i)})
+        return out
+
+    def _watch_host(self):
+        """While playing: the room's host (when the game started) left the room. Alone now (no other member, no
+        local guest): leave too, and say why (the game itself plays on alone); with others still there, or this PC's
+        own guests: say so once (the game moves its team's host by itself)."""
+        if self.launch_host is None or self.launch_host[0] in self.names:
+            return
+        me = self.steam.my_id()
+        name = self.launch_host[1] or "the host"
+        if not [m for m in self.names if m != me] and self.copies <= {1}:   # (local guests are company: they stay)
+            self.leave("the room's host (%s) left and nobody else is in the room, so you left it too: your game "
+                       "plays on alone, and your online settings go back when you close it" % name)
+            return
+        owner = self.steam.owner(self.lobby)
+        if owner not in self.names:   # (Steam hasn't named the new owner yet: the next tick looks again)
+            return
+        self.launch_host = None if owner == me else (owner, self.names.get(owner, ""))
+        self.msg = "the room's host (%s) left the room; %s now (the game picks its team's new host itself)" % (
+            name, "you hold it" if owner == me else "%s holds it" % (self.names.get(owner) or "another player"))
+
+    def _bridge_tables(self, me):
+        """The bridge's peers (every slot of the others) and this PC's copies (instance 1 always)."""
+        self.bridge.set_peers({n: m for (m, i), n in self.table.items() if m != me},
+                              {m: n for m, n in self.slots.items() if m != me}, self.v2)
+        local = {n: instance_ports(i, self.main_lobby) for (m, i), n in self.table.items()
+                 if m == me and i in self.copies and n != self.bridge.own}
+        local[self.bridge.own] = instance_ports(1, self.main_lobby)
+        self.bridge.set_local(local)
+
     def _read_slots(self):
+        """{member: instance-1 slot} from the lobby data."""
         out = {}
         for k, v in self.steam.lobby_data(self.lobby).items():
             if k.startswith("vip:"):
@@ -1213,6 +1557,83 @@ class Online:
                 except ValueError:
                     pass
         return out
+
+    # -- local guests: Start Instance 2-6 in the room (spec section 8.6)
+    def older_members(self):
+        """Names of the room's members whose Mod Loader can't carry copies."""
+        with self.lock:
+            if self.lobby is None or self.steam is None:
+                return []
+            me = self.steam.my_id()
+            return [self.names.get(m) or "a player" for m in self.names if m != me and m not in self.v2]
+
+    def guest_slot(self, n, wait=10.0):
+        """A slot in the room for this PC's instance n (2-6), or None when not playing in a room (the instances then
+        meet through the room server, as before). Asks the room's host and waits for the answer; RuntimeError with
+        the reason when there is none."""
+        with self.lock:
+            if self.lobby is None or self.phase not in ("launching", "playing") or self.bridge is None:
+                return None
+            old = self.older_members()
+            if old:
+                raise RuntimeError("%s %s an older Mod Loader: local guests need everyone in the room on this version"
+                                   % (", ".join(old), "has" if len(old) == 1 else "have"))
+            lobby, me = self.lobby, self.steam.my_id()
+            self.copies.add(int(n))
+            self._copy_at[int(n)] = time.monotonic()
+            self._announce()
+        end = time.monotonic() + wait
+        while True:
+            with self.lock:
+                if self.lobby != lobby or self.bridge is None:
+                    break
+                slot = self.table.get((me, int(n)))
+                if slot:
+                    self._bridge_tables(me)   # (the bridge knows the copy before it starts)
+                    return slot
+            if time.monotonic() > end:
+                break
+            time.sleep(0.1)
+        self.guest_gone(n)
+        raise RuntimeError("the room has no place for it (six players and guests in all, or the room's host's Mod "
+                           "Loader did not answer)")
+
+    def guest_values(self, n, slot, toml_path):
+        """(toml values, start variables) of local guest n in `slot`: the tunnel's settings with its own address,
+        name and ports (spec 8.6)."""
+        with self.lock:
+            me = self.steam.my_id()
+            names = unique_names({k: self.names.get(m) or "Player" for m, k in self.slots.items()})
+            base = names.get(self.slots.get(me), "Player")
+        name = cut_name(instances.instance_name(base, int(n)))
+        with self.lock:
+            if int(n) in self._copy_at:   # (its folder is ready, the start follows: the 20 s count starts now)
+                self._copy_at[int(n)] = time.monotonic()
+        vals = netplay_values(slot, name, remote_port_for(toml_path))
+        ports = instance_ports(int(n))
+        vals["netplay_port"] = str(ports[LOBBY_PORT])
+        return vals, {"HOD_GAME_PORT": str(ports[GAME_PORT])}
+
+    def guest_gone(self, n):
+        """Local guest n closed (or never started): its slot goes back to the room."""
+        with self.lock:
+            if int(n) == 1 or int(n) not in self.copies:
+                return
+            self.copies.discard(int(n))
+            self._copy_at.pop(int(n), None)
+            if self.lobby is not None and self.steam is not None:
+                self._announce()
+                if self.bridge is not None:
+                    self._bridge_tables(self.steam.my_id())
+
+    def _watch_guests(self):
+        running = self.game.get("instance_running")
+        if running is None:
+            return
+        now = time.monotonic()
+        for n in sorted(self.copies - {1}):
+            if now - self._copy_at.get(n, now) > 20.0 and not running(n):   # (a start takes a moment)
+                self.guest_gone(n)
 
     # -- the page's actions
     def host(self):
@@ -1245,7 +1666,9 @@ class Online:
             if self.steam is not None:
                 self.steam.allow_peers(set())
             self.lobby, self.joining, self.phase, self.msg = None, None, "idle", why
-            self.slots, self.names = {}, {}
+            self.slots, self.names, self.table, self.v2 = {}, {}, {}, set()
+            self.copies, self._copy_at = {1}, {}
+            self.launch_host, self._logged_table = None, None
             self.heartbeat.keep_only(set())
             self.my_setup, self._setup_at = None, float("-inf")
             if self.share is not None:
@@ -1271,12 +1694,19 @@ class Online:
                 raise RuntimeError("the game's settings file (harmonyrecomp.toml) was not found")
             by_slot = {n: self.names.get(m) or "Player" for m, n in self.slots.items()}
             name = unique_names(by_slot)[own]
-            write_netplay(path, netplay_values(own, name), self.data_dir)
+            write_netplay(path, netplay_values(own, name, remote_port_for(path)), self.data_dir)
+            try:
+                lp = int(instances._unquote(instances.toml_values("\n".join(_read(path)[0])).get("netplay_port", "")))
+            except (ValueError, OSError, UnicodeDecodeError):
+                lp = LOBBY_PORT
+            self.main_lobby = lp if 1 <= lp <= 65535 else LOBBY_PORT
             if self.share is not None:   # (the game starts: files stop, both ways)
                 self.share.stop(roomshare.BUNDLE)
+            owner = self.steam.owner(self.lobby)   # (only a known other member: else never left on its account)
+            self.launch_host = (owner, self.names[owner]) if owner != me and owner in self.names else None
             bridge = self.bridge = Bridge(self.steam, own, log=self.log)
             self.bridge.on_control = self._control
-            self.bridge.set_peers({n: m for m, n in self.slots.items() if m != me})
+            self._bridge_tables(me)
             self.bridge.start()
             if self.desync_on:
                 try:
@@ -1326,12 +1756,19 @@ class Online:
         if not running:
             try:
                 restore_pending(self.data_dir, self._toml())
+                self._settings_back()
             except (OSError, ValueError) as e:   # (ValueError: a settings file that is not UTF-8)
                 self.log("could not put the online settings back yet: %s" % e)
                 running = True
         if running and not (self._restorer and self._restorer.is_alive()):
             self._restorer = threading.Thread(target=self._restore_later, name="online-restore", daemon=True)
             self._restorer.start()
+
+    def _settings_back(self):
+        """The settings were put back: say so after the reason it left (which stays readable)."""
+        back = " [your game closed: your online settings are back]"
+        if self.phase == "idle" and self.msg and not self.msg.endswith(back):
+            self.msg += back
 
     def _toml(self):
         """The game's settings file, or None (no game chosen, or not Wrexxial's build)."""
@@ -1353,6 +1790,7 @@ class Online:
                     if self.game["running"]():
                         continue
                     restore_pending(self.data_dir, self._toml())
+                    self._settings_back()
                 except (OSError, ValueError) as e:
                     self.log("could not put the online settings back yet: %s" % e)
                     wait = 30.0   # (a file that stays unreadable: not a log line every 2 s)
@@ -1391,12 +1829,19 @@ class Online:
                 lacks = self._lacks(owner)
                 chars = self._chars(me)
                 for m, n in sorted(self.slots.items(), key=lambda x: x[1]):
-                    # (only your own stand-in address is shown: nobody needs to see another player's)
-                    players.append(dict({"name": self.names.get(m, ""), "address": VIP % n if m == me else "",
+                    # (every placed player's stand-in address: the one the game shows in its logs for them)
+                    players.append(dict({"name": self.names.get(m, ""), "address": VIP % n,
                                          "placed": True, "me": m == me,
                                          "host": m == owner, "lacks": lacks.get(m), "characters": chars.get(m, []),
                                          "ping": None if m == me else self.steam.ping(m), "route": "relay"},
                                         **({} if m == me else self._link(m))))
+                for (m, i), n in sorted(self.table.items(), key=lambda x: x[1]):
+                    if i != 1:   # (a player's local guest: Start Instance i on their PC)
+                        players.append(dict({"name": "%s (local guest %d)" % (self.names.get(m, ""), i),
+                                             "address": VIP % n, "placed": True, "me": m == me, "guest": i,
+                                             "host": False, "lacks": None, "characters": [],
+                                             "ping": None if m == me else self.steam.ping(m), "route": "relay"},
+                                            **({} if m == me else self._link(m))))
                 for m in self.names:
                     if m not in self.slots:
                         players.append({"name": self.names[m], "address": "", "placed": False, "me": m == me,
@@ -1414,6 +1859,13 @@ class Online:
                     "setups": setups, "my_set": self.my_setup[0] if self.my_setup else "", "room": room,
                     "bridge": self.bridge.stats if self.bridge is not None else None,
                     "bridge_errors": dict(self.bridge.errors) if self.bridge is not None else {},
+                    "netem": dict(self.bridge.netem.stats, waiting=self.bridge.netem.waiting())
+                    if self.bridge is not None and self.bridge.netem is not None else None,   # (tests only)
                     "steady": self.steady_on,
+                    "guests": sorted(n for (m, n) in self.table if m == me and n != 1) if self.lobby is not None else [],
+                    "slots": [{k: v for k, v in r.items() if k != "text"} for r in self._slot_rows()]
+                    if self.lobby is not None else [],
+                    "older": [self.names.get(m) or "a player" for m in self.names if m != me and m not in self.v2]
+                    if self.lobby is not None else [],
                     "desync": dict(self.watch.state() if self.watch is not None else {"status": "", "warnings": []},
                                    on=self.desync_on)}

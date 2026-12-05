@@ -2525,3 +2525,100 @@ already calls (BOSS_STAGE_DEPENDENCIES.md §1, §5; ENEMY_AI.md §1.1).
   `tests/ownboss.js`.
 - **Owed game checks:** `docs/start_here/enemy_maker_scripts/owed-game-tests.md` items 233-235 (own sounds: 236; the
   M5 attack-box hit check: 237).
+
+## ROM art and sound for enemies made from scratch (design, 2026-12-05)
+
+Asked by the user (through coordinator 14): an enemy made from scratch takes its sprites and its sounds from the
+player's own ROM or game, through the same readers as the `rom-sprite` / `rom-sound` recipes (ROM_ART_RECIPES.md).
+Packages carry only the recipe; each player's tools draw the art and sounds from their own copy. It is the M4 step 5
+"game art" path (pictures referenced, never embedded, drawn again on the player's PC) with a ROM in place of the base
+game or DLC, and the ROM taken through the Mod Loader's resources machinery (`hodlib/resources.py`).
+
+### Data (the own section, version 2 only when it is used)
+
+```json
+"rom": {"game": "AAME", "table": "cotm", "enemy": "skeleton",
+        "resources": {"sources": [{"id": "rom", "label": "...", "kind": "gba-rom", "required": true,
+                                   "accept": [{"id": "usa", "label": "...", "game_code": "AAME",
+                                               "files": {}, "sha256": "<whole ROM>"}]}],
+                      "files": [{"name": "raw/rom/rom.bin", "from": "rom", "get": {"offset": 0, "size": 8388608},
+                                 "sha256": "<...>"}], "make": []},
+        "sources": {"body": {"format": "cotm-enemy", "enemy": 12}}},
+"frames": [{"rom": {"src": "body", "frame": 3}, "palette": 0, "pivot": [x, y]?, "boxes": [...]?}, ...]
+```
+
+- `rom.resources` is a resources block (format 1) with exactly one source, id `rom`; `rom.sources` are `romart`
+  source dicts of a `rows`-capable format (`cotm-enemy`, `gba-sprite`, `gba-cells`, `ds-sprite`, `ooe-sprite`, ...),
+  checked by `romart`'s own source parser against `rom.game`. `table`/`enemy` only say which picker entry it came from.
+- A frame `{"rom": {"src", "frame"} | {"src", "anim", "step"}}` is that source frame composed into one picture
+  (`romart`'s `image`, flips applied) in palette `palette` (index into the source's palettes); its pivot defaults to
+  the source frame's origin, its boxes to none (the author draws them, as always: hit boxes stay the maker's).
+- Own sounds: a library enemy's `sounds` entry may be `{"name", "rom": {<rom-sound source dict>}}` in place of
+  `{"name", "file"}`; it needs the same `rom` block (one ROM per enemy). Decoded by `romsound` to PCM16 mono 22050 Hz.
+- `v` is 2 when `rom` is present (older tools then say "made with newer tools"); 1 otherwise, so existing enemies
+  are unchanged.
+
+### Where the ROM's files are kept
+
+`Resources(<loader data>/enemy-resources, <enemy game name>, rom.resources)`: the same class, folder layout and checks
+as a mod's resources (`<name>-RESOURCES-<spec hash>/raw/...`, sha256-checked), in the tools' own data folder (never
+%LOCALAPPDATA%, never the game). The editor takes them when the author picks the ROM; on another PC the Mod Loader
+takes them when the player picks theirs. Only the files the block names are kept (the sprite's files, or the GBA ROM
+range); they never go into a package, share pack or `.hodenemy`.
+
+### Picking an enemy (the editor)
+
+Per game, a table `tools/hodlib/rom_enemies/<table>.json` (shipped; offsets, frame numbers and sha256 only, no game
+data): `{"game", "label", "kind", "accept", "enemies": [{"id", "name", "files", "sources", "frames": [frame refs],
+"anims": [{"name", "keys", "loop"}], "sounds": {"hurt": {...}, "death": {...}}}]}`. The Art tab's "From a ROM…" asks
+for the game and the ROM file, takes the files, lists the table's enemies with their first frame, and on "Use" sets
+`rom`, the frames, the animations (as "Start from…" does, asked first) and the hurt/death sounds. Tables are made
+from the author's ROM by scripts (`tools/rom_enemy_tables.py`), checked against it in tests when it is present.
+
+### Build, packaging, install
+
+- Build: `frame_inputs` draws ROM frames from the enemy's resources folder (Reader); a missing or damaged folder says
+  "pick your <label> in the Enemy Maker (Art: From a ROM…)".
+- Like game art: own.json gets the rebuild record plus `rom: {game, label, spec hash}`; `ownkind.stage` never copies
+  sprites drawn from a ROM, an auto portrait, or a bank holding ROM sounds; `finalize_one` uses the local build when
+  intact, else draws again from this PC's enemy-resources folder, else refuses: "<enemy> needs your <label>: choose
+  it in the Mod Loader". The chapter manifest lists `needs_rom: [{enemy, label, game}]`.
+- Mod Loader: a chapter whose manifest has `needs_rom` shows, per enemy, the ROM it needs and a "Choose your copy…"
+  button (the native file dialog), which runs `Resources.extract` for that enemy's block (taken from the installed
+  package's rebuild record); Start refuses until it is ready.
+
+### Not in this step
+
+Other ROM sources than the tables made here (a modder may still write `rom` by hand), per-part palettes (one palette
+per frame), animations' timing beyond the table's, a ROM per frame (one ROM per enemy).
+
+### As built (2026-12-05, parts 1 and 2)
+
+Where the build differs from the design above, or adds to it:
+
+- **Tables:** no enemy has hurt or death sounds (the game's AI code plays them, no table ties them). Instead each
+  table has a top-level `"sounds"`: Circle of the Moon `{"format": "m4a-song", "songs": 455, "files": []}` (any song
+  number; music and effects share them), Order of Ecclesia `{"format": "sdat-strm", "sdat": "data/sound_data.sdat",
+  "strm": [198 STRM_EN_* names], "files": [the sdat]}`. The table's store (`table-<id>`) takes the sounds' files too.
+- **Editor ops** (`tools/editor/enemymaker.py`): `own_rom_games`, `own_rom_take` (no `path`: the system's file
+  dialog), `own_rom_enemies` (each ROM file read once), `own_rom_use` (also gives each ROM frame a body box from its
+  drawn outline when the ROM is on this PC; ROM sounds of another ROM leave the Sounds list, named in the note),
+  `own_rom_sounds`, `own_rom_listen` (a WAV data URL), `own_rom_sound` (adds `{name, rom}`; the enemy's block takes the
+  sdat when a stream needs it). `own_sounds_info` counts ROM sounds in the bank estimate when the ROM is here.
+- **Editor page:** Art tab "From a ROM…" dialog (`enemies_own.js` ownRom*): the game, "Choose your copy…", the enemy
+  grid with Use (asked first), and the ROM's sounds (a stream list or a song number, Listen, Add). The Sounds list
+  shows ROM sounds ("ROM №355 · 2.83 s"), plays them, keeps the source on a rename, and has "From the ROM…". The
+  level editor keeps `{name, rom}` sounds in a level's copy of the enemy (`editor.js`).
+- **Mod Loader:** the needs come from the chapter's custom enemy recipe (its own sections carry the rom block;
+  `ownrom.pack_needs`), not from an installed package. The card shows the ROM and "Choose your copy…"
+  (`/api/chapter/rom`, `dump:<kind>` dialog, `ownrom.take` for every enemy of that ROM). **Install** (and the plan's
+  Install) refuses until it is ready; Start needs nothing more, because an installed chapter's sprites were drawn at
+  install.
+- **Store folders:** `dll-abcde-RESOURCES-<hash>` per enemy, `table-<id>-RESOURCES-<hash>` for the picker; an enemy's
+  folder is filled from the table's when the files match (`fill_from_table`).
+- **CotM idle frame:** `cotm_gfx.enemy_sprite`'s idle frame now maps animation 0's first step (a part index) to the
+  frame starting at that part (`frame_of_part`); the Worm and Bomber ports are unchanged (one part per frame / 0).
+- **Examples:** `examples/rom_enemies/` (CotM Skeleton on the patrol, OoE Bat), made by `make_examples.py`.
+- **Tests:** `python -m hodlib.scratch.selftest romunit rompackage`, `python -m hodlib.test_rom_enemies` (both USA
+  ROMs at the checkout root), `rom_enemy_tables.py --check`, page suite `tools/run_suites.py ownrom` (needs both ROMs
+  taken on this PC; skips otherwise).

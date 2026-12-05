@@ -47,14 +47,18 @@ class Mem(cxbase.Mem):
             if vt == 0x821E1960:   # (a DLC enemy: its state in its module object +62424, at +17600)
                 d = self.u32(o + 62424)
                 st = self.u32(d + 17600) if d else None
+                parts = self.u32(d + 696) if d else None   # (part 0's animation, the u32 at its +0: enemypaths.h dll_play)
+                panim = self.u32(parts) if parts else None
+                pspd = (r1(self.f32(parts + 16)), r1(self.f32(parts + 84))) if parts else None   # (speed, +84)
             else:
                 st = self.u32(o + (0xF3B0 if vt == 0x821E4500 else 0xF3A4))   # (the Imp's at +0xF3B0)
+                panim = pspd = None
             sb = self.u32(o + 264)
             spr = self.u32(sb) if sb else None
             out.append({"h": hex(h), "vt": hex(self.u32(o) or 0), "x": r1(self.f32(o + 88)), "y": r1(self.f32(o + 92)),
                         "vx": r1(self.f32(o + 128)), "vy": r1(self.f32(o + 132)), "face": r1(self.f32(o + 120)),
                         "st": st, "d466": self.u8(o + 466),
-                        "anim": self.u16(spr + 8) if spr else None})
+                        "anim": self.u16(spr + 8) if spr else None, "panim": panim, "pspd": pspd})
         return out
 
 

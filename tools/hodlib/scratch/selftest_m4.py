@@ -104,7 +104,7 @@ def t_m4model():
             change(o)
             _refused(lambda: ownedit.validate(o), words)
             n += 1
-        bad(lambda o: o.update(v=2), "made with newer tools")
+        bad(lambda o: o.update(v=3), "made with newer tools")   # (2: a ROM block, 2026-12-05)
         bad(lambda o: o.pop("v"), "no version")
         bad(lambda o: o.update(v=True), "no version")
         bad(lambda o: o["frames"][0].update(boxes=[[0, 0, 1, 1]] * 5), "more than 4 boxes")
@@ -146,7 +146,7 @@ def t_m4model():
         idle = json.loads(json.dumps(v))
         idle["own"]["move"]["think"] = "patrol"
         assert "ai" not in enemylib.to_level(enemylib.validate(idle))[0], "an AI went to the level without \"my AI\""
-        _refused(lambda: enemylib.validate(dict(e, own=dict(e["own"], v=2))), "made with newer tools")
+        _refused(lambda: enemylib.validate(dict(e, own=dict(e["own"], v=3))), "made with newer tools")
         _refused(lambda: enemylib.validate(dict(e, own=dict(e["own"], name="DLL_ZQTSX"))), "of its id")
         _refused(lambda: enemylib.validate(dict(e, kind="clone")), "the base \"own\" and the kind")
         draft = enemylib.validate(dict(e, ai={"mode": "replace", "level": "script", "script": "state a:\n    nonsense 1\n"}))

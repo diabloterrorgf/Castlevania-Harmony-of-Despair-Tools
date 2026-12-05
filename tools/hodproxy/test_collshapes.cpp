@@ -7,6 +7,8 @@
 #include "test_collshapes_ref.h"   // (the frozen six-block ports: the golden reference)
 
 #include <chrono>
+#include <cstring>
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -27,6 +29,43 @@ using namespace collshapes;
 using collshapes_ref::Part;           // (the model below: the six blocks as the spec describes them)
 using collshapes_ref::part_of;
 using collshapes_ref::cell_standin;
+// Enhanced Level Editor Features' six blocks (kinds.ELEF_SHAPES: solid, default codes 0x11-0x16), as masks: the
+// golden reference's shapes (test_collshapes_ref.h). A mod's data: the proxy holds no shapes of its own.
+static const uint16_t* legacy_mask(int i) {
+  static const uint16_t k[6][16] = {
+      {0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00},
+      {0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF},
+      {0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0, 0, 0, 0, 0, 0, 0, 0},
+      {0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0, 0, 0, 0, 0, 0, 0, 0},
+      {0, 0, 0, 0, 0, 0, 0, 0, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00},
+      {0, 0, 0, 0, 0, 0, 0, 0, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF},
+  };
+  return k[i];
+}
+// The six at 0x11-0x16 in one default row, every room (one table: six_table(out) is it)
+static void legacy_kinds(Set& out) {
+  out = Set{};
+  char why[120];
+  out.shapes.resize(6);
+  for (int i = 0; i < 6; i++) {
+    build_shape(out.shapes[i], legacy_mask(i), kSolid, false, why, sizeof why);
+    out.mods.push_back("collision-shapes");
+  }
+  out.stages.push_back(std::make_unique<Set::Stage>());
+  Set::Stage* st = out.stages.back().get();
+  st->room_row.assign(256, 1);
+  st->slots.assign(512, 0);
+  for (int i = 0; i < 6; i++) {
+    st->slots[256 + 0x11 + i] = (uint8_t)(i + 1);
+    st->t.shapes[i + 1] = &out.shapes[i];
+  }
+  st->t.nshapes = 6, st->t.nrows = 1;
+  st->t.room_row = st->room_row.data();
+  st->t.slot = (const uint8_t(*)[256])st->slots.data();
+  strcpy(st->t.name, "*");
+  strcpy(st->t.mods, "collision-shapes");
+}
+static const Table* six_table(const Set& s) { return s.stages.empty() ? nullptr : &s.stages[0]->t; }
 static int g_fail = 0, g_pass = 0;
 static void check(const char* what, bool ok, const char* detail = "") {
   if (ok) g_pass++;
@@ -423,7 +462,7 @@ static void golden(Mem& m) {
   //    walkers, map edges, rooms, override bytes (the self-check's maps, keeping the six codes)
   Set legacy;
   legacy_kinds(legacy);
-  g_table = legacy.find("");
+  g_table = six_table(legacy);
   bool ok = selfcheck(kRef, why, sizeof why, &n, true, true);
   char d[700];
   snprintf(d, sizeof d, "%llu comparisons%s%s", (unsigned long long)n, ok ? "" : "; ", why);
@@ -1265,7 +1304,7 @@ int main(int argc, char** argv) {
   g_call.circ = sub_823C44D0;
   g_call.quad = sub_823C4708;
   collshapes_ref::g_call = {sub_823C3F30, sub_823C44D0, sub_823C4708};
-  Set legacy;   // (ext on below: the legacy six, as HOD_COLLSHAPES=1 runs them)
+  Set legacy;   // (ext on below: the six in every room, as a kind file with one default row runs them)
   legacy_kinds(legacy);
   char why[512];
   uint64_t n = 0;
@@ -1275,7 +1314,7 @@ int main(int argc, char** argv) {
   char d[700];
   snprintf(d, sizeof d, "%llu comparisons in %.0f ms%s%s", (unsigned long long)n, ms, ok ? "" : "; ", why);
   check("boot self-check: every port equals the game's function (stock codes)", ok, d);
-  g_table = legacy.find("");
+  g_table = six_table(legacy);
   ok = selfcheck(kOrig, why, sizeof why, &n, true);
   snprintf(d, sizeof d, "%llu comparisons%s%s", (unsigned long long)n, ok ? "" : "; ", why);
   check("with the extension on, every other code still equals the game", ok, d);
@@ -1301,7 +1340,7 @@ int main(int argc, char** argv) {
   check("the game's image loads into the scratch memory", m.ok);
   if (m.ok) {
     objects(m, false);
-    g_table = legacy.find("");
+    g_table = six_table(legacy);
     objects(m, true);
     model(m);
     golden(m);

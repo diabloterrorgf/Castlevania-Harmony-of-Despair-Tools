@@ -96,6 +96,8 @@ Kinds (params checked by parse(kind, params), run by run(kind, params, read)):
                    the template (tools/charhost/templates/<host>.json "def"), so the mod gives none of them and no
                    cut/append. "fields" names the template's fields a mod may set (clone "mod": hp, mp, weapon,
                    item_0...); the fields whose clone rule names the seat ("chost{seat}/p_ch{seat}") are set to it.
+                   In a package (tools after 0.7.3) any value may be an item reference ({"item", "as": "id"}, a
+                   starting item): hodmod resolves those to numbers for each start before this parse sees them.
   text-bank        a package text bank (data/text/textresNN_<lang>.txrc) of `groups` groups whose strings come from
                    the game's own text or the mod's own
                    {"lang": "en", "groups": 17, "strings": [[group, {"game": [group, index]} | {"text": "..."}], ...]}
@@ -977,8 +979,9 @@ def _def_clone(src, p, pkg=None):
         else:
             n = int(t[6:])
             out[off:off + n] = v.encode("ascii").ljust(n, b"\0")
-    if "seat" in p:
-        struct.pack_into(TYPES["u32"][0], out, 0x04, p["seat"])
+    if "seat" in p:   # ("parking": a benched character's parking id 17-31, CHARACTER_ROSTER_DESIGN §7, which the
+        # Mod Loader alone adds after the parse, modpackage.bench: the id is the parking id, the module name the seat's)
+        struct.pack_into(TYPES["u32"][0], out, 0x04, p.get("parking", p["seat"]))
         out[SEAT_NAME_AT:SEAT_NAME_AT + SEAT_NAME_LEN] = ("Test%d" % p["seat"]).encode("ascii").ljust(SEAT_NAME_LEN, bytes(1))
     if p["text_ids"]:
         _set_text_ids(out, p["text_ids"], pkg, "def-clone")

@@ -1,10 +1,10 @@
 // bh_strike.h: attack areas, the guard box and the nearest enemy (SHIELD_ROD_BEHAVIOUR_PLAN.md parts G and H),
 // included by bh_api.h inside namespace bh after bh_net.h. Lua:
-//   hod.strike{owner = p, x, y, hw, hh, power [, elements = bits, repeat = s, key = 0-3, life = s, regions = bool]}
+//   hod.strike{owner = p, x, y, hw, hh, power [, elements = bits, repeat = s, key = 0-127, life = s, regions = bool]}
 //     -> strike or nil: an attack area the game resolves as its own (shieldrod.h's hit/area_hit: the game's collider
 //     alloc/init/submit, its methods the proxy's thunks): centre (x, y), half sizes hw, hh (1-4096 px), power (the
 //     damage the game takes: > 0, ≤ 1e6; the mod applies its own formula), elements (hod.elements bits), repeat (the
-//     game's repeat-hit window, 0-2 s, default 1; written ["repeat"] = s: a Lua keyword), key (strikes with one key share the target's repeat immunity;
+//     game's repeat-hit window, 0-2 s, default 1; written ["repeat"] = s: a Lua keyword), key (0-127: strikes with one key share the target's repeat immunity;
 //     default none), life (0.01-0.5 s, default 0.12), regions (clip to the stage and make one per collision region,
 //     as area_hit). p this machine's live player (strikes hit only on the caster's machine); a game call (nil outside
 //     a hook that runs game code here, or off the stage); at most 768 live per mod (nil past it).
@@ -35,7 +35,7 @@
 //     inventory (the byte >> 4); p must be this machine's player; nil for a remote player or an item that doesn't exist.
 //   These hooks are installed only for mods whose Lua source names them (or WASM imports them), at boot (the box
 //   table: a source naming enemy_boxes, or naming both strike and target).
-// WASM: strike(p, f64 x, y, hw, hh, power, i32 elements, f64 repeat, i32 key (-1 none), f64 life, i32 regions) -> i32
+// WASM: strike(p, f64 x, y, hw, hh, power, i32 elements, f64 repeat, i32 key (-1 none, else 0-127), f64 life, i32 regions) -> i32
 //   handle (0 none; power < 0: an ally strike (G5), elements 0); strike_touched(h) -> i32; guard_box(p, f64* dst4) -> i32 1 / 0; nearest_enemy(f64 x, y, r,
 //   f64* dst2) -> i32 handle (0 none); strike_target(p, f64 x, y, hw, hh, power, i32 elements, f64 repeat, i32 key,
 //   f64 life, i32 enemy, f64 min_y (-inf none)) -> i32 handle (0 none); enemy_boxes(f64 x, y, hw, hh, i32 enemy (0 any),
@@ -45,6 +45,15 @@
 // (included by bh_api.h inside namespace bh)
 
 static const int kMaxStrikeSlots = 2048, kStrikesPerMod = 768;   // (Fire: ~228 areas a 6-frame pulse, 3 pulses live)
+
+// Repeat keys (hod.strike `key` 0-127): the collider's +0x9F byte, which 82484180 hands to the shape registration
+// 823C4C40 (request +40). A target's repeat history (8224E4E8 / 8224AEA0) matches (key & 0xFFFF) | the team bit of
+// the attack flags (1 -> 0x80000000, 2 -> 0x40000000, 4 -> 0x20000000), in one table per attacking owner online with
+// two or more players and in one shared table otherwise; 0 is an ordinary key (no key: the init's 0). The exe's own
+// constant keys are 0, 1, 16 and 32 (the rest copy another collider's byte or come from weapon data), so the strikes
+// keep to 0x80-0xFF: keys 0-3 stay 0xFC-0xFF (as before), 4-127 run down from 0xFB to 0x80.
+static const int kStrikeKeyMax = 127;
+static inline uint8_t strike_key_byte(int32_t key) { return (uint8_t)(key <= 3 ? 0xFC + key : 0xFF - key); }
 struct StrikeSlot {
   uint32_t gen;        // (20 bits; bumped at each use)
   uint16_t mod;
@@ -163,6 +172,7 @@ static uint64_t strike_now(Mod& m, uint64_t ph, StrikeReq r, uint64_t target_h =
     }
   }
   ReleaseSRWLockExclusive(&g_strike_lk);
+  if (slot < 0) mod_limit(m, LIM_STRIKES, "strikes: 768 live per mod (2048 for all mods): later strikes refused");
   if (!h) return 0;
   r.owner = g;
   void* ctx = t->game_ctx;
@@ -237,8 +247,8 @@ static int api_strike(lua_State* L) {
   r.power = r.ally ? (float)strike_num(L, "power", 0, -1e6, -1e-6, true) : (float)strike_num(L, "power", 0, 1e-6, 1e6, true);
   r.repeat = (float)strike_num(L, "repeat", 1, 0, 2, false);
   r.life = (float)strike_num(L, "life", 0.12, 0.01, 0.5, false);
-  double key = strike_num(L, "key", -1, 0, 3, false);
-  if (key != -1 && key != std::floor(key)) return luaL_error(L, "hod.strike: key must be 0, 1, 2 or 3");
+  double key = strike_num(L, "key", -1, 0, kStrikeKeyMax, false);
+  if (key != -1 && key != std::floor(key)) return luaL_error(L, "hod.strike: key must be a whole number from 0 to 127");
   r.key = (int32_t)key;
   if (lua_getfield(L, 1, "elements") != LUA_TNIL) {
     int isint = 0;
@@ -385,17 +395,21 @@ static int api_enemy_boxes(lua_State* L) {
   return 1;
 }
 // hod.owned: p this machine's player (nil otherwise: a remote player's save isn't here); the count, or nil when the
-// item does not exist or no save model is there yet
+// item does not exist or no save model is there yet. p nil (Dana's request, 2026-12-04): this machine's save itself,
+// with no player (the inventory is one for every character; the menus before a stage have no player to name)
 static int owned_now(uint64_t ph, int type, int index) {
+  uint8_t* base = game_read_base();
+  if (!base || !g_game.owned) return -1;
+  if (!ph) return g_game.owned(base, type, index);
   uint32_t g = player_guest(ph);
   double local = 0;
-  uint8_t* base = game_read_base();
-  if (!g || !base || !g_game.owned || !game_field(g, PF_LOCAL, &local) || local != 1) return -1;
+  if (!g || !game_field(g, PF_LOCAL, &local) || local != 1) return -1;
   return g_game.owned(base, type, index);
 }
 static int api_owned(lua_State* L) {
-  uint64_t ph = lm_to_handle(L, 1, K_PLAYER);
-  if (!ph) return luaL_error(L, "hod.owned: the first argument must be a player");
+  uint64_t ph = 0;
+  if (!lua_isnil(L, 1) && !(ph = lm_to_handle(L, 1, K_PLAYER)))
+    return luaL_error(L, "hod.owned: the first argument must be a player or nil (this machine's save)");
   int type = -1, isint = 0;
   lua_Integer index = 0;
   if (lua_gettop(L) >= 3) {   // (p, kind, index)
@@ -410,6 +424,22 @@ static int api_owned(lua_State* L) {
   int n = owned_now(ph, type, (int)index);
   if (n < 0) lua_pushnil(L);
   else lua_pushinteger(L, n);
+  return 1;
+}
+// hod.saved_equip(character, slot) -> item or nil (Dana's request, 2026-12-04): character 1..16's equipment slot 0..14 as
+// this machine's save holds it (0 an empty slot), any time, no player needed (the menus before a stage, where the
+// `menu` event names none; a host character's number is its `characters` data file's `id`); nil before the game
+// object is made. The live player's own slots stay `hod.get(p, "equip.N")`.
+static int api_saved_equip(lua_State* L) {
+  int isint = 0, isint2 = 0;
+  lua_Integer character = lua_tointegerx(L, 1, &isint), slot = lua_tointegerx(L, 2, &isint2);
+  if (!isint || character < 1 || character > 16) return luaL_error(L, "hod.saved_equip: character must be 1..16");
+  if (!isint2 || slot < 0 || slot > 14) return luaL_error(L, "hod.saved_equip: slot must be 0..14");
+  lm_charge(L, kGetCost);
+  uint8_t* base = game_read_base();
+  int64_t item = base && g_game.saved_equip ? g_game.saved_equip(base, (int)character, (int)slot) : -1;
+  if (item < 0) lua_pushnil(L);
+  else lua_pushinteger(L, (lua_Integer)item);
   return 1;
 }
 
@@ -430,7 +460,7 @@ m3ApiRawFunction(wapi_strike) {
   bool ally = power < 0;   // (G5: a negative power is an ally strike, no elements)
   if (!(x >= -1e7 && x <= 1e7 && y >= -1e7 && y <= 1e7 && hw >= 1 && hw <= 4096 && hh >= 1 && hh <= 4096 &&
         (ally ? power >= -1e6 && power <= -1e-6 && elements == 0 : power > 0 && power <= 1e6) && rep >= 0 &&
-        rep <= 2 && key >= -1 && key <= 3 && life >= 0.01 && life <= 0.5 && elements >= 0 && elements <= 0xFFE0 &&
+        rep <= 2 && key >= -1 && key <= kStrikeKeyMax && life >= 0.01 && life <= 0.5 && elements >= 0 && elements <= 0xFFE0 &&
         !(elements & 0x1F)))
     m3ApiTrap("hod.strike: an argument out of range");
   if (!wh) m3ApiTrap("hod.strike: the first argument must be a player");
@@ -498,7 +528,7 @@ m3ApiRawFunction(wapi_strike_target) {
   m3ApiGetArg(int32_t, we);
   m3ApiGetArg(double, min_y);
   if (!(x >= -1e7 && x <= 1e7 && y >= -1e7 && y <= 1e7 && hw >= 1 && hw <= 4096 && hh >= 1 && hh <= 4096 &&
-        power > 0 && power <= 1e6 && rep >= 0 && rep <= 2 && key >= -1 && key <= 3 && life >= 0.01 && life <= 0.5 &&
+        power > 0 && power <= 1e6 && rep >= 0 && rep <= 2 && key >= -1 && key <= kStrikeKeyMax && life >= 0.01 && life <= 0.5 &&
         elements >= 0 && elements <= 0xFFE0 && !(elements & 0x1F) && min_y <= 1e7 &&
         (min_y >= -1e7 || min_y == -INFINITY)))
     m3ApiTrap("hod.strike_target: an argument out of range");
@@ -551,10 +581,21 @@ m3ApiRawFunction(wapi_owned) {
   m3ApiGetArg(int32_t, wh);
   m3ApiGetArg(int32_t, kind);
   m3ApiGetArg(int32_t, index);
-  if (!wh) m3ApiTrap("hod.owned: the first argument must be a player");
   if (kind == -1 ? !(index >= 1 && index <= 0x208A) : !(kind >= 1 && kind <= 15 && index >= 0 && index <= 0xFFFF))
     m3ApiTrap("hod.owned: bad kind or index");
   if (!wm_pay(runtime, kGetCost * 2)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wh) m3ApiReturn(owned_now(0, kind, index));   // (p 0: this machine's save, no player; Dana's request 2026-12-04)
   uint64_t ph = wg_player(wh);
   m3ApiReturn(ph ? owned_now(ph, kind, index) : -1);
+}
+// saved_equip(character, slot) -> i32: the item in character 1..16's slot 0..14 in this machine's save; -1 nil
+m3ApiRawFunction(wapi_saved_equip) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, character);
+  m3ApiGetArg(int32_t, slot);
+  if (character < 1 || character > 16 || slot < 0 || slot > 14) m3ApiTrap("hod.saved_equip: character 1..16, slot 0..14");
+  if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint8_t* base = game_read_base();
+  int64_t item = base && g_game.saved_equip ? g_game.saved_equip(base, character, slot) : -1;
+  m3ApiReturn(item < 0 || item > 0x7FFFFFFF ? -1 : (int32_t)item);
 }

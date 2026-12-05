@@ -1,7 +1,7 @@
 """The tools' version: the release package's name, the program's file properties, both pages and start-up messages,
 and the "made with" stamp every file the tools write carries (levels, share packs, .hodchapter, .hodmod)."""
-VERSION = "0.7.3-SUPERALPHA"
-NUMERIC = "0.7.3.0"   # (the Windows file version: four numbers)
+VERSION = "0.8.0-SUPERALPHA"
+NUMERIC = "0.8.0.0"   # (the Windows file version: four numbers)
 NAME = "HoD Level Editor and Mod Loader"
 
 EDITOR = "HoD Level Editor"
@@ -38,6 +38,8 @@ LOADER = "HoD Mod Loader"
 #  10  patrol paths (a layer's paths [{id, points, mode, speed, pause, resume}] and enemy placements' path: the engine
 #      kind enemy_paths, hodlib/enemypaths.py); an older editor drops them on save. Only levels with an enemy linked
 #      to a path are saved as 10 (editor.js levelFormatOf)
+#  11  tiles or a far background from the player's own ROMs (a custom tileset whose tileset.json holds a ROM recipe,
+#      far_rom: hodlib/romtiles.py); an older editor would drop far_rom and share or export the ROM's art
 # Each number includes what the lower ones mean: a level is saved as the highest number whose rule it meets.
 # Identity keys (docs/research/UUID_IDENTITY_DESIGN.md 11, checked against 0.5.5-SUPERALPHA's editor) need no number:
 # uuid, forked_from and same_level_as are top-level keys, which every editor since 0.0.3-ALPHA keeps when it saves;
@@ -48,7 +50,7 @@ LOADER = "HoD Mod Loader"
 # The Survival layer (survival, survival_hard: hodlib/survivalarena.py) needs no number either: top-level keys an older
 # editor keeps; it only builds the level without the layer's two set files (no arena), and its share pack check skips
 # them.
-LEVEL_FORMAT = 10
+LEVEL_FORMAT = 11
 
 # Share packs (.hodlevel.zip, "version" in their manifest; hodlib/sharepack.py): an importer refuses a higher version
 # than it knows as "made with a newer version of the tools".
@@ -63,7 +65,9 @@ LEVEL_FORMAT = 10
 #      without saying it needs the Extended collision game mod
 #   7  a shape table (custom collision shapes; the level is format 9): an older editor would misread the codes
 #   8  patrol paths (the level is format 10): an older editor would drop them
-SHARE_PACK_VERSION = 8
+#   9  ROM tiles (the level is format 11): a ROM tileset comes as its recipe only (no tiles.png), drawn by the
+#      importer's own ROM; an older editor would skip it
+SHARE_PACK_VERSION = 9
 
 
 def made_with(tool, **extra):

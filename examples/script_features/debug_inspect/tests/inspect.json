@@ -1,0 +1,13 @@
+{
+ "name": "fields, hooks, a measured sum, a net message and the stage's stats",
+ "fields": {"hp": 120, "hp_max": 200},
+ "steps": [
+  {"event": "update", "expect": {"log": ["field hp = 120", "field hp_max = 200",
+                                         "hook host:charlotte constructor: unchecked (not in memory)"]}},
+  {"event": "input", "held": 16, "pressed": 16,
+   "expect": {"calls": ["spawn_event"], "log": ["the sum took", "net send: name=ping value=65260 size=2 from=p1: sent"]}},
+  {"event": "update", "expect": {"log": ["net recv: name=ping value=65260 size=2 from=p1 (local)",
+                                         "ping 65260 from player 0"]}},
+  {"event": "stage_end", "expect": {"log": ["costliest handler:", "measure sum: n=1 instructions", "stats: "]}}
+ ]
+}

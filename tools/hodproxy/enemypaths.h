@@ -11,7 +11,8 @@
 //   path:n / path:h ...                         boss_rules.txt) walks path <id>; :n / :h one difficulty only
 //   pts <stage> <id> <mode> <speed> <pause> <resume> x y x y ...
 //                                               path <id> of that stage: mode 0 loop, 1 there and back, 2 once (then
-//                                               it stands); speed px/s (1-480); pause frames at each point (0-600);
+//                                               it stands); speed px/s (1-480); pause at each point in 60ths of a
+//                                               second (0-600: "frames" at 60 fps; timed by the game's dt);
 //                                               resume 1: back on the path when the class is idle again; 2-32 points,
 //                                               pixel coordinates of the stage
 //   drop <stage> <paths> <placements>           the Mod Loader left that stage out (the tables were full): logged
@@ -38,7 +39,12 @@ constexpr uint32_t kFnSetAnim = 0x8225CEC0;          // (sprite, anim, loop, for
 constexpr uint32_t kFnSpriteFlipLeaf = 0x8225C258;   // (a sprite vtable's vt+0x70 the face helper calls)
 constexpr int kMaxPaths = 1024, kMaxPts = 32, kMaxRows = 4096, kMaxRec = 128;   // (every custom chapter of a Start
 // together, hodlib/enemypaths.py MAX_PATHS / MAX_ROWS: about 320 KB + 270 KB of tables, read once at boot)
-constexpr int kStuckFrames = 120;   // (2 s at 60 fps without 1 px of progress: on to the next point)
+// (the timers below count seconds of the game's own frame time, the dt (f1) its integrate 0x82241F10 moves the
+// enemy by (pos += vel * f1): two machines at different frame rates keep the same pauses (ONLINE_SYNC_AND_DESYNC.md
+// §1.6: every machine runs the paths itself). The pause file field stays in 60ths of a second)
+constexpr float kStuckSecs = 2.f;   // (2 s without 1 px of progress: on to the next point)
+constexpr float kFrameDt = 1.f / 60.f;   // (a record's dt before its first integrate)
+constexpr uint32_t kCtxF1 = 0x158;   // (f1 in the guest context, as hodproxy.cpp bcx_call passes it)
 
 // The classes a path may move (read in each class's code, docs/research/ai_copies/*.md; ENEMY_PATROL_PATHS.md §4):
 // its vtable, the state field (u32), the idle states (bit n), a flyer (its vy follows the path too), its own walk
@@ -70,7 +76,18 @@ struct Class {
   bool no_resume = false;
   uint8_t flips_a = 0;
   uint16_t xs_off = 0;
+  // A class with no walk, which moves by its own hops (Glasya Labolas): the hook writes no velocity; at its idle
+  // animation's loop end (+260's first sprite +74 reads 0, as its own idle checks) it turns it toward the point, asks its
+  // own room-ahead test fn_room(obj, 1) and starts its own hop as its idle does (state = hop_state, step_off = 0); the
+  // game's code then plays and moves the hop and comes back to idle. fn_sight(obj): its own sight test; while it is awake
+  // (flag_off set) and that test is false for kLoseSecs in a row with the path's Resume on, flag_off is cleared between
+  // its moves (in an idle state), so it is idle again and goes back to its path (its idle sets the flag again on sight)
+  uint32_t hop_state = 0;
+  uint16_t step_off = 0;
+  uint32_t fn_room = 0, fn_sight = 0;
 };
+constexpr float kLoseSecs = 3.f;   // (3 s without its sight test seeing the player: lost)
+constexpr int kHopTries = 3;       // (hops in a row with no progress, or refused for lack of room: on to the next point)
 constexpr uint32_t kStandIn = 0x821E1960;   // (every DLC enemy's exe object: vt+116 is the integrate 0x82241F10 too)
 constexpr uint32_t kDllObj = 62424;         // (the stand-in's module object)
 constexpr uint32_t kDllState = 17600;       // (every decoded module's state field)
@@ -100,9 +117,13 @@ static const Class kClasses[] = {
     // Witch (majo, a flyer): state 0 waits (animation 0 set on entering it); a living player within 320 px wakes her
     {"majo", 0x821E38A0, 0xF3A4, 1u << 0, true, -1, -1, true},
     // Glasya Labolas (grasha): state 1 is its idle and also its fight hub, so it is idle only while its alert flag
-    // +0xF3F4 reads 0 (its sight box and ray checks, 0x82322610, set it for good) and never resumes; it has no walk
-    // animation (it hops): it slides in its idle pose. Turned by the face helper (its own turn 0x823213F8 calls it)
-    {"grasha", 0x821E4238, 0xF3A4, 1u << 1, false, -1, -1, true, false, false, 0, 2, 0, 0, false, 0xF3F4, 0, true},
+    // +0xF3F4 reads 0 (the idle's first test sets it when its sight test 0x82322610 sees a player: box and rays). It
+    // has no walk animation: it moves by its own lunge, state 4 from step +0xF3D0 = 0 (animation 13 x 6 loops, then
+    // the hop 14 at 90 px/s), which its idle starts after the room test 0x82322E38(obj, 1); the hook starts the same
+    // hop toward the path's point. Its side +0xF3E0 is read from its sprite's flip at each think's start, so the face
+    // helper turns it (its own turn 0x823213F8 calls it). Lost for kLoseSecs: the flag cleared, back to its path
+    {"grasha", 0x821E4238, 0xF3A4, 1u << 1, false, -1, -1, true, false, false, 0, 2, 0, 0, false, 0xF3F4, 0, false, 0, 0,
+     4, 0xF3D0, 0x82322E38, 0x82322610},
     // Succubus (sakyu) placed with "No disguise": her state +0xF3A8 is a handler's address, idle while it is
     // 0x823489B0 (she stays put; a disguised one waits as the woman in another handler and is never steered); her
     // walk and stand are one animation (nothing played). Turned as her turns 0x82348158 / 0x823478E4 do: sprite 0's
@@ -144,7 +165,9 @@ struct Rec {
   uint32_t handle, obj;
   int cls, path;
   int wp, dir;           // (the point it walks to; +1 / -1 along the path)
-  int wait, stuck;       // (frames)
+  float wait, stuck;     // (seconds left of its pause; seconds without progress)
+  float dt;              // (the game's frame time its last integrate moved it by: the timers' and path_step's)
+  int tries;             // (a hop class: hops in a row with no progress, hop_tried)
   float best;            // (the nearest it got to wp since it set out for it)
   bool done, woke;       // (a "once" path ended; the class left idle: with resume 0 it is never steered again)
   bool walking;          // (its walk animation was played: the stand one goes back when it stops)
@@ -153,6 +176,9 @@ struct Rec {
   bool ai;               // (AI-only: an Enemy Maker copy's "replace" AI or "extend" AI on a class the hook can't move,
                          // or a scripted enemy (a "*" row): the hook never steers it; its AI's `move path` or its
                          // script's hod.enemy_path ask path_step; cls is -1 when the hook has no class row for it)
+  bool hopping;          // (a hop class: the hook started its own hop, which runs until it is idle again)
+  float hop_x0, hop_len; // (where that hop set out; how far its hops go, measured: 0 before the first)
+  float lost;            // (seconds in a row awake without its sight test seeing a player)
 };
 static Path g_paths[kMaxPaths];
 static Row g_rows[kMaxRows];
@@ -163,7 +189,7 @@ static char g_stage[32];
 static bool g_loaded, g_ok;
 static SRWLOCK g_boot_lock = SRWLOCK_INIT, g_lock = SRWLOCK_INIT;
 static volatile LONG g_logged_rec, g_logged_full, g_logged_class, g_logged_move, g_logged_wake, g_logged_face,
-    g_logged_ai, g_logged_boss, g_logged_step;
+    g_logged_ai, g_logged_boss, g_logged_step, g_logged_hop, g_logged_lost;
 
 static int32_t spawn_x(uint32_t x) { return (int32_t)(int16_t)(uint16_t)x >> 1; }   // (as bossrules.h)
 static int32_t spawn_y(uint32_t y) {
@@ -265,6 +291,7 @@ static bool parse(const std::string& text, char* why, size_t whyn) {
 static void note_ai_moved(uint32_t obj);
 static int path_step(uint8_t* b, uint32_t obj, double speed, bool fly, double* vx, double* vy);
 static int path_has(uint8_t* b, uint32_t obj);
+static int path_anim(uint8_t* b, uint32_t obj, int k);
 static bool ready() {
   AcquireSRWLockExclusive(&g_boot_lock);
   if (!g_loaded) {
@@ -277,7 +304,8 @@ static bool ready() {
     else if (!parse(text, why, sizeof why)) logf("kinds: enemy_paths off (enemy_paths.txt %s)", why);
     else logf("kinds: enemy_paths on (%d placements on %d paths)", g_nrows, g_npaths), g_ok = true;
 #ifdef ENEMYPATHS_HOST
-    if (g_ok) g_ep_ai_moved = &note_ai_moved, g_ep_path_step = &path_step, g_ep_path_has = &path_has;
+    if (g_ok) g_ep_ai_moved = &note_ai_moved, g_ep_path_step = &path_step, g_ep_path_has = &path_has,
+               g_ep_path_anim = &path_anim;
 #endif
   }
   bool ok = g_ok;
@@ -403,6 +431,7 @@ static void spawn(const hub::Next& next, void* ctx, uint8_t* b) {
       Rec& rc = g_rec[s];
       rc = Rec{};
       rc.handle = h, rc.obj = obj, rc.cls = cls, rc.path = g_rows[hit].path, rc.dir = 1, rc.best = 1e30f, rc.ai = ai;
+      rc.dt = kFrameDt;
       // (it sets out for the point nearest its spawn; an AI-only one by x and y, its kind not known here)
       float bx = gc::rdf(b, obj + 88), by = gc::rdf(b, obj + 92), bd = 1e30f;
       for (int i = 0; i < p.n; i++) {
@@ -437,28 +466,46 @@ static bool advance(const Path& p, Rec& r) {
 }
 
 // One frame along path p for record r standing at (x, y), at sp px/s: the velocity toward its point in vx / vy (a
-// flyer x and y, else x only) and that point in tx / ty; it pauses p.pause frames at each point and goes on to the next
-// when there, or when it made no progress for kStuckFrames. 1 moving, 0 waiting (its pause), 2 a "once" path ended
+// flyer x and y, else x only) and that point in tx / ty; it pauses p.pause / 60 s at each point and goes on to the
+// next when there, or when it made no progress for kStuckSecs (both timed by r.dt, the game's frame time). 1 moving, 0 waiting (its pause), 2 a "once" path ended.
+// arrive: how near counts as there (a hop class's is about half its hop); frames: false for a hop class, whose
+// progress is judged per hop (hop_tried), not per frame
 static int step(Rec& r, const Path& p, float x, float y, bool flyer, float sp, float* vx, float* vy, float* tx,
-                float* ty) {
+                float* ty, float arrive = 4.f, bool frames = true) {
   *vx = *vy = 0.f, *tx = x, *ty = y;
   if (r.done) return 2;
-  if (r.wait > 0) return r.wait--, 0;
+  if (r.wait > 1e-4f) return r.wait -= r.dt, 0;   // (a pause of n 60ths: n calls at 60 fps)
   *tx = p.x[r.wp], *ty = p.y[r.wp];
   float dx = *tx - x, dy = flyer ? *ty - y : 0.f, d = sqrtf(dx * dx + dy * dy);
-  if (d < 4.f) {   // (there: pause, then the next point)
-    r.wait = p.pause, r.best = 1e30f, r.stuck = 0;
+  if (d < arrive) {   // (there: pause, then the next point)
+    r.wait = p.pause / 60.f, r.best = 1e30f, r.stuck = 0;
     if (!advance(p, r)) r.done = true;
     return r.done ? 2 : 0;
   }
+  if (!frames) {
+    *vx = dx / d * sp, *vy = dy / d * sp;
+    return 1;
+  }
   if (d < r.best - 1.f) r.best = d, r.stuck = 0;
-  else if (++r.stuck > kStuckFrames) {   // (no progress: a wall or a ledge the path didn't foresee)
+  else if ((r.stuck += r.dt) > kStuckSecs + 1e-4f) {   // (no progress: a wall or a ledge the path didn't foresee)
     r.best = 1e30f, r.stuck = 0;
     if (!advance(p, r)) r.done = true;
   }
   *vx = dx / d * sp, *vy = dy / d * sp;
   return 1;
 }
+// A hop class about to hop toward its point, d away (room: its own room-ahead test passed): true to start the hop.
+// kHopTries hops in a row that got no nearer, or refused for lack of room: on to the next point instead (as step's
+// stuck rule; a "once" path then ends)
+static bool hop_tried(Rec& r, const Path& p, float d, bool room) {
+  if (room && d < r.best - 4.f) return r.best = d, r.tries = 0, true;
+  if (++r.tries < kHopTries) return room;
+  r.best = 1e30f, r.tries = 0;
+  if (!advance(p, r)) r.done = true;
+  return false;
+}
+// how near a hop class counts as at its point: about half a hop (as measured; 24 px before the first)
+static float hop_arrive(const Rec& r) { return r.hop_len > 8.f ? fmaxf(12.f, 0.6f * r.hop_len) : 24.f; }
 // the live record of obj (-1: none; a freed one's slot is cleared), under g_lock
 static int find_rec(uint8_t* b, uint32_t obj) {
   for (int i = 0, n = (int)g_nrec; i < n; i++)
@@ -499,6 +546,32 @@ static int path_has(uint8_t* b, uint32_t obj) {
   int s = find_rec(b, obj);
   ReleaseSRWLockExclusive(&g_lock);
   return s >= 0 ? 1 : 0;
+}
+// The picture for path_step's answer k (`move path`, hodai_exe.h move 9; -1: none to play). An AI that walks its path
+// moved it with its class's own idle picture (the stand), so it slid (owed game test 303, 2026-12-05): its class's walk
+// when it moves and its first sprite shows the stand, the stand when it waits there and the sprite shows the walk, as
+// integrate plays them for a path it walks itself. A class the hook has no row for, a DLC or hop class, a copy whose own
+// think is not in its idle state (extend: its own code draws that) and any other animation: nothing
+static int path_anim(uint8_t* b, uint32_t obj, int k) {
+  if (k < 0 || !InterlockedCompareExchange(&g_nrec, 0, 0)) return -1;
+  AcquireSRWLockExclusive(&g_lock);
+  int s = find_rec(b, obj), cls = s >= 0 ? g_rec[s].cls : -1;
+  bool ai = s >= 0 && g_rec[s].ai;
+  ReleaseSRWLockExclusive(&g_lock);
+  if (cls < 0) return -1;
+  const Class& c = kClasses[cls];
+  if (c.dll || c.hop_state || c.walk_anim < 0 || c.stand_anim < 0 || c.walk_anim == c.stand_anim) return -1;
+  if (!ai) {   // (an "extend" copy: its own think runs; only in its idle state)
+    uint32_t st = gc::rd(b, obj + c.state_off);
+    if (!(c.fn_idle ? st == c.fn_idle : st < 32 && (c.idle >> st & 1))) return -1;
+  }
+  uint32_t lo = gc::rd(b, obj + 264), hi = gc::rd(b, obj + 268);
+  if (lo < 0x10000 || hi <= lo || hi - lo > 64 * 4) return -1;
+  uint32_t spr = gc::rd(b, lo);
+  if (spr < 0x10000 || !hubcore::block_ok(b, spr, 0x50)) return -1;
+  int cur = hubcore::rd16(b, spr + 8);
+  if (k == 1) return cur == c.stand_anim ? c.walk_anim : -1;
+  return cur == c.walk_anim ? c.stand_anim : -1;
 }
 
 // the guest point the face helper reads (8 bytes of the feature's own block)
@@ -583,6 +656,12 @@ static void dll_play(uint8_t* b, uint32_t d, int anim) {
   hubcore::wr8(b, p + 28, 1);
 }
 
+// the integrate's dt (f1: it moves the enemy by velocity * f1); one that can't be a frame's: kFrameDt
+static float frame_dt(void* ctx) {
+  double d;
+  memcpy(&d, (uint8_t*)ctx + kCtxF1, 8);
+  return std::isfinite(d) && d > 0.0 && d <= 0.25 ? (float)d : kFrameDt;
+}
 // 0x82241F10, the integrate (r3 the object): a recorded object whose class is idle moves by the path's velocity for
 // this call; the class's own velocity is put back after it
 static void integrate(const hub::Next& next, void* ctx, uint8_t* b) {
@@ -595,6 +674,7 @@ static void integrate(const hub::Next& next, void* ctx, uint8_t* b) {
     return next(ctx, b);
   }
   Rec& r = g_rec[s];
+  r.dt = frame_dt(ctx);   // (every frame, AI-only ones too: path_step's timers run on it)
   if (r.ai) {   // (AI-only: its AI or script moves it, through path_step)
     ReleaseSRWLockExclusive(&g_lock);
     return next(ctx, b);
@@ -608,8 +688,18 @@ static void integrate(const hub::Next& next, void* ctx, uint8_t* b) {
     return next(ctx, b);
   }
   uint32_t state = gc::rd(b, (c.dll ? dm : obj) + c.state_off);
-  bool idle = !hubcore::rd8(b, obj + 466) && !(c.flag_off && hubcore::rd8(b, obj + c.flag_off)) &&
-              (c.fn_idle ? state == c.fn_idle : state < 32 && (c.idle >> state & 1));
+  bool alive = !hubcore::rd8(b, obj + 466);
+  bool idle_state = c.fn_idle ? state == c.fn_idle : state < 32 && (c.idle >> state & 1);
+  bool idle = alive && !(c.flag_off && hubcore::rd8(b, obj + c.flag_off)) && idle_state;
+  if (c.hop_state && r.hopping) {
+    if (alive && state == c.hop_state) {   // (its own hop, started for the path: the game's code runs it)
+      ReleaseSRWLockExclusive(&g_lock);
+      return next(ctx, b);
+    }
+    r.hopping = false;   // (the hop is over: how far it went, for the next arrival)
+    float len = fabsf(gc::rdf(b, obj + 88) - r.hop_x0);
+    if (idle && std::isfinite(len) && len > 4.f && len < 400.f) r.hop_len = r.hop_len > 0.f ? (r.hop_len + len) / 2 : len;
+  }
   if (!idle && !r.seen_idle) {   // (a class's one-frame start state, e.g. the Minotaur's 0: not a wake)
     ReleaseSRWLockExclusive(&g_lock);
     return next(ctx, b);
@@ -618,9 +708,31 @@ static void integrate(const hub::Next& next, void* ctx, uint8_t* b) {
     bool first = !r.woke;
     r.woke = true;
     r.walking = false;   // (its own wake plays its own animation: nothing is put back)
+    // (a class with its own sight test, awake for good by its flag: lost for kLoseSecs with Resume on -> the flag
+    // cleared between its moves, so it is idle again and back on its path; its idle sets the flag again on sight)
+    bool watch = alive && c.fn_sight && c.flag_off && p.resume && !r.done && !r.ai_moved;
+    const uint32_t handle = r.handle;
     ReleaseSRWLockExclusive(&g_lock);
     if (first && !InterlockedExchange(&g_logged_wake, 1))
       logf("enemy-paths: a %s left its idle state (%u): the game's own AI has it now", c.name, (unsigned)state);
+    if (watch) {
+      uint64_t a[1] = {obj}, seen = 1;
+      bool ok = hub::call(ctx, b, c.fn_sight, a, 1, &seen);
+      bool cleared = false;
+      AcquireSRWLockExclusive(&g_lock);
+      int s2 = gc::entity_of(b, handle) == obj ? find_rec(b, obj) : -1;
+      if (s2 >= 0 && ok) {
+        Rec& q = g_rec[s2];
+        q.lost = (seen & 0xFF) ? 0.f : q.lost + q.dt;
+        if (q.lost >= kLoseSecs - 1e-4f && idle_state && hubcore::rd8(b, obj + c.flag_off)) {
+          hubcore::wr8(b, obj + c.flag_off, 0);
+          q.lost = 0, cleared = true;
+        }
+      }
+      ReleaseSRWLockExclusive(&g_lock);
+      if (cleared && !InterlockedExchange(&g_logged_lost, 1))
+        logf("enemy-paths: a %s lost the player for %d s: back to its path", c.name, (int)kLoseSecs);
+    }
     return next(ctx, b);
   }
   r.seen_idle = true;
@@ -628,7 +740,42 @@ static void integrate(const hub::Next& next, void* ctx, uint8_t* b) {
     ReleaseSRWLockExclusive(&g_lock);
     return next(ctx, b);
   }
-  if (r.woke) r.woke = false, r.best = 1e30f, r.stuck = 0;   // (idle again: back on the path)
+  if (r.woke) r.woke = false, r.best = 1e30f, r.stuck = 0, r.tries = 0, r.lost = 0;   // (idle again: back on the path)
+  if (c.hop_state) {   // (no velocity: its own hop, started at its idle loop's end as its own idle starts one)
+    float hx = gc::rdf(b, obj + 88), hy = gc::rdf(b, obj + 92), hvx, hvy, htx, hty;
+    if (!std::isfinite(hx) || !std::isfinite(hy)) {
+      ReleaseSRWLockExclusive(&g_lock);
+      return next(ctx, b);
+    }
+    int k = step(r, p, hx, hy, false, p.speed, &hvx, &hvy, &htx, &hty, hop_arrive(r), false);
+    uint32_t lo = gc::rd(b, obj + 264), spr = lo >= 0x10000 ? gc::rd(b, lo) : 0;
+    bool loop_end = spr >= 0x10000 && hubcore::block_ok(b, spr, 0x50) && !hubcore::rd8(b, spr + 74);
+    const uint32_t handle = r.handle;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (k == 1 && loop_end) {
+      // (facing away: turned now and the hop waits for the next loop's end, since its side and its room test read
+      // the sprite's flip as its next think finds it)
+      if (fabsf(htx - hx) > 1.f && (htx > hx) != (gc::rdf(b, obj + 120) > 0.f)) {
+        face(ctx, b, obj, htx, hy);
+      } else {
+        uint64_t a[2] = {obj, 1}, room = 0;
+        bool ok = hub::call(ctx, b, c.fn_room, a, 2, &room);
+        bool go = false;
+        AcquireSRWLockExclusive(&g_lock);
+        int s2 = gc::entity_of(b, handle) == obj ? find_rec(b, obj) : -1;
+        if (s2 >= 0 && ok && hop_tried(g_rec[s2], p, fabsf(htx - hx), (room & 0xFF) != 0)) {
+          Rec& q = g_rec[s2];
+          gc::wr(b, obj + c.state_off, c.hop_state);
+          gc::wr(b, obj + c.step_off, 0);
+          q.hopping = true, q.hop_x0 = hx, go = true;
+        }
+        ReleaseSRWLockExclusive(&g_lock);
+        if (go && !InterlockedExchange(&g_logged_hop, 1))
+          logf("enemy-paths: a %s hops along its path (its own hop)", c.name);
+      }
+    }
+    return next(ctx, b);
+  }
   float x = gc::rdf(b, obj + 88), y = gc::rdf(b, obj + 92), vx, vy, tx, ty;
   int k = step(r, p, x, y, c.flyer, p.speed, &vx, &vy, &tx, &ty);
   bool moving = k == 1, turn = false;

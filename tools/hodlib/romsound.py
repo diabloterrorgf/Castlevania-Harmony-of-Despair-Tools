@@ -1,5 +1,6 @@
-"""Generic ROM sound: HoD XACT voice/effect banks made from sounds of the player's own Circle of the Moon (GBA), Order
-of Ecclesia, Dawn of Sorrow or Portrait of Ruin (NDS) ROM, as a mod's data says (resource recipe kind "rom-sound", docs/research/ROM_ART_RECIPES.md 7).
+"""Generic ROM sound: HoD XACT voice/effect banks made from sounds of the player's own Castlevania ROMs (the GBA, NDS
+and NES games, SotN's disc, Rusty's PC-98 disk) or DxLib games, as a mod's data says (resource recipe kind "rom-sound",
+docs/research/ROM_ART_RECIPES.md 7).
 No mod's sounds are listed here: a .hodmod names the ROM, the sounds, the conversion and the banks with their cue
 names; the built-in mods' banks are data too (hodlib/rom_art/nathan_bank.json, cotm_voices.json).
 
@@ -11,8 +12,13 @@ names; the built-in mods' banks are data too (hodlib/rom_art/nathan_bank.json, c
 
 Sources (one table per ROM; each sound is decoded to PCM16, converted to the bank's rate and channels, trimmed and
 faded as cotm_nathan_audio does, then cut, gained and written):
-  m4a-song   (AAME)  {"song": m4a song number, "seconds": render length}: gba_m4a's renderer (44.1 kHz stereo), then
-                     cotm_nathan_audio.convert (rate 44100 / 22050 / 11025: a box average)
+  m4a-song   (AAME, and the GBA Harmony of Dissonance and Aria of Sorrow releases, the Double Packs' too)  {"song":
+                     m4a song number, "seconds": render length}: gba_m4a's renderer (44.1 kHz stereo), then
+                     cotm_nathan_audio.convert (rate 44100 / 22050 / 11025: a box average). A Double Pack release
+                     (BXKE-ACH ...) plays its own game's engine on the 16 MB cart (ROMS' "m4a_from", "songs")
+  nes-sound  (NES-CV1-USA, NES-CV2-USA, NES-CV3-USA)  {"sound": the driver's sound number, "seconds"}: the game's own
+                     sound driver run on a 6502 and an APU model (hodlib/nes_sound.py), 44.1 kHz mono, then the same
+                     box average to the rate
   sdat-strm  (YR9E)  {"sdat": ROM path, "strm": its name in the SDAT's symbol table, "seconds"}: a stream (OoE's voices
                      and many effects), PCM8 / PCM16 / IMA-ADPCM, mono or stereo
   sdat-wave  (YR9E)  {"sdat", "swar": wave archive name, "wave": index, "seconds"}: one wave of a wave archive
@@ -21,9 +27,39 @@ faded as cotm_nathan_audio does, then cut, gained and written):
   pc98-voice (PC98-RUSTY: Rusty's PC-98 hard disk)  {"ppl": "VOICES.PPL", "ppt": "VOICES.PPT", "index": voice}:
                      a voice, 4-bit linear PCM at 16 kHz (hodlib/pc98.py)
   pc98-pps   (PC98-RUSTY)  {"pps": a .PPS file, "index": 0-13}: an effect of a PPS table (the same 4-bit PCM)
+  dxlib-wav  (RKS-STEAM, RKSF-STEAM: an installed Rosenkreuzstilette or Freudenstachel)  {"file": a .wav's path, into
+                     the game's archives (hodlib/dxlib.py: "data/sound.dat/1up.wav"), "seconds"}: a RIFF WAVE of 8- or
+                     16-bit PCM, mono or stereo, at any rate up to 48 kHz
+  png-game-wav (CSPLUS-STEAM, LAMULANA-STEAM: an installed Cave Story+ or La-Mulana)  {"file": a .wav's path in the
+                     game's folder (hodlib/cavestory_lamulana.py: "data/Sound/1.wav", "data/sound/se00.wav"),
+                     "seconds"}: the same RIFF WAVE reader (their effects are 8- or 16-bit mono PCM)
+  j2me-midi  (OOS-J2ME: Castlevania: Order of Shadows's .jar, or a .zip holding it)  {"file": a MIDI resource's
+                     number in the .jar ("186" to "227", hodlib/j2me.py), "seconds"}: the phone played its music and
+                     effects as Standard MIDI files; they are rendered by the tools' built-in synthesizer
+                     (import_music.synth_midi: the same on every PC, no SoundFont; 44.1 kHz stereo), at most `seconds`
+  png-game-ogg (CSPLUS-STEAM, LAMULANA-STEAM)  {"file": an .ogg's path in the game's folder ("data/music/00/00.ogg"),
+                     "seconds"}: its music, Ogg Vorbis, the first `seconds` decoded by ffmpeg
+                     (cavestory_lamulana.ogg_wav: the player's ffmpeg, none ships) and then read as a .wav
+  pc-wav     (LUNANIGHTS-STEAM, GESTALT-STEAM: an installed Touhou Luna Nights or Gestalt: Steam & Cinder)
+                     {"file": a sound's path into the game's data (hodlib/pcgames.py: "data.win/sounds/s02_shot",
+                     "Gestalt_Data/sharedassets2.assets/sounds/Aletheia_Jump") or an .ogg's ("data/bgm00.ogg":
+                     ffmpeg decodes it), "seconds"}: the WAVE that path gives (an Ogg file, Luna's music or a
+                     Gestalt Vorbis clip, decoded by ffmpeg: pcgames.to_wav)
+  inti-sound (COTM-STEAM, COTM2-STEAM: an installed Bloodstained: Curse of the Moon or Curse of the Moon 2)  {"file":
+                     a sound bank, its data file's name and ".snd" ("8a7537d72f7d7bb4daf959ee3ea154c4.snd"), "entry":
+                     its number in the bank (from 0), "seconds"}: the game's own waveform (hodlib/inti.decode_sound:
+                     48 kHz mono, its intro then its main part); the banks' music (MIDI and instruments) is not read.
+             (GGDP-STEAM, GGSD-STEAM: an installed Grim Guardians: Demon Purge or Gal Guardians: Servants of the Dark)
+                     {"file": a .bigrp by the game's name ("SoundAssets/GGAC2/stream/GGAC2_AMB_..._LP.bigrp") or its
+                     index record's hash ("28ef518e.bigrp"), "seconds"}: the engine's DCT codec (inti.decode_sound with
+                     the tables kept with the program's keys, inti.sound_tables; ROM_ART_RECIPES.md 17.6a)
   sotn-sound (SLUS_00067, the SotN USA disc's volume id)  {"id": DRA.BIN sound id, "bank": "common" | "SD_<name>",
                      "seconds"}: sotn_audio.build_clip (the sound table row or its script on ps1audio's SPU, 44.1 kHz
                      stereo, trimmed); reads SLUS_000.67, DRA.BIN and SERVANT/<bank>.VH/.VB
+Konami's Steam Castlevania collections (hodlib/m2collection.py, ROM_ART_RECIPES.md 19.5): the Advance Collection's GBA
+copies play m4a-song through gba_m4a.KNOWN_TABLES (their m4aSongNumStart is replaced); the Dominus Collection serves
+its own sound_data.sdat at the cartridge's path (the streams and wave archives the cartridge's but for the opening
+movie's stream, and OoE's 336 re-encoded voices), which a mod accepts by that file's sha256.
 SDAT and SotN sources are resampled to the bank's rate (linear, integer arithmetic) and mixed (L + R) / 2 for a mono
 bank.
 
@@ -41,6 +77,7 @@ from array import array
 
 from . import cotm_enemy_audio as cea
 from . import cotm_nathan_audio as cna
+from . import dumps
 from . import pc98
 
 
@@ -61,11 +98,46 @@ COTM_SIZE = 8 << 20
 ROMS = {
     "AAME": {"source": "gba-rom", "name": "Castlevania: Circle of the Moon (USA)", "capability": "cotm-convert",
              "formats": ("m4a-song",), "whole": COTM_SIZE},
+    # (Harmony of Dissonance and Aria of Sorrow play their music and sounds with the same m4a engine, found by its
+    # signature; the European CotM and HoD ROMs run their USA code's recipes: gba_art.codes)
+    "ACHE": {"source": "gba-rom", "name": "Castlevania: Harmony of Dissonance (USA)", "capability": "hodis-convert",
+             "formats": ("m4a-song",), "whole": COTM_SIZE},
+    "ACHJ": {"source": "gba-rom", "name": "Castlevania: Byakuya no Concerto (Japan)", "capability": "hodis-convert",
+             "formats": ("m4a-song",), "whole": COTM_SIZE},
+    "A2CE": {"source": "gba-rom", "name": "Castlevania: Aria of Sorrow (USA)", "capability": "aos-convert",
+             "formats": ("m4a-song",), "whole": COTM_SIZE},
+    "A2CP": {"source": "gba-rom", "name": "Castlevania: Aria of Sorrow (Europe)", "capability": "aos-convert",
+             "formats": ("m4a-song",), "whole": COTM_SIZE},
+    "A2CJ": {"source": "gba-rom", "name": "Castlevania: Akatsuki no Minuet (Japan)", "capability": "aos-convert",
+             "formats": ("m4a-song",), "whole": COTM_SIZE},
+    # (the Double Packs: one 16 MB cart, game code BXKE / BXKP, a release per game (gba_art.RELEASES); each game has
+    # its own m4a engine on the cart, found by its signature from m4a_from on and checked by its song count)
+    "BXKE-ACH": {"source": "gba-rom", "name": "Castlevania Double Pack (USA): Harmony of Dissonance",
+                 "capability": "hodis-convert", "formats": ("m4a-song",), "whole": 2 * COTM_SIZE,
+                 "m4a_from": 0, "songs": 413},
+    "BXKE-A2C": {"source": "gba-rom", "name": "Castlevania Double Pack (USA): Aria of Sorrow",
+                 "capability": "aos-convert", "formats": ("m4a-song",), "whole": 2 * COTM_SIZE,
+                 "m4a_from": COTM_SIZE, "songs": 495},
+    "BXKP-ACH": {"source": "gba-rom", "name": "Castlevania Double Pack (Europe): Harmony of Dissonance",
+                 "capability": "hodis-convert", "formats": ("m4a-song",), "whole": 2 * COTM_SIZE,
+                 "m4a_from": 0, "songs": 413},
+    "BXKP-A2C": {"source": "gba-rom", "name": "Castlevania Double Pack (Europe): Aria of Sorrow",
+                 "capability": "aos-convert", "formats": ("m4a-song",), "whole": 2 * COTM_SIZE,
+                 "m4a_from": COTM_SIZE, "songs": 495},
     "YR9E": {"source": "nds-rom", "name": "Castlevania: Order of Ecclesia (USA)", "capability": "ooe-convert",
              "formats": ("sdat-strm", "sdat-wave"), "whole": None},
     "ACVE": {"source": "nds-rom", "name": "Castlevania: Dawn of Sorrow (USA)", "capability": "dos-convert",
              "formats": ("sdat-strm", "sdat-wave"), "whole": None},
     "ACBE": {"source": "nds-rom", "name": "Castlevania: Portrait of Ruin (USA)", "capability": "por-convert",
+             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+    # (the Japanese and Korean DS releases: each .sdat is the USA one's, byte for byte, at the same path; romart.ROMS)
+    "ACVJ": {"source": "nds-rom", "name": "Akumajou Dracula: Sougetsu no Juujika (Japan)", "capability": "dos-convert",
+             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+    "ACBJ": {"source": "nds-rom", "name": "Akumajou Dracula: Gallery of Labyrinth (Japan)",
+             "capability": "por-convert", "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+    "YR9J": {"source": "nds-rom", "name": "Akumajou Dracula: Ubawareta Kokuin (Japan)", "capability": "ooe-convert",
+             "formats": ("sdat-strm", "sdat-wave"), "whole": None},
+    "YR9K": {"source": "nds-rom", "name": "Castlevania: Order of Ecclesia (Korea)", "capability": "ooe-convert",
              "formats": ("sdat-strm", "sdat-wave"), "whole": None},
     # (a PS1 disc: its "game code" is the disc's volume id, as a resources block's ps1-disc accept names it)
     "SLUS_00067": {"source": "ps1-disc", "name": "Castlevania: Symphony of the Night (USA)",
@@ -73,7 +145,43 @@ ROMS = {
     # (a PC-98 hard disk: no game code, the resources block's pc98-hdi accepts name the game this way; romart's too)
     "PC98-RUSTY": {"source": "pc98-hdi", "name": "Rusty (PC-98, C-Lab)", "capability": "pc98-convert",
                    "formats": ("pc98-voice", "pc98-pps"), "whole": None},
+    # (a DxLib game's folder: no game code either; romart's names. Their sounds are plain .wav files in sound.dat and
+    # voice.dat)
+    "RKS-STEAM": {"source": "dxlib-game", "name": "Rosenkreuzstilette (Steam)", "capability": "rks-convert",
+                  "formats": ("dxlib-wav",), "whole": None},
+    "RKSF-STEAM": {"source": "dxlib-game", "name": "Rosenkreuzstilette Freudenstachel (Steam)",
+                   "capability": "rks-convert", "formats": ("dxlib-wav",), "whole": None},
+    # (Cave Story+ and La-Mulana: a png-game folder, their .wav effects; ROM_ART_RECIPES.md section 18)
+    "CSPLUS-STEAM": {"source": "png-game", "name": "Cave Story+ (Steam)", "capability": "csplus-convert",
+                     "formats": ("png-game-wav", "png-game-ogg"), "whole": None},
+    "LAMULANA-STEAM": {"source": "png-game", "name": "La-Mulana (Steam)", "capability": "lamulana-convert",
+                       "formats": ("png-game-wav", "png-game-ogg"), "whole": None},
+    # (Order of Shadows: a J2ME .jar, its MIDI music and effects rendered by the built-in synth; ROM_ART_RECIPES 22)
+    "OOS-J2ME": {"source": "j2me-jar", "name": "Castlevania: Order of Shadows (J2ME)", "capability": "oos-convert",
+                 "formats": ("j2me-midi",), "whole": None},
+    # (Curse of the Moon 1 and 2: an inti-game folder, its sound banks' waveforms; ROM_ART_RECIPES.md section 17)
+    "COTM-STEAM": {"source": "inti-game", "name": "Bloodstained: Curse of the Moon (Steam)",
+                   "capability": "inti-convert", "formats": ("inti-sound",), "whole": None},
+    "COTM2-STEAM": {"source": "inti-game", "name": "Bloodstained: Curse of the Moon 2 (Steam)",
+                    "capability": "inti-convert", "formats": ("inti-sound",), "whole": None},
+    "GGDP-STEAM": {"source": "inti-game", "name": "Grim Guardians: Demon Purge (Steam)",
+                   "capability": "inti-convert", "formats": ("inti-sound",), "whole": None},
+    "GGSD-STEAM": {"source": "inti-game", "name": "Gal Guardians: Servants of the Dark (Steam)",
+                   "capability": "inti-convert", "formats": ("inti-sound",), "whole": None},
+    # (GameMaker and Unity games' folders: romart's names. Luna Nights' sounds are WAVEs in data.win, Gestalt's
+    # FSB5 banks in its .resource files: hodlib/pcgames.py gives 16-bit PCM as WAVEs, Vorbis as Ogg files that
+    # pcgames.to_wav has ffmpeg decode)
+    "LUNANIGHTS-STEAM": {"source": "pc-game", "name": "Touhou Luna Nights (Steam)",
+                         "capability": "pcgame-convert", "formats": ("pc-wav",), "whole": None},
+    "GESTALT-STEAM": {"source": "pc-game", "name": "Gestalt: Steam & Cinder (Steam)",
+                      "capability": "pcgame-convert", "formats": ("pc-wav",), "whole": None},
 }
+# (the three USA Castlevania games on the NES: romart's codes (dumps.NES_GAMES, by the body's SHA-1); the body read
+# whole, the PRG at its start; the sounds come from each game's own driver, hodlib/nes_sound.py)
+for _g in sorted(dumps.NES_GAMES.values(), key=lambda g: g["code"]):
+    ROMS[_g["code"]] = {"source": "nes-rom", "name": _g["name"], "capability": _g["capability"],
+                        "formats": ("nes-sound",), "whole": _g["size"]}
+del _g
 PC98_PATH_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}(/[A-Za-z0-9_.\-]{1,64}){0,7}\Z")   # (a DOS file at the root)
 SOTN_FILES = ("SLUS_000.67", "DRA.BIN")   # (every sotn-sound reads both: the sound table, scripts, VAB 0, pitch code)
 SOTN_BANK_RE = re.compile(r"common\Z|SD_[A-Z0-9]{1,5}\Z")   # (DRA.BIN's VAB, or SERVANT/<bank>.VH/.VB: 8.3 names)
@@ -81,7 +189,10 @@ SOTN_SERVANT_SLOT = 2     # (a servant VAB is loaded as VAB slot 2, DRA.BIN's as
 LAYOUTS = ("simple", "cvhd")
 NAME_RE = re.compile(r"[A-Za-z0-9_]{1,63}\Z")          # (a bank or cue name: cotm_enemy_audio._NAME_RE)
 SRC_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
-ROM_PATH_RE = re.compile(r"[A-Za-z0-9_\-]{1,64}(/[A-Za-z0-9_.\-]{1,64}){0,7}\Z")
+ROM_PATH_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}(/[A-Za-z0-9_.\-]{1,64}){0,7}\Z")   # (DoS: sound_data.sdat at the
+#                                                                                       root; "." and ".." refused)
+INTI_BANK_RE = re.compile(r"[0-9a-f]{32}\.snd\Z")
+INTI_GG = ("GGDP-STEAM", "GGSD-STEAM")   # (their sounds: a .bigrp by the game's name or its record's hash)
 SYMBOL_RE = re.compile(r"[A-Za-z0-9_]{1,64}\Z")
 TO = ("file:data/sound/", "package:data/sound/")
 M4A_RATES = tuple(sorted(cna.RATES))                   # (44100, 22050, 11025: decimations of the renderer's rate)
@@ -140,6 +251,55 @@ def _sound(sid, s, code):
                   and v.upper().endswith("." + k.upper()), "%s: %s is the disk path of a .%s file" % (what, k, k.upper()))
             out[k] = v
         return out
+    if f == "dxlib-wav":
+        from . import dxlib
+        _keys(s, what, ("format", "file"), ("seconds",))
+        v = s["file"]
+        _need(isinstance(v, str) and dxlib.PATH_RE.match(v) and not any(x in (".", "..") for x in v.split("/"))
+              and v.lower().endswith(".wav"), "%s: file is the path of a .wav in the game's folder or archives" % what)
+        return {"format": f, "file": v, "seconds": float(secs)}
+    if f == "inti-sound" and code in INTI_GG:
+        _keys(s, what, ("format", "file"), ("seconds", "entry"))
+        v = s["file"]
+        _need(isinstance(v, str) and ROM_PATH_RE.match(v) and not any(x in (".", "..") for x in v.split("/")) and
+              v.endswith(".bigrp"), "%s: file is a sound's .bigrp, by the game's name for it (\"SoundAssets/GGAC/"
+              "....bigrp\") or its index record's hash (\"0a1b2c3d.bigrp\")" % what)
+        _need(_whole(s.get("entry", 0), 0, 0), "%s: entry is 0 (a .bigrp holds one sound)" % what)
+        return {"format": f, "file": v, "entry": 0, "seconds": float(secs)}
+    if f == "inti-sound":
+        _keys(s, what, ("format", "file", "entry"), ("seconds",))
+        v = s["file"]
+        _need(isinstance(v, str) and INTI_BANK_RE.match(v), "%s: file is a sound bank's data file name and .snd (32 "
+              "hex digits)" % what)
+        _need(_whole(s["entry"], 0, 4095), "%s: entry is the sound's number in its bank (from 0)" % what)
+        return {"format": f, "file": v, "entry": s["entry"], "seconds": float(secs)}
+    if f == "j2me-midi":
+        from . import j2me
+        _keys(s, what, ("format", "file"), ("seconds",))
+        v = s["file"]
+        _need(isinstance(v, str) and j2me.MIDI_RE.match(v), "%s: file is a MIDI resource's number in the .jar (\"186\")"
+              % what)
+        return {"format": f, "file": v, "seconds": float(secs)}
+    if f in ("png-game-wav", "png-game-ogg"):
+        from . import cavestory_lamulana as cslm
+        _keys(s, what, ("format", "file"), ("seconds",))
+        v, ext = s["file"], "." + f[-3:]
+        _need(cslm.good_path(v) and v.lower().endswith(ext), "%s: file is the path of a %s in the game's folder"
+              % (what, ext))
+        return {"format": f, "file": v, "seconds": float(secs)}
+    if f == "nes-sound":
+        from . import nes_sound
+        _keys(s, what, ("format", "sound"), ("seconds",))
+        last = nes_sound.GAMES[code]["last"]
+        _need(_whole(s["sound"], 1, last), "%s: sound is the game's sound number, 1 to %d (0x%02X)" % (what, last, last))
+        return {"format": f, "sound": s["sound"], "seconds": float(secs)}
+    if f == "pc-wav":
+        from . import pcgames
+        _keys(s, what, ("format", "file"), ("seconds",))
+        v = s["file"]
+        _need(pcgames.sound_path(v) and not any(x in (".", "..") for x in v.split("/")),
+              "%s: file is data.win/sounds/<name>, <file>.assets/sounds/<name> or an .ogg's path" % what)
+        return {"format": f, "file": v, "seconds": float(secs)}
     if f == "m4a-song":
         _keys(s, what, ("format", "song"), ("seconds",))
         _need(_whole(s["song"], 0, 4095), "%s: song is an m4a song number 0 to 4095" % what)
@@ -238,8 +398,9 @@ def parse(p):
     _need(isinstance(sd, dict) and 1 <= len(sd) <= MAX_SOUNDS, "sounds: 1 to %d named sounds" % MAX_SOUNDS)
     _need(all(isinstance(k, str) and SRC_RE.match(k) for k in sd), "sounds: names are a-z, 0-9, _ or - (32 at most)")
     out["sounds"] = {k: _sound(k, v, code) for k, v in sd.items()}
-    if any(s["format"] == "m4a-song" for s in out["sounds"].values()):
-        _need(out["rate"] in M4A_RATES, "rate: an m4a recipe's rate is one of %s" % ", ".join(map(str, M4A_RATES)))
+    if any(s["format"] in ("m4a-song", "nes-sound") for s in out["sounds"].values()):
+        _need(out["rate"] in M4A_RATES, "rate: an m4a recipe's rate (an NES one's too) is one of %s" % ", ".join(
+            map(str, M4A_RATES)))
     _need(sum(s["seconds"] for s in out["sounds"].values()) <= MAX_TOTAL_SECONDS,
           "sounds: %g seconds at most in all" % MAX_TOTAL_SECONDS)
     bl = p["banks"]
@@ -265,13 +426,16 @@ def rom_spec(p):
         inputs = (range_key(0, r["whole"]),)
     elif r["source"] == "pc98-hdi":
         inputs = tuple(dict.fromkeys(s[k] for s in p["sounds"].values() for k in ("ppl", "ppt", "pps") if k in s))
+    elif r["source"] in ("dxlib-game", "png-game", "inti-game", "pc-game", "j2me-jar"):
+        inputs = tuple(dict.fromkeys(s["file"] for s in p["sounds"].values()))
     elif r["source"] == "ps1-disc":
         inputs = SOTN_FILES + tuple(dict.fromkeys("SERVANT/%s.%s" % (s["bank"], x) for s in p["sounds"].values()
                                                   if s["bank"] != "common" for x in ("VH", "VB")))
     else:
         inputs = tuple(dict.fromkeys(s["sdat"] for s in p["sounds"].values()))
-    return {"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": False,
-            "capability": r["capability"]}
+    from . import gba_art as ga
+    return dict({"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": False,
+                 "capability": r["capability"]}, **ga.spec_codes(p["rom"]))
 
 
 def outputs(p):
@@ -466,6 +630,22 @@ def _m4a_clip(rom, s, p, engine):
     return cna.convert(render, p["rate"], p["channels"])
 
 
+def _nes_clip(body, s, p, code):
+    """An NES sound: the game's driver rendered (nes_sound.render, 44.1 kHz mono), then cotm_nathan_audio.convert's box
+    average to the recipe's rate (its input: little-endian stereo, the mono copied to both sides)."""
+    from . import nes_sound
+    try:
+        mono = nes_sound.render(body, code, s["sound"], s["seconds"])
+    except nes_sound.NesSoundError as e:
+        raise RomSoundError("sound %d: %s" % (s["sound"], e)) from None
+    st = array("h", bytes(4 * len(mono)))
+    st[0::2] = mono
+    st[1::2] = mono
+    if array("h", [1]).tobytes()[0] != 1:   # (convert reads little-endian bytes)
+        st.byteswap()
+    return cna.convert(st.tobytes(), p["rate"], p["channels"])
+
+
 def _sdat_clip(rom, s, p, cache):
     if s["sdat"] not in cache:
         cache[s["sdat"]] = Sdat(rom.read_file(s["sdat"]))
@@ -519,6 +699,79 @@ def _pc98_clip(rom, s, p, cache):
     return resample(smp, 1, pc98.RATE, p["rate"], p["channels"])
 
 
+def wav_pcm(data, what, seconds=None):
+    """(interleaved PCM16 samples, channels, rate) of a RIFF WAVE of 8- or 16-bit PCM (8-bit: unsigned, made signed),
+    at most `seconds` of it."""
+    _need(len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE", "%s is not a RIFF WAVE" % what)
+    at, fmt, body = 12, None, None
+    while at + 8 <= len(data) and (fmt is None or body is None):
+        cid, size = data[at:at + 4], struct.unpack_from("<I", data, at + 4)[0]
+        _need(at + 8 + size <= len(data) or cid == b"data", "%s: a chunk runs past the file's end" % what)
+        if cid == b"fmt ":
+            _need(size >= 16, "%s: its fmt chunk is short" % what)
+            fmt = struct.unpack_from("<HHIIHH", data, at + 8)
+        elif cid == b"data":
+            body = data[at + 8:at + 8 + size]
+        at += 8 + size + (size & 1)
+    _need(fmt is not None and body is not None, "%s has no fmt or data chunk" % what)
+    tag, ch, rate, _bps, _align, bits = fmt
+    _need(tag == 1 and ch in (1, 2) and bits in (8, 16) and 1000 <= rate <= MAX_RATE,
+          "%s: 8- or 16-bit PCM, mono or stereo, 1 to %d kHz, is read (format %d, %d channels, %d bits, %d Hz)" % (
+              what, MAX_RATE // 1000, tag, ch, bits, rate))
+    if seconds is not None:
+        body = body[:int(seconds * rate) * ch * bits // 8]
+    if bits == 8:
+        smp = array("h", [(v - 128) << 8 for v in body])
+    else:
+        smp = array("h")
+        smp.frombytes(body[:len(body) & ~1])
+        if struct.pack("=H", 1) != b"\x01\x00":
+            smp.byteswap()
+    return smp[:len(smp) - len(smp) % ch], ch, rate
+
+
+def _dxlib_clip(rom, s, p):
+    """A DxLib game's (or a png-game's) .wav, at most its seconds, converted to the recipe's rate and channels."""
+    smp, ch, rate = wav_pcm(rom.read_file(s["file"]), s["file"], s["seconds"])
+    return resample(smp, ch, rate, p["rate"], p["channels"])
+
+
+def _ogg_clip(rom, s, p):
+    """A png-game's .ogg music: its first seconds decoded by ffmpeg, converted to the recipe's rate and channels."""
+    from . import cavestory_lamulana as cslm
+    try:
+        wav = cslm.ogg_wav(rom.read_file(s["file"]), s["file"], s["seconds"])
+    except cslm.PngGameError as e:
+        raise RomSoundError(str(e)) from None
+    smp, ch, rate = wav_pcm(wav, s["file"], s["seconds"])
+    return resample(smp, ch, rate, p["rate"], p["channels"])
+
+
+def _inti_clip(rom, s, p, cache):
+    """A Curse of the Moon or Gal Guardians game's waveform, at most its seconds, converted to the recipe's rate and
+    channels (Gal Guardians': the codec's tables kept with the keys of the program the source was taken from)."""
+    from . import inti
+    if s["file"] not in cache:
+        cache[s["file"]] = rom.read_file(s["file"])
+    shas = getattr(rom, "program_shas", None)
+    try:
+        smp, ch, rate = inti.decode_sound(cache[s["file"]], s["entry"], s["seconds"], s["file"],
+                                          inti.sound_tables(shas() if callable(shas) else []))
+    except inti.IntiError as e:
+        raise RomSoundError(str(e)) from None
+    return resample(smp, ch, rate, p["rate"], p["channels"])
+
+
+def _j2me_clip(rom, s, p):
+    """An Order of Shadows MIDI resource rendered (hodlib/j2me.midi_pcm), converted to the recipe's rate and channels."""
+    from . import j2me
+    try:
+        smp, rate = j2me.midi_pcm(rom.read_file(s["file"]), "resource " + s["file"], s["seconds"])
+    except j2me.J2meError as e:
+        raise RomSoundError(str(e)) from None
+    return resample(smp, 2, rate, p["rate"], p["channels"])
+
+
 def _clip(samples, p):
     """cotm_nathan_audio.render_clips's steps after the conversion: Dana's trim (scaled to the rate), the fade."""
     ch, rate = p["channels"], p["rate"]
@@ -549,20 +802,43 @@ def sounds(p, rom):
         except sa.SotnAudioError as e:
             raise RomSoundError(str(e)) from None
     rom_bytes = None
+    r = ROMS[p["rom"]]
     for name, s in p["sounds"].items():
         if name not in used:
             continue
         if s["format"] == "m4a-song":
             if rom_bytes is None:
                 from . import gba_m4a
-                rom_bytes = rom.read_file(range_key(0, COTM_SIZE))
+                rom_bytes = rom.read_file(range_key(0, r["whole"]))
                 try:
-                    engine = gba_m4a.find_engine(rom_bytes)
+                    engine = gba_m4a.find_engine(rom_bytes, r.get("m4a_from", 0))
                 except gba_m4a.M4AError as e:
                     raise RomSoundError("the ROM's m4a engine: %s" % e) from None
+                _need("songs" not in r or engine.songs == r["songs"], "the ROM's m4a engine for %s has %d songs, "
+                      "not %d: not that release" % (r["name"], engine.songs, r.get("songs", 0)))
             raw = _m4a_clip(rom_bytes, s, p, engine)
+        elif s["format"] == "nes-sound":
+            if rom_bytes is None:
+                rom_bytes = rom.read_file(range_key(0, r["whole"]))
+            raw = _nes_clip(rom_bytes, s, p, p["rom"])
         elif s["format"] in ("pc98-voice", "pc98-pps"):
             raw = _pc98_clip(rom, s, p, cache)
+        elif s["format"] in ("dxlib-wav", "png-game-wav"):
+            raw = _dxlib_clip(rom, s, p)
+        elif s["format"] == "png-game-ogg":
+            raw = _ogg_clip(rom, s, p)
+        elif s["format"] == "j2me-midi":
+            raw = _j2me_clip(rom, s, p)
+        elif s["format"] == "pc-wav":   # (a WAVE, or an .ogg ffmpeg decodes: hodlib/pcgames.to_wav)
+            from . import pcgames
+            try:
+                wav = pcgames.to_wav(rom.read_file(s["file"]), s["file"], s["seconds"])
+            except pcgames.PcGameError as e:
+                raise RomSoundError(str(e)) from None
+            smp, ch, rate = wav_pcm(wav, s["file"], s["seconds"])
+            raw = resample(smp, ch, rate, p["rate"], p["channels"])
+        elif s["format"] == "inti-sound":
+            raw = _inti_clip(rom, s, p, cache)
         else:
             raw = _sdat_clip(rom, s, p, cache)
         out[name] = _clip(raw, p)

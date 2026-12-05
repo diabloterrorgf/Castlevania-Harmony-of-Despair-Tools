@@ -17,11 +17,18 @@
 #include "gamecore.h"   // (the engine's own includes: never through a port, which K7 deletes)
 #include "behaviour/bh_gamefacts.h"
 #include "behaviour/bh_art.h"
+#include "behaviour/bh_soundfind.h"   // (hod.sound_bank in a mod's package, hod.sound's cue check)
 #ifndef HOD_RETIRED_NATHAN
 #include "nathan.h"   // (nathan-dss: the Nathan port)
 #endif
 #include "cardicon.h"   // (menu-icons / card-icon: the Enchanted row's icon per character: the engine kind menu_icons)
-#include "hiddenwarp.h"   // (gimmick-tags / hidden-warp: warpMirror options by tag: the engine kind gimmick_tags)
+#include "hiddenwarp.h"   // (gimmick-tags: warpMirror options by tag: the engine kind gimmick_tags)
+#ifdef HOD_FEATURE_BEHAVIOUR
+#include "roster.h"   // (roster: more host characters than seats, swapped in on Character Select: CHARACTER_ROSTER_DESIGN.md)
+#endif
+#if HOD_ROSTER_PROBE
+#include "roster_probe.h"   // (the roster's RE probe: dev builds only)
+#endif
 #include "bossrules.h"   // (boss-rules: Target tags and required enemies by placement: the engine kind boss_rules)
 #include "enemypaths.h"  // (enemy-paths: patrol paths for placed stock enemies while idle: the engine kind enemy_paths)
 #include "behaviour/bh_boxes.h"   // (Familiars G3/G11: the enemy hurt-box table, filled at 823C4C40)
@@ -46,7 +53,7 @@ static void hubtest_player_update(const hub::Next& next, void* c, uint8_t* b) {
 }
 
 // hubtestcell: the same on the cell read sub_823C31D8, one of the functions Extended collision runs: without it the
-// chain ends in a trampoline of the game's function, with it (HOD_COLLSHAPES=1) in the collision port
+// chain ends in a trampoline of the game's function, with it (a collision_shapes kind file) in the collision port
 static volatile LONG g_hubtestcell_calls;
 static void hubtestcell_cell_read(const hub::Next& next, void* c, uint8_t* b) {
   LONG n = InterlockedIncrement(&g_hubtestcell_calls);
@@ -302,6 +309,10 @@ static bool behaviour_game_field(uint8_t* b, uint32_t p, int field, double* out)
     case bh::PF_Y: return *out = gc::rdf(b, p + 0x8F0), true;
     case bh::PF_FEET_X: return *out = gc::rdf(b, p + 0x8EC), true;   // (the box's bottom middle: bh_game.h)
     case bh::PF_FEET_Y: return *out = gc::rdf(b, p + 0x8D8) + gc::rdf(b, p + 0x98C), true;
+    case bh::PF_BOX_LEFT: return *out = gc::rdf(b, p + 0x8D4) + gc::rdf(b, p + 0x980), true;   // (the body box,
+    case bh::PF_BOX_TOP: return *out = gc::rdf(b, p + 0x8D8) + gc::rdf(b, p + 0x984), true;    //  world pixels:
+    case bh::PF_BOX_RIGHT: return *out = gc::rdf(b, p + 0x8D4) + gc::rdf(b, p + 0x988), true;  //  bh_game.h)
+    case bh::PF_BOX_BOTTOM: return *out = gc::rdf(b, p + 0x8D8) + gc::rdf(b, p + 0x98C), true;
     case bh::PF_FACING: return gc::player_of(b, p) && (*out = gc::facing_left(b, p) ? -1 : 1, true);
     case bh::PF_SCALE_X:
     case bh::PF_SCALE_Y: {
@@ -507,6 +518,9 @@ static bool behaviour_game_stage_name(uint8_t* b, char* out, size_t n) {
 // collision's ports: collshapes.h cell_raw). The stage load 823C1DB8 allocates it with the grid (width x height bytes,
 // zeroed) and 823C1FF0 frees it and stores 0 at +24; native terrain objects write 3 / 0 into it through 823C21A8.
 static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint32_t* stamp) {
+  uint8_t code = (uint8_t)(op >> 8);   // (the fill's byte: bh_solid.h kSolidCodes; 0 = 0x03, as before shapes)
+  if (!code) code = 3;
+  op &= 0xFF;
   uint32_t m = gc::rd(b, gc::kStageManager);
   if (m < 0x10000) return -1;
   uint32_t hdr = gc::rd(b, m + 16), grid = gc::rd(b, m + 20), lay = gc::rd(b, m + 24);
@@ -519,11 +533,11 @@ static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint3
   if (lay < 0x10000) return -1;
   if (op == bh::SOLID_FILL) {
     if (!on || grid < 0x10000 || main || ov) return 0;
-    hubcore::wr8(b, lay + at, 3);
+    hubcore::wr8(b, lay + at, code);
     *stamp = lay;
     return 1;
   }
-  if (!on || lay != *stamp || ov != 3) return 0;   // (SOLID_CLEAR / SOLID_HELD: still the fill's byte in this overlay)
+  if (!on || lay != *stamp || ov != code) return 0;   // (SOLID_CLEAR / SOLID_HELD: still the fill's byte in this overlay)
   if (op == bh::SOLID_CLEAR) hubcore::wr8(b, lay + at, 0);
   return 1;
 }
@@ -531,10 +545,76 @@ static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint3
 // "behaviour-sound": 16 cue slots of 64 bytes (each call claims one: players update on several workers) and the bank
 // path at 0x400 (under g_bh_bank_lk)
 static volatile LONG g_bh_cue_slot[16];
-static const uint32_t kBhFnPlayByName = 0x82591818;   // (cue name, 0) -> the cue's index, -1 not loaded
+static const uint32_t kBhFnPlayByName = 0x82591818;   // (cue name, 0) -> the cue's index, -1 only with no cue slot free (a missing cue still returns an index)
 static uint32_t behaviour_sound_block(void* c, uint8_t* b) {
   uint32_t g = hub::block("behaviour-sound", 0x440, c, b);
   return g == hub::kRefused ? 0 : g;
+}
+// The game code hod.sound's check and the package banks call (behaviour/bh_soundfind.h), checked once: the package
+// mount 8259B9C0(table *0x8291D9D4, package) -> its char[0x24] mount name ("DLC13") or 0; the loader mutex's wait
+// 82657AA8(handle, ms) (0 taken) and release 82657AB0(handle); and the audio thread's cue lookup 825CDB84..825CDBB0
+// (a sound-bank list entry's +0x100, its method 0 called with (bank, name), 0xFFFF none), which says method 0 is it
+static const uint32_t kBhFnPkgEntry = 0x8259B9C0, kBhFnWait = 0x82657AA8, kBhFnRelease = 0x82657AB0,
+                      kBhPkgTable = 0x8291D9D4, kBhCueLookupAt = 0x825CDB84;
+static volatile LONG g_bh_snd_code;   // 0 not checked, 1 as the tools know it, 2 not (no check, no package banks)
+static bool behaviour_snd_code_ok(uint8_t* b) {
+  LONG v = InterlockedCompareExchange(&g_bh_snd_code, 0, 0);
+  if (v) return v == 1;
+  static const uint32_t kPkg[] = {0x7D8802A6u, 0x9181FFF8u, 0xFBE1FFF0u, 0x9421FF90u, 0x9081008Cu, 0x7C7F1B78u};
+  static const uint32_t kWait[] = {0x38A00000u, 0x4800232Cu};
+  static const uint32_t kRel[] = {0x7D8802A6u, 0x9181FFF8u, 0x9421FFA0u, 0x38800000u, 0x4821B2BDu};
+  static const uint32_t kLook[] = {0x83EB0100u, 0x41820038u, 0x2B1F0000u, 0x419A0030u, 0x817F0000u, 0x7FE3FB78u,
+                                   0x816B0000u, 0x7D6903A6u, 0x4E800421u, 0x546B043Eu, 0x2B0BFFFFu, 0x409A0008u};
+  auto same = [b](uint32_t at, const uint32_t* w, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++)
+      if (!gok(b, at + 4 * i, 4) || gc::rd(b, at + 4 * i) != w[i]) return false;
+    return true;
+  };
+  bool ok = same(kBhFnPkgEntry, kPkg, 6) && same(kBhFnWait, kWait, 2) && same(kBhFnRelease, kRel, 5) &&
+            same(kBhCueLookupAt, kLook, 12);
+  InterlockedExchange(&g_bh_snd_code, ok ? 1 : 2);
+  if (!ok)
+    logf("behaviour: the game's cue lookup, loader lock or package mounts are not the code the tools know: hod.sound "
+         "answers false (its cues still play) and no sound bank is looked for in a package");
+  return ok;
+}
+// guest reads (the lists and the banks may live above 0xE0000000: hodsnd::host) and calls for bh_soundfind.h
+struct BhSndGuest {
+  void* c;
+  uint8_t* b;
+  bool rd32(uint32_t a, uint32_t* v) {
+    uint32_t h = hodsnd::host(a);
+    if (!h || !gok(b, h, 4)) return false;
+    *v = hodsnd::be32(b, a);
+    return true;
+  }
+  bool call(uint32_t fn, uint32_t a1, uint32_t a2, uint64_t* r3) {
+    uint64_t args[2] = {a1, a2};
+    return hub::call(c, b, fn, args, 2, r3);
+  }
+};
+// hod.sound's answer: is the cue the game will look up (the language swaps on the way: bhsnd::cue_as_played) in a
+// loaded bank? 1 yes, 0 no, -1 not known (the code not as known, the loader busy for 4 ms, memory unreadable). Writes
+// the name as looked up into the cue slot `at` (the caller writes the cue back before it plays). Under the loader's
+// mutex: banks are added and freed only under it (8258FED8), so none goes while its method runs.
+static int behaviour_cue_known(void* c, uint8_t* b, uint32_t at, const char* cue, bool stage) {
+  if (!behaviour_snd_code_ok(b)) return -1;
+  int tag_lang = -1, pre = 0;
+  size_t tn = 0;
+  if (bh::g_vlang_on.load(std::memory_order_relaxed) && bh::voice_name_tag(cue, &pre, &tn))
+    tag_lang = bh::voice_lang_of(cue + pre, tn);
+  char name[64];
+  if (!bhsnd::cue_as_played(cue, stage, gc::rd(b, hodsnd::kVoiceJp) != 0, tag_lang, name, sizeof name)) return -1;
+  memcpy(b + at, name, strlen(name) + 1);
+  uint32_t mx = gc::rd(b, gc::kAudioQueue);   // (the loader's mutex handle)
+  uint64_t wa[2] = {mx, 4}, r3 = 1;
+  if (!mx || !hub::call(c, b, kBhFnWait, wa, 2, &r3)) return -1;
+  if ((uint32_t)r3 != 0 && (uint32_t)r3 != 0x80) return -1;   // (0 taken, 0x80 taken after its owner ended; else busy)
+  BhSndGuest g{c, b};
+  int r = bhsnd::cue_in_banks(g, at);
+  uint64_t ra[1] = {mx};
+  hub::call(c, b, kBhFnRelease, ra, 1);
+  return r;
 }
 static int behaviour_game_sound(void* c, uint8_t* b, const char* cue, double x, double y) {
   uint32_t s = behaviour_sound_block(c, b);
@@ -545,24 +625,93 @@ static int behaviour_game_sound(void* c, uint8_t* b, const char* cue, double x, 
     if (!InterlockedCompareExchange(&g_bh_cue_slot[i], 1, 0)) slot = i;
   if (slot < 0) return -1;
   uint32_t at = s + 64u * (uint32_t)slot;
-  memcpy(b + at, cue, n + 1);
   // (no stage running, e.g. the menu event on Character Select: the game's own play by name 82591818(name, 0), as its
-  //  select voice 823DC320 plays, without a position; -1 when the cue isn't loaded, as 82239218)
+  //  select voice 823DC320 plays, without a position; -1 only with no cue slot free: it never looks the cue up, so a missing cue plays nothing and returns an index)
   char stage[8];
   bool menu = !behaviour_game_stage_name(b, stage, sizeof stage);
+  // (true only for a cue a loaded bank has; a cue no loaded bank has would play nothing: it isn't played. Not known:
+  //  played as before, answered false)
+  int known = behaviour_cue_known(c, b, at, cue, !menu);
+  if (!known) {
+    InterlockedExchange(&g_bh_cue_slot[slot], 0);
+    static volatile LONG absent;
+    if (InterlockedIncrement(&absent) <= 8) logf("behaviour: sound cue %s: in no loaded sound bank, not played", cue);
+    return 0;
+  }
+  memcpy(b + at, cue, n + 1);
   uint64_t args[4] = {at, (uint64_t)(int64_t)(int32_t)x, (uint64_t)(int64_t)(int32_t)y, 1}, r3 = 0;
   if (menu) args[1] = 0;
   bool ok = hub::call(c, b, menu ? kBhFnPlayByName : gc::kFnSoundAt, args, menu ? 2 : 4, &r3);
   InterlockedExchange(&g_bh_cue_slot[slot], 0);
   if (!ok) return -1;
-  if ((int32_t)r3 != -1) return 1;
+  if ((int32_t)r3 != -1) return known == 1 ? 1 : 0;
   static volatile LONG missing;
-  if (InterlockedIncrement(&missing) <= 8) logf("behaviour: sound cue %s is not loaded", cue);
+  if (InterlockedIncrement(&missing) <= 8) logf("behaviour: sound cue %s: no cue slot free", cue);
   return 0;
 }
+// The folders the game's HoD packages are in (bh_soundfind.h content_dirs: its --user_data_root's, else the exe
+// folder's user). Host files only
+static std::vector<std::wstring> behaviour_content_dirs() {
+  std::vector<wchar_t> exe(32768);   // (heap: no big stack buffers in the proxy)
+  DWORD en = GetModuleFileNameW(nullptr, exe.data(), (DWORD)exe.size());
+  return bhsnd::content_dirs(bhsnd::user_root(GetCommandLineW(), en && en < exe.size() ? exe.data() : nullptr));
+}
+// Where a mod's bank is (bh_soundfind.h): -1 the game's data (D:, a game file or one the Mod Loader serves), else the
+// number of the one HoD package that holds both its files. Looked for once (host files only), logged.
+static int behaviour_bank_where(int k) {
+  char name[48], rel[80];
+  if (!bhsnd::bank_name(bh::g_banks[k].xsb, name, sizeof name)) return -1;
+  bool game = false;
+  std::wstring host;
+#ifdef HOD_FEATURE_REDIRECTS
+  snprintf(rel, sizeof rel, "data/sound/%s.xsb", name);
+  game = redirects::game_file(rel, host);
+  snprintf(rel, sizeof rel, "data/sound/%s.xwb", name);
+  game = game && redirects::game_file(rel, host);
+#endif
+  if (game) return -1;
+  std::vector<int> pk = bhsnd::bank_packages(behaviour_content_dirs(), name);
+  if (pk.size() == 1) {
+    logf("behaviour: sound bank %s: from package %02d (not a game file)", name, pk[0]);
+    return pk[0];
+  }
+  if (pk.empty())
+    logf("behaviour: sound bank %s: not a game file and in no HoD package: queued as %s (it may not load)", name,
+         bh::g_banks[k].xsb);
+  else
+    logf("behaviour: sound bank %s: in %d packages (%02d and %02d): queued as %s", name, (int)pk.size(), pk[0], pk[1],
+         bh::g_banks[k].xsb);
+  return -1;
+}
+// a package's mount name ("DLC13") by the game's 8259B9C0; false when it isn't mounted
+static bool behaviour_pkg_mount(void* c, uint8_t* b, int pkg, char* out, size_t n) {
+  uint32_t table = gc::rd(b, kBhPkgTable);
+  uint64_t args[2] = {table, (uint64_t)(uint32_t)pkg}, r3 = 0;
+  if (!table || !hub::call(c, b, kBhFnPkgEntry, args, 2, &r3) || !(uint32_t)r3) return false;
+  uint32_t h = hodsnd::host((uint32_t)r3);
+  if (!h || !gok(b, h, 0x24, 1)) return false;
+  size_t i = 0;
+  for (; i < 0x24 && i + 1 < n && b[h + i]; i++) {
+    char ch = (char)b[h + i];
+    if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) return false;
+    out[i] = ch;
+  }
+  out[i] = 0;
+  return i > 0 && i < 0x24 && !b[h + i];
+}
 // After a player's update (the proxy's own calls, outside the engine's scope): every bank the mods asked for, queued
-// once per audio queue (a stage) with the game's bank queue 82590680 (kind 1 xsb, 2 xwb) and kicked by 82590878
+// once per audio queue (a stage) with the game's bank queue 82590680 (kind 1 xsb, 2 xwb) and kicked by 82590878; a
+// bank in a mod's package from its mount (behaviour_bank_where, behaviour_pkg_mount). A bank not in the game's lists
+// 10 s of stage time after it was queued is logged once (its cues play nothing; hod.sound answers false for them).
 static SRWLOCK g_bh_bank_lk = SRWLOCK_INIT;
+struct BhBank {
+  bool looked = false, told = false, checked = false;
+  int where = -1;          // (behaviour_bank_where)
+  char path[2][64] = {};   // (as queued this queue: xsb, xwb; empty: not this queue)
+  uint32_t mgr = 0;        // (the stage manager and its elapsed seconds when both were queued)
+  float asked = 0;
+};
+static BhBank g_bh_bank[bh::kMaxBanks];
 static void behaviour_banks_keep(void* c, uint8_t* b) {
   int n = bh::g_nbanks.load(std::memory_order_relaxed);
   if (!n || !TryAcquireSRWLockExclusive(&g_bh_bank_lk)) return;   // (another worker is at it: next update)
@@ -572,20 +721,57 @@ static void behaviour_banks_keep(void* c, uint8_t* b) {
   if (cur && queue != cur) {
     queue = cur;
     memset(queued, 0, sizeof queued);
+    for (int k = 0; k < n; k++) g_bh_bank[k].path[0][0] = g_bh_bank[k].path[1][0] = 0;
   }
+  auto ok = [b](uint32_t a, uint32_t len) { return gok(b, a, len, 1); };
+  hodsnd::Game<decltype(ok)> g{b, ok};
+  uint32_t mgr = 0;
+  float el = 0;
+  bool running = g.stage_running(&mgr, &el);
   bool changed = false;
-  for (int k = 0; s && k < n; k++)
+  for (int k = 0; s && k < n; k++) {
+    BhBank& w = g_bh_bank[k];
+    if (!w.looked) w.looked = true, w.where = behaviour_snd_code_ok(b) ? behaviour_bank_where(k) : -1;
+    if (queued[k] == 3) {
+      if (!w.told && !w.checked && running && mgr == w.mgr && el - w.asked > 10.0f) {   // (did it load?)
+        w.checked = true;
+        if (!g.in_list(hodsnd::kSbCap, hodsnd::kSbPtr, w.path[0]) || !g.in_list(hodsnd::kWbCap, hodsnd::kWbPtr, w.path[1]))
+          w.told = true, logf("behaviour: sound bank %s did not load (not in the game's lists 10 s after it was queued): "
+                              "its cues play nothing", w.path[0]);
+      }
+      continue;
+    }
+    if (!w.path[0][0]) {
+      char mount[0x24], name[48];
+      if (w.where < 0) {
+        snprintf(w.path[0], 64, "%s", bh::g_banks[k].xsb);
+        snprintf(w.path[1], 64, "%s", bh::g_banks[k].xwb);
+      } else if (!behaviour_pkg_mount(c, b, w.where, mount, sizeof mount) ||
+                 !bhsnd::bank_name(bh::g_banks[k].xsb, name, sizeof name) ||
+                 snprintf(w.path[0], 64, "%s:\\data\\sound\\%s.xsb", mount, name) >= 64 ||
+                 snprintf(w.path[1], 64, "%s:\\data\\sound\\%s.xwb", mount, name) >= 64) {
+        w.path[0][0] = 0;
+        queued[k] = 3;   // (not this queue)
+        if (!w.told)
+          w.told = true, logf("behaviour: sound bank %s: package %02d is not mounted: not loaded (its cues play nothing)",
+                              bh::g_banks[k].xsb, w.where);
+        continue;
+      }
+    }
     for (unsigned i = 0; i < 2; i++)
       if (!(queued[k] & (1u << i))) {
-        const char* path = i ? bh::g_banks[k].xwb : bh::g_banks[k].xsb;
-        memcpy(b + s + 0x400, path, strlen(path) + 1);
+        memcpy(b + s + 0x400, w.path[i], strlen(w.path[i]) + 1);
         uint64_t args[3] = {s + 0x400, i + 1, 0}, r3 = 0;
         if (hub::call(c, b, gc::kFnBankQueue, args, 3, &r3) && (uint32_t)r3) queued[k] |= 1u << i, changed = true;
       }
+    if (queued[k] == 3) w.mgr = running ? mgr : 0, w.asked = el;
+  }
   if (changed) {
     uint64_t args[1] = {0};
     hub::call(c, b, gc::kFnBankKick, args, 1);
-    for (int k = 0; k < n; k++) logf("behaviour: sound bank %s queued (mask %u, 3 = both files)", bh::g_banks[k].xsb, queued[k]);
+    for (int k = 0; k < n; k++)
+      logf("behaviour: sound bank %s queued (mask %u, 3 = both files)", g_bh_bank[k].path[0][0] ? g_bh_bank[k].path[0] :
+           bh::g_banks[k].xsb, queued[k]);
   }
   ReleaseSRWLockExclusive(&g_bh_bank_lk);
 }
@@ -628,7 +814,7 @@ static uint32_t behaviour_strike_one(void* c, uint8_t* b, const bh::StrikeReq& q
   gc::wrf(b, col + 0x2C, x), gc::wrf(b, col + 0x30, y), gc::wrf(b, col + 0x44, 0), gc::wrf(b, col + 0x48, 0);
   gc::wrf(b, col + 0x110, q.power);
   gc::wrf(b, col + 0x114, q.repeat);   // (the game's repeat-hit window; immunity keys owner/type/byte +0x9F)
-  if (q.key >= 0 && q.key <= 3) hubcore::wr8(b, col + 0x9F, (uint8_t)(0xFC + q.key));
+  if (q.key >= 0 && q.key <= bh::kStrikeKeyMax) hubcore::wr8(b, col + 0x9F, bh::strike_key_byte(q.key));
   gc::wr(b, col + 0xB0, (gc::rd(b, col + 0xB0) & 0xC0000000u) | 2 | 0x40 | (q.elements & 0xFFE0));
   gc::wr(b, col + 0x180, 0xFF), gc::wr(b, col + 0x184, q.packed), gc::wr(b, col + 0x190, kBhStrikeTag);
   gc::wr(b, col + 0x194, q.owner), gc::wrf(b, col + 0x188, 0), gc::wr(b, col + 0x18C, 0);
@@ -1283,6 +1469,21 @@ static void behaviour_enemy_sync_send(void* c, uint8_t* b, uint32_t owner) {
     hub::call(c, b, gc::kFnSpawnEvent, args, 8, nullptr, &p.f1);
   }
 }
+// A declared enemy's death start: a log line the first time each enemy line starts dying in a stage run, then at each
+// power of two of its count in that run (test evidence that this enemy died and how often; the "first dying" / "first
+// death" lines are once per process for every kind of object). Stage runs are bh::g_stage_gen's (bumped at stage start
+// and end), so every stage of a launch logs again.
+static void behaviour_enemy_death_note(uint8_t* b, uint32_t standin, int d) {
+  static std::atomic<uint64_t> s_seen[bh::kMaxEnemyDecls];   // (stage run << 32 | deaths in it)
+  if (d < 0 || d >= bh::kMaxEnemyDecls) return;
+  uint64_t gen = bh::g_stage_gen.load(std::memory_order_relaxed), v = s_seen[d].load(std::memory_order_relaxed), nv;
+  do nv = (v >> 32) == gen ? v + 1 : gen << 32 | 1;
+  while (!s_seen[d].compare_exchange_weak(v, nv, std::memory_order_relaxed));
+  uint32_t n = (uint32_t)nv;
+  if (n & (n - 1)) return;
+  logf("behaviour: enemy %s dying (%u this stage run; x %.0f, y %.0f)", bh::g_enemy_decls[d].id, n,
+       gc::rdf(b, standin + 88), gc::rdf(b, standin + 92));
+}
 static void behaviour_enemy_think(void* c, uint8_t* b) {
   uint32_t obj = (uint32_t)reg(c, 3), standin = 0;
   if (!obj || !hubcore::block_ok(b, obj, 0x44)) return;
@@ -1316,6 +1517,7 @@ static void behaviour_enemy_think(void* c, uint8_t* b) {
   if (absorb && !dying && cp.tmpl_ok && hit_flag && behaviour_field_ok(b, obj + hit_flag, 1)) hubcore::wr8(b, obj + hit_flag, 0);
   if (!(dt > 0 && dt <= .25)) dt = 1.0 / 60;   // (the handlers' dt; the template gets the game's own f1)
   if (ask) {   // (its death just started: the death_start lines, then the mod's answer)
+    behaviour_enemy_death_note(b, standin, d);
     behaviour_apply_fields(b, obj, d, cp.tmpl_ok, bhtmpl::FM_DEATH_START, bhtmpl::FS_BOTH);
     int n;
     bool bs = false;
@@ -1359,10 +1561,30 @@ static void behaviour_enemy_think(void* c, uint8_t* b) {
     behaviour_apply_fields(b, obj, d, cp.tmpl_ok, bhtmpl::FM_AFTER_THINK, bhtmpl::FS_BOTH);
   }
 }
+// The module object of a stand-in the constructor hook gave a vtable copy (a map entry names the pair, and the
+// stand-in's +62424 still names that object), else 0 (under g_bh_enemy_lk). The gate before any read of that word: on
+// an object that is no stand-in (a base-game enemy hurt, or read through hod's enemy fields, while a mod declares
+// enemies) it lies 62 KB past the object, some other object's bytes (a player's 0.7.1 crash files: 1.0f, 0x00100000),
+// and probing those as a pointer faults. The fault is caught, but the game's vectored crash logger writes a
+// crash_*.txt for it (as wr_image's). Only a known stand-in's word is read, and only an entry's own object is probed.
+static uint32_t behaviour_enemy_obj_of(uint8_t* b, uint32_t standin) {
+  if (!standin) return 0;
+  uint32_t word = 0;
+  bool read = false;
+  for (int s = 0; s < kBhEnemyMap; s++) {
+    const BhEnemyState& e = g_bh_enemy_map[s];
+    if (e.standin != standin || !e.obj) continue;
+    if (!read) {
+      if (!hubcore::block_ok(b, standin + kBhModuleObjAt, 4)) return 0;
+      word = gc::rd(b, standin + kBhModuleObjAt), read = true;
+    }
+    if (word == e.obj) return word;   // (stale entries of a reused stand-in address name another object)
+  }
+  return 0;
+}
 // A declared enemy's state for the hurt hook and the fields: its map entry's (under g_bh_enemy_lk)
 static int behaviour_enemy_state_of(uint8_t* b, uint32_t standin) {
-  if (!hubcore::block_ok(b, standin + kBhModuleObjAt, 4)) return -1;
-  uint32_t obj = gc::rd(b, standin + kBhModuleObjAt);
+  uint32_t obj = behaviour_enemy_obj_of(b, standin);
   return obj ? behaviour_enemy_map_find(b, obj) : -1;
 }
 // The hurt answer's absorb (the declaring mod's, ev_hurt): the next think clears the template's hit flag first
@@ -1374,11 +1596,9 @@ static void behaviour_enemy_absorb(uint8_t* b, uint32_t standin) {
 }
 // The bridge's enemy reads and writes (bh_game.h EnemyField / EnemyOp): the stand-in's base-class fields
 static int behaviour_game_enemy_decl(uint8_t* b, uint32_t standin) {
-  if (!hubcore::block_ok(b, standin + kBhModuleObjAt, 4) || !(gc::rd(b, standin + 8) & 4)) return -1;
-  uint32_t obj = gc::rd(b, standin + kBhModuleObjAt);
-  if (!obj || !hubcore::block_ok(b, obj, 4)) return -1;
   AcquireSRWLockShared(&g_bh_enemy_lk);
-  int d = behaviour_enemy_copy_of(gc::rd(b, obj), nullptr);
+  uint32_t obj = behaviour_enemy_obj_of(b, standin);   // (no read of a base enemy's +62424: see there)
+  int d = obj && (gc::rd(b, standin + 8) & 4) && hubcore::block_ok(b, obj, 4) ? behaviour_enemy_copy_of(gc::rd(b, obj), nullptr) : -1;
   ReleaseSRWLockShared(&g_bh_enemy_lk);
   return d >= 0 && !bh::g_enemy_decls[d].shot ? d : -1;
 }
@@ -1881,7 +2101,13 @@ static uint32_t behaviour_game_cast_skill(void* c, uint8_t* b, uint32_t player, 
   uint32_t pos = block + (g_bh_spawn_slot.fetch_add(1) % 64) * 16;
   gc::wrf(b, pos, (float)r.x);
   gc::wrf(b, pos + 4, (float)r.y);
-  uint64_t args[8] = {r.kind, r.id, owner, pos, (uint64_t)(int64_t)r.dir, 0, r.level, 0}, r3 = 0;
+  // The factory's direction is the game's facing word, not a sign: the native cast (8244CA98) stores the character's
+  // vt+648 answer at launcher +88 and 8246FB18 hands it to the factory as r7 (0 right, 1 left); the spawners test it
+  // as non-zero = left (sub-weapons: 8248B820's flag 2 when it is 0, 82529F28 +380 / 8250E3B0 +388 = (dir != 0)).
+  // r.dir is the API's 1 right / -1 left: passed as it was, every cast faced left (Dana's report, 2026-12-04: Nathan's
+  // Pluto + Serpent second sub-weapon flew left whenever he faced right).
+  uint64_t facing = r.dir < 0 ? 1 : 0;
+  uint64_t args[8] = {r.kind, r.id, owner, pos, facing, 0, r.level, 0}, r3 = 0;
   if (!hub::call(c, b, kBhFnSkillFactory, args, 8, &r3)) return 0;
   return (uint32_t)r3 && (uint32_t)r3 != 0xFFFFFFFFu ? gc::entity_of(b, (uint32_t)r3) : 0;
 }
@@ -1911,6 +2137,9 @@ static int behaviour_game_object_kind(uint8_t* b, uint32_t object) {
 #include "charhost.h"
 
 static int behaviour_game_owned(uint8_t* b, int type, int index);   // (G5: beside the item events below)
+static bool behaviour_player_tmpl(uint8_t* b, uint32_t player, const char* name, size_t n, double* out, int* type);
+static int behaviour_hooks(uint8_t* b, int tmpl, int8_t* st, int n);   // (hod.debug.hooks: beside player_tmpl)
+static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot);   // (beside behaviour_game_owned)
 static struct BehaviourGameInit {
   BehaviourGameInit() {
     bh::g_game = {&behaviour_game_call, &behaviour_game_field, &behaviour_game_set_mp, &behaviour_game_players,
@@ -1922,18 +2151,32 @@ static struct BehaviourGameInit {
                   &behaviour_game_enemy_sprite, &behaviour_game_shot_sprite, &behaviour_game_enemy_boxes,
                   &behaviour_game_owned, &behaviour_game_cast_skill, &behaviour_game_soul_orb,
                   &behaviour_game_object_kind, &behaviour_game_cell, &behaviour_game_camera,
-                  &behaviour_game_music, &behaviour_game_music_now, &behaviour_game_stage_name};
+                  &behaviour_game_music, &behaviour_game_music_now, &behaviour_game_stage_name,
+                  &behaviour_player_tmpl, &behaviour_hooks,
+                  &behaviour_game_saved_equip};
   }
 } g_behaviour_game_init;
 
 // The behaviour engine's cast art (behaviour/bh_draw_api.h): the mods' sprites loaded as glyphs.h loads the compiled
 // glyphs' art (its Art helpers: the game's skill-resource preload by game path with the stage, the sprite lookup, the
 // sprite draw on a scratch copy of the player's body sprite), all sharing one guest scratch block ("behaviour-art")
-// under one lock. The files are checked at boot (the owner-draw hook's when: after the redirects are installed).
+// under one lock. The files are checked at boot (the owner-draw hook's when: after the redirects are installed): a game
+// file or one the Mod Loader serves, else the one HoD package that holds it (loaded from its device: bh_art.h).
 static gc::Art g_bh_art[bh::kMaxSprites];
 static SRWLOCK g_bh_art_lk = SRWLOCK_INIT;   // (every use of g_bh_art and the scratch block; then an Art's own lock)
 static int g_bh_nart;                         // the sprites checked at boot (set once, before any hook runs)
 static std::atomic<bool> g_bh_art_on{false};  // any of them is there
+// a sprite that is not a game file: the one HoD package that holds it (bh_soundfind.h file_packages), else -1
+static int behaviour_art_package(const char* rel, std::wstring& host) {
+  std::vector<int> pk = bhsnd::file_packages(behaviour_content_dirs(), rel, &host);
+  if (pk.size() > 1)
+    logf("behaviour-art: %s is in %d packages (%02d and %02d): not drawn", rel, (int)pk.size(), pk[0], pk[1]);
+  return pk.size() == 1 ? pk[0] : -1;
+}
+// its package's mount name (behaviour_pkg_mount), once the game code that call uses is as known (the sound check's)
+static bool behaviour_art_mount(void* c, uint8_t* b, int pkg, char* out, size_t n) {
+  return behaviour_snd_code_ok(b) && behaviour_pkg_mount(c, b, pkg, out, n);
+}
 static void behaviour_art_init() {
   static bool done;
   if (done) return;
@@ -1946,6 +2189,8 @@ static void behaviour_art_init() {
     a.id = "behaviour-art";
     a.rel = s.path;
     for (int k = 0; k < 4; k++) a.names[k] = s.names[k < s.nnames ? k : 0];   // (the lookup tries all 4: repeats)
+    a.find_pkg = &behaviour_art_package;   // (a sprite in the mod's own package: GT-1b)
+    a.mount = &behaviour_art_mount;
     bool on = gc::art_check(a, 0, true);
     bh::sprite_set_state(i, on, a.frames);
     any = any || on;
@@ -2309,6 +2554,84 @@ static const ::charhost::Template* behaviour_move_tmpl(uint8_t* b, uint32_t ctrl
   }
   *seat = id;
   return t;
+}
+// hod.trace's template fields (follow-up B, bh_game.h player_tmpl): the player's module template as the movement
+// modifiers find it (a native player's by its ctrl vtable fingerprint; a host seat's clone only once charhost checked
+// it), without their log lines; then a field of it by name, or "grounded" (as hod.grounded: air_mode in the
+// template's grounded list). Plain guest reads.
+static bool behaviour_player_tmpl(uint8_t* b, uint32_t player, const char* name, size_t n, double* out, int* type) {
+  uint32_t ctrl = player && hubcore::block_ok(b, player, 0x928) ? gc::rd(b, player + 0x924) : 0;
+  uint32_t vt = ctrl && hubcore::block_ok(b, ctrl, 4) ? gc::rd(b, ctrl) : 0;
+  if (!vt) return false;
+  int id = chg::character_id(b, ctrl);
+  const ::charhost::Template* t = nullptr;
+  if (id < 12 || id > 15) {
+    t = chg::base_template(b, ctrl);
+  } else {
+    t = bh::char_seat_template(id);
+    AcquireSRWLockShared(&chg::g_lk);
+    const chg::SeatClone& sc = chg::g_seat[id - 12];
+    bool ok = t && sc.base && sc.ok && vt - t->vtable_rva == sc.base;
+    ReleaseSRWLockShared(&chg::g_lk);
+    if (!ok) t = nullptr;
+  }
+  if (!t) return false;
+  bool grounded = n == 8 && !memcmp(name, "grounded", 8);
+  const ::charhost::Field* f = grounded ? ::charhost::field_named(*t, "air_mode", 8) : ::charhost::field_named(*t, name, n);
+  double v = 0;
+  if (!f || !behaviour_host_rd(b, player, f->obj, f->off, f->type, &v)) return false;
+  if (grounded) *out = ::charhost::in_list(t->grounded, t->ngrounded, (int)v) ? 1 : 0, *type = 1;
+  else *out = v, *type = f->type == ::charhost::FT_F32 ? 0 : 2;
+  return true;
+}
+// hod.debug.hooks (follow-up B part 7, bh_game.h hooks): host template tmpl's fingerprinted functions, checked in a
+// module of it in memory: a host seat's clone of it first (its image base once charhost met it, checked or not), else
+// a base player module this start met (chg::base_template's cache: filled by an air_jumps / can_kick / air_backdash
+// modifier, a template field read (hod.trace, hod.input.hold_for's `when`) or base-module motions on such a player).
+// A title-update module (the plain constructor fingerprint fails, the TU2 one holds) is checked by its TU2 constructor
+// and TryHurt; its other functions have no TU2 fingerprint and are -2 (unchecked), not missing. -1: the template has
+// no such function. A module no longer mapped reads as missing. Plain guest reads.
+static int behaviour_hooks(uint8_t* b, int tmpl, int8_t* st, int n) {
+  if (tmpl < 0 || tmpl >= ::charhost::kNumTemplates || n < 7) return 0;
+  const ::charhost::Template& t = ::charhost::kTemplates[tmpl];
+  uint32_t base = 0;
+  int where = 0, tu2 = -1;
+  for (int s = 12; s <= 15 && !base; s++) {
+    if (bh::char_seat_template(s) != &t) continue;
+    AcquireSRWLockShared(&chg::g_lk);
+    base = chg::g_seat[s - 12].base;
+    ReleaseSRWLockShared(&chg::g_lk);
+    if (base) where = s;
+  }
+  if (!base) {
+    AcquireSRWLockShared(&chg::g_base_tmpl_lk);
+    for (const auto& e : chg::g_base_tmpl)
+      if (e.vt && e.t == &t) {
+        base = e.vt - t.vtable_rva, where = 1;
+        break;
+      }
+    ReleaseSRWLockShared(&chg::g_base_tmpl_lk);
+    for (int k = 0; base && k < ::charhost::kNumBaseTu2; k++)
+      if (::charhost::kBaseTu2[k].tmpl == tmpl) tu2 = k;
+  }
+  if (!base) return 0;
+  const ::charhost::Sig* sigs[7] = {&t.ctor, &t.tryhurt, &t.nofloor, &t.command, &t.voice_silent, &t.start_motion,
+                                    &t.slot_accept};
+  bool tu2_module = tu2 >= 0 && !chg::sig_ok(b, base, t.ctor) && chg::sig_ok(b, base, ::charhost::kBaseTu2[tu2].ctor);
+  for (int i = 0; i < 7; i++) {
+    if (!sigs[i]->rva) {
+      st[i] = -1;
+      continue;
+    }
+    if (tu2_module && i >= 2) {   // (no TU2 fingerprint for it: its plain rva is not where the TU2 code has it)
+      st[i] = -2;
+      continue;
+    }
+    bool ok = chg::sig_ok(b, base, *sigs[i]);
+    if (!ok && tu2 >= 0 && i < 2) ok = chg::sig_ok(b, base, i ? ::charhost::kBaseTu2[tu2].tryhurt : ::charhost::kBaseTu2[tu2].ctor);
+    st[i] = ok ? 1 : 0;
+  }
+  return where;
 }
 // can_kick (bh_move.h): the base modules' ctrl vtable word 150 points at the thunk below once a can_kick modifier
 // is live for one of its players (when the word holds a stock `li r3,0|1; blr`; the image page through wr_image, as
@@ -2825,6 +3148,40 @@ static void behaviour_anchor(uint8_t* b, uint32_t owner, double dt) {
 // entry patch also catches the update's direct callers, which a dispatcher hook does not (game test 2026-11-29: the
 // SetFunction hook on 8244FFF8 never ran). Order 5: outside the ports' handlers (Familiars 10, Glyphs 60/61), so their update work is done first.
 static void behaviour_ability_keep(void* c, uint8_t* b, uint32_t owner);   // (equipment abilities, below)
+// Base-module motions (behaviour/bh_basemotions.h; behaviour.txt `motion` lines): word 0 of the named entries of a
+// base-game player's own motion table copy (entity+0x74), written each update right after before_update, every copy
+// (local and remote), as charhost_motion_map does for host seats. The player's module is matched to a template by
+// charhost.h base_template (host seats 12-15: nullptr, left alone). One record per player object (8: HoD has at most
+// 6 players), so a word whose mod went off gets back what it held.
+static bh::BaseMotionRec g_bmo_rec[8];
+static SRWLOCK g_bmo_rec_lk = SRWLOCK_INIT;
+static void behaviour_base_motions(uint8_t* b, uint32_t owner) {
+  if (bh::g_bmo_count.load(std::memory_order_relaxed) <= 0) return;
+  uint32_t ctrl = gc::player_of(b, owner);
+  const ::charhost::Template* t = ctrl ? chg::base_template(b, ctrl) : nullptr;
+  if (!t || t->motion_count <= 0) return;
+  int32_t id[bh::kMaxMotionLines];
+  uint32_t anim[bh::kMaxMotionLines];
+  int n = bh::base_motions_for(t, id, anim, bh::kMaxMotionLines);
+  uint32_t tab = owner + ::charhost::kMotionsAt, vt = gc::rd(b, ctrl);
+  if (!hubcore::block_ok(b, tab, 8u * (uint32_t)t->motion_count)) return;
+  auto rd = [b, tab](int32_t i) { return gc::rd(b, tab + 8u * (uint32_t)i); };
+  auto wr = [b, tab](int32_t i, uint32_t v) { gc::wr(b, tab + 8u * (uint32_t)i, v); };
+  AcquireSRWLockExclusive(&g_bmo_rec_lk);
+  bh::BaseMotionRec* r = nullptr;
+  for (auto& e : g_bmo_rec)
+    if (e.entity == owner) r = &e;
+  if (n || (r && r->n)) {   // (nothing wanted and nothing to give back: no record taken)
+    r = bh::base_motion_rec(g_bmo_rec, 8, owner, vt, GetTickCount64());
+    int w = r ? bh::base_motion_apply(*r, t->motion_count, id, anim, n, rd, wr) : 0;
+    static std::atomic<uint64_t> s_said;   // (dev check, at most every 3 s)
+    uint64_t now = GetTickCount64(), last = s_said.load(std::memory_order_relaxed);
+    if (w && now - last >= 3000 && s_said.compare_exchange_strong(last, now))
+      logf("behaviour: base motions: %d word(s) of player %d's motion table (template %s) written", w,
+           (int)(int32_t)ld32(b, owner + 0x938), t->name);
+  }
+  ReleaseSRWLockExclusive(&g_bmo_rec_lk);
+}
 static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) {
   // (game scopes, bh_game.h: only around the engine's calls, never across next(): a hook nested in the game's update
   //  must not call the game with this entry's context, whose stack frames are live below it)
@@ -2837,6 +3194,7 @@ static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) 
   }
   if (owner) behaviour_mp_regen(b, owner);   // (after before_update: a modifier made there holds this frame)
   if (host_seat >= 0) charhost_motion_map(b, owner, host_seat);   // (hod.motion_map: the same)
+  else if (owner) behaviour_base_motions(b, owner);   // (behaviour.txt motion lines: base-game players)
   next(c, b);   // (speed and jump modifiers: behaviour_module_update below, around the module update itself)
   if (host_seat >= 0) charhost_after(c, b, owner, host_seat);   // (its state changes: outside any scope)
   if (owner) behaviour_anchor(b, owner, dt);   // (hod.anchor: after the native update moved it)
@@ -2879,17 +3237,24 @@ static void behaviour_input(const hub::Next& next, void* c, uint8_t* b) {
   if (!blk) return;
   uint32_t held = gc::rd(b, blk), pressed = gc::rd(b, blk + 4), released = gc::rd(b, blk + 8);
   bool consume = false;
+  // (its handlers may call the game: hod.net.send, hod.sound, the stage and item lookups. After next(), in the player's
+  //  own think 82446AD8 before it acts on the buttons; heal, cure, equip and the like only queue for the update's
+  //  drain. Missing until 2026-12-05: every game call from an input handler failed, "the game call can't be made now")
+  bh::GameScope scope(c, b);
   bool answered = bh::ev_input(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), &held, &pressed, &released, &consume);
   uint32_t mask = bh::isup_take(p);   // (hod.input.suppress: after the handlers, one read used)
-  if (!answered && !mask) return;
+  if (consume) held = pressed = released = 0;
+  else held &= ~mask, pressed &= ~mask, released &= ~mask;
+  // (hod.input.inject after suppress, then the read as the game gets it recorded for hod.input.history)
+  bool injected = bh::iinj_apply_record(p, &held, &pressed, &released);
+  if (!answered && !mask && !injected) return;
   if (consume) {
-    for (uint32_t o = 0; o < 0x10; o += 4) gc::wr(b, blk + o, 0);
+    for (uint32_t o = 0xC; o < 0x10; o += 4) gc::wr(b, blk + o, 0);
     for (uint32_t o = 0x10; o < 0x20; o += 4) gc::wrf(b, blk + o, 0.0f);
-  } else {
-    gc::wr(b, blk, held & ~mask);
-    gc::wr(b, blk + 4, pressed & ~mask);
-    gc::wr(b, blk + 8, released & ~mask);
   }
+  gc::wr(b, blk, held);
+  gc::wr(b, blk + 4, pressed);
+  gc::wr(b, blk + 8, released);
 }
 
 // ---- blocking events and hit (research 2026-11-29, static reading of v0.6.0)
@@ -3458,6 +3823,16 @@ static int behaviour_game_owned(uint8_t* b, int type, int index) {
   if (item >= 0x208B) return -1;   // (82224B48, the game's own count: a byte per id below 0x208B)
   return hubcore::rd8(b, game + gc::kSaveModel + gc::kSaveInventory + item) >> 4;
 }
+// hod.saved_equip (Dana's request, 2026-12-04): character 1..16's slot 0..14 in this machine's save model, a plain read
+// as behaviour_game_owned's: the loadout word 82224948 writes (save + 0x28 + (character - 1) x 60 + 4 x slot; the
+// equipment screens' commit 823EBCC8 and the setter 8245A400 both go through it, so a change on the menus before a
+// stage reads back at once). The compiled nathan-dss feature's E7/E8 read the same words (nathan.h save_equipment).
+// -1 no game object yet.
+static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot) {
+  uint32_t game = gc::game_object(b);
+  if (!game || character < 1 || character > 16 || slot < 0 || slot > 14) return -1;
+  return gc::rd(b, game + gc::kSaveModel + 0x28 + 60u * (uint32_t)(character - 1) + 4u * (uint32_t)slot);
+}
 // The character's vt+156 / vt+168 checks (dead / unable: every item path tests both first). A call that fails counts
 // as unable (the event is skipped; the game runs as before)
 static bool behaviour_item_unable(void* c, uint8_t* b, uint32_t p) {
@@ -4004,6 +4379,36 @@ static void behaviour_menu_footer(const hub::Next& next, void* c, uint8_t* b) {
   next(c, b);
   behaviour_footer_row(c, b, item, left, right, show_l, show_r);
 }
+// hod.solid_box's "bottom" cells (bh_solid.h, GT-1a D3 2026-12-05): the cell read 823C31D8 (stage r3, x r4, y r5 ->
+// r3 code). A body standing on a bottom half has its lowest rows inside that cell, and the player's walk check
+// (82455AD0 at 82455F74 -> 82455FB8) stops on any plain cell with 0x01 and 0x02 in those rows, whatever its half bits:
+// so on the stock 0x33 a player can stand but not take a step (found in game: stuck until the cells went). Like
+// Extended collision's stand-in for a bottom quarter (COLLISION_SHAPES.md §5 3, game-tested), a script's 0x33 answers
+// 0x00 in its rows 0-7 to every caller except the four probes 823C2468 / 823C2720 / 823C29C8 / 823C2D80 (lr in
+// [823C2468, 823C3150)), which keep the real byte: the floor probe still lands bodies on row 8, the walls still stop
+// at rows 9-15 and the head still bumps, but the walk, ground and step checks see air above the surface. Only the
+// overlay's 0x33 (only bh_solid.h writes 0x33 there; a level's own 0x33 in the grid stays stock), only while script
+// cells exist (one relaxed load otherwise). r3 only: r4 / r5 stay as the game's function leaves them.
+// The walk check itself (lr 82455F74) gets the air only while the body stands on that cell: its sample rows run from
+// the body's top to Ybot (r28 at the call, the row above the feet) 16 px apart, and on a bottom half the feet are on
+// row 8, so Ybot is row 7 of the same cell. A body passing the cell's side with a mid-body sample in rows 0-7 keeps
+// the stock block (the wall probes free rows 0-8 of a bottom half, so that block is all that stops it: review round 2).
+static void behaviour_cell_read(const hub::Next& next, void* c, uint8_t* b) {
+  if (!bh::g_solid_n.load(std::memory_order_relaxed)) return next(c, b);
+  const uint32_t stage = (uint32_t)reg(c, 3), lr = (uint32_t)lr_of(c);
+  const uint64_t x = reg(c, 4), y = reg(c, 5), ybot = reg(c, 28);   // (r28: the walk check's Ybot, non-volatile)
+  next(c, b);
+  if ((reg(c, 3) & 0xFF) != 0x33 || ((uint32_t)y & 15) >= 8 || (lr >= 0x823C2468 && lr < 0x823C3150) || stage < 0x10000)
+    return;
+  const int32_t cy = collshapes::cell_div(y);
+  if (lr == 0x82455F74 && (collshapes::cell_div(ybot) != cy || ((uint32_t)ybot & 15) != 7)) return;
+  const uint32_t hdr = collshapes::L32(b, stage + 16), lay = collshapes::L32(b, stage + 24);
+  if (hdr < 0x10000 || lay < 0x10000) return;
+  const int32_t cx = collshapes::cell_div(x);
+  const uint32_t w = collshapes::L16(b, hdr + 4), h = collshapes::L16(b, hdr + 6);
+  if (cx < 0 || cy < 0 || (uint32_t)cx >= w || (uint32_t)cy >= h) return;
+  if (collshapes::L8(b, lay + (uint32_t)cy * w + (uint32_t)cx) == 0x33) reg(c, 3) = 0;
+}
 // hod.item_text (bh_menuitems.h): the item description 823C90C0 (item r3 -> text id r3, -1 none): the mod's text id
 static void behaviour_item_text(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t item = (uint32_t)reg(c, 3);
@@ -4042,8 +4447,12 @@ static void behaviour_select_voice(const hub::Next& next, void* c, uint8_t* b) {
   int32_t id = (int32_t)(uint32_t)reg(c, 3);
   next(c, b);
   char cue[64];
-  // (the language: the game's own table index, word [0x8291CB84] 0 English / 1 Japanese, as 823DC320 reads it)
-  if (id >= bh::kFirstHostSeat && bh::char_select_voice_cue(id, (int)gc::rd(b, 0x8291CB84), cue)) {
+  // (the language: hod.voice_language's for the seat's cue tag "C<seat>" (the host template's cues VX_C<seat>_...),
+  //  else the game's own table index, word [0x8291CB84] 0 English / 1 Japanese, as 823DC320 reads it)
+  char seat[8];
+  int sn = snprintf(seat, sizeof seat, "C%d", id), lang = sn > 0 && sn < (int)sizeof seat ? bh::voice_lang_of(seat, (size_t)sn) : -1;
+  if (lang < 0) lang = (int)gc::rd(b, 0x8291CB84);
+  if (id >= bh::kFirstHostSeat && bh::char_select_voice_cue(id, lang, cue)) {
     behaviour_banks_keep(c, b);
     uint32_t s = behaviour_sound_block(c, b);
     int slot = -1;
@@ -4058,13 +4467,128 @@ static void behaviour_select_voice(const hub::Next& next, void* c, uint8_t* b) {
       static volatile LONG told;
       if (InterlockedIncrement(&told) <= 8)
         logf("behaviour: select voice of character %d: %s %s", id, cue,
-             !ok ? "(call refused)" : (int32_t)r3 == -1 ? "is not loaded (its bank still loading?)" : "played");
+             !ok ? "(call refused)" : (int32_t)r3 == -1 ? "not played (no cue slot free)" : "played (nothing plays if its bank isn't loaded yet)");
     }
   }
   if (bh::ev_has(bh::EV_MENU) && id >= 0 && id < 64) {
     bh::GameScope scope(c, b);
     bh::ev_menu(bh::MS_SELECT_CONFIRM, id);
   }
+}
+// The voice language by name (hod.voice_language, bh_sound.h; the voice-language mod, 2026-12-05). The game has one
+// switch, the word [0x8291CB84] (0 English, 1 Japanese, set from the profile at the Character Select confirm 82411E2C,
+// the title 8247B908 and boot 822217F8); it is read where a voice is chosen: the bank queue by path 825912B8 (a path
+// whose file name begins "VX_" / "VXJ_" becomes the switch's twin), the bank queue by id 825910F0 (a voice bank of the
+// id table 0x828F5190, rows {id, group, xsb index, xwb index}, group 2: ids 10-29 in pairs, even English, odd
+// Japanese), the play by name with the switch's prefix 825919B0 (its "VX_" <-> "VXJ_" swap, then 82591818), the
+// select voice 823DC320 (its id pairs), the player's bank 824537B8 (into its module's bank path, which 825912B8 then
+// swaps) and the online profile 82477D00 / 82478148. Here, only for voices whose name's tag has a language set:
+//   - 825912B8 and 825910F0 run with the switch set to that language for the call only (one call at a time under
+//     g_vl_lk; a nested call on the same thread sets it again), so the game queues that twin itself;
+//   - 82591818 (every play by name: 825919B0's, the select voice's 82591790, the proxy's own) plays the name with its
+//     "VX_" / "VXJ_" prefix swapped to that language, as 825919B0 does by the switch. 82591818 only claims a cue slot
+//     and queues the play (825CE970 / 825CEA80: a handle even for a cue no bank has), so a twin that isn't there is
+//     silent, as with the game's own setting; with no scratch slot free the name as asked plays.
+// The table bank's name: its xsb index k names "<k>" of the loader's table at 0x82105BE0 + k * 0x80 (8258FED8:
+// "VX_SOMA.xsb"). Other readers of the switch are left alone (824537B8's module path is swapped by 825912B8 anyway;
+// 82477D00 may copy a set language into the online profile while a call runs: one call's length).
+static SRWLOCK g_vl_lk = SRWLOCK_INIT;
+static volatile DWORD g_vl_owner;
+static volatile LONG g_vl_slot[16];
+static const uint32_t kVlSwitch = 0x8291CB84, kVlIdTable = 0x828F5190, kVlXsbNames = 0x82105BE0;
+// The language set for the voice name at guest address `at` (-1 none); pre: its prefix length (3 "VX_", 4 "VXJ_");
+// path: `at` is a path (its file name is looked at), else a cue name (anything not beginning "VX" is skipped at once)
+static int vl_lang_at(uint8_t* b, uint32_t at, int* pre, bool path, char* name = nullptr) {
+  if (!bh::g_vlang_on.load(std::memory_order_relaxed) || !at) return -1;
+  if (!path && (hubcore::rd8(b, at) != 'V' || hubcore::rd8(b, at + 1) != 'X')) return -1;
+  char s[0x80];
+  int n = 0;
+  for (; n < (int)sizeof s - 1; n++) {
+    uint8_t ch = hubcore::rd8(b, at + (uint32_t)n);
+    if (!ch) break;
+    s[n] = (char)ch;
+  }
+  if (n == (int)sizeof s - 1) return -1;   // (too long: not a voice name)
+  s[n] = 0;
+  const char* f = s;   // (a path: its file name)
+  for (const char* q = s; *q; q++)
+    if (*q == '\\' || *q == '/' || *q == ':') f = q + 1;
+  size_t tn = 0;
+  if (!bh::voice_name_tag(f, pre, &tn)) return -1;
+  if (name) memcpy(name, s, (size_t)n + 1);
+  return bh::voice_lang_of(f + *pre, tn);
+}
+// Runs next with the switch set to lang (0 / 1) for this call (name: the bank's, for the log's first 16)
+static void vl_with_switch(const hub::Next& next, void* c, uint8_t* b, int lang, const char* name) {
+  static volatile LONG told;
+  if (InterlockedIncrement(&told) <= 16) logf("voice language: bank %s queued in %s", name, lang ? "Japanese" : "English");
+  DWORD me = GetCurrentThreadId();
+  bool outer = g_vl_owner != me;
+  if (outer) {
+    AcquireSRWLockExclusive(&g_vl_lk);
+    g_vl_owner = me;
+  }
+  uint32_t old = hubcore::rd(b, kVlSwitch);
+  hubcore::wr(b, kVlSwitch, (uint32_t)lang);
+  next(c, b);
+  hubcore::wr(b, kVlSwitch, old);
+  if (outer) {
+    g_vl_owner = 0;
+    ReleaseSRWLockExclusive(&g_vl_lk);
+  }
+}
+// 825912B8(path): the bank queue by path
+static void behaviour_vl_bank_path(const hub::Next& next, void* c, uint8_t* b) {
+  int pre = 0;
+  char name[0x80];
+  int lang = vl_lang_at(b, (uint32_t)reg(c, 3), &pre, true, name);
+  if (lang < 0) return next(c, b);
+  vl_with_switch(next, c, b, lang, name);
+}
+// 825910F0(id): the bank queue by id (0: the stage's banks unloaded); a voice row's English twin (id & ~1) names it
+static void behaviour_vl_bank_id(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t id = (uint32_t)reg(c, 3);
+  int lang = -1;
+  char name[0x80];
+  if (id && bh::g_vlang_on.load(std::memory_order_relaxed)) {
+    for (uint32_t i = 0; i < 64; i++) {
+      uint32_t row = kVlIdTable + 16 * i;
+      if (hubcore::rd(b, row) != (id & ~1u)) continue;
+      int32_t k = (int32_t)hubcore::rd(b, row + 8);
+      int pre = 0;
+      if (hubcore::rd(b, row + 4) == 2 && k >= 0 && k < 64)
+        lang = vl_lang_at(b, kVlXsbNames + 0x80u * (uint32_t)k, &pre, true, name);
+      break;
+    }
+  }
+  if (lang < 0) return next(c, b);
+  vl_with_switch(next, c, b, lang, name);
+}
+// 82591818(name, r4): the play by name -> a cue handle (-1 only with no cue slot free; it doesn't look the cue up)
+static void behaviour_vl_play(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t at = (uint32_t)reg(c, 3);
+  int pre = 0;
+  char name[0x80];
+  int lang = vl_lang_at(b, at, &pre, false, name);
+  if (lang < 0 || (pre == 4) == (lang == 1)) return next(c, b);   // (none set, or already that language)
+  uint32_t s = hub::block("voice-language", 16 * 0x80, c, b);
+  int slot = -1;
+  for (int i = 0; i < 16 && s && s != hub::kRefused && slot < 0; i++)
+    if (!InterlockedCompareExchange(&g_vl_slot[i], 1, 0)) slot = i;
+  if (slot < 0) return next(c, b);
+  uint32_t to = s + 0x80u * (uint32_t)slot;
+  char swapped[0x80];
+  int m = snprintf(swapped, sizeof swapped, "%s%s", lang == 1 ? "VXJ" : "VX", name + pre - 1);   // (from its '_')
+  if (m <= 0 || m >= (int)sizeof swapped) {
+    InterlockedExchange(&g_vl_slot[slot], 0);
+    return next(c, b);
+  }
+  memcpy(b + to, swapped, (size_t)m + 1);
+  reg(c, 3) = to;
+  next(c, b);   // (82591818 copies the name into its cue slot: the scratch slot is free again after it)
+  InterlockedExchange(&g_vl_slot[slot], 0);
+  static volatile LONG told;
+  if (InterlockedIncrement(&told) <= 16) logf("voice language: cue %s played as %s", name, swapped);
 }
 // DSS G7: the Martial Arts page's update 823ED2E0 (r3 the page; it sets its rows' widgets, then returns): the `menu`
 // event (screen "martial"), then the mods' retained rows (bh_menutext.h, hod.menu_text("martial.<art>")): each of its
@@ -4396,7 +4920,11 @@ static const hub::Spec kSpecs[] = {
     {"behaviour", 0x823E4AB0, 0x10B0, 0x66507802B263956Aull, 5, &behaviour_menu_footer, "menu footer"},
     {"behaviour", 0x82412880, 0x15E0, 0x1A1E62DAD576B48Dull, 5, &behaviour_select_draw, "Character Select draw"},
     {"behaviour", 0x823DC320, 0x420, 0x9EF61E4D140F7DCAull, 5, &behaviour_select_voice, "select voice (host select_voice)"},
+    {"behaviour", 0x825912B8, 0x12F0, 0x941A7ECE9417E26Cull, 5, &behaviour_vl_bank_path, "bank by path (voice_language)"},
+    {"behaviour", 0x825910F0, 0x850, 0xC690767EA803893Eull, 5, &behaviour_vl_bank_id, "bank by id (voice_language)"},
+    {"behaviour", 0x82591818, 0x710, 0x564BC379791A2757ull, 5, &behaviour_vl_play, "play by name (voice_language)"},
     {"behaviour", 0x823C90C0, 0xC20, 0xC49E480E91A38729ull, 5, &behaviour_item_text, "item description (item_text)"},
+    {"behaviour", 0x823C31D8, 0x5C0, 0xFA9F7C194CD06211ull, 5, &behaviour_cell_read, "cell read (solid_box bottom)"},
     {"behaviour", 0x823ED2E0, 0x700, 0x1B1176073E7525C9ull, 5, &behaviour_martial_page, "Martial Arts page (G7)"},
     // (strikes, guard boxes, enemy centres: bh_strike.h; with hubcore.h's collision lock and request guard, as the
     //  ports that make colliders; a handler shared at one order runs once)
@@ -4432,6 +4960,30 @@ static const hub::Spec kSpecs[] = {
      &behaviour_store_when},
     {"behaviour", 0x8247FE00, 0x9C0, 0xD281C4BDDDCA5498ull, 50, &behaviour_title_made, "title made (stores)",
      &behaviour_store_when},
+    // roster (roster.h: only with a good roster.txt)
+    {"roster", 0x8245BFA8, 0x2290, 0x127F0D1FC18AE699ull, 55, &roster::table_built, "character table built (roster)",
+     &roster::ready},
+    {"roster", 0x82411980, 0x38D0, 0x38A9FE3798C2E8EBull, 55, &roster::select_run, "Character Select run (roster)",
+     &roster::ready},
+    {"roster", 0x8259E7B8, 0xD00, 0x2FE277DD53CA6D1Aull, 55, &roster::save_request, "save request (roster)",
+     &roster::ready},
+    {"roster", 0x8259CC08, 0x15E0, 0xA50FDD17E28A573Full, 55, &roster::save_write, "save write (roster)",
+     &roster::ready},
+    {"roster", 0x8259CF98, 0x1CC0, 0x07111B719C157D68ull, 55, &roster::save_load, "save load (roster)",
+     &roster::ready},
+    {"roster", 0x824172F8, 0x2330, 0xD749A4F5A30A8525ull, 55, &roster::menu_update, "menu book update (roster online)",
+     &roster::ready},
+    {"roster", 0x82613B68, 0x2A0, 0xA2DE56AE3B5F84D9ull, 55, &roster::net_received, "game message received (roster online)",
+     &roster::ready},
+    {"roster", 0x8245C6E8, 0x1A0, 0xCA566B3C418374BFull, 55, &roster::id_lookup,
+     "character id lookup (roster online: Axe Armor for a character this PC can't show)", &roster::ready},
+#if HOD_ROSTER_PROBE
+    // (the roster probe: HOD_ROSTER_PROBE="<seat> <seat>" in the environment; dev builds only)
+    {"behaviour", 0x8245BFA8, 0x2290, 0x127F0D1FC18AE699ull, 50, &roster_probe::table_built,
+     "character table built (roster probe)", &roster_probe::probe_ready},
+    {"behaviour", 0x82411980, 0x38D0, 0x38A9FE3798C2E8EBull, 50, &roster_probe::select_run,
+     "Character Select run (roster probe)", &roster_probe::probe_ready},
+#endif
 #endif
 #ifdef HOD_THREAD_CENSUS
     {"census", 0x8244BF10, 0x3590, 0x7B211E618DEE2AC8ull, 1, &census::at<0x8244BF10>, "census incoming damage", &census::when_boot},
@@ -4502,6 +5054,8 @@ static const hub::Spec kSpecs[] = {
 #ifndef HOD_RETIRED_NATHAN
     {"card-icon", 0x823E0410, 0x390, 0x23E7C1BC5B945B49ull, 50, &cardicon::slot_frame, "icon frame", &cardicon::boot_settings},
     {"card-icon", 0x823E6958, 0x860, 0xF45038F63D5BF635ull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
+    {"card-icon", 0x823E5950, 0x1E00, 0xC32B9E9474A82FA4ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
+    {"card-icon", 0x823ECAE0, 0xF90, 0x1457117A12EC7B12ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
     {"card-icon", 0x823EA810, 0xB50, 0xB5E13D40F1392C5Full, 50, &cardicon::column_456, "icon column", &cardicon::boot_settings},
     {"card-icon", 0x823ED418, 0x8B0, 0x9E10DDBB86314B7Dull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
     {"card-icon", 0x823F46A8, 0x860, 0xD37FEE722C2F9688ull, 50, &cardicon::column_224, "icon column", &cardicon::boot_settings},
@@ -4510,16 +5064,15 @@ static const hub::Spec kSpecs[] = {
     // the engine kind menu_icons (spec v0.28 D; the same handlers: one chain entry when both are named)
     {"menu-icons", 0x823E0410, 0x390, 0x23E7C1BC5B945B49ull, 50, &cardicon::slot_frame, "icon frame", &cardicon::boot_settings},
     {"menu-icons", 0x823E6958, 0x860, 0xF45038F63D5BF635ull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
+    {"menu-icons", 0x823E5950, 0x1E00, 0xC32B9E9474A82FA4ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
+    {"menu-icons", 0x823ECAE0, 0xF90, 0x1457117A12EC7B12ull, 50, &cardicon::name_216, "Enchanted name", &cardicon::boot_settings},
     {"menu-icons", 0x823EA810, 0xB50, 0xB5E13D40F1392C5Full, 50, &cardicon::column_456, "icon column", &cardicon::boot_settings},
     {"menu-icons", 0x823ED418, 0x8B0, 0x9E10DDBB86314B7Dull, 50, &cardicon::column_216, "icon column", &cardicon::boot_settings},
     {"menu-icons", 0x823F46A8, 0x860, 0xD37FEE722C2F9688ull, 50, &cardicon::column_224, "icon column", &cardicon::boot_settings},
     {"menu-icons", 0x823F47C8, 0x860, 0xC6F2B43F5B5D4EA5ull, 50, &cardicon::column_224, "icon column", &cardicon::boot_settings},
-    // hidden warp mirrors (hiddenwarp.h): the legacy switch hidden-warp, Enhanced Level Editor Features' three tags
-    {"hidden-warp", 0x823ADF68, 0x2A0, 0x52B787C7B2AF72C7ull, 50, &hiddenwarp::params, "warp mirror parameters", &hiddenwarp::boot_tags},
-    {"hidden-warp", 0x823AEBF8, 0x5B30, 0xE243D7A787734FF2ull, 50, &hiddenwarp::draw, "warp mirror draw", &hiddenwarp::boot_tags},
-    {"hidden-warp", 0x82461BF8, 0x6F0, 0x6A8FBD997589DC29ull, 50, &hiddenwarp::prompt, "warp mirror prompt", &hiddenwarp::boot_tags},
-    {"hidden-warp", 0x825A0E88, 0x3F0, 0xE1455B417D1AC985ull, 50, &hiddenwarp::prompt_text, "button prompt text", &hiddenwarp::boot_tags},
-    // the engine kind gimmick_tags (spec v0.28 D; hidden-warp above is its one-release legacy switch, same handlers)
+    // the engine kind menu_labels (the equipment list's header per character; read with menu_icons, cardicon.h)
+    {"menu-icons", 0x823EAC40, 0x1940, 0x0D256F8FB818900Full, 50, &cardicon::list_header, "list header", &cardicon::boot_labels},
+    // the engine kind gimmick_tags (spec v0.28 D; hiddenwarp.h: warp mirrors by tag, from the mods' kind file)
     {"gimmick-tags", 0x823ADF68, 0x2A0, 0x52B787C7B2AF72C7ull, 50, &hiddenwarp::params, "warp mirror parameters", &hiddenwarp::boot_tags},
     {"gimmick-tags", 0x823AEBF8, 0x5B30, 0xE243D7A787734FF2ull, 50, &hiddenwarp::draw, "warp mirror draw", &hiddenwarp::boot_tags},
     {"gimmick-tags", 0x82461BF8, 0x6F0, 0x6A8FBD997589DC29ull, 50, &hiddenwarp::prompt, "warp mirror prompt", &hiddenwarp::boot_tags},
@@ -4557,6 +5110,8 @@ static const hub::ThunkSpec kThunks[] = {
     {"behaviour", "char_command", &charhost_thunk_command},   // (the martial query's ctrl vtable word)
     {"behaviour", "char_id", &charhost_thunk_id},   // (a host seat's id word: base_id_sites, charhost.h)
     {"behaviour", "char_setstate", &charhost_thunk_setstate},   // (setState's ctrl vtable word: `held` rules)
+    {"behaviour", "char_borrow_enter", &charhost_thunk_borrow_enter},   // (a borrowed move's vtable copy: vt 0, v0.31)
+    {"behaviour", "char_borrow_exit", &charhost_thunk_borrow_exit},     // (and vt 2)
     {"behaviour", "can_kick", &behaviour_thunk_can_kick},   // (base modules' ctrl vtable word 150: can_kick)
 #endif
 };

@@ -80,16 +80,396 @@ TOML = ('# Runtime settings\r\nlicense_mask = 1\r\n\r\n# ---- Online co-op\r\nne
         'netplay_name = "Me"\r\n# netplay_ip = "26.12.34.56"\r\n# netplay_peers = "26.98.76.54"\r\nfullscreen = false\r\n')
 
 
+def test_drawable_names():
+    check(st.drawable_name("Alucard", 1) == "Alucard", "a Latin name kept")
+    check(st.drawable_name("José Æther", 2) == "José Æther", "Latin-1 letters the fonts have kept")
+    check(st.drawable_name("ドラキュラ", 3) == "Player 3", "a CJK name -> Player N")
+    check(st.drawable_name("구스", 5) == "Player 5", "a Hangul name -> Player N")
+    check(st.drawable_name("Ｓｏｍａ", 1) == "Soma", "full-width letters -> plain letters")
+    check(st.drawable_name("Łukasz Šček", 1) == "ukasz Scek", "accents the fonts lack -> base letter "
+          "(a letter with no base, like Ł, left out)")
+    check(st.drawable_name("Дракула X", 4) == "X", "Cyrillic left out, Latin kept")
+    check(st.drawable_name("★★", 2) == "Player 2" and st.drawable_name("", 6) == "Player 6",
+          "symbols only or empty -> Player N")
+    check(st.drawable_name("Soma 😀 Cruz", 1) == "Soma Cruz", "an emoji left out, spaces closed up")
+    u = st.unique_names({1: "光", 2: "闇", 3: "Player 1"})
+    check(u[1] != u[3] and u[2] == "Player 2" and all(set(v) <= st.DRAWABLE for v in u.values()),
+          "fallback names stay different from the others")
+    # the set is the install's own: the three Latin fonts of font.arc (checked when an install is found)
+    arc = None
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "paths.json"), encoding="utf-8") as f:
+            arc = os.path.join(json.load(f)["game_data"], "data", "arc", "font.arc")
+    except (OSError, ValueError, KeyError):
+        pass
+    if arc and os.path.isfile(arc):
+        import struct
+        import zlib
+        from hodlib import font_glyphs
+        fonts = []
+        for name, raw in font_glyphs.read_arc(open(arc, "rb").read()):
+            if name.endswith(".kbf") and any(f in name for f in font_glyphs.FONTS):
+                kbf = raw if raw[:3] == b"kbf" else zlib.decompress(raw)
+                n = struct.unpack_from(">I", kbf, 0x14)[0]
+                fonts.append({chr(struct.unpack_from(">I", kbf, 0x30 + 16 * i)[0]) for i in range(n)})
+        check(len(fonts) == 3 and st.DRAWABLE <= set.intersection(*fonts),
+              "every DRAWABLE character is in all three Latin fonts of the install's font.arc")
+    else:
+        print("  (no install's font.arc found: the font check is skipped)")
+
+
+def test_slot_table():
+    check(st.parse_copies("") == [1] and st.parse_copies("4,2,x,9,2") == [1, 2, 4], "copies: always 1, 1-6 only")
+    check(st.parse_vips(st.format_vips({1: 2, 3: 5})) == {1: 2, 3: 5} and st.parse_vips("1:9,a:2,2:3") == {2: 3},
+          "vips: round trip, bad parts left out")
+    A, B, C = 11, 22, 33
+    wants = {A: [1, 2], B: [1]}
+    t = st.allocate_copies(wants, {})
+    check(t == {(A, 1): 1, (B, 1): 2, (A, 2): 3}, "every instance 1 first, then the guests, lowest free slot")
+    t2 = st.allocate_copies({A: [1, 2], B: [1], C: [1, 2, 3, 4, 5]}, t)
+    check(t2[(A, 1)] == 1 and t2[(B, 1)] == 2 and t2[(A, 2)] == 3 and t2[(C, 1)] == 4 and len(t2) == 6 and
+          len(set(t2.values())) == 6, "slots kept; six in all; a guest over six gets none")
+    t3 = st.allocate_copies({A: [1], C: [1, 2]}, t2)
+    check((A, 2) not in t3 and (B, 1) not in t3 and t3[(C, 1)] == 4 and t3[(C, 2)] == 5,
+          "a guest gone and a member gone free their slots; the others keep theirs")
+
+    def data_of(table, owner_writes_vips=True):
+        d = {}
+        for (m, i), n in table.items():
+            if i == 1:
+                d["vip:%d" % m] = str(n)
+        if owner_writes_vips:
+            for m in {m for m, _ in table}:
+                d["vips:%d" % m] = st.format_vips({i: n for (x, i), n in table.items() if x == m})
+        return d
+    d = data_of(t)
+    check(st.read_table(d, [A, B]) == t, "read back: every copy's slot")
+    # an older owner takes over: it hands out vip: slots alone and never touches vips:
+    d_old = dict(d)
+    d_old["vip:%d" % C] = "3"   # (C joins and gets slot 3: A's guest's slot in the stale vips:)
+    r = st.read_table(d_old, [A, B, C])
+    check(r == {(A, 1): 1, (B, 1): 2, (C, 1): 3}, "older owner: a stale guest slot clashing with a player is dropped")
+    d_old2 = dict(d)
+    d_old2["vip:%d" % A] = "5"   # (A moved: its vips: no longer matches)
+    check(st.read_table(d_old2, [A, B]) == {(A, 1): 5, (B, 1): 2}, "older owner: vips that don't match vip: unused")
+    # a version-2 owner again: allocates from what it can trust; never two copies on one slot
+    t4 = st.allocate_copies({A: [1, 2], B: [1], C: [1]}, r)
+    check(len(set(t4.values())) == len(t4) == 4 and t4[(C, 1)] == 3 and t4[(A, 2)] == 4,
+          "a version-2 owner again: the guest gets a free slot, never a player's")
+    dup = {"vip:%d" % A: "1", "vip:%d" % B: "1"}
+    check(st.read_table(dup, [A, B]) == {(A, 1): 1}, "two members on one vip: slot: only the first")
+
+
+def test_packets_v2():
+    m = st.pack2(st.GAME_PORT, 2, 5, b"abc")
+    check(len(m) == st.HEADER2_BYTES + 3 and st.unpack_any(m) == (st.GAME_PORT, b"abc", 2, 5), "v2 round trip")
+    check(st.unpack_any(st.pack(st.LOBBY_PORT, b"x")) == (st.LOBBY_PORT, b"x", None, None), "v1 still read")
+    check(st.unpack(m) is None, "an older reader (unpack) drops a v2 packet")
+    check(st.unpack_any(st.pack2(st.GAME_PORT, 0, 1, b"")) is None and st.unpack_any(st.pack2(1234, 1, 2, b"")) is None
+          and st.unpack_any(b"\x02\xbf") is None and st.unpack_any(b"\x07abc") is None,
+          "bad slot, unknown port, short and other versions dropped")
+
+
+def test_guest_bridges():
+    """PC A: instance 1 and a local guest (instance 2) on their own ports; PC B: one game (its own stand-in range,
+    127.67.0.N, so both bridges fit on this one PC)."""
+    lp, gp = free_port(), free_port()
+    ports = (lp, gp)
+    hub = st.FakeHub()
+    ta, tb, tx = hub.transport("A"), hub.transport("B"), hub.transport("X")
+    host_a, host_b = "127.0.0.11", "127.0.0.12"
+    real = {"a1l": free_port(), "a1g": free_port(), "a2l": free_port(), "a2g": free_port()}
+    g = {}
+    for k, port in real.items():
+        g[k] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        g[k].bind((host_a, port))
+    for k, port in (("bl", lp), ("bg", gp)):
+        g[k] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        g[k].bind((host_b, port))
+    stray = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    stray.bind((host_a, 0))
+    a = st.Bridge(ta, 1, game_host=host_a, ports=ports, lobby_port=lp, slots=(1, 2, 3))
+    b = st.Bridge(tb, 3, game_host=host_b, ports=ports, lobby_port=lp, vip="127.67.0.%d", slots=(1, 2, 3))
+    a.set_local({1: {lp: real["a1l"], gp: real["a1g"]}, 2: {lp: real["a2l"], gp: real["a2g"]}})
+    a.set_peers({3: "B"}, {"B": 3}, {"B"})
+    b.set_peers({1: "A", 2: "A"}, {"A": 1}, {"A"})
+    a.start()
+    b.start()
+    try:
+        check({(1, gp), (2, gp), (3, gp)} <= set(a.socks) and (3, gp) not in b.socks,
+              "two copies here: every slot bound; one copy: never the own one")
+        g["a1g"].sendto(b"A1", ("127.66.0.3", gp))
+        data, src = recv(g["bg"])
+        check(data == b"A1" and src == ("127.67.0.1", gp), "instance 1 -> B: B sees slot 1")
+        g["a2g"].sendto(b"A2", ("127.66.0.3", gp))
+        data, src = recv(g["bg"])
+        check(data == b"A2" and src == ("127.67.0.2", gp), "the guest -> B: B sees slot 2 (told by its source port)")
+        g["bg"].sendto(b"to guest", ("127.67.0.2", gp))
+        data, src = recv(g["a2g"])
+        check(data == b"to guest" and src == ("127.66.0.3", gp), "B -> the guest: at the guest's own game port")
+        g["bl"].sendto(b"search", ("127.67.0.1", lp))
+        data, src = recv(g["a1l"])
+        check(data == b"search" and src == ("127.66.0.3", lp), "B's search -> instance 1's own lobby port")
+        g["a1g"].sendto(b"next door", ("127.66.0.2", gp))
+        data, src = recv(g["a2g"])
+        time.sleep(0.1)   # (the bridge counts it just after it sends it)
+        check(data == b"next door" and src == ("127.66.0.1", gp) and a.stats["local"] >= 1,
+              "instance 1 -> the guest on this PC: through the bridge, from slot 1")
+        g["a2l"].sendto(b"answer", ("127.66.0.1", lp))
+        data, src = recv(g["a1l"])
+        check(data == b"answer" and src == ("127.66.0.2", lp), "the guest's lobby -> instance 1, from slot 2")
+        before = a.stats["unknown_source"]
+        stray.sendto(b"who", ("127.66.0.3", gp))
+        time.sleep(0.2)
+        check(a.stats["unknown_source"] == before + 1, "two copies here: a datagram from neither's port is counted")
+        # a packet naming a slot that isn't the sender's, and one from outside the room: dropped
+        before = a.stats["dropped"]
+        tb.send("A", st.pack2(gp, 1, 2, b"spoof"), False)
+        tx.send("A", st.pack2(gp, 3, 2, b"outsider"), False)
+        time.sleep(0.2)
+        data, _ = recv(g["a2g"], 0.3)
+        check(data is None and a.stats["dropped"] - before == 2, "a slot not the sender's, and a non-member: dropped")
+        # an older Mod Loader on B: version 1, instance 1 only
+        a.set_peers({3: "B"}, {"B": 3}, set())
+        hub.sent.clear()
+        g["a1g"].sendto(b"old", ("127.66.0.3", gp))
+        data, src = recv(g["bg"])
+        check(data == b"old" and src == ("127.67.0.1", gp), "older B: instance 1's packets as version 1")
+        before = a.stats["dropped"]
+        g["a2g"].sendto(b"never", ("127.66.0.3", gp))
+        time.sleep(0.2)
+        check(a.stats["dropped"] == before + 1 and len(hub.sent) == 1, "older B: the guest's packets never sent")
+        tb.send("A", st.pack(gp, b"v1 in"), False)
+        data, src = recv(g["a1g"])
+        check(data == b"v1 in" and src == ("127.66.0.3", gp), "older B's version 1 -> instance 1")
+        # the guest leaves: its slot is nobody's on B, and A no longer delivers to it
+        a.set_peers({3: "B"}, {"B": 3}, {"B"})
+        a.set_local({1: {lp: real["a1l"], gp: real["a1g"]}})
+        b.set_peers({1: "A"}, {"A": 1}, {"A"})
+        tb.send("A", st.pack2(gp, 3, 2, b"late"), False)
+        g["bg"].sendto(b"to nobody", ("127.67.0.2", gp))
+        time.sleep(0.2)
+        data, _ = recv(g["a2g"], 0.3)
+        check(data is None, "a guest gone: nothing more for it")
+        check(len({p for p in a.peers.values()}) == 1, "one peer however many slots")
+    finally:
+        a.stop()
+        b.stop()
+        for k in list(g.values()) + [stray]:
+            k.close()
+
+
+def test_online_guests(tmp):
+    cloud = Cloud()
+    game_dir = os.path.join(tmp, "gg")
+    os.makedirs(game_dir)
+    toml = os.path.join(game_dir, "harmonyrecomp.toml")
+    exe = os.path.join(game_dir, "harmonyrecomp.exe")
+    with open(exe, "wb") as f:
+        f.write(b"exe v1")
+    with open(toml, "wb") as f:
+        f.write(TOML.encode())
+    running = {"on": False}
+    game = {"running": lambda: running["on"], "launch": lambda: None, "toml_path": lambda: toml, "exe": lambda: exe}
+    status = {"running": True, "signed_in": True}
+    host = st.Online(os.path.join(tmp, "gh"), lambda: FakeSteam(cloud, 101, "Soma"), game, log=lambda m: None)
+    me = st.Online(os.path.join(tmp, "gm"), lambda: FakeSteam(cloud, 202, "Shanoa"), game, log=lambda m: None)
+    for o in (host, me):
+        o._thread = object()
+    host.host()
+    host.tick()
+    me.join(host.state(status)["code"])
+    for _ in range(2):
+        me.tick()
+        host.tick()
+        me.tick()
+    check(raises(me.guest_slot, 2) is False and me.guest_slot(2) is None, "not playing: no guest slot (room server)")
+    me.launch()
+    running["on"] = True
+    me.tick()
+    stop = threading.Event()
+
+    def ticker():
+        while not stop.is_set():
+            host.tick()
+            me.tick()
+            time.sleep(0.02)
+    th = threading.Thread(target=ticker, daemon=True)
+    th.start()
+    try:
+        slot = me.guest_slot(2, wait=5.0)
+        lb = cloud.lobbies[host.lobby]
+        check(slot == 3 and lb["data"].get("vips:202") == "1:2,2:3" and lb["data"].get("vip:202") == "2",
+              "a local guest gets the next slot; vip: still instance 1's")
+        check(me.bridge.local.get(3) == st.instance_ports(2) and 2 in me.bridge.local,
+              "the bridge knows the guest's ports before it starts")
+        vals, env = me.guest_values(2, slot, toml)
+        check(vals["netplay_ip"] == '"127.66.0.3"' and vals["netplay_port"] == "47663" and
+              env == {"HOD_GAME_PORT": "49132"} and "127.66.0.2:47658" in vals["netplay_peers"] and
+              "127.66.0.3:" not in vals["netplay_peers"] and vals["netplay_name"] == '"Shanoa 2"',
+              "the guest's settings: own address, ports, name; every other slot a peer")
+        time.sleep(0.1)
+        hs = host.state(status)
+        check(any(p.get("guest") == 2 and p["address"] == "127.66.0.3" for p in hs["players"]),
+              "everyone's list shows the guest and its address")
+        check(me.state(status)["guests"] == [2] and hs["older"] == [], "state: my guests; nobody older")
+        me.guest_gone(2)
+        time.sleep(0.3)
+        check(lb["data"].get("vips:202") == "1:2" and 3 not in me.bridge.local, "the guest closed: its slot goes back")
+        cloud.lobbies[host.lobby]["members"].append(303)   # (a member whose Mod Loader is older: no tun)
+        cloud.names[303] = "Maria"
+        time.sleep(0.2)
+        e = None
+        try:
+            me.guest_slot(3, wait=1.0)
+        except RuntimeError as x:
+            e = str(x)
+        check(e is not None and "Maria" in e and "older" in e and me.copies == {1},
+              "an older Mod Loader in the room: guests refused, with its name")
+    finally:
+        stop.set()
+        th.join(2.0)
+        running["on"] = False
+        me.leave()
+        host.leave()
+
+
+def test_print_log():
+    """The default log on a cp1252 console (game test ST 6): a CJK Steam name never raises."""
+    import io
+    old = sys.stdout
+    buf = io.BytesIO()
+    out = sys.stdout = io.TextIOWrapper(buf, encoding="cp1252", errors="strict")
+    try:
+        st._print_log("room slots: 127.66.0.1 \u9b42\u6597\u7f85, 127.66.0.2 Shanoa")
+        out.flush()
+        ok = True
+    except UnicodeEncodeError:
+        ok = False
+    finally:
+        sys.stdout = old
+    data = buf.getvalue()
+    check(ok and b"127.66.0.2 Shanoa" in data and b"?" in data,
+          "default log: a CJK name on a cp1252 console is replaced, not raised")
+
+
+def test_host_left(tmp):
+    """The room's host closes its game (its Mod Loader leaves the room) while the others play (game test ST 5)."""
+    cloud = Cloud()
+    game_dir = os.path.join(tmp, "hl")
+    os.makedirs(game_dir)
+    toml = os.path.join(game_dir, "harmonyrecomp.toml")
+    exe = os.path.join(game_dir, "harmonyrecomp.exe")
+    with open(exe, "wb") as f:
+        f.write(b"exe v1")
+    with open(toml, "wb") as f:
+        f.write(TOML.encode())
+    running = {"on": True}
+    game = {"running": lambda: running["on"], "launch": lambda: None, "toml_path": lambda: toml, "exe": lambda: exe}
+    status = {"running": True, "signed_in": True}
+    logs = []
+    host = st.Online(os.path.join(tmp, "h1"), lambda: FakeSteam(cloud, 101, "Soma"), game, log=lambda m: None)
+    box = st.Online(os.path.join(tmp, "h2"), lambda: FakeSteam(cloud, 202, "Shanoa"), game, log=logs.append)
+    third = st.Online(os.path.join(tmp, "h3"), lambda: FakeSteam(cloud, 303, "Maria"), game, log=lambda m: None)
+    for o in (host, box, third):
+        o._thread = object()
+
+    def ticks(*who):
+        for _ in range(3):
+            for o in who:
+                o.tick()
+    host.host()
+    host.tick()
+    code = host.state(status)["code"]
+    box.join(code)
+    ticks(box, host)
+    running["on"] = False   # (launch: the game isn't running yet; then it runs)
+    box.launch()
+    running["on"] = True
+    box.tick()
+    check(box.phase == "playing" and box.launch_host == (101, "Soma"), "the box plays; it knows the room's host")
+    sl = box.state(status)["slots"]
+    check([(r["slot"], r["name"], r["instance"]) for r in sl] == [(1, "Soma", 1), (2, "Shanoa", 1)] and
+          sl[0]["address"] == "127.66.0.1", "state: the slot table (slot, address, name, instance)")
+    check(any(m.startswith("room slots: 127.66.0.1 Soma, 127.66.0.2 Shanoa") for m in logs),
+          "log: the slot table when it changes")
+    n_logs = sum(m.startswith("room slots:") for m in logs)
+    ticks(box)
+    check(sum(m.startswith("room slots:") for m in logs) == n_logs, "log: not again while nothing changes")
+    # two players (game test ST 5): the host leaves; the box, alone, leaves too and says why
+    host.leave()
+    ticks(box)
+    check(box.phase == "idle" and box.bridge is None and "nobody else" in box.msg and "alone" in box.msg,
+          "alone in the room: the box left it too, with the reason")
+    running["on"] = False
+    box.tick()
+    box.restore_when_closed()
+    check(open(toml, "rb").read().decode() == TOML, "the settings back once the game closed")
+    check("nobody else" in box.msg and box.msg.endswith("your online settings are back]"),
+          "the message says the settings are back, after the reason it left")
+    # the box has a local guest: the guest is company, so the box stays and holds the room
+    host.host()
+    host.tick()
+    box.join(host.state(status)["code"])
+    ticks(box, host)
+    running["on"] = False
+    box.launch()
+    running["on"] = True
+    ticks(box)
+    box.copies.add(2)
+    host.leave()
+    ticks(box)
+    check(box.phase == "playing" and box.bridge is not None and "you hold it" in box.msg,
+          "the host left, the box has a local guest: it stays (holding the room) and says so")
+    box.leave()
+    running["on"] = False
+    box.restore_when_closed()
+    # three players: the host leaves, the others stay in the room; the box says so once and keeps playing
+    host.host()
+    host.tick()
+    code = host.state(status)["code"]
+    box.join(code)
+    third.join(code)
+    ticks(box, third, host)
+    box.launch()
+    running["on"] = True
+    ticks(box)
+    host.leave()
+    ticks(third, box)
+    check(box.phase == "playing" and "Soma" in box.msg and "left the room" in box.msg and "you hold it" in box.msg,
+          "the host left, others stay: the box says so (it holds the room now) and keeps playing")
+    third.leave()
+    ticks(box)
+    check(box.phase == "playing", "the box now holds the room: alone there, it stays (as a host waiting would)")
+    box.leave()
+    running["on"] = False
+    box.restore_when_closed()
+    # the host itself, alone in its own room while waiting for players: stays
+    running["on"] = False
+    h2 = st.Online(os.path.join(tmp, "h4"), lambda: FakeSteam(cloud, 404, "Alucard"), game, log=lambda m: None)
+    h2._thread = object()
+    h2.host()
+    ticks(h2)
+    h2.launch()
+    running["on"] = True
+    ticks(h2)
+    check(h2.phase == "playing" and h2.launch_host is None, "the host alone in its own room keeps playing")
+    h2.leave()
+    running["on"] = False
+    h2.restore_when_closed()
+
+
 def test_toml(tmp):
     game, data = os.path.join(tmp, "game"), os.path.join(tmp, "data")
     os.makedirs(game)
     path = os.path.join(game, "harmonyrecomp.toml")
     with open(path, "wb") as f:
         f.write(TOML.encode())
-    vals = st.netplay_values(2, "Shanoa")
+    vals = st.netplay_values(2, "Shanoa", 47662)
     check(vals["netplay_ip"] == '"127.66.0.2"' and vals["netplay_server"] == '""', "values: pinned ip, no server")
-    check(vals["netplay_peers"] == '"127.66.0.1,127.66.0.3,127.66.0.4,127.66.0.5,127.66.0.6"',
-          "values: all five other slots as peers")
+    check(vals["netplay_peers"] == '"127.66.0.1:47658,127.66.0.3:47658,127.66.0.4:47658,127.66.0.5:47658,'
+          '127.66.0.6:47658"', "values: all five other slots as peers, each with the bridge's lobby port")
+    check(vals["netplay_remote_port"] == "47662", "values: the LAN search goes to a port nobody listens on")
     st.write_netplay(path, vals, data)
     raw = open(path, "rb").read().decode()
     lines = raw.split("\r\n")
@@ -97,6 +477,7 @@ def test_toml(tmp):
     check("netplay_enabled = true" in lines and 'netplay_name = "Shanoa"' in lines and 'netplay_server = ""' in lines
           and 'netplay_ip = "127.66.0.2"' in lines, "netplay lines written")
     check(lines.index("netplay_enabled = true") == 4, "an existing key keeps its place")
+    check("netplay_remote_port = 47662" in lines, "netplay_remote_port written")
     check('# netplay_ip = "26.12.34.56"' in lines and "fullscreen = false" in lines and "license_mask = 1" in lines,
           "comments and other keys untouched")
     check(os.path.isfile(os.path.join(data, st.BACKUP)), "backup written")
@@ -112,14 +493,14 @@ def test_toml(tmp):
     # a crash in between: the next write restores the first backup, so the player's lines are never lost
     with open(path, "wb") as f:
         f.write(TOML.encode())
-    st.write_netplay(path, st.netplay_values(1, "A"), data)
-    st.write_netplay(path, st.netplay_values(3, "B"), data)   # (no restore between: a crash)
+    st.write_netplay(path, st.netplay_values(1, "A", 47662), data)
+    st.write_netplay(path, st.netplay_values(3, "B", 47662), data)   # (no restore between: a crash)
     st.restore_pending(data)
     check(open(path, "rb").read().decode() == TOML, "two writes without a restore: still the player's own lines")
     # a BOM and duplicate keys; a key under a [table] is not top-level
     with open(path, "wb") as f:
         f.write(b"\xef\xbb\xbfnetplay_ip = \"1.2.3.4\"\nnetplay_ip = \"5.6.7.8\"\n[other]\nnetplay_peers = \"x\"\n")
-    st.write_netplay(path, st.netplay_values(1, "A"), data)
+    st.write_netplay(path, st.netplay_values(1, "A", 47662), data)
     t = open(path, "rb").read()
     check(t.startswith(b"\xef\xbb\xbf") and t.count(b"netplay_ip") == 1, "BOM kept, duplicate key made one")
     check(t.index(b"netplay_peers = \"127") < t.index(b"[other]") and b"netplay_peers = \"x\"" in t,
@@ -136,7 +517,7 @@ def test_toml(tmp):
     # the copy next to the toml (game folder): a crash, then a fresh tools folder (no loader_data backup)
     with open(path, "wb") as f:
         f.write(TOML.encode())
-    st.write_netplay(path, st.netplay_values(2, "C"), data)
+    st.write_netplay(path, st.netplay_values(2, "C", 47662), data)
     side = st.side_backup(path)
     check(os.path.isfile(side) and os.path.dirname(side) == game, "a second backup is kept next to the toml")
     fresh = os.path.join(tmp, "fresh_data")
@@ -148,11 +529,11 @@ def test_toml(tmp):
           "to the toml, and removes it")
     check(os.path.isfile(os.path.join(data, st.BACKUP)), "(the old loader_data backup is left where it was)")
     os.remove(os.path.join(data, st.BACKUP))
-    st.write_netplay(path, st.netplay_values(2, "C"), data)
+    st.write_netplay(path, st.netplay_values(2, "C", 47662), data)
     st.restore_pending(data)
     check(open(path, "rb").read().decode() == TOML and not os.path.exists(side),
           "a restore from loader_data removes the copy next to the toml too")
-    st.write_netplay(path, st.netplay_values(2, "C"), data)
+    st.write_netplay(path, st.netplay_values(2, "C", 47662), data)
     moved = os.path.join(tmp, "moved")   # (the game folder moved: the copy next to the toml goes by its own place)
     shutil.copytree(game, moved)
     mpath = os.path.join(moved, "harmonyrecomp.toml")
@@ -171,6 +552,29 @@ def test_toml(tmp):
         f.write("{not json")
     check(st.restore_pending(fresh, path) is None and os.path.exists(side + ".bad") and not st.pending(fresh, path),
           "a broken copy next to the toml is set aside too")
+
+
+def test_remote_port(tmp):
+    d = os.path.join(tmp, "rp")
+    os.makedirs(d)
+    path = os.path.join(d, "harmonyrecomp.toml")
+    for text, want, what in (("fullscreen = true\n", 47662, "no netplay_port: the first spare port"),
+                             ("netplay_port = 47658\n", 47662, "the default port: the first spare port"),
+                             ('netplay_port = "47662"  # mine\n', 47668, "the player's own port is never used")):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        check(st.remote_port_for(path) == want, "remote port: " + what)
+    check(st.remote_port_for(os.path.join(d, "none.toml")) == 47662, "remote port: no settings file")
+    # a backup written before netplay_remote_port was a key: the player's own line for it is left as it is
+    data = os.path.join(d, "data")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("netplay_enabled = true\nnetplay_remote_port = 47700\n")
+    os.makedirs(data)
+    with open(os.path.join(data, st.BACKUP), "w", encoding="utf-8") as f:
+        json.dump({"path": path, "lines": {k: None for k in st.KEYS if k != "netplay_remote_port"}}, f)
+    st.restore_pending(data)
+    check(open(path, encoding="utf-8").read() == "netplay_remote_port = 47700\n",
+          "an older backup puts back only its own keys")
 
 
 def test_allocate():
@@ -435,13 +839,15 @@ def test_online(tmp):
     gs = guest.state(status)
     check(gs["own_address"] == "127.66.0.2" and len(gs["players"]) == 2 and not gs["version_mismatch"],
           "guest gets 127.66.0.2 from the owner's lobby data; same version")
-    check(any(p["host"] and p["address"] == "" and p["placed"] for p in gs["players"]) and
+    check(any(p["host"] and p["address"] == "127.66.0.1" and p["placed"] for p in gs["players"]) and
           all(p["route"] == "relay" for p in gs["players"]),
-          "player list: the host (placed, its address not shown to others), relay route")
+          "player list: the host (placed, its stand-in address shown to others too), relay route")
     guest.launch()
     t = open(toml, "rb").read().decode()
     check('netplay_ip = "127.66.0.2"' in t and 'netplay_name = "Alucard~2"' in t and launches == ["launching"],
           "launch: toml written (same Steam names made unique), game started")
+    check("netplay_remote_port = 47662" in t and '"127.66.0.1:47658,127.66.0.3:47658' in t,
+          "launch: peers with the lobby port, the LAN search to a port nobody listens on")
     check(guest.bridge is not None and guest.bridge.running() and (1, st.GAME_PORT) in guest.bridge.socks,
           "launch: bridge running with the host's slot")
     running["on"] = True
@@ -464,10 +870,16 @@ def test_online(tmp):
     check(guest.bridge is None and 'netplay_ip = "127.66.0.2"' in open(toml, "rb").read().decode(),
           "Leave during the game: bridge stopped, settings kept while the game runs")
     running["on"] = False
-    for _ in range(40):
-        if open(toml, "rb").read().decode() == TOML:
-            break
-        time.sleep(0.1)
+    # The restorer thread polls every 2 s (and may be mid-write or waiting for the lock): wait on the real
+    # condition against a generous deadline, not a fixed few seconds.
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        try:
+            if open(toml, "rb").read().decode() == TOML:
+                break
+        except (OSError, UnicodeDecodeError):   # (read while the restorer replaces the file)
+            pass
+        time.sleep(0.05)
     check(open(toml, "rb").read().decode() == TOML, "... and put back once the game is closed")
     # version mismatch shows; a failed launch puts everything back
     guest.join(s["code"])
@@ -573,10 +985,18 @@ def main():
         test_codes()
         test_packets()
         test_names()
+        test_drawable_names()
         test_toml(tmp)
+        test_remote_port(tmp)
         test_allocate()
         test_bridges()
+        test_slot_table()
+        test_packets_v2()
+        test_guest_bridges()
         test_online(tmp)
+        test_online_guests(tmp)
+        test_host_left(tmp)
+        test_print_log()
         test_room_share(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1,0 +1,18 @@
+{
+ "id": "ground_pound",
+ "name": "Ground pound",
+ "summary": "Down + X in the air: a short hang, a fast drop, and a wide hit on both sides when you land.",
+ "kind": "state",
+ "states": 1,
+ "trigger": "down-x-air",
+ "triggers": ["down-x-air"],
+ "air": true,
+ "motions": {"pound": {"fallback": [46, 45], "label": "Drop pose"}},
+ "params": {
+  "hang": {"default": 0.12, "min": 0.0, "max": 0.5, "label": "Hang before the drop (s)"},
+  "speed": {"default": 900.0, "min": 300.0, "max": 2400.0, "label": "Drop speed (px/s)"},
+  "width": {"default": 40.0, "min": 12.0, "max": 120.0, "label": "Hit half-width on landing (px)"},
+  "recover": {"default": 0.25, "min": 0.0, "max": 1.0, "label": "Recovery after landing (s)"},
+  "power": {"default": 2.0, "min": 0.0, "max": 5.0, "label": "Hit power (times the weapon's attack; 0 = no hit)"}
+ }
+}

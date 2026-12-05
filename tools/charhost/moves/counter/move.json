@@ -1,0 +1,17 @@
+{
+ "id": "counter",
+ "name": "Counter",
+ "summary": "X soon after you are hit: a quick untouchable lunge that hits back.",
+ "kind": "state",
+ "states": 1,
+ "trigger": "x-after-hurt",
+ "triggers": ["x-after-hurt"],
+ "air": true,
+ "motions": {"strike": {"fallback": [45, 9], "label": "Counter pose"}},
+ "params": {
+  "window": {"default": 1.0, "min": 0.2, "max": 2.0, "label": "Time after a hit to press X (s)"},
+  "seconds": {"default": 0.3, "min": 0.1, "max": 0.8, "label": "Length (s)"},
+  "lunge": {"default": 2.5, "min": 0.0, "max": 6.0, "label": "Lunge speed (times the walk speed)"},
+  "power": {"default": 2.0, "min": 0.0, "max": 5.0, "label": "Hit power (times the weapon's attack; 0 = no hit)"}
+ }
+}

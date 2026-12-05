@@ -93,7 +93,8 @@ def cotm_tests():
         check(p["icons"][0] == {"cell": 80, "parts": PARTS, "tiles": TILES, "tiles_size": 0x1BC0, "tile_base": 768,
                                 "palette": PAL, "lz77": False}, "AAME icon: offsets as hex strings, defaults filled")
         check(resrecipes.rom_of("rom-icon", p) == {"kind": "gba-rom", "game_code": "AAME", "inputs": ("@0x0:8388608",),
-                                                   "fallback": False, "capability": "cotm-convert"},
+                                                   "fallback": False, "capability": "cotm-convert",
+                                                   "game_codes": ("AAME", "AAMP")},
               "AAME: the whole ROM (as rom-sprite's), cotm-convert")
         out = resrecipes.run("rom-icon", p, RomFiles(rom), lambda rel: s if rel == SUB else None)["icon00_sub.dds"]
         px = ii.cell_pixels(out, 80)

@@ -69,6 +69,12 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def idle_frame(rom, index, frames):   # (2026-12-05: animation 0's first step names a part index, not a frame:
+    # cotm_sprites reads it as a frame number; ours maps it to the frame that starts at that part, cg.frame_of_part)
+    script = struct.unpack_from("<I", rom, cg.SPRITE_TABLE + 12 * index)[0] - 0x08000000
+    return cg.frame_of_part(frames, struct.unpack_from("<H", rom, script + 2)[0])
+
+
 # =========================================================================== DANA (transcription, see the docstring)
 class DANA:
     SHA1 = 'd661b01eb94186435723ac03344792c11c20c522'
@@ -594,7 +600,7 @@ def synthetic(tmp):
             sp = cg.enemy_sprite(rom, index)
             frames, palettes, tiles, idle = DANA.enemy_frames(rom, index)
             check([[(p.x, p.y, p.w, p.h, p.flip_x, p.flip_y, p.bank, p.tile) for p in f] for f in sp.frames] == frames
-                  and sp.idle == idle and {b: [cg.rgb8(c) for c in v] for b, v in sp.palettes.items()} == palettes
+                  and sp.idle == idle_frame(rom, index, frames) and {b: [cg.rgb8(c) for c in v] for b, v in sp.palettes.items()} == palettes
                   and sp.tiles == tiles, "enemy %d: frames, banks, palettes, idle frame as cotm_sprites" % index)
             for f in range(len(frames)):
                 (w, h, px), origin = cg.render_rgba(sp, f)
@@ -751,7 +757,7 @@ def real_rom(tmp):
     for index in range(130):
         try:
             frames, palettes, tiles, idle = DANA.enemy_frames(rom, index)
-            img, origin = DANA.render(rom, index)
+            img, origin = DANA.render(rom, index, idle_frame(rom, index, frames))
         except Exception:  # noqa: BLE001  (rows past the table, or ones Dana's reader cannot read)
             try:
                 cg.enemy_sprite(rom, index)
@@ -766,7 +772,7 @@ def real_rom(tmp):
             refused.append((index, str(e)))
             continue
         if ([[(p.x, p.y, p.w, p.h, p.flip_x, p.flip_y, p.bank, p.tile) for p in f] for f in sp.frames] == frames and
-                sp.idle == idle and (w, h) == img.size and px == img.tobytes() and o == origin):
+                sp.idle == idle_frame(rom, index, frames) and (w, h) == img.size and px == img.tobytes() and o == origin):
             same += 1
         else:
             refused.append((index, "differs"))

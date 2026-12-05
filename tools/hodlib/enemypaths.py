@@ -41,7 +41,7 @@ HARD_ID = 5000                # (a Hard path's id in the kind file: its own id +
 # here (docs/research/ENEMY_PATROL_PATHS.md §7).
 CLASSES = {"ya_skl": False, "axe_am": False, "succ": False, "minoHD": False, "sf_bor": True, "eye": True, "harpy": True,
            "fu_he": True, "imp": True, "majo": True,
-           # (bigger classes, §8: Glasya Labolas never resumes; the Succubus only when placed with "No disguise")
+           # (bigger classes, §8: Glasya Labolas hops by its own lunge; the Succubus only when placed with "No disguise")
            "grasha": False, "sakyu": False,
            # (the base game's DLC enemies: matched by their placed name; ENEMY_PATROL_PATHS.md §7)
            "DLL_FCbat": True, "DLL_FCbigbat": True, "DLL_FCcrow": True, "DLL_PSgaibon": True,

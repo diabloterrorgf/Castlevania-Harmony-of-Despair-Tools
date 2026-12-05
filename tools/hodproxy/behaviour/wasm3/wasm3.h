@@ -328,6 +328,9 @@ extern int   (* bh_wasm_time_check) (IM3Runtime i_runtime);
 int            bh_wasm_spend_gas   (IM3Runtime i_runtime, uint64_t i_units);
 /* HoD: the gas units left in the running (or last) entry's budget, 0 when spent or unarmed (per-frame budgets) */
 uint64_t       bh_wasm_gas_left    (IM3Runtime i_runtime);
+/* HoD: the function of i_module whose body holds the module byte offset i_offset (a backtrace frame's), and its
+   index in the module's function space (imports first); NULL when none (tracebacks, follow-up B) */
+IM3Function    bh_wasm_function_at (IM3Module i_module, uint32_t i_offset, uint32_t* o_index);
 // Returns the effective (possibly saturated) limit; unsupported/unset limits are zero.
 uint64_t       m3_GetResourceLimit (IM3Runtime i_runtime, M3ResourceLimit i_limit);
 // Usage is tracked even without a limit (for gas, requires arming before compilation).

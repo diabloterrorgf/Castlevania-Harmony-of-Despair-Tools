@@ -360,9 +360,10 @@ async function sndInfo() {
   const e = S.cur, tok = ++OWN_SND.tok;
   if (!e || !(e.sounds || []).length) { OWN_SND.seconds = {}; OWN_SND.bytes = 0; OWN_SND.error = ''; return; }
   try {
-    const r = await post('/api/enemylib/own_sounds_info', { sounds: e.sounds });
+    const r = await post('/api/enemylib/own_sounds_info', { sounds: e.sounds, own: e.kind === 'own' ? e.own : undefined });
     if (tok !== OWN_SND.tok) return;
     OWN_SND.seconds = r.seconds || {}; OWN_SND.bytes = r.bytes || 0; OWN_SND.max = r.max_bytes || 0; OWN_SND.error = r.error || '';
+    OWN_SND.romMissing = r.rom_missing || '';
   } catch (err) { if (tok === OWN_SND.tok) OWN_SND.error = err.message; }
   if (tok === OWN_SND.tok) renderSounds(true);
 }
@@ -374,13 +375,16 @@ function renderSounds(infoOnly) {
   $('f-snd-body').hidden = !can;
   if (!can) return;
   const list = e.sounds || [];
+  $('f-snd-rom').classList.toggle('hidden', !(e.kind === 'own' && e.own && e.own.rom));   // (enemies_own.js "From a ROM…")
+  const sndKey = (s) => (s.rom ? 'rom:' + s.name : s.file);   // (a ROM sound {name, rom}: drawn from the player's ROM)
   $('f-snd-list').innerHTML = list.map((s, i) => `<li data-i="${i}"><input type="text" maxlength="24" value="${esc(s.name)}" title="The name the script uses: sound &quot;NAME&quot;">` +
     `<button type="button" class="ghost small" data-act="play" title="Play it">&#9654;</button>` +
-    `<span class="muted small">${s.file in OWN_SND.seconds ? (OWN_SND.seconds[s.file] === null ? 'damaged' : OWN_SND.seconds[s.file] + ' s') : '…'}</span>` +
+    `<span class="muted small">${s.rom ? 'ROM ' + esc(s.rom.strm || '№' + s.rom.song) + ' · ' : ''}${sndKey(s) in OWN_SND.seconds ? (OWN_SND.seconds[sndKey(s)] === null ? (s.rom ? 'needs your ROM' : 'damaged') : OWN_SND.seconds[sndKey(s)] + ' s') : '…'}</span>` +
     `<button type="button" class="ghost small" data-act="del" title="Remove it from this enemy">Delete</button></li>`).join('') ||
     '<li class="muted small">No sounds yet</li>';
   $('f-snd-size').textContent = list.length ? `${list.length} of ${SND_MAX} sounds · bank ${(OWN_SND.bytes / 1024).toFixed(0)} KB of ${((OWN_SND.max || 512 * 1024) / 1024).toFixed(0)} KB` +
-    (OWN_SND.bytes > (OWN_SND.max || 512 * 1024) ? ' (too long: shorten or delete some)' : '') + (OWN_SND.error ? ' · ' + OWN_SND.error : '') : '';
+    (OWN_SND.bytes > (OWN_SND.max || 512 * 1024) ? ' (too long: shorten or delete some)' : '') + (OWN_SND.error ? ' · ' + OWN_SND.error : '') +
+    (OWN_SND.romMissing ? ' · ROM sounds not counted (' + OWN_SND.romMissing + ')' : '') : '';
   $('f-snd-size').classList.toggle('err', OWN_SND.bytes > (OWN_SND.max || Infinity) || !!OWN_SND.error);
   if (!infoOnly) sndInfo();
   if (!infoOnly && typeof ownSoundsChanged === 'function') ownSoundsChanged();   // (made from scratch: its picks)
@@ -396,7 +400,7 @@ $('f-snd-list').addEventListener('change', (ev) => {
   }
   const old = list[i].name;
   edit((en) => {
-    en.sounds = en.sounds.map((s, j) => (j === i ? { name: v, file: s.file } : s));
+    en.sounds = en.sounds.map((s, j) => (j === i ? Object.assign({}, s, { name: v }) : s));   // (a file or a ROM sound)
     if (en.own && typeof ownSoundRenamed === 'function') ownSoundRenamed(en.own, old, v);   // (its picks follow)
   });
   if (typeof ownSoundsChanged === 'function') ownSoundsChanged();
@@ -407,7 +411,12 @@ $('f-snd-list').addEventListener('click', (ev) => {
   if (!b || !li || !S.cur) return;
   const i = +li.dataset.i, s = (S.cur.sounds || [])[i];
   if (!s) return;
-  if (b.dataset.act === 'play') {
+  if (b.dataset.act === 'play' && s.rom) {   // (a ROM sound: decoded from this PC's copy of the ROM its art comes from)
+    const r = S.cur.own && S.cur.own.rom;
+    post('/api/enemylib/own_rom_listen', { table: r && r.table, pick: s.rom.strm || s.rom.song })
+      .then((x) => { const a = $('f-snd-audio'); a.src = x.wav; return a.play(); })
+      .catch((err) => status('The sound could not be played: ' + err.message, true));
+  } else if (b.dataset.act === 'play') {
     const a = $('f-snd-audio');
     a.src = '/api/enemylib/ownsound/' + encodeURIComponent(s.file) + '?t=' + Date.now();
     a.play().catch((err) => status('The sound could not be played: ' + err.message, true));

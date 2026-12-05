@@ -1054,7 +1054,7 @@ def _check_project(project):
                                        "base-game enemies (not bosses) can have sounds of their own" % c["name"])
             from . import enemysounds
             try:
-                snd = enemysounds.clean_sounds(c["name"], e["sounds"])
+                snd = enemysounds.clean_sounds(c["name"], e["sounds"], rom=own_kind)   # (own: from its ROM too)
             except enemysounds.SoundError as ex:
                 raise CustomEnemyError(str(ex))
             if snd:
@@ -1462,6 +1462,9 @@ def write_recipe(dst, recipe, assets_dir=None, modules=None):
             os.makedirs(os.path.join(dst, *SOUNDS_DIR.split("/")), exist_ok=True)
             packed = []
             for i, snd in enumerate(e["sounds"]):
+                if snd.get("rom") is not None:   # (from the player's ROM: decoded at install on each PC, never packed)
+                    packed.append({"name": snd["name"], "rom": snd["rom"]})
+                    continue
                 src = os.path.join(assets_dir or "", os.path.basename(snd["file"]))
                 if not os.path.isfile(src):
                     raise CustomEnemyError("%s: its sound %s (%s) is missing" % (e["name"], snd["name"], snd["file"]))

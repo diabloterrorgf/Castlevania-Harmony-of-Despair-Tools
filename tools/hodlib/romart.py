@@ -1,10 +1,17 @@
 """Generic ROM art: HoD sprites made from frames of the player's own Order of Ecclesia, Dawn of Sorrow or Portrait of
-Ruin (NDS) or Circle of the Moon (GBA) ROM, or Rusty's PC-98 hard disk (pc98-tbl sheets), as a mod's data says (resource recipe kind "rom-sprite", docs/research/ROM_ART_RECIPES.md). No mod's art
-is written here: a .hodmod names the ROM, the source frames, what to do with them and the files that come out; the
-built-in mods' recipes are data too (hodlib/rom_art/*.json).
+Ruin (NDS), Circle of the Moon, Harmony of Dissonance or Aria of Sorrow (GBA, every region on hodlib/gba_art's list)
+ROM, Rusty's PC-98 hard disk (pc98-tbl sheets), a DxLib game's install (dxlib-cells sheets: Rosenkreuzstilette and
+Freudenstachel on Steam) or a PC game's install whose art is .png pages (png-sheet: Cave Story+, La-Mulana) or an Inti
+Creates game's install (inti-osb sprite banks: Bloodstained: Curse of the Moon 1 and 2, Grim Guardians: Demon Purge and
+Gal Guardians: Servants of the Dark on Steam) or a J2ME phone game's .jar (j2me-frames: Castlevania: Order of Shadows),
+as a mod's data says
+(resource recipe kind "rom-sprite", docs/research/ROM_ART_RECIPES.md). No mod's art is written here: a .hodmod names the
+ROM, the source frames, what to do with them and the files that come out; the built-in mods' recipes are data too
+(hodlib/rom_art/*.json).
 
   parse(p)           the params checked and normalised (RomArtError)
-  rom_spec(p)        {"kind", "game_code", "inputs", "fallback", "capability"} of parsed params
+  rom_spec(p)        {"kind", "game_code", "game_codes", "inputs", "fallback", "capability"} of parsed params
+                     (game_codes: the releases the recipe runs on, gba_art.codes: its ROM and those keeping its offsets)
   outputs(p)         {output name: ("file", game path, True) | ("package", package path)} (ROM run and fallback)
   carried(p)         the mod's own files (files/...) the fallback reads
   run(p, rom, read, carried_files)   {output name: bytes}; rom None: the fallback (an optional ROM not given)
@@ -20,7 +27,14 @@ import re
 import struct
 
 from . import cotm_gfx as cg
+from . import dxlib
+from . import gba_art as ga
+from . import j2me
+from . import cavestory_lamulana as cslm
+from . import inti
 from . import pc98
+from . import pcgames
+from . import nes_gfx
 from . import sotn_sprites as ss
 
 PAGE = 128
@@ -57,13 +71,89 @@ ROMS = {
              "formats": ("ds-sprite",), "whole": None},
     "ACBE": {"source": "nds-rom", "name": "Castlevania: Portrait of Ruin (USA)", "capability": "por-convert",
              "formats": ("ds-sprite",), "whole": None},
+    # (the Japanese and Korean DS releases: the same sprite, page and sound files as the USA ones, the code moved;
+    # each its own code, so a recipe's RAM addresses and sha256 pins are that release's. ACBJ is both Japanese
+    # revisions: their files' sha256 tell them apart. ROM_ART_RECIPES.md section 12)
+    "ACVJ": {"source": "nds-rom", "name": "Akumajou Dracula: Sougetsu no Juujika (Japan)", "capability": "dos-convert",
+             "formats": ("ds-sprite",), "whole": None},
+    "ACBJ": {"source": "nds-rom", "name": "Akumajou Dracula: Gallery of Labyrinth (Japan)",
+             "capability": "por-convert", "formats": ("ds-sprite",), "whole": None},
+    "YR9J": {"source": "nds-rom", "name": "Akumajou Dracula: Ubawareta Kokuin (Japan)", "capability": "ooe-convert",
+             "formats": ("ooe-sprite", "ds-sprite"), "whole": None},
+    "YR9K": {"source": "nds-rom", "name": "Castlevania: Order of Ecclesia (Korea)", "capability": "ooe-convert",
+             "formats": ("ooe-sprite", "ds-sprite"), "whole": None},
     "AAME": {"source": "gba-rom", "name": "Castlevania: Circle of the Moon (USA)", "capability": "cotm-convert",
              "formats": ("cotm-enemy", "cotm-sheet"), "whole": cg.ROM_SIZE},
+    # (Harmony of Dissonance and Aria of Sorrow, each release its own code, read whole as CotM is: gba-sprite reads a
+    # sprite's frames of parts, gba-cells a page cut into equal cells (Soma's poses, which the game swaps into one
+    # frame). A European release that keeps the USA one's offsets (AAMP, ACHP) runs the USA code's recipes:
+    # gba_art.RELEASES, ROM_ART_RECIPES.md section 13)
+    "ACHE": {"source": "gba-rom", "name": "Castlevania: Harmony of Dissonance (USA)", "capability": "hodis-convert",
+             "formats": ("gba-sprite", "gba-cells"), "whole": ga.ROM_SIZE},
+    "ACHJ": {"source": "gba-rom", "name": "Castlevania: Byakuya no Concerto (Japan)", "capability": "hodis-convert",
+             "formats": ("gba-sprite", "gba-cells"), "whole": ga.ROM_SIZE},
+    "A2CE": {"source": "gba-rom", "name": "Castlevania: Aria of Sorrow (USA)", "capability": "aos-convert",
+             "formats": ("gba-sprite", "gba-cells"), "whole": ga.ROM_SIZE},
+    "A2CP": {"source": "gba-rom", "name": "Castlevania: Aria of Sorrow (Europe)", "capability": "aos-convert",
+             "formats": ("gba-sprite", "gba-cells"), "whole": ga.ROM_SIZE},
+    "A2CJ": {"source": "gba-rom", "name": "Castlevania: Akatsuki no Minuet (Japan)", "capability": "aos-convert",
+             "formats": ("gba-sprite", "gba-cells"), "whole": ga.ROM_SIZE},
+    # (the Double Packs: one code per game on the cart, its whole 16 MB ROM read; the dump's game code is BXKE/BXKP)
+    "BXKE-ACH": {"source": "gba-rom", "name": "Castlevania Double Pack (USA): Harmony of Dissonance",
+                 "capability": "hodis-convert", "formats": ("gba-sprite", "gba-cells"), "whole": ga.DOUBLE_PACK_SIZE},
+    "BXKE-A2C": {"source": "gba-rom", "name": "Castlevania Double Pack (USA): Aria of Sorrow",
+                 "capability": "aos-convert", "formats": ("gba-sprite", "gba-cells"), "whole": ga.DOUBLE_PACK_SIZE},
+    "BXKP-ACH": {"source": "gba-rom", "name": "Castlevania Double Pack (Europe): Harmony of Dissonance",
+                 "capability": "hodis-convert", "formats": ("gba-sprite", "gba-cells"), "whole": ga.DOUBLE_PACK_SIZE},
+    "BXKP-A2C": {"source": "gba-rom", "name": "Castlevania Double Pack (Europe): Aria of Sorrow",
+                 "capability": "aos-convert", "formats": ("gba-sprite", "gba-cells"), "whole": ga.DOUBLE_PACK_SIZE},
     # (a PC-98 hard disk has no game code: this is the name the resources block's pc98-hdi accepts give the game;
     # the release, Japanese or the English patch, is told by its files' sha256)
     "PC98-RUSTY": {"source": "pc98-hdi", "name": "Rusty (PC-98, C-Lab)", "capability": "pc98-convert",
                    "formats": ("pc98-tbl",), "whole": None},
+    # (a DxLib game's install folder has no game code either: the names its dxlib-game accepts give the game, the
+    # release told by its files' sha256 (the program); dxlib-cells cuts a .bmp sheet in its archives into cells.
+    # ROM_ART_RECIPES.md section 15)
+    "RKS-STEAM": {"source": "dxlib-game", "name": "Rosenkreuzstilette (Steam)", "capability": "rks-convert",
+                  "formats": ("dxlib-cells",), "whole": None},
+    "RKSF-STEAM": {"source": "dxlib-game", "name": "Rosenkreuzstilette Freudenstachel (Steam)",
+                   "capability": "rks-convert", "formats": ("dxlib-cells",), "whole": None},
+    # (a GameMaker or Unity game's install folder (pc-game, hodlib/pcgames.py): no game code either, the release
+    # told by its files' sha256; pc-frames reads a sprite's frames out of data.win or a Unity .assets file.
+    # ROM_ART_RECIPES.md section 16)
+    "LUNANIGHTS-STEAM": {"source": "pc-game", "name": "Touhou Luna Nights (Steam)",
+                         "capability": "pcgame-convert", "formats": ("pc-frames",), "whole": None},
+    "GESTALT-STEAM": {"source": "pc-game", "name": "Gestalt: Steam & Cinder (Steam)",
+                      "capability": "pcgame-convert", "formats": ("pc-frames",), "whole": None},
+    # (a PC game whose art is .png pages, its folder read as a png-game source; no game code: the names its accepts
+    # give the game, the release told by its files' sha256. png-sheet cuts a page into cells, the recipe's rects or a
+    # La-Mulana .mdd's rects. ROM_ART_RECIPES.md section 18)
+    "CSPLUS-STEAM": {"source": "png-game", "name": "Cave Story+ (Steam)", "capability": "csplus-convert",
+                     "formats": ("png-sheet",), "whole": None},
+    "LAMULANA-STEAM": {"source": "png-game", "name": "La-Mulana (Steam)", "capability": "lamulana-convert",
+                       "formats": ("png-sheet",), "whole": None},
+    # (an Inti Creates game's install: no game code either, the release told by its program's sha256; inti-osb draws
+    # a sprite bank's frames. ROM_ART_RECIPES.md section 17)
+    "COTM-STEAM": {"source": "inti-game", "name": "Bloodstained: Curse of the Moon (Steam)",
+                   "capability": "inti-convert", "formats": ("inti-osb",), "whole": None},
+    "COTM2-STEAM": {"source": "inti-game", "name": "Bloodstained: Curse of the Moon 2 (Steam)",
+                    "capability": "inti-convert", "formats": ("inti-osb",), "whole": None},
+    "GGDP-STEAM": {"source": "inti-game", "name": "Grim Guardians: Demon Purge (Steam)",
+                   "capability": "inti-convert", "formats": ("inti-osb",), "whole": None},
+    "GGSD-STEAM": {"source": "inti-game", "name": "Gal Guardians: Servants of the Dark (Steam)",
+                   "capability": "inti-convert", "formats": ("inti-osb",), "whole": None},
+    # (a J2ME phone game's .jar, or a .zip holding it: its resources by number, both v1.0.8 builds the same; j2me-frames
+    # cuts a picture into the frames metainfo.bin gives it. ROM_ART_RECIPES.md section 22)
+    j2me.GAME_CODE: {"source": "j2me-jar", "name": j2me.GAME_NAME, "capability": "oos-convert",
+                     "formats": ("j2me-frames",), "whole": None},
 }
+# (the three USA Castlevania games on the NES: an iNES file has no game code, so these are the names hodlib/dumps
+# gives them by the SHA-1 of the ROM's body; nes-sprite reads their metasprites and patterns, the ROM read whole,
+# offsets into its body (the header not counted); docs/research/ROM_ART_RECIPES.md section 14)
+for _code, _g in sorted((g["code"], g) for g in nes_gfx.dumps.NES_GAMES.values()):
+    ROMS[_code] = {"source": "nes-rom", "name": _g["name"], "capability": _g["capability"],
+                   "formats": ("nes-sprite",), "whole": _g["size"]}
+del _code, _g
 # ds-sprite: the ROM's header (the arm9's RAM address at 0x28), and the code files hodlib/dumps.NdsRom names as
 # DSVEdit does (its /ftc/ folder): the arm9, the overlay table and each overlay (overlay9_<id>)
 NDS_HEADER = range_key(0, 0x200)
@@ -138,6 +228,8 @@ MAX_SIDE = 512            # (an image, after each op: wider or taller is refused
 MAX_WORK = 16 << 20       # (pixels the ops of one run may touch in all: a recipe can't keep the loader busy)
 MAX_PNG = 1 << 20         # (a carried page's file size)
 MAX_PARTS = 256           # (parts in one source frame)
+MAX_BOXES = 16            # (a frame's boxes, "boxes")
+MAX_PAGES = 64            # (pages of a rows sprite with "pages_max"; HoD's own bodies use up to 61)
 
 
 # ------------------------------------------------------------------------------------------------ checking params
@@ -172,6 +264,137 @@ def _path(v, rx, what):
     return v
 
 
+def _dxlib_source(s, what):
+    """A dxlib-cells source: a .bmp sheet in the game's folder or archives (file), cut into cells of cell [w, h]."""
+    _keys(s, what, ("format", "file", "cell"), ("origin", "key", "palette", "colours"))
+    f = _path(s["file"], dxlib.PATH_RE, what + " file")
+    _need(f.lower().endswith(".bmp"), "%s: file names a .bmp sheet" % what)
+    c = s["cell"]
+    _need(isinstance(c, list) and len(c) == 2 and all(_whole(v, 1, dxlib.MAX_CELL) for v in c),
+          "%s: cell is [w, h], 1 to %d" % (what, dxlib.MAX_CELL))
+    o = s.get("origin", dxlib.ORIGINS[0])
+    _need(o in dxlib.ORIGINS or (isinstance(o, list) and len(o) == 2 and _whole(o[0], 0, c[0]) and
+                                 _whole(o[1], 0, c[1])),
+          "%s: origin is %s or [x, y] inside the cell" % (what, " | ".join(dxlib.ORIGINS)))
+    k = s.get("key", [0, 0, 0])
+    _need(isinstance(k, list) and len(k) == 3 and all(_whole(v, 0, 255) for v in k),
+          "%s: key is the transparent colour [r, g, b], 0 to 255 (absent: black)" % what)
+    _need(s.get("palette", "sheet") in ("sheet", "cell"), "%s: palette is sheet (one for every cell) or cell (palette "
+          "n from cell n)" % what)
+    _need(_whole(s.get("colours", 15), 1, 15), "%s: colours 1 to 15" % what)
+    return {"format": "dxlib-cells", "file": f, "cell": list(c), "origin": o if isinstance(o, str) else list(o),
+            "key": list(k), "palette": s.get("palette", "sheet"), "colours": s.get("colours", 15)}
+
+
+def _inti_source(s, what):
+    """An inti-osb source: a sprite bank (.osb) by the game's name for it (file), drawn frame by frame."""
+    _keys(s, what, ("format", "file"), ("palette", "colours", "palette_from"))
+    f = _path(s["file"], inti.PATH_RE, what + " file")
+    _need(f.lower().endswith(".osb"), "%s: file names a sprite bank (.osb)" % what)
+    _need(s.get("palette", "sheet") in inti.PALETTES, "%s: palette is sheet (one for the bank) or frame (palette n "
+          "from frame n)" % what)
+    _need(_whole(s.get("colours", 15), 1, 15), "%s: colours 1 to 15" % what)
+    out = {"format": "inti-osb", "file": f, "palette": s.get("palette", "sheet"), "colours": s.get("colours", 15)}
+    if "palette_from" in s:
+        pf = s["palette_from"]
+        _need(out["palette"] == "sheet" and isinstance(pf, list) and 1 <= len(pf) <= 256 and
+              all(_whole(n, 0, inti.MAX_FRAMES - 1) for n in pf), "%s: palette_from is a list of 1 to 256 frame "
+              "numbers whose colours make the bank's palette (palette sheet only)" % what)
+        out["palette_from"] = list(pf)
+    return out
+
+
+def _png_source(s, what):
+    """A png-sheet source: a .png page in the game's folder (file), cut into cells of cell [w, h], or into rects
+    [[x, y, w, h], ...], or into the rects of a La-Mulana .mdd (mdd: its path)."""
+    _keys(s, what, ("format", "file"), ("cell", "rects", "mdd", "origin", "key", "palette", "colours"))
+    f = _path(s["file"], cslm.PATH_RE, what + " file")
+    _need(f.lower().endswith(".png"), "%s: file names a .png page" % what)
+    how = [k for k in ("cell", "rects", "mdd") if k in s]
+    _need(len(how) == 1, "%s: give one of cell [w, h], rects [[x, y, w, h], ...] or mdd (a .mdd's path)" % what)
+    out = {"format": "png-sheet", "file": f}
+    side = cslm.MAX_CELL
+    if "cell" in s:
+        c = s["cell"]
+        _need(isinstance(c, list) and len(c) == 2 and all(_whole(v, 1, cslm.MAX_CELL) for v in c),
+              "%s: cell is [w, h], 1 to %d" % (what, cslm.MAX_CELL))
+        out["cell"] = list(c)
+    elif "rects" in s:
+        rs = s["rects"]
+        _need(isinstance(rs, list) and 1 <= len(rs) <= cslm.MAX_RECTS and all(
+            isinstance(r, list) and len(r) == 4 and _whole(r[0], 0, cslm.MAX_SHEET - 1) and
+            _whole(r[1], 0, cslm.MAX_SHEET - 1) and _whole(r[2], 1, cslm.MAX_CELL) and
+            _whole(r[3], 1, cslm.MAX_CELL) for r in rs),
+            "%s: rects is a list of 1 to %d [x, y, w, h], w and h 1 to %d" % (what, cslm.MAX_RECTS, cslm.MAX_CELL))
+        out["rects"] = [list(r) for r in rs]
+    else:
+        m = _path(s["mdd"], cslm.PATH_RE, what + " mdd")
+        _need(m.lower().endswith(".mdd"), "%s: mdd names a .mdd file (La-Mulana's rect lists)" % what)
+        out["mdd"] = m
+    o = s.get("origin", cslm.ORIGINS[0])
+    _need(o in cslm.ORIGINS or (isinstance(o, list) and len(o) == 2 and _whole(o[0], -side, side) and
+                                  _whole(o[1], -side, side)),
+          "%s: origin is %s or [x, y] from the frame's top left (-%d to %d)" % (what, " | ".join(cslm.ORIGINS),
+                                                                              side, side))
+    k = s.get("key")
+    _need(k is None or (isinstance(k, list) and len(k) == 3 and all(_whole(v, 0, 255) for v in k)),
+          "%s: key is a colour [r, g, b], 0 to 255, also drawn transparent (absent: alpha alone)" % what)
+    _need(s.get("palette", "sheet") in ("sheet", "cell"), "%s: palette is sheet (one for every frame) or cell (palette "
+          "n from frame n)" % what)
+    _need(_whole(s.get("colours", 15), 1, 15), "%s: colours 1 to 15" % what)
+    out.update(origin=o if isinstance(o, str) else list(o), key=None if k is None else list(k),
+               palette=s.get("palette", "sheet"), colours=s.get("colours", 15))
+    return out
+
+
+def _j2me_source(s, what):
+    """A j2me-frames source: a picture of the .jar (file: its resource number), cut into the frames metainfo.bin gives
+    it (cells of its frame width, the picture's full height; no width: the whole picture), or into the recipe's own
+    rects [[x, y, w, h], ...]."""
+    _keys(s, what, ("format", "file"), ("rects", "origin", "palette", "colours"))
+    f = s["file"]
+    _need(isinstance(f, str) and j2me.MIDI_RE.match(f), "%s: file is a picture's resource number in the .jar (\"35\")"
+          % what)
+    out = {"format": "j2me-frames", "file": f}
+    side = cslm.MAX_CELL
+    if "rects" in s:
+        rs = s["rects"]
+        _need(isinstance(rs, list) and 1 <= len(rs) <= cslm.MAX_RECTS and all(
+            isinstance(r, list) and len(r) == 4 and _whole(r[0], 0, j2me.MAX_SIDE - 1) and
+            _whole(r[1], 0, j2me.MAX_SIDE - 1) and _whole(r[2], 1, cslm.MAX_CELL) and
+            _whole(r[3], 1, cslm.MAX_CELL) for r in rs),
+            "%s: rects is a list of 1 to %d [x, y, w, h], w and h 1 to %d" % (what, cslm.MAX_RECTS, cslm.MAX_CELL))
+        out["rects"] = [list(r) for r in rs]
+    o = s.get("origin", cslm.ORIGINS[0])
+    _need(o in cslm.ORIGINS or (isinstance(o, list) and len(o) == 2 and _whole(o[0], -side, side) and
+                                  _whole(o[1], -side, side)),
+          "%s: origin is %s or [x, y] from the frame's top left (-%d to %d)" % (what, " | ".join(cslm.ORIGINS),
+                                                                              side, side))
+    _need(s.get("palette", "sheet") in ("sheet", "cell"), "%s: palette is sheet (one for every frame) or cell (palette "
+          "n from frame n)" % what)
+    _need(_whole(s.get("colours", 15), 1, 15), "%s: colours 1 to 15" % what)
+    out.update(origin=o if isinstance(o, str) else list(o), palette=s.get("palette", "sheet"),
+               colours=s.get("colours", 15))
+    return out
+
+
+def _pc_source(s, what):
+    """A pc-frames source: the frames a path into a GameMaker or Unity game's data gives (hodlib/pcgames.py)."""
+    _keys(s, what, ("format", "file"), ("origin", "palette", "colours"))
+    f = _path(s["file"], pcgames.PATH_RE, what + " file")
+    _need(pcgames.frames_path(f), "%s: file is data.win/sprites/<name>, <file>.assets/sprites/<prefix> or "
+          "<file>.assets/textures/<name>" % what)
+    o = s.get("origin", pcgames.ORIGINS[0])
+    _need(o in pcgames.ORIGINS or (isinstance(o, list) and len(o) == 2 and all(_whole(v, 0, pcgames.MAX_SIDE)
+                                                                             for v in o)),
+          "%s: origin is %s or [x, y] in the frame" % (what, " | ".join(pcgames.ORIGINS)))
+    _need(s.get("palette", "sheet") in ("sheet", "cell"), "%s: palette is sheet (one for every frame) or cell "
+          "(palette n from frame n)" % what)
+    _need(_whole(s.get("colours", 15), 1, 15), "%s: colours 1 to 15" % what)
+    return {"format": "pc-frames", "file": f, "origin": o if isinstance(o, str) else list(o),
+            "palette": s.get("palette", "sheet"), "colours": s.get("colours", 15)}
+
+
 def _source(name, s, code, carried_only):
     what = "source %s" % name
     _need(isinstance(s, dict) and isinstance(s.get("format"), str), "%s: an object with a format" % what)
@@ -193,6 +416,14 @@ def _source(name, s, code, carried_only):
         return out
     if fmt == "ds-sprite":
         return _ds_source(s, what, limit)
+    if fmt == "nes-sprite":
+        body = {k: v for k, v in s.items() if k != "format"}
+        try:
+            out = nes_gfx.parse_source(body, what, limit + 1)
+        except nes_gfx.NesGfxError as e:
+            raise RomArtError(str(e))
+        out.update(format=fmt, body=limit + 1)   # (the body size: the one range the ROM is read as)
+        return out
     if fmt == "pc98-tbl":
         _keys(s, what, ("format", "tbl", "rgb"), ("dat", "black", "origin", "scale", "exe"))
         tbl = _path(s["tbl"], PC98_PATH_RE, what + " tbl")
@@ -212,6 +443,18 @@ def _source(name, s, code, carried_only):
             out["exe"] = _path(s["exe"], PC98_PATH_RE, what + " exe")
             _need(out["exe"].upper().endswith(".EXE"), "%s: exe names the game's program (JO.EXE)" % what)
         return out
+    if fmt in ("gba-sprite", "gba-cells"):
+        return _gba_source(s, fmt, what, limit)
+    if fmt == "dxlib-cells":
+        return _dxlib_source(s, what)
+    if fmt == "pc-frames":
+        return _pc_source(s, what)
+    if fmt == "png-sheet":
+        return _png_source(s, what)
+    if fmt == "j2me-frames":
+        return _j2me_source(s, what)
+    if fmt == "inti-osb":
+        return _inti_source(s, what)
     if fmt == "cotm-enemy":
         _keys(s, what, ("format", "enemy"))
         _need(_whole(s["enemy"], 0, cg.ENEMY_INDEXES - 1), "%s: enemy is 0 to %d" % (what, cg.ENEMY_INDEXES - 1))
@@ -231,6 +474,38 @@ def _source(name, s, code, carried_only):
     _keys(s, what, ("format", "pages"))   # png-pages
     _need(isinstance(s["pages"], list) and 1 <= len(s["pages"]) <= 16, "%s: pages, 1 to 16 files" % what)
     return {"format": fmt, "pages": [_path(x, CARRIED_RE, what + " page") for x in s["pages"]]}
+
+
+def _gba_source(s, fmt, what, limit):
+    """gba-sprite: {sprite, pages | gfx_list, palettes, anims?}; gba-cells: {pages | gfx_list, palettes, cell [w, h],
+    origin [x, y]?, anims?}. Offsets in the ROM (numbers or "0x..."); anims {at, count}: a list of u32 animation
+    pointers (a HoD sprite has none of its own; an AoS sprite's own list is read when it is absent)."""
+    need = ("format", "palettes") + (("sprite",) if fmt == "gba-sprite" else ("cell",))
+    _keys(s, what, need, ("pages", "gfx_list", "anims") + (("origin",) if fmt == "gba-cells" else ()))
+    _need(("pages" in s) != ("gfx_list" in s), "%s: pages (a list of graphics page offsets) or gfx_list (a graphics "
+          "list's offset), one of them" % what)
+    out = {"format": fmt, "palettes": _offset(s["palettes"], what + " palettes", limit)}
+    if "pages" in s:
+        _need(isinstance(s["pages"], list) and 1 <= len(s["pages"]) <= 64, "%s: pages, 1 to 64 offsets" % what)
+        out["pages"] = [_offset(x, what + " page", limit) for x in s["pages"]]
+    else:
+        out["gfx_list"] = _offset(s["gfx_list"], what + " gfx_list", limit)
+    if fmt == "gba-sprite":
+        out["sprite"] = _offset(s["sprite"], what + " sprite", limit)
+    else:
+        c = s["cell"]
+        _need(isinstance(c, list) and len(c) == 2 and all(_whole(v, 8, 128) and v % 8 == 0 for v in c) and
+              128 % c[0] == 0, "%s: cell [w, h], multiples of 8 up to 128 (w dividing 128)" % what)
+        o = s.get("origin", [-(c[0] // 2), -c[1]])
+        _need(isinstance(o, list) and len(o) == 2 and all(_whole(v, -256, 256) for v in o), "%s: origin [x, y], where "
+              "the cell's top left corner is drawn (-256 to 256; default the bottom centre)" % what)
+        out.update(cell=list(c), origin=list(o))
+    if "anims" in s:
+        a = s["anims"]
+        _keys(a, what + " anims", ("at", "count"))
+        _need(_whole(a["count"], 1, ga.MAX_ANIMS), "%s anims: count 1 to %d" % (what, ga.MAX_ANIMS))
+        out["anims"] = {"at": _offset(a["at"], what + " anims", limit), "count": a["count"]}
+    return out
 
 
 def _ram(v, what):
@@ -358,11 +633,11 @@ def _frame(f, i, sources, mode, what):
         _keys(f, what, ("src",), common[1:] + ("only", "dx", "dy", "palette"))
         _need(f.get("only", "all") in ("all", "flipped", "unflipped"), "%s: only is flipped or unflipped" % what)
     else:
-        _keys(f, what, ("src",), common[1:] + ("flips", "trim", "ops", "palette", "box"))
+        _keys(f, what, ("src",), common[1:] + ("flips", "trim", "ops", "palette", "box", "boxes"))
     out = {"src": f["src"]}
     if "anim" in f or "step" in f:
-        _need(src["format"] in ("ooe-sprite", "ds-sprite") and "frame" not in f,
-              "%s: anim/step only for ooe-sprite and ds-sprite, not with frame" % what)
+        _need(src["format"] in ("ooe-sprite", "ds-sprite", "gba-sprite", "gba-cells") and "frame" not in f,
+              "%s: anim/step only for ooe-sprite, ds-sprite, gba-sprite and gba-cells, not with frame" % what)
         _need(_whole(f.get("anim"), 0, 1023) and _whole(f.get("step"), 0, 1023), "%s: anim and step 0 to 1023" % what)
         out.update(anim=f["anim"], step=f["step"])
     else:
@@ -384,6 +659,12 @@ def _frame(f, i, sources, mode, what):
         _need(b is False or (isinstance(b, list) and len(b) == 4 and all(_whole(v, -32768, 32767) for v in b)),
               "%s: box is false or [x, y, w, h]" % what)
         out["box"] = b if b is False else list(b)
+    if "boxes" in f:   # (several boxes, in order: the game reads box 0 as the hurt box, 1 as the attack box)
+        b = f["boxes"]
+        _need("box" not in f and isinstance(b, list) and len(b) <= MAX_BOXES and
+              all(isinstance(x, list) and len(x) == 4 and all(_whole(v, -32768, 32767) for v in x) for x in b),
+              "%s: boxes is a list of up to %d [x, y, w, h] (not with box)" % (what, MAX_BOXES))
+        out["boxes"] = [list(x) for x in b]
     return out
 
 
@@ -398,7 +679,7 @@ def _steps(s, what, nframes):
 def _sprite(s, i, sources, base_template):
     what = "sprite %d" % i
     _keys(s, what, ("opd", "pages", "col", "to", "frames"),
-          ("pack", "palettes", "rest", "boxes", "anims", "frame_count", "template"))
+          ("pack", "palettes", "rest", "boxes", "anims", "frame_count", "template", "share", "pages_max"))
     opd, col = s["opd"], s["col"]
     _need(isinstance(opd, str) and NAME_RE.match(opd) and opd.lower().endswith(".opd"), "%s: opd, a .opd name" % what)
     _need(isinstance(col, str) and NAME_RE.match(col) and col.lower().endswith(".col"), "%s: col, a .col name" % what)
@@ -441,6 +722,12 @@ def _sprite(s, i, sources, base_template):
     out = {"opd": opd, "col": col, "pages": pages if isinstance(pages, str) else list(pages), "to": s["to"],
            "template": tpl, "pack": "rows" if keep is None else {"pages": keep}, "frames": frames,
            "palettes": palettes, "rest": rest}
+    if "share" in s or "pages_max" in s:
+        _need(mode == "rows" and isinstance(s.get("share", False), bool) and _whole(s.get("pages_max", 16), 1, MAX_PAGES),
+              "%s: share (true or false) and pages_max (1 to %d) need pack rows" % (what, MAX_PAGES))
+        _need(isinstance(pages, str) or len(pages) >= s.get("pages_max", 16) or "pages_max" not in s,
+              "%s: pages_max is more than its pages list names" % what)
+        out["share"], out["pages_max"] = s.get("share", False), s.get("pages_max", 16)
     if "boxes" in s and s["boxes"] is not None:
         b = s["boxes"]
         _keys(b, what + " boxes", ("inset",), ("min",))
@@ -521,7 +808,7 @@ def _page_names(s):
     """The .csr names of a parsed sprite with n pages (its stem's, or its list)."""
     if isinstance(s["pages"], list):
         return s["pages"]
-    return ["%s%s.csr" % (s["pages"], "_%d" % k if k else "") for k in range(16)]
+    return ["%s%s.csr" % (s["pages"], "_%d" % k if k else "") for k in range(s.get("pages_max", 16))]
 
 
 def _names(body):
@@ -588,13 +875,22 @@ def rom_spec(p):
             if s["format"] == "ds-sprite":
                 seen += [k for k in _ds_inputs(s) if k not in seen]
                 continue
+            if s["format"] in ("dxlib-cells", "inti-osb", "pc-frames"):
+                seen += [s["file"]] if s["file"] not in seen else []
+                continue
+            if s["format"] == "png-sheet":
+                seen += [k for k in (s["file"], s.get("mdd")) if k and k not in seen]
+                continue
+            if s["format"] == "j2me-frames":   # (metainfo.bin gives the frames, unless the recipe gives rects)
+                seen += [k for k in (s["file"], None if "rects" in s else j2me.META) if k and k not in seen]
+                continue
             keys = [s["sprite"], s["texture"]]
             if "palettes" in s:
                 keys.append(range_key(s["palettes"]["at"], s["palettes"]["size"]))
             seen += [k for k in keys if k not in seen]
         inputs = tuple(seen)
-    return {"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": "fallback" in p,
-            "capability": r["capability"]}
+    return dict({"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": "fallback" in p,
+                 "capability": r["capability"]}, **ga.spec_codes(p["rom"]))
 
 
 def outputs(p):
@@ -988,17 +1284,23 @@ class _DsSprite:
 
 
 class _CotmFrames:
-    """Circle of the Moon OAM part frames: an enemy's (its graphics and sprite rows) or a sheet's (offsets)."""
+    """Circle of the Moon OAM part frames: an enemy's (its graphics and sprite rows) or a sheet's (offsets). have: the
+    release (gba_art.RELEASES): on the European ROM a sheet's own offsets must be where it keeps the USA one's."""
 
-    def __init__(self, spec, rom_bytes):
+    def __init__(self, spec, rom_bytes, have="AAME"):
         rom = rom_bytes
         if spec["format"] == "cotm-enemy":
+            ga.check_range(have, cg.SPRITE_TABLE, cg.GFX_TABLE + 16 * cg.ENEMY_INDEXES - cg.SPRITE_TABLE,
+                           "the enemy tables")
             sp = cg.enemy_sprite(rom, spec["enemy"])
             self.frames, self.tiles, self.base = sp.frames, sp.tiles, 0
             self.pals = [sp.palettes[b] for b in sp.banks()]
             self.name = "enemy %d" % spec["enemy"]
         else:
             t = spec["tiles"]
+            for k, size in (("parts", spec["script"] - spec["parts"]), ("palette", 32),
+                            ("tiles", spec["tiles_size"] + (spec["tiles_size"] // 8 + 8 if spec["lz77"] else 0))):
+                ga.check_range(have, spec[k], min(size, cg.ROM_SIZE - spec[k]), "the sheet's " + k)
             self.tiles = cg.lz77(rom, t) if spec["lz77"] else rom[t:t + spec["tiles_size"]]
             _need(len(self.tiles) == spec["tiles_size"] or spec["lz77"], "the sheet's tiles run past the ROM")
             self.frames, _ = cg.read_parts(rom, spec["parts"], spec["script"])
@@ -1023,6 +1325,60 @@ class _CotmFrames:
     def palette(self, i):
         _need(0 <= i < len(self.pals), "%s has no palette %d" % (self.name, i))
         return [tuple(c[:3]) for c in self.pals[i]]
+
+
+class _GbaFrames:
+    """Harmony of Dissonance / Aria of Sorrow art (gba_art): gba-sprite, a sprite's frames of parts on its pages;
+    gba-cells, the pages cut into cells (frame n: cell n, counting each page's cells left to right, top to bottom, page
+    after page), each drawn with its top left corner at origin. have: the release; the recipe's own offsets are
+    checked against where it differs from the release whose code the recipe names (gba_art.check_range)."""
+
+    def __init__(self, spec, rom, game, have):
+        def guard(off, size):
+            ga.check_range(have, off, size, self.name)
+        self.rom, self.spec, self.guard = rom, spec, guard
+        self.name = "the sprite at 0x%X" % spec["sprite"] if "sprite" in spec else "the cells of %s" % (
+            "the list at 0x%X" % spec["gfx_list"] if "gfx_list" in spec else "the page at 0x%X" % spec["pages"][0])
+        pages = spec["pages"] if "pages" in spec else ga.gfx_list(rom, spec["gfx_list"], self.name, guard)
+        for at in spec.get("pages", ()):
+            guard(at, 4)
+        self.page_at, self.pages = pages, {}
+        self.sprite = ga.Sprite(rom, game, spec["sprite"], self.name, guard) if "sprite" in spec else None
+        if "anims" in spec:
+            self.anims = ga.anim_list(rom, spec["anims"]["at"], spec["anims"]["count"], self.name, guard)
+        else:
+            self.anims = self.sprite.anims if self.sprite else None
+
+    def _page(self, k):
+        _need(0 <= k < len(self.page_at), "%s: no page %d (%d)" % (self.name, k, len(self.page_at)))
+        if k not in self.pages:
+            self.pages[k] = ga.Page(self.rom, self.page_at[k], self.name, self.guard if "pages" in self.spec else None)
+        return self.pages[k]
+
+    def anim_frame(self, a, k):
+        _need(self.anims is not None, "%s: no animations (name a list in anims)" % self.name)
+        return ga.anim_step(self.rom, self.anims, a, k, self.name)
+
+    def image(self, n, flips=True):
+        if self.sprite is None:
+            w, h = self.spec["cell"]
+            pg = self._page(0)
+            per = (PAGE // w) * (pg.rows // h)
+            _need(per > 0, "%s: a page smaller than a cell" % self.name)
+            pg = self._page(n // per)
+            c = n % per
+            _need((c // (PAGE // w) + 1) * h <= pg.rows, "%s: page %d has no cell %d" % (self.name, n // per, c))
+            px = pg.crop((c % (PAGE // w)) * w, (c // (PAGE // w)) * h, w, h, what="%s cell %d" % (self.name, n))
+            return compose([(self.spec["origin"][0], self.spec["origin"][1], w, h, px)])
+        _need(0 <= n < len(self.sprite.frames), "%s has no frame %d (%d)" % (self.name, n, len(self.sprite.frames)))
+        pieces = []
+        for x, y, u, v, w, h, page, fx, fy in self.sprite.frames[n]:
+            px = self._page(page).crop(u, v, w, h, fx and flips, fy and flips, "%s frame %d" % (self.name, n))
+            pieces.append((x, y, w, h, px))
+        return compose(pieces)
+
+    def palette(self, i):
+        return ga.palette(self.rom, self.spec["palettes"], i, self.name, self.guard)
 
 
 class _PngPages:
@@ -1062,6 +1418,24 @@ class _PngPages:
         _need(page < len(self.px), "the source has %d pages" % len(self.px))
         p = self.px[page]
         return list(p) if not mirror else [p[r + x] for r in range(0, len(p), PAGE) for x in range(PAGE - 1, -1, -1)]
+
+
+class _NesSprites:
+    """An NES game's metasprites (hodlib/nes_gfx.py): one image per frame, at the game's own offsets from the
+    object's position; its sprite palettes are one 16-colour palette (index 0)."""
+
+    def __init__(self, spec, body):
+        self.sp = nes_gfx.Sprites(spec, body, "the NES sprites")
+
+    def image(self, n, flips=True):
+        try:
+            return self.sp.image(n, flips)
+        except nes_gfx.NesGfxError as e:
+            raise RomArtError(str(e))
+
+    def palette(self, i):
+        _need(i == 0, "the NES sprites: their sprite palettes are one palette (index 0)")
+        return self.sp.palette5()
 
 
 class _Pc98Sheet:
@@ -1156,19 +1530,176 @@ class _Pc98Sheet:
         return pal
 
 
-def _open_sources(specs, rom, files):
+class _DxlibCells:
+    """A dxlib-cells source (hodlib/dxlib.Sheet): frame n is cell n, trimmed, its origin at the source's origin;
+    palette i is the sheet's one (i 0) or cell i's (palette "cell")."""
+
+    def __init__(self, spec, rom):
+        self.name = spec["file"]
+        try:
+            self.sheet = dxlib.Sheet(rom.read_file(spec["file"]), spec["cell"], spec["file"], spec["key"],
+                                     spec["origin"], spec["palette"], spec["colours"])
+        except dxlib.DxlibError as e:
+            raise RomArtError(str(e)) from None
+
+    def image(self, n, flips=True):
+        try:
+            return self.sheet.frame(n)
+        except dxlib.DxlibError as e:
+            raise RomArtError(str(e)) from None
+
+    def palette(self, i):
+        try:
+            return self.sheet.palette(i)
+        except dxlib.DxlibError as e:
+            raise RomArtError(str(e)) from None
+
+
+class _IntiFrames:
+    """An inti-osb source (hodlib/inti.Frames): frame n is the bank's frame n drawn, its origin the game's; palette
+    i is the bank's one (i 0) or frame i's (palette "frame")."""
+
+    def __init__(self, spec, rom):
+        self.name = spec["file"]
+        try:
+            self.frames = inti.Frames(inti.Sprites(rom.read_file(spec["file"]), spec["file"]), spec["palette"],
+                                      spec["colours"], spec.get("palette_from"))
+        except inti.IntiError as e:
+            raise RomArtError(str(e)) from None
+
+    def image(self, n, flips=True):
+        try:
+            x, y, w, h, px = self.frames.image(n)
+        except inti.IntiError as e:
+            raise RomArtError(str(e)) from None
+        _need(w <= MAX_SIDE and h <= MAX_SIDE, "%s frame %d: %dx%d, over %d a side" % (self.name, n, w, h, MAX_SIDE))
+        return (x, y, w, h, px)
+
+    def palette(self, i):
+        try:
+            return self.frames.palette(i)
+        except inti.IntiError as e:
+            raise RomArtError(str(e)) from None
+
+
+class _PngSheet:
+    """A png-sheet source (hodlib/cavestory_lamulana.Sheet): frame n is cell n, rect n or the .mdd's rect n, trimmed,
+    its origin at the source's origin; palette i is the sheet's one (i 0) or frame i's (palette "cell")."""
+
+    def __init__(self, spec, rom):
+        self.name = spec["file"]
+        try:
+            rects = spec.get("rects")
+            if "mdd" in spec:
+                rects = cslm.mdd_rects(rom.read_file(spec["mdd"]), spec["mdd"])
+            self.sheet = cslm.Sheet(rom.read_file(spec["file"]), rects, spec.get("cell"), spec["file"], spec["key"],
+                                      spec["origin"], spec["palette"], spec["colours"])
+        except cslm.PngGameError as e:
+            raise RomArtError(str(e)) from None
+
+    def image(self, n, flips=True):
+        try:
+            return self.sheet.frame(n)
+        except cslm.PngGameError as e:
+            raise RomArtError(str(e)) from None
+
+    def palette(self, i):
+        try:
+            return self.sheet.palette(i)
+        except cslm.PngGameError as e:
+            raise RomArtError(str(e)) from None
+
+
+class _J2meFrames:
+    """A j2me-frames source: frame n is the picture's frame n as the game cuts it (j2me.frame_rects: metainfo.bin's
+    frame width) or the recipe's rect n, trimmed (hodlib/cavestory_lamulana.Sheet: palette transparency kept, 15
+    colours); palette i is the sheet's one (i 0) or frame i's (palette "cell")."""
+
+    def __init__(self, spec, rom):
+        self.name = "resource " + spec["file"]
+        try:
+            png = rom.read_file(spec["file"])
+            rects = spec.get("rects") or j2me.frame_rects(png, j2me.metainfo(rom.read_file(j2me.META)),
+                                                          int(spec["file"]))
+            self.sheet = cslm.Sheet(png, rects, None, self.name, None, spec["origin"], spec["palette"],
+                                    spec["colours"])
+        except (cslm.PngGameError, j2me.J2meError) as e:
+            raise RomArtError(str(e)) from None
+
+    def image(self, n, flips=True):
+        try:
+            return self.sheet.frame(n)
+        except cslm.PngGameError as e:
+            raise RomArtError(str(e)) from None
+
+    def palette(self, i):
+        try:
+            return self.sheet.palette(i)
+        except cslm.PngGameError as e:
+            raise RomArtError(str(e)) from None
+
+
+class _PcFrames:
+    """A pc-frames source (hodlib/pcgames.Frames): frame n is the path's frame n, trimmed, its origin at the source's
+    origin; palette i is the frames' one (i 0) or frame i's (palette "cell")."""
+
+    def __init__(self, spec, rom):
+        self.name = spec["file"]
+        try:
+            self.frames = pcgames.Frames(rom.read_file(spec["file"]), spec["file"], spec["origin"],
+                                         spec["palette"], spec["colours"])
+        except pcgames.PcGameError as e:
+            raise RomArtError(str(e)) from None
+
+    def image(self, n, flips=True):
+        try:
+            return self.frames.frame(n)
+        except pcgames.PcGameError as e:
+            raise RomArtError(str(e)) from None
+
+    def palette(self, i):
+        try:
+            return self.frames.palette(i)
+        except pcgames.PcGameError as e:
+            raise RomArtError(str(e)) from None
+
+
+def _open_sources(specs, rom, files, code=None):
     out, whole = {}, None
     for name, s in specs.items():
         if s["format"] == "pc98-tbl":
             out[name] = _Pc98Sheet(s, rom)
+        elif s["format"] == "dxlib-cells":
+            out[name] = _DxlibCells(s, rom)
+        elif s["format"] == "pc-frames":
+            out[name] = _PcFrames(s, rom)
+        elif s["format"] == "png-sheet":
+            out[name] = _PngSheet(s, rom)
+        elif s["format"] == "j2me-frames":
+            out[name] = _J2meFrames(s, rom)
+        elif s["format"] == "inti-osb":
+            out[name] = _IntiFrames(s, rom)
         elif s["format"] == "ooe-sprite":
             out[name] = _OoeSprite(s, rom)
         elif s["format"] == "ds-sprite":
             out[name] = _DsSprite(s, rom)
-        elif s["format"] in ("cotm-enemy", "cotm-sheet"):
+        elif s["format"] == "nes-sprite":
             if whole is None:
-                whole = cg.check_rom(rom.read_file(range_key(0, cg.ROM_SIZE)))
-            out[name] = _CotmFrames(s, whole)
+                whole = rom.read_file(range_key(0, s["body"]))
+            try:
+                out[name] = _NesSprites(s, whole)
+            except nes_gfx.NesGfxError as e:
+                raise RomArtError(str(e))
+        elif s["format"] in ("cotm-enemy", "cotm-sheet", "gba-sprite", "gba-cells"):
+            if whole is None:
+                try:
+                    whole = ga.release(rom.read_file(range_key(0, ga.size(code or "AAME"))), code or "AAME")
+                except ga.GbaArtError as e:
+                    raise RomArtError(str(e)) from None
+            if s["format"].startswith("cotm-"):
+                out[name] = _CotmFrames(s, whole[0], whole[1])
+            else:
+                out[name] = _GbaFrames(s, whole[0], ga.RELEASES[whole[1]]["game"], whole[1])
         else:
             out[name] = _PngPages(s, files)
     return out
@@ -1229,7 +1760,9 @@ def _rows_frames(s, srcs, budget):
             im = trim(im)
         _spend(budget, im[2] * im[3], "frame %d" % i)
         im = apply_ops(im, f["ops"], budget)
-        images.append((im, f["palette"], f.get("box")))
+        images.append((im, f["palette"], [tuple(x) for x in f["boxes"]] if "boxes" in f else f.get("box")))
+    limit = s.get("pages_max", 16)
+    placed = {}   # (share: identical images and palettes drawn once)
     pages, frames, boxes = [], [], []
     cx = cy = row = 0
     page = None
@@ -1240,18 +1773,28 @@ def _rows_frames(s, srcs, budget):
             boxes.append([])
             continue
         _need(w <= PAGE and h <= PAGE, "a %dx%d frame does not fit a 128x128 page" % (w, h))
-        if page is None or cx + w > PAGE:
-            cx, cy, row = 0, cy + row, 0
-        if page is None or cy + h > PAGE:
-            _need(len(pages) < 16, "%s: the frames need more than 16 pages" % s["opd"])
-            page = [0] * (PAGE * PAGE)
-            pages.append(page)
-            cx = cy = row = 0
-        for r in range(h):
-            page[(cy + r) * PAGE + cx:(cy + r) * PAGE + cx + w] = px[r * w:(r + 1) * w]
-        frames.append([(x, y, len(pages) - 1, cx, cy, w, h, pal << 8)])
+        key = (x, y, w, h, tuple(px), pal) if s.get("share") else None
+        if key in placed:
+            frames.append([placed[key]])
+        else:
+            if page is None or cx + w > PAGE:
+                cx, cy, row = 0, cy + row, 0
+            if page is None or cy + h > PAGE:
+                _need(len(pages) < limit, "%s: the frames need more than %d pages" % (s["opd"], limit))
+                page = [0] * (PAGE * PAGE)
+                pages.append(page)
+                cx = cy = row = 0
+            for r in range(h):
+                page[(cy + r) * PAGE + cx:(cy + r) * PAGE + cx + w] = px[r * w:(r + 1) * w]
+            frames.append([(x, y, len(pages) - 1, cx, cy, w, h, pal << 8)])
+            if key is not None:
+                placed[key] = frames[-1][0]
+            cx += w
+            row = max(row, h)
         if box is False:
             boxes.append([])
+        elif isinstance(box, list) and (not box or isinstance(box[0], tuple)):
+            boxes.append(box)
         elif box is not None:
             boxes.append([tuple(box)])
         elif b:
@@ -1259,8 +1802,6 @@ def _rows_frames(s, srcs, budget):
             boxes.append([(x + ix, y + iy, max(w - 2 * ix, b["min"]), max(h - 2 * iy, b["min"]))])
         else:
             boxes.append([])
-        cx += w
-        row = max(row, h)
     return frames, pages, boxes
 
 
@@ -1289,7 +1830,7 @@ def write_sprite(s, frames, pages, palettes, boxes, read):
     head = rec[:45]
     at = 45 + 8 * struct.unpack_from(">H", rec, 39)[0]
     tail = rec[at + 16:at + 22]
-    _need(1 <= len(pages) <= 16, "%s: %d pages" % (s["opd"], len(pages)))
+    _need(1 <= len(pages) <= s.get("pages_max", 16), "%s: %d pages" % (s["opd"], len(pages)))
     names = _page_names(s)
     _need(len(pages) <= len(names), "%s: %d pages made, its pages list names %d" % (s["opd"], len(pages), len(names)))
     names = names[:len(pages)]
@@ -1408,7 +1949,7 @@ def run(p, rom, read, carried_files=None):
     else:
         body = p
     try:
-        srcs = _open_sources(body["sources"], rom, carried_files or {})
+        srcs = _open_sources(body["sources"], rom, carried_files or {}, p["rom"])
         out, budget = {}, [MAX_WORK]
         for s in body["sprites"]:
             if s["pack"] == "rows":
@@ -1420,6 +1961,6 @@ def run(p, rom, read, carried_files=None):
             out.update(write_sprite(s, frames, pages, _palettes(s["palettes"], srcs), boxes, read))
         for pc in body["pictures"]:
             out[pc["name"]] = _picture_file(pc, srcs)
-    except cg.CotmGfxError as e:
+    except (cg.CotmGfxError, ga.GbaArtError) as e:
         raise RomArtError(str(e)) from None
     return out

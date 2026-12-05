@@ -929,7 +929,7 @@ def build_state(e):
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, customenemies.CustomEnemyError) as ex:
         return {"built": False, "stale": True, "why": "its build cannot be checked (%s)" % ex, "modules": [],
                 "modules_stale": []}
-    if not ownedit.uses_game_art(own):
+    if not ownedit.uses_game_art(own):   # (ROM frames: the block names its files' sha256, so a state stays true)
         _STATE_CACHE[e.get("id")] = (key, copy.deepcopy(state))
     return state
 
@@ -989,7 +989,7 @@ def _own_shareable_build(e):
     it (user decision 2: the base game's or a DLC's pictures are referenced, never shared; the importer builds it from
     their own game files)."""
     from .scratch import ownedit
-    return not ownedit.uses_game_art(e["own"]) and not build_state(e)["stale"]
+    return not ownedit.drawn_art(e["own"]) and not build_state(e)["stale"]   # (2026-12-05: nor a ROM's pictures)
 
 
 def _identity(e):
@@ -1027,6 +1027,10 @@ def _import_own_build(z, names, e, wrote=None):
         notes.append("its build in the file is left out: it draws pictures from the game, so it is built from your "
                      "own game files (build it in the Enemy Maker)")
         return notes
+    if ownedit.uses_rom_art(e["own"]):   # (2026-12-05: nor a ROM's pictures)
+        notes.append("its build in the file is left out: it draws pictures from a ROM, so it is built from your own "
+                     "copy (Art: From a ROM…, then build it in the Enemy Maker)")
+        return notes
     mine_re = re.compile(r"(%s\.xex|portrait\.dds|own\.json|sprites/[pfc]_%s[0-9]*\.(opd|csr|col))\Z"
                          % (re.escape(name), re.escape(e["own"]["stem"])))   # (only this enemy's names)
     try:
@@ -1034,7 +1038,8 @@ def _import_own_build(z, names, e, wrote=None):
             raise ValueError("unexpected files")
         info = safejson.loads(z.read("own/own.json"))
         if not isinstance(info, dict) or info.get("kind") != "own" or info.get("format") != ownkind.FORMAT \
-                or info.get("name") != name or int(str(info.get("image_base")), 16) != ib or info.get("game_art"):
+                or info.get("name") != name or int(str(info.get("image_base")), 16) != ib or info.get("game_art") \
+                or (isinstance(info.get("rom"), dict) and info["rom"].get("art")):
             raise ValueError("not this enemy's build")
         ownkind.check_info(info, "its build")   # ("sha256" a dict of checksums, the portrait's record)
         listed = {(fn if fn.endswith(".xex") else "sprites/" + fn): sha for fn, sha in info["sha256"].items()}
@@ -1233,6 +1238,9 @@ def _import_pack(data, replace, wrote):
         if e.get("sounds") and not same:   # its sounds' WAV files (sounds/): each to a name of its own, as the pictures
             swhere, kept = {}, []
             for s in e["sounds"]:
+                if s.get("rom") is not None:   # (from the player's ROM: no file, decoded on install)
+                    kept.append({"name": s["name"], "rom": s["rom"]})
+                    continue
                 f = s["file"]
                 if f not in swhere:
                     blob = z.read("sounds/" + f) if "sounds/" + f in names else b""

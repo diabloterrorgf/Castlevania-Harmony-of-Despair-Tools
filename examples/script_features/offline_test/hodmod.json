@@ -1,0 +1,21 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-offline-test",
+ "uuid": "9ae3fddc-57dd-4cda-9b13-dc59fc545993",
+ "version": 1,
+ "title": "Example: offline tests and recordings",
+ "summary": "Example for mod makers: a quick second Jump becomes Down + Jump, and hits under a third of max HP are halved; its tests run with `hodtools test` (no game), and in debug mode it records its input and hurt events with hod.debug.record for a new test. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
+ }
+}

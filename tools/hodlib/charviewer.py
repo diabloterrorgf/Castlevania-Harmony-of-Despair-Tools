@@ -10,6 +10,9 @@ GET  /characters                       the page (editor/static/charviewer.html)
 GET  /api/charview/list                {characters: [{key, name, kind, host, mod, ok, why}]}
 GET  /api/charview/data?key=           the character's data model (hod-charview/1, design section 5)
 GET  /api/charview/sheet?key=          its body art's frames as one PNG (frames indexed as in the data)
+GET  /api/charview/weapons?key=       {key, weapons: [{index, name, class, package, se, art}]} (base characters; design 9.1)
+GET  /api/charview/weapon?key=&index=&n=     sprite n of that weapon: {weapon, sprite, frames, anims} (box 0 role "weapon")
+GET  /api/charview/weaponsheet?key=&index=&n=   its frames as one PNG
 GET  /api/charview/sound?key=&bank=&cue=   one cue's first wave as WAV (bank "@voice": the module's voice bank, "@se": SE_Presets, or a mod's sound asset id)
 """
 import collections
@@ -295,9 +298,154 @@ def _player_se():
     return sorted({c["name"] for c in gamesounds.catalog() if c["group"] == "player"})
 
 
+# ------------------------------------------------------------------ weapons (docs/research/CHARACTER_VIEWER_DESIGN.md 9.1)
+
+# The character id entry 144 answers (the templates' id stubs, charhost/*_TEMPLATE_RE.md R1): a weapon row's mask bit
+# (1 << (id - 1)) and its sprite word (record +0x50 + 4 x (id - 1)).
+BASE_IDS = {"soma": 1, "alucard": 2, "jonathan": 3, "julius": 4, "richter": 5, "shanoa": 6, "charlotte": 7, "yoko": 8,
+            "maria": 9, "simon": 10, "fuma": 11, "axearmor": 16}
+# WEPN record (the exe's 8246D8E8: table data + 0x14 + 150 x (index - first)) fields read by the exe [code]
+W_HEAD, W_SIZE = 0x14, 150
+W_CLASS = 0x04     # u32 (8246C700; ctrl+320 for the attack states' class switch)
+W_SE = 0x2E        # u16 sound id of the swing (8246C9C0, played by 82450FA8 when the attack starts)
+W_MASK = 0x34      # u32 character bits (823C98B0 canUse; HOST_CARDS_RE G-a)
+W_SPRITES = 0x50   # 16 u32 words, one per character id, low byte first, 0xFF = none (8246E108)
+SHIELD_CLASS = 14
+
+
+def weapon_art_path(cid, cls, sprite):
+    """The weapon sprite's data path for character id cid (exe 8246CA28; ALUCARD_TEMPLATE_RE.md 8.2)."""
+    if cid == 2:
+        return "data/opd/weapon/ar/P_AR%s%02X.OPD" % ("SH" if cls == SHIELD_CLASS else "SW", sprite)
+    if cid == 6:
+        return "data/opd/weapon/wp/p_rap%02x.opd" % sprite
+    return "data/opd/weapon/wp/p_wp%02x.opd" % sprite
+
+
+def _weapon_tables():
+    """[(pack or None, first index or None, table bytes)]: the base weaponset, then each installed official package's
+    (first index from its header as hodlib/items reads it; None = its rows follow the ones before)."""
+    out = []
+    p = _game_path(None, "data/player/weaponset.dat")
+    if p:
+        with open(p, "rb") as f:
+            out.append((None, 0, f.read()))
+    from hodlib import customenemies, items
+    for pack in sorted(customenemies.package_folders(_library().CONTENT)):
+        q = _game_path(pack, "data/item/weaponset_dlc%02d.dat" % pack)
+        if q:
+            with open(q, "rb") as f:
+                b = f.read()
+            if len(b) >= 0x14:
+                out.append((pack, items._first(q, "weaponset"), b))
+    return out
+
+
+def _weapon_names():
+    try:
+        from hodlib import items
+        return {c["index"]: c["name"] for c in items.catalog() if c["type"] == 3}
+    except (OSError, ValueError, KeyError, IndexError, struct.error):
+        return {}
+
+
+def weapons(key):
+    """[{index, name, class, package, se: {id, cue}, art: [{sprite, path, ok}]}] of the weapons base character `key`
+    may equip (the record's mask has its bit), from the base table and the installed packages' tables."""
+    cid = BASE_IDS.get(key)
+    if not cid:
+        return []
+    from hodlib import gamesounds
+    names, out, nxt = _weapon_names(), [], 0
+    rule = (((states_table()["characters"].get(key) or {}).get("scan") or {}).get("swing_se")) or {}   # ({}: not read: plays)
+    for pack, first, b in _weapon_tables():
+        n = struct.unpack_from(">I", b, 8)[0]
+        base = nxt if first is None else first
+        nxt = base + n
+        for i in range(n):
+            idx = base + i
+            r = W_HEAD + W_SIZE * i
+            if r + W_SIZE > len(b):
+                break
+            if not struct.unpack_from(">I", b, r + W_MASK)[0] >> (cid - 1) & 1:
+                continue
+            cls = struct.unpack_from(">I", b, r + W_CLASS)[0]
+            word = struct.unpack_from(">I", b, r + W_SPRITES + 4 * (cid - 1))[0]
+            sprites = [(word >> s) & 0xFF for s in (0, 8, 16, 24) if (word >> s) & 0xFF != 0xFF]
+            se = struct.unpack_from(">H", b, r + W_SE)[0]
+            plays = rule.get("plays") in ("all", None) or (rule.get("plays") == "except" and idx not in rule.get("except", []))
+            art = []
+            for sp in sprites:
+                rel = weapon_art_path(cid, cls, sp)
+                art.append({"sprite": sp, "path": rel, "ok": bool(_game_path(pack, rel))})
+            out.append({"index": idx, "name": names.get(idx, "weapon #%d" % idx), "class": cls, "package": pack or 0,
+                        "se": {"id": se, "cue": gamesounds.name_of(se) if se else "", "plays": bool(se and plays)},
+                        "art": art})
+    return out
+
+
+def weapon_data(key, index, n):
+    """(data, sheet PNG) of sprite n of weapon `index` as base character `key` draws it: its frames (box 0 = the hit
+    clip the exe's 82469D18 tests, others "other"), animations (0 = the swing) and the row's facts."""
+    w = next((x for x in weapons(key) if x["index"] == index), None)
+    if w is None or not 0 <= n < len(w["art"]):
+        raise ViewError("no such weapon for this character")
+    a = w["art"][n]
+    p = _game_path(w["package"] or None, a["path"])
+    if not p:
+        raise ViewError("the weapon's art %s is not in the game's files" % a["path"])
+    st = os.stat(p)
+
+    def make():
+        from hodlib.sprites import Sprite
+        sp = Sprite(p)
+        anims = [(i, x) for i, x in enumerate(sp.opd.anims)]
+        png, frames, sheet_anims = _sheet_data(sp, anims)
+        for f in frames:
+            for j, bx in enumerate(f["boxes"]):
+                bx["role"] = "weapon" if j == 0 else "other"
+        out_anims = [{"index": i, "name": _anim_name(x), "keys": sheet_anims[str(i)]["keys"] if str(i) in sheet_anims
+                      else [], "ticks": sheet_anims[str(i)]["len"] if str(i) in sheet_anims else 0} for i, x in anims]
+        return {"weapon": w, "sprite": a, "frames": frames, "anims": out_anims}, png
+    return _cached(("weapon", key, index, n, st.st_mtime), make, keep=12)
+
+
+def _sound_choices(ids, cue_of):
+    return [{"id": i, "cue": cue_of(i)} for i in ids]
+
+
+def code_sounds(scan, voices):
+    """The page's form of a state's scanned sounds (charviewer_states.json "scan"): [{kind, bank, when ("enter" or
+    "during"), choices: [{id, cue, params?}], pick?, chance?, computed?, via?}]."""
+    from hodlib import gamesounds
+    out = []
+    for x in (scan or {}).get("sounds", []):
+        se = x.get("kind") == "se"
+        cue_of = (lambda i: gamesounds.name_of(i)) if se else (lambda i: voices.get(i, ""))
+        s = {"kind": x.get("kind"), "bank": "@se" if se else "@voice",
+             "when": "during" if x.get("in") == "update" else "enter"}
+        if "id" in x:
+            s["choices"] = _sound_choices([x["id"]], cue_of)
+        elif "ids" in x:
+            s["choices"], s["pick"] = _sound_choices(x["ids"], cue_of), x.get("pick")
+        elif "by" in x:
+            s["choices"] = [dict(c, params=x["by"][str(c["id"])]) for c in _sound_choices(
+                sorted(int(v) for v in x["by"]), cue_of)]
+            s["by"] = "the soul, spell or item id of the attack"
+        else:
+            s["choices"], s["computed"] = [], x.get("computed", "the module's code")
+        for k in ("chance", "via"):
+            if k in x:
+                s[k] = x[k]
+        out.append(s)
+    return out
+
+
 def _base_states(key, t, image, mtab, voices):
     """The states of a base module: our table (charviewer_states.json) plus, for states whose enter the template names,
-    the motions the enter writes (scanned); motion ids without art are kept (the page says "no art")."""
+    the motions the enter writes (scanned), and the module scan's motions, sounds and weapon-class motions (the
+    table's "scan", tools/charhost/scan_charview.py; design section 9); motion ids without art are kept (the page
+    says "no art")."""
     info = states_table()["characters"].get(key) or {}
     nat = (t.get("states") or {}).get("native") or {}
     by_id = {}
@@ -305,6 +453,15 @@ def _base_states(key, t, image, mtab, voices):
         by_id[int(s["id"])] = {"id": int(s["id"]), "name": s.get("name", ""), "kind": "native",
                                "motions": list(s.get("motions", [])), "tag": s.get("tag", "code"),
                                "note": s.get("note", ""), "voices": list(s.get("voices", [])), "sounds": [], "boxes": []}
+        sc = s.get("scan") or {}
+        st = by_id[int(s["id"])]
+        new = [m for m in sc.get("motions", []) if m not in st["motions"] and m < len(mtab)]
+        if new:
+            st["motions"] += new
+            st["scanned"] = new
+        st["code_sounds"] = code_sounds(sc, voices)
+        if sc.get("class_motions"):
+            st["class_motions"] = sc["class_motions"]
     for sid, n in nat.items():
         sid = int(sid)
         st = by_id.setdefault(sid, {"id": sid, "name": n.get("name", ""), "kind": "native", "motions": [],
@@ -317,7 +474,7 @@ def _base_states(key, t, image, mtab, voices):
             new = [m for m in got if m not in st["motions"]]
             if new:
                 st["motions"] += new
-                st["scanned"] = new
+                st["scanned"] = st.get("scanned", []) + new
     out = []
     for sid in sorted(by_id):
         st = by_id[sid]
@@ -1030,6 +1187,18 @@ def handle_get(h, url, q):
         elif p == "/api/charview/sheet":
             data, png = data_for(g("key"))
             mv._send(h, 200, "image/png", png, "no-cache")
+        elif p == "/api/charview/weapons":
+            mv._json(h, {"key": g("key"), "weapons": weapons(g("key"))})
+        elif p in ("/api/charview/weapon", "/api/charview/weaponsheet"):
+            try:
+                index, n = int(g("index")), int(g("n") or 0)
+            except ValueError:
+                raise ViewError("no such weapon")
+            data, png = weapon_data(g("key"), index, n)
+            if p.endswith("sheet"):
+                mv._send(h, 200, "image/png", png, "no-cache")
+            else:
+                mv._json(h, data)
         elif p == "/api/charview/sound":
             mv._send(h, 200, "audio/wav", sound_wav(g("key"), g("bank"), g("cue")))
         else:

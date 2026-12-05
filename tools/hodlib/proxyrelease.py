@@ -4,8 +4,9 @@ mods, nothing mod-specific in the proxy; tools/hodproxy/build.cmd builds it with
 A hub feature is in a proxy build exactly when its id is linked as a whole string (features.h's kSpecs rows, which the
 Mod Loader's hub_ready reads the same way), and each retired port logs under its own name. So a DLL is checked for:
 the feature ids of the retired ports (nathan-dss, card-icon, and K7's familiars / shield-rod) and their own log
-prefixes and data file names. The engine's generic names (glyph as an item kind, host:soma, the "hodshotmodules cotm"
-compatibility mark) are not checked.
+prefixes and data file names, and the retired switches that held one mod's data (Enhanced Level Editor Features' six
+blocks and three mirror tags, now the mod's own kinds) and the mark named after the Catacombs kit (2026-12-05). The
+engine's generic names (glyph as an item kind, host:soma) are not checked.
 
   python -I tools/hodlib/proxyrelease.py <dxgi.dll> [...]      exit 1 if one holds mod-specific code
 
@@ -59,6 +60,11 @@ RETIRED = {
     "card-icon (cardicon.h's legacy card-icon.txt)": [b"card-icon\0", b"card-icon: "],
     "familiars (K7 C3)": [b"familiars\0", b"familiars.dat", b"familiars: "],
     "shield-rod (K7 C2)": [b"shield-rod\0", b"shield-rod.dat", b"shield-rod: "],
+    # (one mod's data compiled in: Enhanced Level Editor Features' six blocks (HOD_COLLSHAPES=1) and its HIDE/AUTO/DOOR
+    # mirror tags (feature hidden-warp); the mod declares them as kinds. And the shot-module mark named after one kit.)
+    "Enhanced Level Editor Features' legacy switches (collshapes.h, hiddenwarp.h)": [
+        b"hidden-warp\0", b"H\0O\0D\0_\0C\0O\0L\0L\0S\0H\0A\0P\0E\0S\0\0\0", b"Enhanced Level Editor Features"],
+    "the Catacombs kit's mark (hodshotmodules cotm)": [b"hodshotmodules cotm\0"],
     # (not a mod port: the dev hit-flags census build, HOD_HIT_CENSUS, which must never ship)
     "hitcensus (the dev hit-flags census build)": [b"hitcensus\0", b"hitcensus: "],
 }

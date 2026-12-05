@@ -88,6 +88,37 @@
     ok('a player SE as WAV', se.ok, se.status);
     const bad = await fetch('/api/charview/sound?key=soma&bank=%40se&cue=..%2Fx');
     ok('a bad cue name is refused', bad.status === 404);
+    // sounds read from the module's code (design 9.2): the jump kick's voice 3 and its SE on enter
+    const row = (id) => [...document.querySelectorAll('#cv-list .row')].find((r) => r.dataset.id === String(id));
+    if (!CV.playing) $('cv-play').click();
+    const p0 = CV.played.length;
+    row(22).click();
+    ok('jump kick: the code\'s voice and SE are listed', /VX_SOM_ATK3/.test($('cv-state-sounds').textContent) && /SE_PL_JUMP_KICK/.test($('cv-state-sounds').textContent), $('cv-state-sounds').textContent.slice(0, 160));
+    ok('jump kick: both play on enter', CV.played.slice(p0).includes('@voice:VX_SOM_ATK3') && CV.played.slice(p0).includes('@se:SE_PL_JUMP_KICK'), CV.played.slice(p0));
+    row(26).click();
+    ok('hurt: 1 of 3 voices at random', /1 of 3 at random/.test($('cv-state-sounds').textContent) && (CV.D.states.find((s) => s.id === 26).code_sounds[0].choices.length === 3));
+    row(23).click();
+    ok('ground attack: motions by weapon class', /Motions by weapon class/.test($('cv-info').textContent) && /axe 9 → 145/.test($('cv-info').textContent), $('cv-info').textContent.slice(0, 200));
+    ok('ground attack: a 30% chance voice', /30% chance/.test($('cv-state-sounds').textContent));
+    // weapons (design 9.1)
+    ok('the weapon bar lists Soma\'s weapons', !$('cv-wbar').classList.contains('hidden') && $('cv-weapon').options.length > 20, $('cv-weapon').options.length);
+    const wi = CV.W.list.findIndex((w) => w.class === 9 && w.art.some((x) => x.ok) && w.se.plays);
+    ok('an axe with art', wi >= 0);
+    row(23).click();
+    $('cv-restart').click(); if (CV.playing) $('cv-play').click();
+    const bare = pixels();
+    set('cv-weapon', String(wi));
+    ok('the weapon loads', await wait(() => CV.W.D && CV.W.img && CV.W.img.complete), CV.W.cur && CV.W.cur.name);
+    ok('the weapon is drawn on the attack state', /weapon key 1\/\d+/.test($('cv-readout').textContent) && pixels() > bare, [bare, pixels(), $('cv-readout').textContent.slice(-80)]);
+    ok('the info names the weapon\'s class', /<b>axe 9 → /.test($('cv-info').innerHTML));
+    ok('the swing sound is listed', /SE_PL_ATK_AXE/.test($('cv-state-sounds').textContent) && /weapon swing/.test($('cv-state-sounds').textContent), $('cv-state-sounds').textContent.slice(-120));
+    const wbox = CV.W.D.frames.some((f) => f.boxes.some((b) => b.role === 'weapon'));
+    ok('the weapon art has hit clips (box 0)', wbox);
+    row(1).click();
+    ok('no weapon on stand', !/weapon key/.test($('cv-readout').textContent));
+    const wr = await fetch('/api/charview/weapon?key=soma&index=99999&n=0');
+    ok('an unknown weapon is an error', wr.status === 404);
+    set('cv-weapon', '');
     // another character, DLC
     set('cv-pick', 'simon');
     ok('Simon loads (a DLC character)', await wait(() => CV.D && CV.D.character.key === 'simon' && document.querySelectorAll('#cv-list .row').length > 10), CV.key);

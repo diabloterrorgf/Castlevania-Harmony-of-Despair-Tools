@@ -95,6 +95,9 @@ struct WasmMod {
   // state taken only when the handler ends cleanly. ans_fn: -1 not a key of the event, 0 ignored, 1 taken
   int (*ans_fn)(void* st, const char* key, size_t n, double v, int mod);
   void* ans_st;
+  struct WasmSrcMap* srcmap;   // the module's source map for tracebacks (bh_wasmtrace.h), or null
+  uint32_t stat_key;     // hod.debug.stats: the running handler's row (module << 16 | event << 8 | rank; 0: not a
+                         //  handler, the entry's name is its label), set by bh_events.h ev_wasm_run around its call
 #if HOD_WASM_AOT         // (the dev AOT tier, bh_wasm_aot.h: set when this module runs there)
   void* aot_module;      // wasm_module_t
   void* aot_inst;        // wasm_module_inst_t
@@ -214,6 +217,7 @@ static void wm_fail_closed(WasmMod* wm, const char* why) {
 
 }  // namespace bh
 #include "bh_wasm_aot.h"
+#include "bh_wasmtrace.h"
 namespace bh {
 
 // Parses, links (link: the caller's import binder, run before compiling), compiles every function and instantiates.
@@ -256,7 +260,8 @@ static WasmMod* wm_load(Mod* mod, const uint8_t* bytes, uint32_t len, bool (*lin
   }
 #if HOD_WASM_AOT
   if (!why && link && !aot) mod_log(*mod, "AOT: compile never (its manifest): runs on wasm3");
-  if (!why && link && aot) wm_aot_attach(wm, bytes, len);   // (the dev AOT tier when its flag names a matching .aot; never
+  else if (!why && link && mod->debug) mod_log(*mod, "AOT: off in debug mode: runs on wasm3 (tracebacks)");
+  else if (!why && link) wm_aot_attach(wm, bytes, len);   // (the dev AOT tier when its flag names a matching .aot; never
                                                       //  the engine's self-check module, loaded with no binder)
 #else
   (void)aot;
@@ -335,6 +340,7 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
     return WCALL_FATAL;
   }
   m3_SetResourceLimit(wm->rt, c_m3Limit_GasUnits, units);
+  wm->mod->dstats.entry_no++;   // (hod.debug.mark / measure pair inside one entry)
   guard_start(wm->guard, cpu_ms);
   wm->timed_out = false;
   wm->active = true;
@@ -344,6 +350,13 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
   else
 #endif
   r = m3_Call(f, argc, argv);
+  double stat_cpu = dstats_cpu_ms(wm->guard.entry_cycles, wm->guard.excluded_cycles);
+  {   // (hod.debug.stats: what the entry spent, in ops as the budget counts them; a trapped entry too)
+    uint64_t left = wm_gas_left(wm), used = left < units ? units - left : 0;
+    const char* label = wm->stat_key ? name : !strcmp(name, "a timer") ? "timer" : name;
+    dstats_entry(wm->mod->dstats, wm->stat_key ? (1u << 24 | wm->stat_key) : kStatNoKey, 1, label,
+                 (int64_t)(used / kWasmUnitsPerInstr), stat_cpu);
+  }
   if (g_timing_every && units == kWasmHandlerUnits) {   // (B5 in game: the handler's own CPU per tier, bh_tiertime.h)
     int tier = TT_WASM3;
 #if HOD_WASM_AOT
@@ -359,6 +372,14 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
                                                : r;
     snprintf(wm->last_error, sizeof wm->last_error, "%s: %s", name, why);
     mod_log(*wm->mod, "WebAssembly trap in %s", wm->last_error);
+    char tb[2048];   // (the frames wasm3 recorded as the trap unwound, bh_wasmtrace.h)
+#if HOD_WASM_AOT
+    if (wm->aot_inst)
+      mod_log(*wm->mod, "(no traceback on the compiled tier: with the mod's Debug option on it runs on wasm3, which "
+                        "gives one)");
+    else
+#endif
+    if (wm_traceback(wm->rt, wm->module, wm->srcmap, tb, sizeof tb)) mod_log(*wm->mod, "traceback:\n%s", tb);
     wm_fail_closed(wm, why);
     return WCALL_FATAL;
   }
@@ -366,6 +387,7 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
     wm_fail_closed(wm, "memory cap (16 MB)");
     return WCALL_FATAL;
   }
+  mod_mem_check(*wm->mod);   // (the 75% memory warning, once a start)
   if (units == kWasmHandlerUnits) {   // (an op is about 50 gas units: the per-frame budget counts ops, bh_budget.h)
     uint64_t left = wm_gas_left(wm), used = left < units ? units - left : 0;
     const char* what = !strcmp(name, "a timer") ? "timer" : name;   // (the event's name, or a timer)
@@ -381,6 +403,7 @@ static void wm_close(WasmMod* wm) {
 #if HOD_WASM_AOT
   wm_aot_release(wm);
 #endif
+  wm_srcmap_free(wm->srcmap);
   if (wm->rt) m3_FreeRuntime(wm->rt);   // (frees the loaded module)
   else if (wm->module) m3_FreeModule(wm->module);
   if (wm->env) m3_FreeEnvironment(wm->env);

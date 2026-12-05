@@ -66,6 +66,8 @@ struct SeatClone {         // a seat's clone, checked once (under g_lk)
   volatile LONG exit_said[3];      // the thunk's silent exits logged once each: 0 no stock, 1 not local, 2 no rules
   uint32_t word_said;      // the per-update check: the last foreign word value logged (0 none)
   uint32_t reinstalls;     // the per-update check: how often the word read stock again and was re-installed
+  int nborrow;             // borrowed moves (spec v0.31) whose donor object the last set-up put in a slot
+  volatile LONG remap_said;   // the setState thunk's first borrow remap logged
 };
 // ctrl vtable entry 86, setState(r3 ctrl, r4 state, r5 arg): both templates' stock code, word for word (no immediates
 // that move with the base): `if (0 < r4 < 54) { ctrl+580 = r4; ctrl+588 = r5 }`
@@ -99,6 +101,12 @@ struct HostPlayer {
   bool got_held;
   uint8_t got_seq;
   uint64_t got_ms;         // when it came (0: none)
+  // a borrowed move (spec v0.31): the one whose fields are written now, and the host's values they replaced
+  int borrow_on;           // its index + 1 (0: none)
+  int borrow_state;        // its base state
+  int nsaved;
+  uint16_t saved_at[bh::kMaxBorrowFields];
+  uint32_t saved_val[bh::kMaxBorrowFields];
 };
 static const uint64_t kRecFreshMs = 1000;   // a record older than this at the enter is not this enter's
 static const int kRecWaitUpdates = 6;       // a display waits this many updates (~0.1 s) for its record
@@ -235,9 +243,10 @@ static bool seat_check(uint8_t* b, int s, uint32_t ctrl, const Template& t, char
 static void held_install(uint8_t* b, int seat, const Template& t, SeatClone& sc) {
   bh::CharHeld hr[bh::kMaxCharHeld];
   int nh = bh::char_held(seat, hr, bh::kMaxCharHeld), declared = bh::char_held_declared(seat);
+  int nr = bh::char_borrow_remaps(seat);   // (v0.31: a borrowed move's remap runs in the same thunk)
   uint32_t word = sc.base + t.vtable_rva + 4u * kSetStateEntry, fn = hubcore::rd(b, word),
            th = hub::thunk("behaviour", "char_setstate");
-  if (nh <= 0) {
+  if (nh <= 0 && nr <= 0) {
     if (declared && sc.held_said != 3)
       sc.held_said = 3, logf("behaviour: seat %d: held rules: none now (the mod is off): setState word left", seat);
     return;
@@ -256,6 +265,7 @@ static void held_install(uint8_t* b, int seat, const Template& t, SeatClone& sc)
          (unsigned)word, (unsigned)th, (unsigned)back, (unsigned)fn,
          landed ? "" : ": the WRITE DID NOT LAND (page protection): held rules can't run",
          sc.start_ok ? "" : ", no start-motion function: a bare motion write");
+    if (nr > 0) logf("behaviour: borrow: seat %d: %d remap(s) through the setState thunk", seat, nr);
   } else if (sc.held_said != 2) {
     sc.held_said = 2;
     logf("behaviour: seat %d: the setState word is %08X, not host %s's%s: held rules off", seat, (unsigned)fn, t.name,
@@ -274,7 +284,8 @@ static bool held_on(uint8_t* b, int seat, const Template& t) {
   uint32_t cur = hubcore::rd(b, word);
   if (cur == th) return true;
   bh::CharHeld hr[bh::kMaxCharHeld];
-  if (bh::char_held(seat, hr, bh::kMaxCharHeld) <= 0) return false;   // (no rules now: the word is left as it is)
+  if (bh::char_held(seat, hr, bh::kMaxCharHeld) <= 0 && bh::char_borrow_remaps(seat) <= 0)
+    return false;   // (no rules now: the word is left as it is)
   if (cur == sc.setstate_stock) {
     hubcore::wr_image(b, word, th);
     uint32_t back = hubcore::rd(b, word);
@@ -329,11 +340,17 @@ static int held_got(uint8_t* b, uint32_t ctrl) {
   return k;
 }
 
-// The slots' objects and their vtable (the first update of a player object); false: the character fails closed
+// The engine's guest block "behaviour-charhost": the 4 seats' slot vtables (32 bytes each), then the borrowed moves'
+// vtable copies (spec v0.31: kBorrowVtBytes per seat and borrow, borrow_one)
+static const uint32_t kBorrowVtAt = 4 * 32, kBorrowVtBytes = 48, kBorrowVtWords = 10, kBorrowVtOrig = 40;
+static const uint32_t kBlockBytes = kBorrowVtAt + 4u * (uint32_t)bh::kMaxCharBorrows * kBorrowVtBytes;
+
+// The slots' objects and their vtable (the first update of a player object); false: the character fails closed. The
+// slots in `skip` (a bit per slot index: the borrowed moves' objects, put there by borrow_setup) are left alone.
 static bool make_slots(void* c, uint8_t* b, const Template& t, SeatClone& sc, uint32_t ctrl, uint32_t th_enter,
-                       uint32_t th_update, uint32_t th_exit, char* why, size_t whyn) {
+                       uint32_t th_update, uint32_t th_exit, uint32_t skip, char* why, size_t whyn) {
   if (!sc.vt_copy) {
-    uint32_t blk = hub::block("behaviour-charhost", 4 * 32, c, b);
+    uint32_t blk = hub::block("behaviour-charhost", kBlockBytes, c, b);
     if (!blk || blk == hub::kRefused) return snprintf(why, whyn, "no guest memory for the slot vtable"), false;
     int s = (int)(&sc - g_seat);
     uint32_t v = blk + 32u * (uint32_t)s, tv = sc.base + t.slot_vtable_rva;
@@ -346,6 +363,7 @@ static bool make_slots(void* c, uint8_t* b, const Template& t, SeatClone& sc, ui
   }
   uint32_t alloc = hubcore::rd(b, sc.base + t.alloc_word_rva);
   for (int i = 0; i < t.nslots; i++) {
+    if (skip >> i & 1) continue;
     int st = t.slots[i];
     uint32_t at = ctrl + kStatesAt + 4u * (uint32_t)st, obj = hubcore::rd(b, at);
     if (obj) {   // (a native object: its vtable is the template's slot vtable, or ours already)
@@ -368,6 +386,258 @@ static bool make_slots(void* c, uint8_t* b, const Template& t, SeatClone& sc, ui
     hubcore::wr(b, at, obj);
   }
   return true;
+}
+
+// ---- borrowed moves (spec v0.31, CHARACTER_PARTS_DESIGN.md §9) ----------------------------------------------------------
+// A borrow runs another player module's native state in one of the host's script slots: the donor module is loaded
+// through the game's own loader, the donor's state object is built for the host's ctrl the way the donor's init builds
+// it (charhost_borrow.h, read from the module's code: size, constructor, the init's own stores, vtable) and put in the
+// slot. Its vtable is a per-seat copy of the donor's whose enter / exit words are the engine's thunks (the borrow's ctrl
+// fields, then the donor's own function). Nothing per character is compiled in: the module, its state and the fields
+// come from the mod's data and the generated tables.
+// The game's loader, not per character (exe): the character table (808-byte records: +0 the id, +5 the module's path),
+// XexLoadImage's wrapper (r3 path, r4 min version -> the handle, 0 failed), the export lookup (r3 handle, r4 ordinal;
+// export 1 = a player module's factory), XexUnloadImage's wrapper (r3 handle), and the allocator / free pair every
+// module's factory stores in its allocator words (stage start's 8245BD98 does the same).
+// Unload: never at stage end. The donor's objects sit in the host's ctrl until the game's teardown frees them (the host
+// clone's teardown, entry 5, frees all 54 slots through its free word: no donor code runs), and stage_end fires before
+// the game's own leave, while the players may still update. So each donor module is loaded once per game session (its
+// handle kept per template: later stages, seats and borrows reuse it; one reference, never a second load) and stays
+// loaded; the unload wrapper only drops a reference that this code took when the image then fails its checks.
+static const uint32_t kCharTableAt = 0x8291D968, kCharRecBytes = 808, kLoadImage = 0x826565F0, kGetExport = 0x82656568,
+                      kUnloadImage = 0x82656530, kGameAlloc = 0x82441500, kGameFree = 0x8245BE70;
+struct DonorModule {
+  uint32_t handle;         // our reference's handle (0: not loaded by this code)
+  uint32_t factory_obj;    // the ctrl the factory made when it ran here (kept: one per module per session)
+  int tu2;                 // the kBaseTu2 row when the image runs the title update's code (-1: the plain code)
+};
+static DonorModule g_donor[kNumTemplates];
+static SRWLOCK g_donor_lk = SRWLOCK_INIT;   // (one loader call at a time; only the set-up takes it)
+static volatile uint32_t g_borrow_vt0;      // the guest block's first borrow vtable copy (0: none made yet)
+
+// The donor image at base: -1 the template's plain code, k >= 0 the title update's code (kBaseTu2 row k: the six base
+// modules the game loads with their .dllp applied, whose functions sit at other rvas; data and vtables keep theirs),
+// -2 neither
+static int donor_image_code(uint8_t* b, const Template& dt, uint32_t base) {
+  if (!hubcore::block_ok(b, base + dt.alloc_word_rva, 8)) return -2;
+  if (sig_ok(b, base, dt.ctor) && sig_ok(b, base, dt.tryhurt)) return -1;
+  for (int k = 0; k < kNumBaseTu2; k++)
+    if (&kTemplates[kBaseTu2[k].tmpl] == &dt && sig_ok(b, base, kBaseTu2[k].ctor) && sig_ok(b, base, kBaseTu2[k].tryhurt))
+      return k;
+  return -2;
+}
+// The donor state's constructor rva in the image's code (charhost_borrow.h reads the plain modules): the template's
+// state-object constructor moves to its TU2 start; any other constructor's TU2 start isn't known (0: refuse)
+static uint32_t donor_ctor_rva(const Template& dt, const BorrowState& bs, int tu2) {
+  if (tu2 < 0) return bs.ctor_rva;
+  return bs.ctor_rva == dt.ctor.rva ? kBaseTu2[tu2].ctor.rva : 0;
+}
+// The donor module loaded (or already loaded by this code), its image checked at the template's base; false and *why
+static bool donor_load(void* c, uint8_t* b, int d, char* why, size_t whyn) {
+  const Template& dt = kTemplates[d];
+  const BorrowModule* bm = borrow_module(dt.name);
+  if (!bm) return snprintf(why, whyn, "no module data for %s", dt.name), false;
+  AcquireSRWLockExclusive(&g_donor_lk);
+  DonorModule& dm = g_donor[d];
+  bool ok = false;
+  if (dm.handle) {   // (loaded earlier: the image is still ours, at its base)
+    ok = donor_image_code(b, dt, bm->image_base) == dm.tu2 && hubcore::rd(b, bm->image_base + dt.alloc_word_rva);
+    if (!ok) snprintf(why, whyn, "module %s (handle %08X) no longer checks out at %08X", dt.name, (unsigned)dm.handle,
+                      (unsigned)bm->image_base);
+    ReleaseSRWLockExclusive(&g_donor_lk);
+    return ok;
+  }
+  uint32_t tab = hubcore::block_ok(b, kCharTableAt, 4) ? hubcore::rd(b, kCharTableAt) : 0, path = 0;
+  uint32_t rb = tab && hubcore::block_ok(b, tab, 12) ? hubcore::rd(b, tab + 4) : 0, re = rb ? hubcore::rd(b, tab + 8) : 0;
+  for (uint32_t r = rb; r && r + kCharRecBytes <= re && r < rb + kCharRecBytes * 64 && !path; r += kCharRecBytes)
+    if (hubcore::block_ok(b, r, kCharRecBytes) && hubcore::rd(b, r) == (uint32_t)dt.base_id) path = r + 5;
+  char ps[64] = {};
+  for (int i = 0; path && i < 63; i++)
+    if (!(ps[i] = (char)hubcore::rd8(b, path + (uint32_t)i))) break;
+  uint64_t a[2] = {path, 0}, h = 0, ex = 0, obj = 0;
+  int code = -2;
+  if (!path) {
+    snprintf(why, whyn, "no character table record for %s (id %d)", dt.name, dt.base_id);
+  } else if (!hub::call(c, b, kLoadImage, a, 2, &h) || !(uint32_t)h) {
+    snprintf(why, whyn, "the game's loader did not load '%s' (is its DLC installed?)", ps);
+  } else if ((code = donor_image_code(b, dt, bm->image_base)) == -2) {
+    snprintf(why, whyn, "'%s' loaded (handle %08X), but its code at %08X is not template %s's (plain or TU2)", ps,
+             (unsigned)h, (unsigned)bm->image_base, dt.name);
+  } else {
+    uint32_t aw = hubcore::rd(b, bm->image_base + dt.alloc_word_rva);
+    if (!aw) {   // (no player of it in the game yet: its factory stores the allocator words, as at stage start)
+      a[0] = (uint32_t)h, a[1] = 1;
+      if (hub::call(c, b, kGetExport, a, 2, &ex) && (uint32_t)ex) {
+        a[0] = kGameAlloc, a[1] = kGameFree;
+        if (hub::call(c, b, (uint32_t)ex, a, 2, &obj)) dm.factory_obj = (uint32_t)obj;
+      }
+      aw = hubcore::rd(b, bm->image_base + dt.alloc_word_rva);
+    }
+    if (!aw) snprintf(why, whyn, "'%s': its factory (export 1 %08X) set no allocator word", ps, (unsigned)ex);
+    else ok = true;
+  }
+  if (ok) {
+    dm.handle = (uint32_t)h, dm.tu2 = code;
+    logf("behaviour: borrow: loaded '%s' (%s, handle %08X, image %08X, %s code%s)", ps, dt.name, (unsigned)h,
+         (unsigned)bm->image_base, code >= 0 ? "TU2" : "plain", dm.factory_obj ? ", its factory ran" : "");
+  } else if ((uint32_t)h) {   // (our reference dropped: the image stays only if the game holds one)
+    a[0] = (uint32_t)h;
+    hub::call(c, b, kUnloadImage, a, 1);
+  }
+  ReleaseSRWLockExclusive(&g_donor_lk);
+  return ok;
+}
+// One borrow (seat's borrow i, in host slot index bo.slot) built for ctrl; true: its object is in the slot (made now, or
+// by an earlier set-up of the same ctrl). False and *why: refused (the slot is the engine's empty script state)
+static bool borrow_one(void* c, uint8_t* b, int seat, const Template& t, SeatClone& sc, uint32_t ctrl, int i,
+                       const bh::CharBorrow& bo, uint32_t blk, uint32_t th_enter, uint32_t th_exit, char* why, size_t whyn) {
+  const Template& dt = kTemplates[bo.donor];
+  const BorrowModule *hm = borrow_module(t.name), *dm = borrow_module(dt.name);
+  const BorrowState* bs = dm ? borrow_state(*dm, bo.state) : nullptr;
+  if (!th_enter || !th_exit) return snprintf(why, whyn, "the engine's borrow thunks were not made"), false;
+  if (!blk || blk == hub::kRefused) return snprintf(why, whyn, "no guest memory for its vtable"), false;
+  if (!hm || !bs) return snprintf(why, whyn, "no construction data for it"), false;
+  if (bs->why) return snprintf(why, whyn, "its construction could not be read from the module (%s)", bs->why), false;
+  if (bs->tail && strcmp(dt.name, t.name)) {   // (the ctrl past the common 840 bytes is each module's own)
+    if (bs->tail + 1u > hm->ctrl_size)
+      return snprintf(why, whyn, "its code uses ctrl+0x%X, past host %s's %u-byte ctrl", (unsigned)bs->tail, t.name,
+                      (unsigned)hm->ctrl_size), false;
+    return snprintf(why, whyn, "its code uses ctrl+0x%X, which is host %s's own private field", (unsigned)bs->tail,
+                    t.name), false;
+  }
+  for (int k = 0; k < bo.nfields; k++)
+    if (bo.field_at[k] + 4u > hm->ctrl_size)
+      return snprintf(why, whyn, "field 0x%X is past host %s's %u-byte ctrl", (unsigned)bo.field_at[k], t.name,
+                      (unsigned)hm->ctrl_size), false;
+  int st = t.slots[bo.slot];
+  uint32_t at = ctrl + kStatesAt + 4u * (uint32_t)st, cur = hubcore::rd(b, at),
+           vtc = blk + kBorrowVtAt + ((uint32_t)(seat - 12) * (uint32_t)bh::kMaxCharBorrows + (uint32_t)i) * kBorrowVtBytes;
+  if (cur && hubcore::block_ok(b, cur, 8) && hubcore::rd(b, cur) == vtc) return true;   // (this ctrl's earlier set-up)
+  if (cur)
+    return snprintf(why, whyn, "state %d's slot already holds an object (vtable %08X)", st,
+                    (unsigned)(hubcore::block_ok(b, cur, 4) ? hubcore::rd(b, cur) : 0)), false;
+  if (!donor_load(c, b, bo.donor, why, whyn)) return false;
+  uint32_t dbase = dm->image_base, dvt = dbase + bs->vtable_rva, ctor = donor_ctor_rva(dt, *bs, g_donor[bo.donor].tu2);
+  if (!ctor)
+    return snprintf(why, whyn, "its constructor (plain rva %X) has no known address in %s's title-update code",
+                    (unsigned)bs->ctor_rva, dt.name), false;
+  if (!hubcore::block_ok(b, dvt, 4 * kBorrowVtWords)) return snprintf(why, whyn, "its vtable %08X is not readable", (unsigned)dvt), false;
+  for (uint32_t j = 0; j < 3; j++) {
+    uint32_t w = hubcore::rd(b, dvt + 4 * j);
+    if (w < dbase + 0x10000 || w >= dbase + 0x100000)
+      return snprintf(why, whyn, "its vtable %08X word %u (%08X) is not the module's code", (unsigned)dvt, (unsigned)j,
+                      (unsigned)w), false;
+  }
+  uint32_t aw = hubcore::rd(b, dbase + dt.alloc_word_rva), hw = hubcore::rd(b, sc.base + t.alloc_word_rva);
+  if (!aw || aw != hw)   // (the host's teardown frees every slot through the host clone's free word)
+    return snprintf(why, whyn, "its allocator %08X is not the host clone's %08X", (unsigned)aw, (unsigned)hw), false;
+  for (uint32_t j = 0; j < kBorrowVtWords; j++) hubcore::wr(b, vtc + 4 * j, hubcore::rd(b, dvt + 4 * j));
+  hubcore::wr(b, vtc, th_enter);
+  hubcore::wr(b, vtc + 8, th_exit);
+  hubcore::wr(b, vtc + kBorrowVtOrig, dvt);   // (the thunks call the donor's own enter / exit through it)
+  g_borrow_vt0 = blk + kBorrowVtAt;
+  uint64_t args[2] = {bs->size, 0}, r3 = 0;
+  if (!hub::call(c, b, aw, args, 1, &r3) || !(uint32_t)r3 || !hubcore::block_ok(b, (uint32_t)r3, bs->size))
+    return snprintf(why, whyn, "the allocator gave no %u-byte object", (unsigned)bs->size), false;
+  uint32_t obj = (uint32_t)r3;
+  for (uint32_t k = 0; k < bs->size; k++) hubcore::wr8(b, obj + k, 0);   // (the game's heap doesn't zero)
+  args[0] = obj, args[1] = ctrl;
+  if (!hub::call(c, b, dbase + ctor, args, 2)) {
+    args[0] = obj;
+    hub::call(c, b, kGameFree, args, 1);
+    return snprintf(why, whyn, "its constructor %08X did not run", (unsigned)(dbase + ctor)), false;
+  }
+  for (int k = 0; k < bs->nstores; k++) {   // (the donor init's own stores after the constructor)
+    const BorrowStore& s = bs->stores[k];
+    uint32_t v = s.kind == 1 ? ctrl : s.val;
+    if (s.bytes == 4) hubcore::wr(b, obj + s.off, v);
+    else if (s.bytes == 2) hubcore::wr16(b, obj + s.off, (uint16_t)v);
+    else hubcore::wr8(b, obj + s.off, (uint8_t)v);
+  }
+  hubcore::wr(b, obj, vtc);
+  hubcore::wr(b, at, obj);
+  return true;
+}
+// The seat's borrowed moves at a set-up, before make_slots; returns the slot indices filled (make_slots leaves those
+// alone; a refused borrow's slot gets the engine's empty script state, whose enter goes to idle). Logs each outcome.
+static uint32_t borrow_setup(void* c, uint8_t* b, int seat, const Template& t, SeatClone& sc, uint32_t ctrl) {
+  bh::CharBorrow bo[bh::kMaxCharBorrows];
+  int n = bh::char_borrows(seat, bo, bh::kMaxCharBorrows);
+  sc.nborrow = 0;
+  if (n <= 0) return 0;
+  uint32_t te = hub::thunk("behaviour", "char_borrow_enter"), tx = hub::thunk("behaviour", "char_borrow_exit"),
+           blk = hub::block("behaviour-charhost", kBlockBytes, c, b), filled = 0;
+  for (int i = 0; i < n; i++) {
+    char why[200] = {};
+    const char* dn = kTemplates[bo[i].donor].name;
+    int st = t.slots[bo[i].slot];
+    if (borrow_one(c, b, seat, t, sc, ctrl, i, bo[i], blk, te, tx, why, sizeof why)) {
+      filled |= 1u << bo[i].slot, sc.nborrow++;
+      logf("behaviour: borrow: seat %d: %s state %d in slot %d (fields %d, remaps %d)", seat, dn, (int)bo[i].state, st,
+           bo[i].nfields, bo[i].nremap);
+    } else {
+      logf("behaviour: borrow: seat %d: '%s' (%s state %d in slot %d) refused: %s", seat, bo[i].name, dn,
+           (int)bo[i].state, st, why);
+    }
+  }
+  return filled;
+}
+// The borrowed move's ctrl fields: written at its enter (the host's values saved once, at the first enter since the
+// last restore), put back once the player has left its state. Under g_lk.
+static void borrow_fields_off(uint8_t* b, HostPlayer& hp) {
+  for (int k = 0; k < hp.nsaved; k++) hubcore::wr(b, hp.ctrl + hp.saved_at[k], hp.saved_val[k]);
+  hp.borrow_on = 0, hp.borrow_state = 0, hp.nsaved = 0;
+}
+static void borrow_fields_on(uint8_t* b, uint32_t ctrl, const bh::CharBorrow& bo, int i, int st) {
+  if (bo.nfields <= 0) return;
+  AcquireSRWLockExclusive(&g_lk);
+  if (HostPlayer* hp = player_by_ctrl(b, ctrl)) {
+    if (hp->borrow_on && hp->borrow_on != i + 1) borrow_fields_off(b, *hp);   // (another borrow's: its host values back)
+    if (!hp->borrow_on) {
+      hp->nsaved = bo.nfields;
+      for (int k = 0; k < bo.nfields; k++)
+        hp->saved_at[k] = bo.field_at[k], hp->saved_val[k] = hubcore::rd(b, ctrl + bo.field_at[k]);
+    }
+    hp->borrow_on = i + 1, hp->borrow_state = st;
+    for (int k = 0; k < bo.nfields; k++) hubcore::wr(b, ctrl + bo.field_at[k], bo.field_val[k]);
+  }
+  ReleaseSRWLockExclusive(&g_lk);
+}
+// A borrowed weapon attack's enter on this machine's player (the borrow's "attack": kind 0 / 1): the exe's attack
+// record started as its own attack input does once the ctrl took the attack (TryAttack 82450860, after ctrl entry 112):
+// player+2476 = kind, the attack direction (82451610), +2736 = kind, +2728 = 1, +2496 = 0 (not a combo). The record
+// is what the game's weapon swing runs from (82450FA8: the swing's hit record at +2480-2492 renewed at the state's
+// phase 1, the weapon object; ended at phase 3 by the donor's own reset) and what keeps the attack from being cancelled
+// (824470B8: the ctrl's lock, entry 113, set while +2476 is not 6). Without it the borrowed swing ends after a few
+// frames and its hits count as the last real attack's (CHARACTER_PARTS_DESIGN.md §9.5). Remote copies get +2476 from
+// the owner's PAMA record (824626F0), as for the game's own attacks.
+static const uint32_t kAtkKindAt = 2476, kAtkComboAt = 2496, kAtkSentAt = 2728, kAtkKind2At = 2736,
+                      kAtkDirFn = 0x82451610;
+static void borrow_attack_start(void* c, uint8_t* b, uint32_t ctrl, int kind) {
+  if (kind < 0 || kind > 1 || hubcore::rd(b, ctrl + kLocalAt) != 1) return;
+  uint32_t p = 0;
+  AcquireSRWLockShared(&g_lk);
+  if (HostPlayer* hp = player_by_ctrl(b, ctrl)) p = hp->entity;
+  ReleaseSRWLockShared(&g_lk);
+  if (!p || !hubcore::block_ok(b, p + kAtkKind2At, 4) || hubcore::rd(b, p + kCtrlAt) != ctrl) return;
+  hubcore::wr(b, p + kAtkKindAt, (uint32_t)kind);
+  uint64_t a[1] = {p};
+  hub::call(c, b, kAtkDirFn, a, 1);
+  hubcore::wr(b, p + kAtkKind2At, (uint32_t)kind);
+  hubcore::wr(b, p + kAtkSentAt, 1);
+  hubcore::wr(b, p + kAtkComboAt, 0);
+}
+// The player left the borrowed state (ctrl+572 is another state, or another one is asked for at ctrl+580): the host's
+// values back. Under g_lk.
+static void borrow_fields_left_locked(uint8_t* b, HostPlayer& hp) {
+  if (!hp.borrow_on || !hubcore::block_ok(b, hp.ctrl + kNextAt, 4)) return;
+  int cur = (int)hubcore::rd(b, hp.ctrl + kStateAt), next = (int)hubcore::rd(b, hp.ctrl + kNextAt);
+  if (cur != hp.borrow_state || (next && next != hp.borrow_state)) borrow_fields_off(b, hp);
+}
+static void borrow_fields_left(uint8_t* b, uint32_t ctrl) {
+  AcquireSRWLockExclusive(&g_lk);
+  if (HostPlayer* hp = player_by_ctrl(b, ctrl)) borrow_fields_left_locked(b, *hp);
+  ReleaseSRWLockExclusive(&g_lk);
 }
 
 }  // namespace chg
@@ -508,8 +778,11 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
   char why[160] = {};
   // (a player object rebuilt at the same entity and ctrl addresses, a new stage: its first made slot is empty again or
   //  not the engine's object, so the set-up runs again; one guest read per update)
-  uint32_t vt_copy = chg::g_seat[seat - 12].vt_copy, slot0 = t->nmade ? gc::rd(b, ctrl + ::charhost::kStatesAt + 4u * (uint32_t)t->made[0]) : 0;
-  bool rebuilt = vt_copy && t->nmade && (!slot0 || gc::rd(b, slot0) != vt_copy);
+  int m0 = 0, nb = bh::char_borrow_count(seat);   // (the first made slot that no borrowed move holds: v0.31)
+  while (m0 < t->nmade && ::charhost::slot_index(*t, t->made[m0]) >= t->nslots - nb) m0++;
+  uint32_t vt_copy = chg::g_seat[seat - 12].vt_copy,
+           slot0 = m0 < t->nmade ? gc::rd(b, ctrl + ::charhost::kStatesAt + 4u * (uint32_t)t->made[m0]) : 0;
+  bool rebuilt = vt_copy && m0 < t->nmade && (!slot0 || gc::rd(b, slot0) != vt_copy);
   AcquireSRWLockExclusive(&chg::g_lk);
   chg::HostPlayer* hp = chg::player_rec(b, p, true);
   if (hp && (hp->ctrl != ctrl || (rebuilt && hp->spawned))) {   // (a new player object, or the first look: set up below, unlocked)
@@ -534,7 +807,10 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
              tx = hub::thunk("behaviour", "char_exit");
     if (!te || !tu || !tx) snprintf(why, sizeof why, "the engine's state thunks were not made"), failed = true;
     else if (!chg::seat_check(b, seat, ctrl, *t, why, sizeof why)) failed = true;
-    else if (!chg::make_slots(c, b, *t, sc, ctrl, te, tu, tx, why, sizeof why)) failed = true;
+    else {   // (v0.31: the borrowed moves' donor objects first; make_slots leaves their slots alone)
+      uint32_t borrowed = chg::borrow_setup(c, b, seat, *t, sc, ctrl);
+      if (!chg::make_slots(c, b, *t, sc, ctrl, te, tu, tx, borrowed, why, sizeof why)) failed = true;
+    }
     // (the clone's vtable words: checked at every set-up, not once: a module image loaded again at the same base has
     //  its stock words back, and the seat's cached check would otherwise never point them at the thunks again)
     if (!failed) {   // (the martial query: the clone's vtable word, when the mod answers any)
@@ -627,6 +903,15 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
       logf("behaviour: seat %d: the voice cue word %08X could not be written (page protection): native voice stays", seat,
            (unsigned)word);
     }
+  }
+  if (nb > 0) {   // (v0.31 borrowed moves, every copy: a next state the donor's code asked for through its own setState,
+                  //  not the clone's vtable word, remapped; the host's field values back once the player left the state)
+    int nx = (int)gc::rd(b, ctrl + chg::kNextAt);
+    if (nx > 0) {
+      int to = bh::char_borrow_remap(seat, (int)gc::rd(b, ctrl + chg::kStateAt), nx);
+      if (to != nx) gc::wr(b, ctrl + chg::kNextAt, (uint32_t)to);
+    }
+    if (hp && hp->borrow_on) chg::borrow_fields_left(b, ctrl);   // (an unlocked peek; the check itself is locked)
   }
   bool fallen = bh::char_seat_off(seat), local = charhost_local(b, ctrl);
   if (!local) {   // (request 7c: a remote copy's spin lasts while the owner's held record says so)
@@ -747,6 +1032,7 @@ static void charhost_after(void* c, uint8_t* b, uint32_t p, int seat) {
   if (hp && ctrl && hubcore::block_ok(b, ctrl, 728) && bh::char_air_jumps(seat) >= 0)   // (every update: a landing that enters no
     bh::move_air_jumps_ground(gc::rd(b, ctrl + 308), hubcore::rd8(b, ctrl + 724) != 0, &hp->aj_count);   // state, e.g. from an air attack)
   int exited = 0;
+  if (hp && hp->borrow_on) chg::borrow_fields_left_locked(b, *hp);   // (v0.31: a borrowed state left in this update)
   if (changed) {
     hp->last_state = cur;
     if (hp->in_slot && cur != hp->in_slot) {
@@ -955,6 +1241,51 @@ static void charhost_thunk_exit(void* c, uint8_t* b) {
   if (bh::char_state(hp.entity, hp.index, hp.seat, 2, hp.in_slot, 0, 0) == bh::CRUN_BUSY)
     charhost_exit_pending(b, hp.entity, hp.in_slot, 0);
 }
+// A borrowed move's vtable copy (chg::borrow_one; r3 the donor's state object, +4 the host's ctrl): words 0 and 2 come
+// here, word 10 is the donor's own vtable. Which seat and borrow, from the copy's place in the guest block.
+static bool charhost_borrow_of(uint8_t* b, uint32_t obj, uint32_t* ctrl, uint32_t* dvt, int* seat, int* bi) {
+  uint32_t vt = hubcore::block_ok(b, obj, 8) ? gc::rd(b, obj) : 0, v0 = chg::g_borrow_vt0;
+  *ctrl = vt ? gc::rd(b, obj + 4) : 0;
+  if (!v0 || vt < v0 || (vt - v0) % chg::kBorrowVtBytes || (vt - v0) / chg::kBorrowVtBytes >= 4u * bh::kMaxCharBorrows)
+    return false;
+  uint32_t k = (vt - v0) / chg::kBorrowVtBytes;
+  *seat = 12 + (int)(k / bh::kMaxCharBorrows), *bi = (int)(k % bh::kMaxCharBorrows);
+  *dvt = gc::rd(b, vt + chg::kBorrowVtOrig);
+  return *dvt != 0;
+}
+// The donor's own enter / exit (word 0 / 2 of its vtable), r3-r5 passed on, its r3 back
+static void charhost_borrow_call(void* c, uint8_t* b, uint32_t fn) {
+  uint64_t args[3] = {(uint32_t)reg(c, 3), (uint32_t)reg(c, 4), (uint32_t)reg(c, 5)}, r3 = 0;
+  if (fn && hub::call(c, b, fn, args, 3, &r3)) reg(c, 3) = r3;
+}
+// enter: the borrow's ctrl fields and, for an "attack" borrow on this machine's player, the game's attack record (when
+// the object is still this seat's borrow i: the mod's data can change with a reload), then the donor's enter
+static void charhost_thunk_borrow_enter(void* c, uint8_t* b) {
+  uint32_t ctrl = 0, dvt = 0;
+  int seat = 0, bi = 0;
+  if (!charhost_borrow_of(b, (uint32_t)reg(c, 3), &ctrl, &dvt, &seat, &bi)) return;   // (cannot happen: only our copies)
+  bh::CharBorrow bo[bh::kMaxCharBorrows];
+  int n = bh::char_borrows(seat, bo, bh::kMaxCharBorrows);
+  const ::charhost::Template* t = bh::char_seat_template(seat);
+  if (bi < n && t && ctrl && hubcore::block_ok(b, ctrl, 840)) {   // (every module's ctrl has at least 840 bytes)
+    const ::charhost::BorrowModule* dm = ::charhost::borrow_module(::charhost::kTemplates[bo[bi].donor].name);
+    const ::charhost::BorrowState* bs = dm ? ::charhost::borrow_state(*dm, bo[bi].state) : nullptr;
+    if (bs && dvt == dm->image_base + bs->vtable_rva) {
+      chg::borrow_fields_on(b, ctrl, bo[bi], bi, t->slots[bo[bi].slot]);
+      chg::borrow_attack_start(c, b, ctrl, bo[bi].attack);   // (v0.31 "attack": the game's attack record, local player)
+    }
+  }
+  charhost_borrow_call(c, b, gc::rd(b, dvt));
+}
+// exit (TryHurt's call, or the motion end's, ctrl entry 98): the donor's exit, then the host's field values back if
+// that left the state
+static void charhost_thunk_borrow_exit(void* c, uint8_t* b) {
+  uint32_t ctrl = 0, dvt = 0;
+  int seat = 0, bi = 0;
+  if (!charhost_borrow_of(b, (uint32_t)reg(c, 3), &ctrl, &dvt, &seat, &bi)) return;
+  charhost_borrow_call(c, b, gc::rd(b, dvt + 8));
+  if (ctrl) chg::borrow_fields_left(b, ctrl);
+}
 // setState (r3 ctrl, r4 state, r5 arg) on a seat with `held` rules: in a rule's state, with its button held, the
 // state's own change to `release` is refused (the rule's phase field, if it names one, gets `held`) and the rule's
 // motion starts if the swing still plays:
@@ -967,6 +1298,15 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
   int32_t st = (int32_t)reg(c, 4);
   int seat = ctrl && hubcore::block_ok(b, ctrl + chg::kCtrlProbeAt, 4) ? chg::character_id(b, ctrl) : -1;
   uint32_t stock = seat >= 12 && seat <= 15 ? chg::g_seat[seat - 12].setstate_stock : 0;   // (kept per image check)
+  int nremap = stock ? bh::char_borrow_remaps(seat) : 0;
+  if (nremap > 0 && st > 0) {   // (v0.31: in a borrowed move's state, the donor's own state ids become the mod's targets)
+    int cur = (int)gc::rd(b, ctrl + chg::kStateAt), to = bh::char_borrow_remap(seat, cur, st);
+    if (to != st) {
+      if (!InterlockedExchange(&chg::g_seat[seat - 12].remap_said, 1))
+        logf("behaviour: borrow: seat %d: setState(%d) in state %d remapped to %d (logged once)", seat, (int)st, cur, to);
+      st = to;
+    }
+  }
   bool local = stock && charhost_local(b, ctrl);
   int got = stock && !local ? chg::held_got(b, ctrl) : -1;   // (request 7c: a remote copy's fresh held record)
   bh::CharHeld hr[bh::kMaxCharHeld];
@@ -980,7 +1320,7 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
            (int)gc::rd(b, ctrl + ::charhost::kMotionAt), (unsigned)(input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0),
            local ? 1 : 0, nh);
     }
-    int ex = !stock ? 0 : !local && got < 0 ? 1 : nh <= 0 ? 2 : -1;
+    int ex = !stock ? 0 : !local && got < 0 ? 1 : nh <= 0 && nremap <= 0 ? 2 : -1;
     if (ex >= 0 && !InterlockedExchange(&sc.exit_said[ex], 1))
       logf("behaviour: seat %d: setState thunk: %s", seat,
            ex == 0 ? "no stock function known for this seat: a bare state write"

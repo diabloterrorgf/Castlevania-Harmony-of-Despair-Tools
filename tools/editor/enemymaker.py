@@ -21,6 +21,18 @@
   POST /api/enemylib/own_start       {base, piece: art|frames|anims|ai|stats, enemy}: that piece filled from an installed
                                      base (hodlib/scratch/ownstart.py; nothing saved) -> {own?, ai?, stats?, note,
                                      game_art?: {base, needs}, problem?}
+  POST /api/enemylib/own_rom_games   {}: the ROM picker's tables (hodlib/rom_enemies/*.json) -> {tables: [{table, game,
+                                     label, kind, enemies, ready}]}
+  POST /api/enemylib/own_rom_take    {table, path, enemy?}: the player's ROM (a file on this PC) taken into the store for
+                                     that table (hodlib/scratch/ownrom.py; enemy {name, own}: its own folder filled too)
+                                     -> the store's status
+  POST /api/enemylib/own_rom_enemies {table}: its enemies, each with its first frame drawn from the store (PNG data URL)
+  POST /api/enemylib/own_rom_use     {enemy, table, id}: that enemy's rom block, frames, animations and hurt/death sounds
+                                     for the own section (nothing saved) -> {own, sounds, note}
+  POST /api/enemylib/own_rom_sounds  {table}: the sounds an author may add from that ROM -> {format, songs | strm, ready}
+  POST /api/enemylib/own_rom_listen  {table, pick}: one of them decoded from this PC's store -> {wav: WAV data URL}
+  POST /api/enemylib/own_rom_sound   {enemy, table, pick, name}: it added to the enemy's sounds as "name" (its rom block
+                                     takes the file it reads; nothing saved) -> {own, sounds}
   POST /api/enemylib/export          {id} -> download URL of a .hodenemy;  GET /enemyexports/<file>
   POST /api/enemylib/import          {data: data URL}
   POST /api/enemylib/arena           {id}: Play's copy of a small test room with the enemy placed (for /api/export)
@@ -887,11 +899,14 @@ def _own_rebuild_packed(name):
     except (OSError, ValueError, TypeError, AttributeError, RecursionError, customenemies.CustomEnemyError):
         return None
     game = ownkind.game_art_of(info)
-    if not game or not isinstance(info.get("rebuild"), dict):
+    if not ownkind.drawn_of(info) or not isinstance(info.get("rebuild"), dict):
         return None
     try:
         own = ownkind.check_rebuild(st, info, name)
-        ownkind.need_game_here(game["base"], name, library.CONTENT)
+        if game:
+            ownkind.need_game_here(game["base"], name, library.CONTENT)
+        if ownkind.rom_art_of(info):   # (2026-12-05: drawn from this PC's store of the player's ROM)
+            ownkind.need_rom_here(own, name)
         key = "rebuild:" + json.dumps(own, sort_keys=True)
         with _AI_CACHE_LOCK:
             got = _AI_CACHE.setdefault("own", {}).get(key)
@@ -922,6 +937,255 @@ def _own_sprite_version(name, lib):
             except OSError:
                 h.update(("%s|-;" % os.path.basename(f)).encode())
     return h.hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------- ROM art (2026-12-05, hodlib/scratch/ownrom.py)
+def own_rom_games():
+    """The ROM picker's tables: {tables: [{table, game, label, kind, enemies, ready}]} (a damaged table: its error)."""
+    from hodlib.scratch import ownrom
+    out = []
+    for tid, path in ownrom.tables():
+        try:
+            t = ownrom.load_table(path)
+            out.append({"table": tid, "game": t.get("game"), "label": t.get("label"), "kind": t.get("kind"),
+                        "enemies": len(t["enemies"]), "ready": ownrom.table_status(t)["ready"]})
+        except (ownrom.RomError, OSError, ValueError, KeyError, TypeError) as ex:
+            out.append({"table": tid, "error": str(ex)})
+    return {"tables": out}
+
+
+def own_rom_take(req):
+    """The player's ROM at `path` taken for a table (its enemies' files, once); an enemy {name, own} whose rom block is
+    from that table gets its own folder filled from it. -> the table store's status (+ "enemy": its folder's)."""
+    from hodlib.scratch import ownedit, ownrom
+    t = ownrom.table(req.get("table"))
+    path = req.get("path")
+    if path is None:   # (the system's own file dialog, as the level editor's ROM tiles pick)
+        from hodlib import dialogs
+        what = {"gba-rom": "GBA ROMs", "nds-rom": "NDS ROMs", "j2me-jar": "J2ME games (.jar)"}.get(t.get("kind"),
+                                                                                                  "ROMs")
+        path = dialogs.open_file("Choose your own copy: %s" % (t.get("label") or t["game"]),
+                                 [(what + " (or a .zip of one)", "*.gba;*.nds;*.jar;*.zip")])
+        if not path:
+            return {"cancelled": True}
+    if not isinstance(path, str) or not os.path.isfile(path):
+        raise ValueError("choose your %s: that file is not there" % (t.get("label") or t["game"]))
+    try:
+        out = ownrom.take_table(t, path)
+    except ownrom.RomError as ex:
+        raise ValueError(str(ex))
+    enemy = req.get("enemy")
+    if isinstance(enemy, dict) and isinstance(enemy.get("own"), dict) and enemy["own"].get("rom"):
+        try:
+            own = ownedit.validate(enemy["own"], str(enemy.get("name") or "it")[:40])
+            if own["rom"].get("table") == t["id"]:
+                out["enemy"] = ownrom.status(own)
+        except (ownedit.OwnEditError, OSError, ValueError) as ex:
+            out["enemy"] = {"ready": False, "error": str(ex)}
+    return out
+
+
+def own_rom_enemies(req):
+    """A table's enemies, each with its first frame drawn from this PC's store: {table, label, ready, enemies: [{id,
+    name, frames, anims, sounds, picture | error}]}."""
+    from hodlib.scratch import ownrom
+    t = ownrom.table(req.get("table"))
+    st = ownrom.table_status(t)
+    out = {"table": t["id"], "label": t.get("label"), "game": t.get("game"), "ready": st["ready"], "enemies": []}
+    rom = _MemoFiles(ownrom.table_reader(t)) if st["ready"] else None   # (each file read once: the GBA ROM is 8 MB)
+    for e in t["enemies"]:
+        if not isinstance(e, dict):
+            continue
+        row = {"id": e.get("id"), "name": e.get("name"), "frames": len(e.get("frames") or ()),
+               "anims": len(e.get("anims") or ()), "sounds": sorted((e.get("sounds") or {}).keys())}
+        if rom is not None:
+            try:
+                f = dict((e.get("frames") or [None])[0] or {})
+                pal = f.pop("palette", 0)
+                for k in ("pivot", "boxes", "name"):
+                    f.pop(k, None)
+                srcs = ownrom.open_sources({"rom": ownrom.enemy_rom(t, e)}, rom)
+                img, _ = ownrom.draw(srcs, f, pal)
+                row["picture"] = _png_data(img)
+            except (ownrom.RomError, KeyError, TypeError, ValueError, IndexError) as ex:
+                row["error"] = str(ex)
+        out["enemies"].append(row)
+    return out
+
+
+def _rom_body_boxes(t, te, frames):
+    """Box 0 (the body) of each ROM frame without boxes: the bounds of its drawn pixels (picture coordinates, as the
+    Frames tab's). Needs the table's ROM on this PC (else nothing changes). -> whether it set any."""
+    import numpy as np
+    from hodlib.scratch import ownrom
+    if not ownrom.table_status(t)["ready"]:
+        return False
+    try:
+        srcs = ownrom.open_sources({"rom": ownrom.enemy_rom(t, te)}, _MemoFiles(ownrom.table_reader(t)))
+    except ownrom.RomError:
+        return False
+    done = False
+    for fr in frames:
+        if fr.get("boxes"):
+            continue
+        try:
+            img, _ = ownrom.draw(srcs, fr["rom"], fr.get("palette", 0))
+        except ownrom.RomError:
+            continue
+        ys, xs = np.nonzero(img[:, :, 3])
+        if len(xs):
+            fr["boxes"] = [[int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]]
+            done = True
+    return done
+
+
+class _MemoFiles:
+    """A ROM files reader whose read_file keeps what it read (own_rom_enemies draws every enemy of one table)."""
+
+    def __init__(self, rd):
+        self.rd, self.got = rd, {}
+
+    def read_file(self, key):
+        if key not in self.got:
+            self.got[key] = self.rd.read_file(key)
+        return self.got[key]
+
+    def __getattr__(self, k):
+        return getattr(self.rd, k)
+
+
+ROM_SOUND_NAMES = {"hurt": "Hurt", "death": "Death"}
+ROM_STAND_IN_TICKS = 8   # (a table enemy without animations gets one: every frame, 8 ticks each)
+
+
+def own_rom_sounds(req):
+    """The sounds an author may add from a table's ROM: {table, format, songs | strm, ready}."""
+    from hodlib.scratch import ownrom
+    t = ownrom.table(req.get("table"))
+    s = ownrom.table_sounds(t)
+    out = {"table": t["id"], "label": t.get("label"), "format": s["format"], "ready": ownrom.table_status(t)["ready"]}
+    if s["format"] == "m4a-song":
+        out["songs"] = int(s.get("songs") or 0)
+    elif s["format"] == "sdat-strm":
+        out["strm"] = list(s.get("strm") or ())
+    elif s["format"] == "j2me-midi":   # (picked from the same list as streams: resource numbers)
+        out["strm"] = list(s.get("midi") or ())
+    return out
+
+
+def own_rom_listen(req):
+    """One table sound decoded from this PC's store: {wav: data URL}."""
+    from hodlib.scratch import ownrom
+    t = ownrom.table(req.get("table"))
+    wav = ownrom.sound_wav(t, ownrom.sound_spec(t, req.get("pick")))
+    return {"wav": "data:audio/wav;base64," + base64.b64encode(wav).decode("ascii")}
+
+
+def own_rom_sound(req):
+    """A table sound added to the enemy's sounds as {"name", "rom": source}; its rom block (from that table) takes the
+    file the sound reads. Nothing saved: -> {own, sounds}."""
+    from hodlib.scratch import ownedit, ownrom
+    t = ownrom.table(req.get("table"))
+    enemy = req.get("enemy") if isinstance(req.get("enemy"), dict) else {}
+    label = str(enemy.get("name") or "it")[:40]
+    name = req.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("give the sound a name")
+    name = name.strip()
+    try:
+        own = ownedit.validate(enemy.get("own"), label)
+    except ownedit.OwnEditError as ex:
+        raise ValueError(str(ex))
+    if not own.get("rom"):
+        raise ValueError("%s has no ROM yet: pick an enemy from a ROM first (Art: From a ROM…)" % label)
+    spec = ownrom.sound_spec(t, req.get("pick"))
+    new = dict(own, rom=ownrom.with_sound_files(own["rom"], t, spec))
+    sounds = [x for x in enemy.get("sounds") or () if isinstance(x, dict)
+              and str(x.get("name", "")).lower() != name.lower()]
+    sounds.append({"name": name, "rom": spec})
+    try:
+        new = ownedit.validate(new, label)
+        ownedit.check_rom_sounds(new, sounds, label)
+    except ownedit.OwnEditError as ex:
+        raise ValueError(str(ex))
+    ownrom.fill_from_table(new)
+    return {"own": new, "sounds": sounds}
+
+
+def own_rom_use(req):
+    """A table enemy as the own section's art: its rom block, frames ({"rom": ref, "palette"}), animations (as "Start
+    from…" does: the patrol's animations clamped) and its hurt/death sounds (ROM sounds named Hurt and Death, set as
+    its sounds on actions). Nothing saved: -> {own, sounds, note}."""
+    from hodlib.scratch import ownedit, ownrom
+    t = ownrom.table(req.get("table"))
+    te = ownrom.table_enemy(t, req.get("id"))
+    enemy = req.get("enemy") if isinstance(req.get("enemy"), dict) else {}
+    label = str(enemy.get("name") or "it")[:40]
+    try:
+        own = ownedit.validate(enemy.get("own"), label)
+    except ownedit.OwnEditError as ex:
+        raise ValueError(str(ex))
+    frames = []
+    for f in te.get("frames") or ():
+        ref = dict(f) if isinstance(f, dict) else {}
+        fr = {"palette": ref.pop("palette", te.get("palette", 0))}   # (a frame's own, else the table enemy's)
+        for k in ("pivot", "boxes", "name"):
+            if k in ref:
+                fr[k] = ref.pop(k)
+        fr["rom"] = ref
+        frames.append(fr)
+    anims = [{"name": a.get("name"), "keys": a.get("keys"), "loop": a.get("loop", True)}
+             for a in te.get("anims") or () if isinstance(a, dict)]
+    stand_in = not anims and bool(frames)   # (a game that animates in code, Order of Shadows: no animations in data)
+    if stand_in:   # (one animation, every frame in order, so a patrol or a projectile still has one to name)
+        anims = [{"name": "frames", "keys": [[i, ROM_STAND_IN_TICKS] for i in range(min(len(frames), 64))],
+                  "loop": True}]
+    boxed = _rom_body_boxes(t, te, frames)   # (box 0 from each frame's drawn pixels, when this PC has the ROM)
+    new = dict(own, rom=ownrom.enemy_rom(t, te), frames=frames, anims=anims)
+    new.pop("from", None)   # (its frames are all the ROM's now)
+    mv = dict(new.get("move") or {})
+    if isinstance(mv.get("patrol"), dict) and anims:
+        mv["patrol"] = dict(mv["patrol"], idle=min(mv["patrol"].get("idle", 0), len(anims) - 1),
+                            walk=min(mv["patrol"].get("walk", 0), len(anims) - 1))
+        new["move"] = mv
+    if anims and isinstance(new.get("shots"), list):   # (a projectile's animation: one the new list has)
+        new["shots"] = [dict(x, anim=min(x.get("anim", 0), len(anims) - 1))
+                        if isinstance(x, dict) and isinstance(x.get("anim", 0), int) else x for x in new["shots"]]
+    snd = te.get("sounds") if isinstance(te.get("sounds"), dict) else {}
+    names = {ROM_SOUND_NAMES[k].lower() for k in snd if k in ROM_SOUND_NAMES}
+    sounds, dropped = [], []
+    for s in enemy.get("sounds") or ():
+        if not isinstance(s, dict) or str(s.get("name", "")).lower() in names:
+            continue
+        if isinstance(s.get("rom"), dict):   # (a sound of the ROM it had: kept only when the new block reads it too)
+            try:   # (one of this ROM's sounds: the new block takes the file it reads too)
+                r2 = ownrom.with_sound_files(new["rom"], t, s["rom"])
+                ownrom.check_sound(r2, s["rom"], label)
+                new["rom"] = r2
+            except (ownrom.RomError, KeyError, TypeError, ValueError):
+                dropped.append(str(s.get("name")))
+                continue
+        sounds.append(s)
+    so = dict(new.get("sound_on") or {})
+    for k in ("hurt", "death"):
+        if k in snd:
+            sounds.append({"name": ROM_SOUND_NAMES[k], "rom": snd[k]})
+            so[k] = ROM_SOUND_NAMES[k]
+    if so:
+        new["sound_on"] = so
+    try:
+        new = ownedit.validate(new, label)
+        ownedit.check_rom_sounds(new, sounds, label)
+    except ownedit.OwnEditError as ex:
+        raise ValueError(str(ex))
+    ownrom.fill_from_table(new)   # (its own folder from the table's, when that is here: the build reads it)
+    return {"own": new, "sounds": sounds, "dropped": dropped,
+            "note": "Uses %s from your %s (each player's own copy draws them; never shared)%s%s%s" % (
+                te.get("name") or te.get("id"), t.get("label") or t["game"],
+                "; each frame's body box (box 0) is its drawn outline: adjust them in Frames" if boxed else "",
+                "; the game animates it in code, so it has one animation, every frame in order: make its own in "
+                "Anims" if stand_in else "",
+                "; sounds of the ROM it had before left its Sounds list: %s" % ", ".join(dropped) if dropped else "")}
 
 
 def own_level_sprite(name, known=None):
@@ -1316,11 +1580,29 @@ def own_sound_import(req):
     return {"file": name, "seconds": secs}
 
 
-def own_sounds_info(sounds):
-    """The Sounds section's numbers: each file's length and the voice bank's size (one language) against its limit."""
+def own_sounds_info(sounds, own=None):
+    """The Sounds section's numbers: each file's length and the voice bank's size (one language) against its limit.
+    (2026-12-05) A ROM sound {name, rom} counts too when `own` (the enemy's own section) has its ROM on this PC: its
+    length under "rom:<name>"; else that key is None and "rom_missing" says so."""
     from hodlib import enemysounds
     out = {"seconds": {}, "bytes": 0, "max_bytes": enemysounds.MAX_BANK_BYTES}
     clips = []
+    roms = [s for s in sounds if isinstance(s, dict) and isinstance(s.get("rom"), dict)
+            and isinstance(s.get("name"), str)] if isinstance(sounds, list) else []
+    if roms:
+        from hodlib.scratch import ownedit, ownrom
+        try:
+            o = ownedit.validate(own) if isinstance(own, dict) else None
+            if not o or not o.get("rom"):
+                raise ownrom.RomError("it has no ROM block")
+            got = ownrom.sound_clips(o["rom"], [s["rom"] for s in roms], ownrom.reader(o))
+            for s, (data, n) in zip(roms, got):
+                out["seconds"]["rom:" + s["name"]] = round(n / enemysounds.RATE, 2)
+                clips.append((data, n))
+        except (ownedit.OwnEditError, ownrom.RomError, OSError) as ex:
+            for s in roms:
+                out["seconds"]["rom:" + s["name"]] = None
+            out["rom_missing"] = str(ex)
     for s in sounds if isinstance(sounds, list) else []:
         f = s.get("file") if isinstance(s, dict) else None
         if not isinstance(f, str) or not enemysounds.FILE_RE.match(f):
@@ -1493,6 +1775,13 @@ def handle_post(h, url, q):
         elif op == "own_start":    # made from scratch: "Start from…" one piece of an installed base (nothing saved)
             from hodlib.scratch import ownstart
             out = ownstart.start(req.get("base"), req.get("piece"), req.get("enemy"), library.CONTENT)
+        elif op in ("own_rom_games", "own_rom_take", "own_rom_enemies", "own_rom_use", "own_rom_sounds",
+                    "own_rom_listen", "own_rom_sound"):   # made from scratch: a ROM
+            from hodlib.scratch import ownrom
+            try:
+                out = own_rom_games() if op == "own_rom_games" else globals()[op](req)
+            except ownrom.RomError as ex:
+                raise ValueError(str(ex))
         elif op == "export":
             out = export(str(req.get("id", "")))
         elif op == "import":
@@ -1587,7 +1876,7 @@ def handle_post(h, url, q):
         elif op == "own_sound_import":   # {id, data: data URL, filename} -> a WAV in projects/assets: {file, seconds}
             out = own_sound_import(req)
         elif op == "own_sounds_info":    # {sounds: [{name, file}]} -> {seconds: {file: s}, bytes, max_bytes, error?}
-            out = own_sounds_info(req.get("sounds"))
+            out = own_sounds_info(req.get("sounds"), req.get("own"))
         elif op == "sounds":   # the sound picker: the game's sound effects by number and name (hodlib/gamesounds.py)
             from hodlib import gamesounds
             out = {"sounds": gamesounds.catalog()}

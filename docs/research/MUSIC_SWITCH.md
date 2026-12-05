@@ -85,8 +85,9 @@ faded to (3).
 
 ## How the zones use it
 
-- A zone is a rectangle in stage pixels with a cue. A player is in it where its **feet** are (`p.feet_x` /
-  `p.feet_y`, 2026-12-04: the middle of the body box's bottom edge; see below). When one of **this machine's** players
+- A zone is a rectangle in stage pixels with a cue. A player is in it when **any part of its body box** is
+  (`p.box_left` / `box_top` / `box_right` / `box_bottom`, 2026-12-05: the box below, in world pixels; before, only
+  the feet counted, so a zone had to reach the feet's height). When one of **this machine's** players
   goes into a zone (from outside or from another zone), the script asks `hod.music(cue)` until the game takes it
   or says no such track.
 - Standing in a zone does nothing more, so a boss track that started is never taken back. Walking into another
@@ -113,7 +114,10 @@ faded to (3).
   | Jonathan (2) | 736 | -43 / -1 | 714.0 | 735 |
 
   So the proxy's new fields are `feet_x` = `p.x` and `feet_y` = position y + the box's bottom (+0x98C), and the zones
-  script (version 2) tests them, falling back to `p.x` / `p.y` on an older proxy. (The re-run notes below said
+  script (version 2) tested them, falling back to `p.x` / `p.y` on an older proxy. **2026-12-05:** the proxy's
+  `box_left` / `box_top` / `box_right` / `box_bottom` are that whole box (position + each edge), and the script
+  (version 3) switches when any part of it is in a zone: a zone at the head, the chest or only reached by a jump
+  works; on a proxy without them it falls back to the feet. (The re-run notes below said
   "Simon": play_chapter's character 0 is Soma.)
 
 ## Game checks owed
@@ -133,6 +137,11 @@ Feet fix, 2026-12-04 (dev proxy md5 bb33218a, music-zones version 2, the same le
 **PASS** for Soma, Alucard and Jonathan: the thin zone D switches 39 -> 0 (BGM_1_1) within 0.06 s of x 1803 each
 time; zones A-C as before. (A first build with `feet_y` = the position alone passed for Soma and failed for Alucard,
 whose position is 24 px above the floor: hence the box bottom.)
+
+Body box, 2026-12-05 (music-zones version 3, proxy with `box_*`, `--no-mnk` ViGEm pad, Soma: box x -4..4, y
+-40..-1): **PASS**. Zone HIGH (y 640-656, above the head): nothing while standing under it; a jump switched it
+within 13-23 ms of the box top entering, with the feet never above y 660.9. Zone CHEST (y 688-704): switched on
+the first frame the box's right edge reached it, the feet at 735. Walking back out kept the music.
 
 Check 3, 2026-12-04 (level `zz_test_mz_boss` as stage31_99: the Puppet Master at x 1150, boss_room 3; zone E x
 850-1000 BGM_DLC01_05, zone G inside the room x 1050-1110 BGM_1_1; Soma): the fight's own switch played the boss

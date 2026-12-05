@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Art &amp; Sounds</title>
+<link rel="stylesheet" href="/artbrowser.css">
+</head>
+<body class="ab">
+<header class="ab-top">
+  <b class="ab-title">Art &amp; Sounds</b>
+  <span class="muted small">Sprites, animations, icons and sounds of your own copies of the games, for recipes. Made on the fly from your files; nothing is saved or sent.</span>
+  <span class="grow"></span>
+  <a href="/hodmods" target="_blank" class="small" title="Open or start a mod to edit: then Add to draft puts a snippet in it">HoD Mods</a>
+  <a href="/" class="small">Home</a>
+</header>
+<div id="ab-msg" class="ab-msg hidden" role="status"></div>
+<main class="ab-main">
+  <aside class="ab-side">
+    <section class="ab-box">
+      <div class="ab-h">Your sources</div>
+      <div id="ab-sources" class="ab-sources" role="listbox" aria-label="Sources"></div>
+      <div class="ab-add">
+        <select id="ab-kind" title="What kind of copy to add (each lists the games its readers know)"></select>
+        <button id="ab-addbtn" type="button" title="Choose your ROM, disc image, disk image or the game's program in its install folder">Add…</button>
+      </div>
+      <div id="ab-kindgames" class="small muted"></div>
+    </section>
+    <section class="ab-box">
+      <select id="ab-game" title="The game this source holds (a collection or a Double Pack holds several)"></select>
+      <div class="ab-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="sprites" class="on">Sprites <span id="n-sprites" class="muted"></span></button>
+        <button type="button" role="tab" data-tab="sounds">Sounds <span id="n-sounds" class="muted"></span></button>
+        <button type="button" role="tab" data-tab="icons">Icons <span id="n-icons" class="muted"></span></button>
+      </div>
+      <input id="ab-filter" type="search" placeholder="Filter…">
+    </section>
+    <div id="ab-list" class="ab-list" role="listbox" aria-label="Items"></div>
+    <div id="ab-notes" class="ab-notes small muted"></div>
+  </aside>
+  <section class="ab-detail">
+    <div id="ab-empty" class="ab-empty muted">Add a source (your own ROM, disc or installed game), pick it, then pick an item.</div>
+    <div id="ab-item" class="hidden">
+      <div class="ab-row"><b id="it-title"></b> <span id="it-group" class="muted small"></span></div>
+      <details class="ab-spec" open>
+        <summary>Reader spec <span class="muted small">(what the recipe names: edit it and press Show)</span></summary>
+        <textarea id="it-spec" spellcheck="false" rows="6"></textarea>
+        <div class="ab-row"><button id="it-show" type="button" class="primary">Show</button> <span id="it-hint" class="small muted"></span></div>
+      </details>
+
+      <div id="pane-sprite" class="hidden">
+        <div class="ab-row">
+          <label>Palette <select id="sp-pal"></select></label>
+          <label>Zoom <select id="sp-zoom"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+          <span id="sp-count" class="muted small"></span>
+          <span class="grow"></span>
+          <button id="sp-all" type="button" title="Pick every frame">All</button>
+          <button id="sp-none" type="button" title="Pick no frame">None</button>
+          <button id="sp-icon" type="button" class="hidden" title="The first picked frame as an item icon">Icon from frame</button>
+        </div>
+        <div class="ab-anim">
+          <div><canvas id="sp-play" width="160" height="160" title="The picked frames (or the animation), played in order"></canvas>
+            <div class="small muted" id="sp-playinfo"></div></div>
+          <div id="sp-anims" class="ab-anims small"></div>
+        </div>
+        <div id="sp-frames" class="ab-frames" aria-label="Frames"></div>
+      </div>
+
+      <div id="pane-sound" class="hidden">
+        <div class="ab-row"><button id="so-play" type="button" class="primary">▶ Play</button>
+          <audio id="so-audio" controls></audio>
+          <label class="small"><input id="so-bank" type="checkbox"> in the bank</label></div>
+        <div class="small muted">Tick sounds to put several in one bank (one snippet); the list shows what is ticked.</div>
+        <div id="so-picked" class="small"></div>
+      </div>
+
+      <div id="pane-icon" class="hidden">
+        <div class="ab-row"><img id="ic-img" class="ab-icon" alt="icon">
+          <label>Sheet <select id="ic-sheet"><option>sub</option><option>item</option><option>armor</option><option>weapon</option></select></label>
+          <label>Cell <input id="ic-cell" type="number" min="0" max="127" value="100" title="The cell of the game's icon sheet (0-127): pick one no item uses"></label></div>
+      </div>
+
+      <section class="ab-snip">
+        <div class="ab-row"><b>Recipe snippet</b>
+          <label id="sn-namel">Name <input id="sn-name" value="art" size="10" title="A sprite: p_<name>.opd (a letter, then up to 4 letters or digits). A sound bank: VX_..."></label>
+          <button id="sn-make" type="button" class="primary">Make snippet</button></div>
+        <textarea id="sn-text" spellcheck="false" rows="12" readonly></textarea>
+        <div id="sn-notes" class="small muted"></div>
+        <div class="ab-row"><button id="sn-copy" type="button" disabled>Copy</button>
+          <select id="sn-draft" title="A mod open on the HoD Mods page (Open or New there first)"></select>
+          <select id="sn-pkg" class="hidden" title="The package that makes the art"></select>
+          <button id="sn-add" type="button" disabled>Add to draft</button>
+          <span id="sn-res" class="small"></span></div>
+      </section>
+    </div>
+  </section>
+</main>
+<script src="/artbrowser.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@
   collision_shapes  [{id, name?, kind, rects | mask | height, water?, default_code?}]   your own cell shapes (§8)
   gimmick_tags      [{gimmick, tag, draw?, activation?, prompt_text?}]        warpMirror options by params word 3
   menu_icons        [{slot, characters, frame, dim_frame}]                     the Enchanted slot's icon per character
+  menu_labels       [{slot, characters, text}]                                 the equipment list's header per character
 
 This module parses and validates them (the Mod Loader at every check, the Level Editor for its picker), derives the
 per-shape engine tables the proxy builds too (§8.7: both must agree byte for byte on tests/collision_shape_vectors.json),
@@ -36,6 +37,10 @@ Kind files (ASCII, LF, positional fields; the proxy's own reading of them is K2-
   menu_icons.txt
     kinds 1
     icon <slot> <character> <frame> <dim_frame> <mod id>
+  menu_labels.txt
+    kinds 1
+    label <slot> <character> <mod id> <text>                       slot rb | enchanted; text: the rest of the line
+    (written only for a proxy with LABELS_MARK, "hodlabels 1"; an older one shows the game's own headers)
 
 A proxy build that reads them carries PROXY_MARK ("hodkinds 1"); without it a start with kinds is refused. A start whose
 shapes include a v2 body (free heights) writes "kinds 2" at the top of collision_shapes.txt and needs PROXY_MARK2
@@ -59,14 +64,16 @@ PROXY_MARK2 = b"hodkinds 2"         # (the proxy also builds v2 bodies: collisio
 PROXY_MARK3 = b"hodkinds 3"         # (... and shapes made by a cell_height pure function: "kinds 3", "pure:<id>")
 PROXY_MARK4 = b"hodkinds 4"         # (... and the one-way kinds: "kinds 4", ONE_WAY_COLLISION.md §2)
 GATES_MARK = b"hodgates 1"          # (... and "switched" mirror tags and enemy-switch groups: ENEMY_GATES.md)
+LABELS_MARK = b"hodlabels 1"        # (... and menu_labels.txt: the equipment list's header per character, cardicon.h)
 PURE_KIND = "cell_height"
 FOLDER = "kinds"                     # HOD_FEATURE_DATA\kinds\ (a folder of its own: no mod id clashes with it)
-FILES = {"collision_shapes": "collision_shapes.txt", "gimmick_tags": "gimmick_tags.txt", "menu_icons": "menu_icons.txt"}
+FILES = {"collision_shapes": "collision_shapes.txt", "gimmick_tags": "gimmick_tags.txt", "menu_icons": "menu_icons.txt",
+         "menu_labels": "menu_labels.txt"}
 KEYS = tuple(FILES)                  # (the behaviour block's kind keys)
 # the engine kinds whose rows come from the installed chapters, not from a mod's behaviour block (written and taken
 # away by write_files with the others: hodlib/bossrules.py, hodlib/enemypaths.py)
 ENGINE_FILES = ("boss_rules.txt", "enemy_paths.txt")
-HUB_IDS = {"gimmick_tags": "gimmick-tags", "menu_icons": "menu-icons"}   # (hub rows the loader names in HOD_FEATURES)
+HUB_IDS = {"gimmick_tags": "gimmick-tags", "menu_icons": "menu-icons", "menu_labels": "menu-icons"}   # (hub rows the loader names in HOD_FEATURES)
 
 SHAPE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}\Z")
 SHAPE_KEYS = {"id", "name", "kind", "rects", "mask", "height", "water", "default_code", "slopes", "alias"}
@@ -115,6 +122,10 @@ ICON_KEYS = {"slot", "characters", "frame", "dim_frame"}
 SLOTS = ("enchanted",)               # (v1)
 ICON_CHARACTERS = (2, 12, 13, 14, 15)   # (Alucard, and the added characters' seats; 1 Soma is refused)
 MAX_ICONS = 5
+LABEL_KEYS = {"slot", "characters", "text"}
+LABEL_SLOTS = ("rb", "enchanted")    # (the list headers of display slots 2 and 3: "Personal Skill", "Enchantment Soul")
+MAX_LABELS = 10
+MAX_LABEL_TEXT = 24
 FRAME_REF_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}/[a-z0-9_]{1,40}\Z")   # ("<overlay id>/<value key>")
 
 # Mod ids a chapter's needs_hodmods may name for another (the feature id "hidden-warp" of Enhanced Level Editor Features,
@@ -513,6 +524,43 @@ def parse_menu_icons(v):
     return out
 
 
+def parse_menu_labels(v):
+    """A block's menu_labels -> [{slot, characters, text}] (characters: numbers from ICON_CHARACTERS, or references
+    resolved at the start: resolve_characters). Raises KindsError."""
+    if not isinstance(v, list) or len(v) > MAX_LABELS:
+        raise KindsError("behaviour.menu_labels: a list of up to %d rows" % MAX_LABELS)
+    out, seen = [], set()
+    for i, e in enumerate(v):
+        w = "behaviour.menu_labels[%d]" % i
+        if not isinstance(e, dict) or set(e) != LABEL_KEYS:
+            raise KindsError("%s: {slot, characters, text}" % w)
+        if e["slot"] not in LABEL_SLOTS:
+            raise KindsError("%s.slot: one of %s" % (w, ", ".join(LABEL_SLOTS)))
+        t = e["text"]
+        if not isinstance(t, str) or not 1 <= len(t) <= MAX_LABEL_TEXT or t != t.strip(" ") or \
+                any(not 0x20 <= ord(ch) <= 0x7E for ch in t):
+            raise KindsError("%s.text: 1-%d characters, printable ASCII, no space at either end" % (w, MAX_LABEL_TEXT))
+        ch = e["characters"]
+        if not isinstance(ch, list) or not 1 <= len(ch) <= 5 or len(set(map(repr, ch))) != len(ch):
+            raise KindsError("%s.characters: 1 to 5 character numbers, each once" % w)
+        for c in ch:
+            if isinstance(c, dict):
+                if not isinstance(c.get("character"), str) or c.get("as", "id") != "id" or \
+                        set(c) - {"character", "as", "name"}:
+                    raise KindsError("%s.characters: a character number or {\"character\": its UUID, \"as\": \"id\"}"
+                                     % w)
+                continue
+            if c == 1:
+                raise KindsError("%s.characters: 1 (Soma) keeps the game's headers" % w)
+            if isinstance(c, bool) or c not in ICON_CHARACTERS:
+                raise KindsError("%s.characters: from %s" % (w, ", ".join(map(str, ICON_CHARACTERS))))
+            if (e["slot"], c) in seen:
+                raise KindsError("%s: character %d's %s label is listed twice" % (w, c, e["slot"]))
+            seen.add((e["slot"], c))
+        out.append({"slot": e["slot"], "characters": list(ch), "text": t})
+    return out
+
+
 def frame_refs(rows):
     """{values id: {value keys}} the menu_icons rows' frames name ("<values id>/<value key>": the computed settings a
     resource recipe's values output gives, hodmod.COMPUTED_SETTINGS, e.g. "card-icon/card_frame")."""
@@ -565,6 +613,8 @@ def parse_block(b, text_ok=None):
         out["gimmick_tags"] = parse_gimmick_tags(b["gimmick_tags"], text_ok)
     if "menu_icons" in b:
         out["menu_icons"] = parse_menu_icons(b["menu_icons"])
+    if "menu_labels" in b:
+        out["menu_labels"] = parse_menu_labels(b["menu_labels"])
     return {k: v for k, v in out.items() if v}
 
 
@@ -645,11 +695,13 @@ def legacy_defaults(shapes):
 def merge(mods):
     """mods: [(mod id, mod UUID, title, kinds parse_block result)] in load order -> {"shapes": {(uuid, shape id):
     shape + mod_id/title}, "defaults": {mod id: {code: (uuid, shape id)}}, "gimmick_tags": [row + mod_id],
-    "menu_icons": [{slot, character, frame, dim_frame, mod_id}]}. Identical tag / icon rows of two mods are kept
-    once; different ones, or one default_code from two mods, raise KindsError naming both mods."""
+    "menu_icons": [{slot, character, frame, dim_frame, mod_id}], "menu_labels": [{slot, character, text, mod_id}]}.
+    Identical tag / icon / label rows of two mods are kept once; different ones, or one default_code from two mods,
+    raise KindsError naming both mods."""
     shapes, defaults, code_by = {}, {}, {}
     tags, tag_by = {}, {}
     icons, icon_by = {}, {}
+    labels, label_by = {}, {}
     for mid, uuid, title, k in mods:
         uuid = str(uuid).lower()
         for s in k.get("collision_shapes") or []:
@@ -678,10 +730,19 @@ def merge(mods):
                         icon_by[key], title, c, ic["slot"]))
                 if key not in icons:
                     icons[key], icon_by[key] = (row, mid), title
+        for lb in k.get("menu_labels") or []:
+            for c in lb["characters"]:
+                key = (lb["slot"], c)
+                if key in labels and labels[key][0] != lb["text"]:
+                    raise KindsError("%s and %s both give character %d's %s list a header: turn one of them off" % (
+                        label_by[key], title, c, lb["slot"]))
+                if key not in labels:
+                    labels[key], label_by[key] = (lb["text"], mid), title
     return {"shapes": shapes, "defaults": defaults,
             "gimmick_tags": [dict(v[0], gimmick=g, tag=t, value=tag_value(t), mod_id=v[1]) for (g, t), v in tags.items()],
             "menu_icons": [{"slot": s, "character": c, "frame": v[0][0], "dim_frame": v[0][1], "mod_id": v[1]}
-                           for (s, c), v in icons.items()]}
+                           for (s, c), v in icons.items()],
+            "menu_labels": [{"slot": s, "character": c, "text": v[0], "mod_id": v[1]} for (s, c), v in labels.items()]}
 
 
 def short(uuid):
@@ -785,6 +846,10 @@ def files_text(merged, tables):
         out[FILES["menu_icons"]] = "\n".join(["kinds 1"] + [
             "icon %s %d %d %d %s" % (ic["slot"], ic["character"], ic["frame"], ic["dim_frame"], ic["mod_id"])
             for ic in merged["menu_icons"]]) + "\n"
+    if merged.get("menu_labels"):
+        out[FILES["menu_labels"]] = "\n".join(["kinds 1"] + [
+            "label %s %d %s %s" % (lb["slot"], lb["character"], lb["mod_id"], lb["text"])
+            for lb in merged["menu_labels"]]) + "\n"
     return out
 
 
@@ -818,6 +883,9 @@ def summary(merged, tables):
         out.append("kinds: gimmick_tags %s" % ", ".join("%s %s" % (t["gimmick"], t["tag"]) for t in merged["gimmick_tags"]))
     if merged["menu_icons"]:
         out.append("kinds: menu_icons %s" % ", ".join("%s %d" % (i["slot"], i["character"]) for i in merged["menu_icons"]))
+    if merged.get("menu_labels"):
+        out.append("kinds: menu_labels %s" % ", ".join('%s %d "%s"' % (i["slot"], i["character"], i["text"])
+                                                       for i in merged["menu_labels"]))
     return out
 
 

@@ -545,14 +545,15 @@ def play_fast(a, launch):
                     del env[k]
             with open(a.start_env, encoding="utf-8") as f:
                 env.update({str(k): str(v) for k, v in json.load(f).items()})
-        env.pop("HOD_COLLSHAPES", None)   # (on only when asked for below, never left in the environment)
+        env.pop("HOD_COLLSHAPES", None)   # (an older proxy's switch: never left in the environment)
         nonce = None if a.no_proxy_start else fastplay_request(a)
         if nonce:   # the HoD proxy skips the logos and presses Start on the title (docs/research/FAST_PLAY.md)
             env["HOD_FASTPLAY"] = nonce
             print("fast start asked of the HoD proxy", flush=True)
         if getattr(a, "collision_shapes", False) and collision_request(a):   # (after the fast start, which places the proxy)
-            env["HOD_COLLSHAPES"] = "1"   # (the HoD proxy's half and quarter blocks: docs/research/COLLISION_SHAPES.md)
-            print("Extended collision asked of the HoD proxy", flush=True)
+            # (the shapes themselves come from the start's kind file: the Mod Loader's start variables above, with the
+            # mod that declares them on; the proxy holds no shapes of its own. COLLISION_SHAPES.md)
+            print("Extended collision: the HoD proxy stays next to the game", flush=True)
         procs.start_detached(launch, cwd=gamepaths.launch_cwd(launch), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=env)   # (outlives Play and HoD Tools.exe)
     hwnd = None

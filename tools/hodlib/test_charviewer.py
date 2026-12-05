@@ -117,9 +117,9 @@ def test_states_file():
     d = C.states_table()
     check(d.get("schema") == "hod-charview-states/1", "states file schema")
     check(sorted(d["characters"]) == sorted(b[0] for b in C.BASE), "states file covers the 12 characters")
-    allowed = {"id", "name", "motions", "voices", "tag", "note", "name_tag"}
+    allowed = {"id", "name", "motions", "voices", "tag", "note", "name_tag", "scan"}
     for k, ch in d["characters"].items():
-        check(set(ch) <= {"voice_table", "states", "name_tag", "note", "default_box"}, "%s keys %r" % (k, set(ch)))
+        check(set(ch) <= {"voice_table", "states", "name_tag", "note", "default_box", "scan"}, "%s keys %r" % (k, set(ch)))
         check("default_box" in ch and (ch["default_box"] is None or C.default_box(k)), "%s default box" % k)
         ids = [s["id"] for s in ch["states"]]
         check(len(ids) == len(set(ids)) and all(1 <= i <= 53 for i in ids), "%s state ids" % k)
@@ -134,6 +134,77 @@ def test_states_file():
     check(C.default_box("richter")["crouch"] == {"x": -4, "y": 9, "w": 8, "h": 14} and C.default_box("nobody") is None
           and C.default_box("simon")["crouch_states"] is None, "richter / simon / unknown default box")
     check(C.default_box("alucard")["stand"] == {"x": -4, "y": -19, "w": 8, "h": 43}, "alucard default box")
+
+
+def test_scan():
+    """The module scan's facts (tools/charhost/scan_charview.py, design section 9) in the states file."""
+    d = C.states_table()
+    check(d.get("scan_note"), "scan note")
+    for k, ch in d["characters"].items():
+        sc = ch.get("scan") or {}
+        check(sc.get("voice_field") == 0x320 and sc.get("se_queue") == 0x32C, "%s voice field / SE queue" % k)
+        check(sorted(sc.get("helpers", {}).values()) == ["se", "voice", "voice%30"], "%s helpers %r" % (k, sc.get("helpers")))
+        check(isinstance(sc.get("swing_se"), dict) and sc["swing_se"].get("plays") in ("all", "none", "except"),
+              "%s swing SE rule" % k)
+        n = sum(1 for s in ch["states"] if (s.get("scan") or {}).get("sounds"))
+        check(n >= 5, "%s states with scanned sounds: %d" % (k, n))
+        for s in ch["states"]:
+            for x in (s.get("scan") or {}).get("sounds", []):
+                check(x.get("kind") in ("se", "voice") and x.get("in") in ("enter", "update", "swing")
+                      and sum(f in x for f in ("id", "ids", "by", "computed")) == 1, "%s state %s sound %r" % (k, s["id"], x))
+    st = {s["id"]: s for s in d["characters"]["soma"]["states"]}
+    cm = st[23]["scan"]["class_motions"]
+    check(cm["2"] == [97, 101] and cm["9"] == [145] and cm["17"] == [187, 191] and cm["18"] == [139],
+          "Soma's ground attack by weapon class (the RE doc's table) %r" % cm)
+    sk = st[22]["scan"]["sounds"]
+    check({"kind": "voice", "in": "enter", "id": 3} in [{k: x[k] for k in ("kind", "in", "id") if k in x} for x in sk],
+          "Soma's jump kick voice 3 (entry 287 answers 3) %r" % sk)
+    check(d["characters"]["soma"]["scan"]["swing_se"] == {"plays": "except", "except": [17, 67, 69, 71, 72, 76]}
+          and d["characters"]["maria"]["scan"]["swing_se"] == {"plays": "none"}, "swing SE rules (entry 263)")
+    # the page's form
+    voices = {1: "VX_A", 2: "VX_B", 3: "VX_C"}
+    out = C.code_sounds({"sounds": [{"kind": "voice", "in": "enter", "ids": [1, 2], "pick": "rand%2", "chance": 30},
+                                    {"kind": "voice", "in": "update", "by": {"3": [5, 6]}},
+                                    {"kind": "se", "in": "enter", "computed": "the module's code"}]}, voices)
+    check(out[0]["choices"] == [{"id": 1, "cue": "VX_A"}, {"id": 2, "cue": "VX_B"}] and out[0]["chance"] == 30
+          and out[0]["when"] == "enter" and out[0]["bank"] == "@voice", "code_sounds random list %r" % out[0])
+    check(out[1]["when"] == "during" and out[1]["choices"] == [{"id": 3, "cue": "VX_C", "params": [5, 6]}],
+          "code_sounds by param %r" % out[1])
+    check(out[2]["bank"] == "@se" and out[2]["choices"] == [] and out[2]["computed"], "code_sounds computed %r" % out[2])
+
+
+def test_weapons():
+    check(C.weapon_art_path(2, 14, 3) == "data/opd/weapon/ar/P_ARSH03.OPD"
+          and C.weapon_art_path(2, 8, 0x1A) == "data/opd/weapon/ar/P_ARSW1A.OPD"
+          and C.weapon_art_path(6, 19, 11) == "data/opd/weapon/wp/p_rap0b.opd"
+          and C.weapon_art_path(1, 9, 103) == "data/opd/weapon/wp/p_wp67.opd", "weapon art paths (exe 8246CA28)")
+    check(C.weapons("nobody") == [] and C.weapons("mod:x") == [], "no weapons for unknown / custom keys")
+    ws = C.weapons("soma")
+    if not ws:
+        print("skip: weapons (the game's files are not set up)")
+        return
+    check(len(ws) > 40 and all(w["art"] for w in ws if w["class"] not in (0,)), "Soma's weapons %d" % len(ws))
+    by = {w["index"]: w for w in ws}
+    check(by[0]["class"] == 9 and by[0]["se"]["cue"] == "SE_PL_ATK_AXE" and by[0]["se"]["plays"], "Death Scythe %r" % by[0])
+    check(by.get(17) is None or not by[17]["se"]["plays"], "weapon 17's swing SE is muted for Soma")
+    check(all(not w["se"]["plays"] for w in C.weapons("maria")), "Maria's code plays no weapon swing SE")
+    check(all(a["path"].startswith("data/opd/weapon/ar/") for w in C.weapons("alucard") for a in w["art"]), "Alucard's ar/ art")
+    w = next(w for w in ws if any(a["ok"] for a in w["art"]))
+    data, png = C.weapon_data("soma", w["index"], 0)
+    json.dumps(data)
+    check(png[:8] == b"\x89PNG\r\n\x1a\n" and data["frames"] and data["anims"][0]["keys"], "weapon sheet and swing")
+    check(all(b["role"] == ("weapon" if j == 0 else "other") for f in data["frames"] for j, b in enumerate(f["boxes"])),
+          "weapon box roles")
+    try:
+        C.weapon_data("soma", 99999, 0)
+        check(False, "an unknown weapon is an error")
+    except C.ViewError:
+        pass
+    d, _ = C.base_data("soma")
+    st = {s["id"]: s for s in d["states"]}
+    check(any(c["cue"] == "SE_PL_JUMP_KICK" for x in st[22]["code_sounds"] for c in x["choices"]),
+          "Soma's jump kick SE resolved %r" % st[22]["code_sounds"])
+    check(st[23].get("class_motions", {}).get("9") == [145], "Soma's class motions in the page data")
 
 
 def test_sheet(sp):
@@ -280,7 +351,10 @@ def main():
     test_enter_scan()
     test_tables()
     test_states_file()
+    test_scan()
     sp = test_base()
+    if sp is not None:
+        test_weapons()
     if sp is not None:
         test_sheet(sp)
         test_custom()

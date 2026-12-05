@@ -1,7 +1,7 @@
 :root { --bg:#16181d; --panel:#1d2026; --border:#2e333c; --fg:#d7dae0; --muted:#8b93a1; --sel:#2a3342; --acc:#6aa9ff;
-  --hurt:#4fc3f7; --attack:#ef5350; --other:#ffca28; --script:#e040fb; --stage:#0f1115; }
+  --hurt:#4fc3f7; --attack:#ef5350; --other:#ffca28; --script:#e040fb; --weapon:#66bb6a; --stage:#0f1115; }
 @media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --panel:#fff; --border:#d5d9e0; --fg:#1d2026; --muted:#5d6675;
-  --sel:#e3ecfa; --acc:#1a5fd0; --hurt:#0277bd; --attack:#c62828; --other:#b28700; --script:#9c27b0; --stage:#dfe3ea; } }
+  --sel:#e3ecfa; --acc:#1a5fd0; --hurt:#0277bd; --attack:#c62828; --other:#b28700; --script:#9c27b0; --weapon:#2e7d32; --stage:#dfe3ea; } }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body.cv { background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
@@ -28,13 +28,14 @@ button { cursor: pointer; } button:hover { background: var(--sel); }
 .cv-notes { padding: 6px 10px; border-top: 1px solid var(--border); max-height: 30%; overflow: auto; }
 .cv-view { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: auto; }
 .cv-bar { padding: 6px 12px; border-bottom: 1px solid var(--border); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.sw.hurt { color: var(--hurt); } .sw.attack { color: var(--attack); } .sw.other { color: var(--other); } .sw.script { color: var(--script); }
+.sw.hurt { color: var(--hurt); } .sw.attack { color: var(--attack); } .sw.other { color: var(--other); } .sw.script { color: var(--script); } .sw.weapon { color: var(--weapon); }
 .cv-stage { padding: 12px; display: flex; justify-content: center; }
 #cv-canvas { background: var(--stage); border: 1px solid var(--border); image-rendering: pixelated; max-width: 100%; }
 .cv-keys { display: flex; height: 22px; margin: 0 12px; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
 .cv-keys span { border-right: 1px solid var(--border); font-size: 10px; text-align: center; color: var(--muted); overflow: hidden; cursor: pointer; }
 .cv-keys span.cur { background: var(--acc); color: var(--bg); } .cv-keys span.skip { background: repeating-linear-gradient(45deg, #8884 0 4px, transparent 4px 8px); }
 .cv-keys span.hasbox { border-bottom: 3px solid var(--attack); }
+.snd-group { font-size: 11px; margin-top: 4px; }
 .cv-readout { padding: 6px 12px; font-variant-numeric: tabular-nums; }
 .cv-info { padding: 0 12px 12px; color: var(--muted); }
 .cv-sounds { width: 260px; border-left: 1px solid var(--border); background: var(--panel); padding: 8px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }

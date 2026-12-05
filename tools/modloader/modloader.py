@@ -15,6 +15,7 @@ chosen chapter; the level editor's Install uses the same code (tools/editor/serv
 """
 import argparse
 import glob
+import hashlib
 import http.server
 import json
 import os
@@ -34,12 +35,20 @@ import webbrowser
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+for _stream in (sys.stdout, sys.stderr):   # (a console or log file in cp1252: a Steam name in CJK must not raise)
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):   # (no console: pythonw; or a stream that can't change)
+        pass
 for cand in (ROOT, os.path.dirname(ROOT)):          # hodlib next to this script or one folder up
     if os.path.isdir(os.path.join(cand, "hodlib")):
         sys.path.insert(0, cand)
         break
 from hodlib import modview  # noqa: E402
 from hodlib import charviewer  # noqa: E402  (the Character Viewer page, /characters)
+from hodlib import artbrowse  # noqa: E402  (the Art & Sounds page, /artbrowser)
+from hodlib import romtiles  # noqa: E402  (tiles from the player's own ROMs: a chapter that needs one)
+from charhost import charbuild  # noqa: E402  (Build a character: a host character from parts, /charbuild)
 from hodlib import aotcache  # noqa: E402
 from hodlib import apprun, chapterpack, customenemies, dlcdiag, gamepaths, hodmod, identity, modpackage, musicpack, procs, savemusic, txrc, version, xact  # noqa: E402
 from hodlib.stage import StageDef  # noqa: E402
@@ -47,10 +56,14 @@ from hodlib import survivalarena  # noqa: E402
 from hodlib import kinds  # noqa: E402  (engine kinds: spec v0.28)
 from hodlib import bossrules  # noqa: E402  (the boss_rules kind's rows from the installed chapters)
 from hodlib import enemypaths  # noqa: E402  (the enemy_paths kind's patrol paths from the installed chapters)
+from hodlib import roster  # noqa: E402  (the character roster's roster.txt: CHARACTER_ROSTER_DESIGN §7)
 from hodlib import savebackups  # noqa: E402  (save backups before every start; Play's put-back of the save)
 from modloader import hodmods, modlist, readiness  # noqa: E402  (game mods, .hodmod; mod lists, .hodlist; who can't
 #                                                                 use a list's game mods)
 from modloader import steamapi, steamtunnel  # noqa: E402  (online co-op over Steam's relays)
+from modloader import netem  # noqa: E402  (tests only: fake network conditions and a Steam room on this PC alone)
+from modloader import proxylog  # noqa: E402  (the live log view: the HoD proxy's last 5 starts' logs)
+from modloader import instances  # noqa: E402  (Play's Start Instance 2-6: several instances on one PC)
 
 DATA = os.path.join(ROOT, "loader_data")
 STATIC = os.path.join(ROOT, "static")
@@ -282,6 +295,7 @@ def _load_abs(path):
 
 
 # Game mods (.hodmod): the tools' own in mods/ next to this script, the ones added here in loader_data/hodmods/.
+artbrowse.configure(DATA, [os.path.join(DATA, "hodmods")])   # (its source list and the mods added here)
 HODMODS = hodmods.Mods(os.path.join(ROOT, "mods"), DATA, _load, _store, game_data_dir,
                        lambda cfg: marketplace(cfg) if cfg.get("content_root") else None, lambda cfg: save_folders(cfg))
 
@@ -350,11 +364,18 @@ def _online_check(token):
             "rows": readiness.rows_from_report(r)}   # (how this player stands, for everyone in the room: names only)
 
 
-ONLINE = steamtunnel.Online(DATA, lambda: steamapi.Steam(steamapi.find_dll(DATA), steamtunnel.APP_ID),
+def _steam():
+    """Steam, or with HOD_FAKE_STEAM=1 (tests only) a room on this PC alone (netem.LocalSteam)."""
+    if netem.fake_steam_on():
+        return netem.LocalSteam()
+    return steamapi.Steam(steamapi.find_dll(DATA), steamtunnel.APP_ID)
+
+
+ONLINE = steamtunnel.Online(DATA, _steam,
                             {"running": game_running, "launch": _online_launch, "toml_path": _online_toml,
                              "exe": lambda: gamepaths.game_exe(config().get("exe")), "setup": _online_setup,
                              "export_list": _online_export, "check_list": _online_check,
-                             "share_dir": lambda: IMPORTS})
+                             "share_dir": lambda: IMPORTS, "instance_running": lambda n: _instance_running(n)})
 
 
 def online_route(path, req):
@@ -377,12 +398,21 @@ def online_route(path, req):
             ONLINE.fetch()
         elif path == "/api/online/desync":
             ONLINE.set_desync(bool(req.get("on")))
+        elif path == "/api/online/guest":   # Add a local guest: the next free instance 2-6 in this room
+            n = next((k for k in range(2, instances.MAX + 1) if not _instance_running(k)), None)
+            if n is None:
+                raise RuntimeError("instances 2-%d are all running already" % instances.MAX)
+            with LOCK:
+                launch_instance(n)
         elif path != "/api/online/state":
             raise ValueError("no such request")
         err = ""
     except (RuntimeError, ValueError, OSError, chapterpack.PackError) as e:
         err = str(e)
-    status = dict(steamapi.client_status(), dll=bool(steamapi.find_dll(DATA)), app_id=steamtunnel.APP_ID)
+    if netem.fake_steam_on():   # (tests only: a room on this PC alone, no Steam)
+        status = {"running": True, "signed_in": True, "dll": True, "app_id": steamtunnel.APP_ID, "fake": True}
+    else:
+        status = dict(steamapi.client_status(), dll=bool(steamapi.find_dll(DATA)), app_id=steamtunnel.APP_ID)
     return dict(ONLINE.state(status), error=err)
 
 
@@ -392,14 +422,32 @@ def online_route(path, req):
 # unlisted packages from deleting them (gamepaths.keep_listed), starts the game, and then reads the game's own chapter
 # list from its memory (dev_unlock_lib.stage_list, built by the time the main menu shows) to confirm every installed
 # chapter made it in. A build that deletes unlisted packages acts as it starts: their folders are checked too.
-LAUNCH = {"state": "idle", "msg": "", "missing": [], "found": [], "time": 0}
+LAUNCH = {"state": "idle", "msg": "", "missing": [], "found": [], "time": 0, "alert": ""}
 _LAUNCH_LOCK = threading.Lock()
 _WATCHER = None   # the thread checking the last start
 
 
 def _launch_set(**kw):
     with _LAUNCH_LOCK:
+        if "time" in kw or kw.get("state") == "idle":   # (a new start, or none: its alert, else none. The start's
+            kw.setdefault("alert", "")                    # checks after it never pass time: the alert stays)
         LAUNCH.update(kw)
+
+
+def no_pefile_note(cfg):
+    """What to say loudly at a start when this Python has no pefile: the Mod Loader reads the game's exe with it, so
+    every code mod (a game mod that changes the game's code) is off. "" when pefile is there. (The release's compiled
+    HoD Tools and the --python package both carry it: tools/make_package.py; a bare copy of the tools may not.)"""
+    try:
+        import pefile  # noqa: F401  (an import, not find_spec: the compiled HoD Tools' modules answer imports)
+        return ""
+    except ImportError:
+        pass
+    off = [m["title"] for m in HODMODS.list(cfg) if m.get("enabled") and m.get("status") == "incompatible" and
+           "pefile" in (m.get("reason") or "")]
+    return ("CODE MODS ARE OFF FOR THIS START%s: this Python (%s) has no pefile, so the Mod Loader can't read the "
+            "game's program. Install it (python -m pip install pefile) or start the tools from the release's HoD "
+            "Tools.exe" % (" (%s)" % ", ".join(off) if off else "", sys.executable))
 
 
 def check_installed(cfg):
@@ -513,10 +561,11 @@ def record_numbers(cfg, pk=None):
         pass
 
 
-def remap_saves(cfg, pk):
+def remap_saves(cfg, pk, bench_out=None):
     """Each profile's save in this start's numbers (UUID piece C2, hodlib/saveremap.py, UUID_IDENTITY_DESIGN §6, D2;
     the game is closed): a backup and a note when something moved -> [note]. Raises PackError when a save can't be
-    updated (never a start with a save read in the wrong numbers). pk: packages(cfg)."""
+    updated (never a start with a save read in the wrong numbers). pk: packages(cfg). bench_out: a {} that gets the
+    benched characters' rows per profile (charsave.mover's, for roster.txt: CHARACTER_ROSTER_DESIGN §7)."""
     from hodlib import charsave, itemslots, modstores, saveremap
     found = saves(cfg)
     if not found:
@@ -534,19 +583,21 @@ def remap_saves(cfg, pk):
     seats = getattr(HODMODS, "start_seats", None)
     at = seats.numbers() if seats is not None else {}
     own = dict(seats.owner) if seats is not None else {}
+    bench = dict(seats.bench) if seats is not None else {}
     root = cfg.get("content_root", "")
     try:
         reg = itemslots.load_registry(HODMODS.slots_path)
         nums = saveremap.current_numbers(reg, other)
     except saveremap.RemapError as e:
-        if at:   # (the rows would not move: the next move would file one character's progress under another)
+        if at or bench:   # (the rows would not move: the next move would file one character's progress under another)
             raise chapterpack.PackError("the game was not started: your save's characters could not be checked (%s)"
                                         % e) from None
         return ["your save was not checked for moved numbers (%s)" % e]
     name = cat.message_name if cat else identity.short
     try:   # (store.lock for the whole remap: numbers.json and the rows files sit next to the save, which other
         # installs may play too, MOD_SAVE_DATA_DESIGN §1.6, §6.1; released before the launch)
-        hook = charsave.mover(root, at, lambda u: own.get(u) or (cat.owner(u) if cat else None), name)
+        hook = charsave.mover(root, at, lambda u: own.get(u) or (cat.owner(u) if cat else None), name,
+                              bench_now=bench, bench_out=bench_out)
         with modstores.StoreLock(root):
             return saveremap.remap_all(found, nums, DATA, name, hooks=[hook, charsave.grant_hook(at),
                                                                       saveremap.former_numbers_hook(name=name)],
@@ -685,9 +736,10 @@ def _kinds_plan(act, feats, ready):
                                                                           " and ".join(sorted(old))))
             for f in old:
                 feats.pop(f, None)
-        got = (((m.get("check") or {}).get("plan") or {}).get("behaviour") or {}).get("menu_icons")
-        if k and got:   # (characters named by reference: the check resolved them to this start's ids)
-            k = dict(k, menu_icons=got)
+        for key in ("menu_icons", "menu_labels"):
+            got = (((m.get("check") or {}).get("plan") or {}).get("behaviour") or {}).get(key)
+            if k and got:   # (characters named by reference: the check resolved them to this start's ids)
+                k = dict(k, **{key: got})
         if k and kinds.frame_refs(k.get("menu_icons")):   # (frames a recipe's values name: this start's numbers, A9)
             try:
                 k = dict(k, menu_icons=kinds.resolve_frames(
@@ -758,6 +810,11 @@ def _kinds_tables(cfg, plan, pkgs, ready):
     except kinds.KindsError as e:
         raise chapterpack.PackError("the game was not started: %s" % e) from None
     plan["summary"] = kinds.summary(merged, tables)
+    if merged.get("menu_labels") and not ready("labels"):   # (cosmetic: the start goes on with the game's own headers)
+        plan["texts"].pop(kinds.FILES["menu_labels"], None)
+        merged = dict(merged, menu_labels=[])
+        plan["summary"].append("kinds: menu_labels not shown: this tools' HoD proxy (dxgi.dll) can't run them (update "
+                               "the HoD proxy)")
     if plan["texts"].get(kinds.FILES["collision_shapes"], "").startswith("kinds 2") and not ready("kinds2"):
         raise chapterpack.PackError("the game was not started: a chapter of this start uses collision shapes with free "
                                     "heights (v2) from %s, which this tools' HoD proxy (dxgi.dll) can't run: update "
@@ -898,6 +955,14 @@ def start_setup(cfg, check_needs=True, saved=None):
             except OSError:
                 pass
         off += also
+    roster_plan = _roster_prepare(cfg, act)   # (the character roster: its copies made before the save is touched,
+    # and the files it serves from the start in the redirect table, CHARACTER_ROSTER_DESIGN §7)
+    if roster_plan and roster_plan["extra"]:
+        try:
+            HODMODS.add_redirects(roster_plan["extra"], HODMODS._game_data(cfg), marketplace(cfg))
+        except (hodmod.PatchError, roster.RosterError, OSError) as e:
+            raise chapterpack.PackError("the game was not started: the character roster's files could not be "
+                                        "served (%s)" % e) from None
     redirects = HODMODS.start_redirects   # (the files the mods make, which the HoD proxy hands the game)
     from hodlib import enemyproxy
     keep = os.path.join(os.path.dirname(gamepaths.game_exe(cfg["exe"])), enemyproxy.FOLDER, "redirects.keep")
@@ -929,6 +994,7 @@ def start_setup(cfg, check_needs=True, saved=None):
         # nathan-dss's text from the number its package was installed under, card-icon's frames from the checks)
         # (the behaviour mods' scripts, data and behaviour.txt, groundwork: hodlib/behaviourmod.py; an earlier start's
         # folders stay until the next behaviour start, unread: without HOD_BEHAVIOUR the proxy loads none)
+        HODMODS.bh_start = None   # (Reload: this start's behaviour mods, set by write_behaviour)
         HODMODS.store_note = ""   # (mod save data: why stores are off this start, hodlib/modstores.py)
         HODMODS.store_newer = []  # (and the mods whose store is from a newer version: Start's summary, §3.4)
         from hodlib import musiczones   # (the installed chapters' music zones: the Music zones mod's data file)
@@ -959,9 +1025,21 @@ def start_setup(cfg, check_needs=True, saved=None):
         env[hodmod.HUB_DATA_VAR] = HODMODS.feature_root()
     if redirects:
         env["HOD_REDIRECTS"] = redirects
-    save_notes = remap_saves(cfg, pkgs)   # (last: a refused start never rewrites the save)
+    roster_lines = roster_plan["lines"] if roster_plan else []
+    if roster_lines:
+        env[hodmod.HUB_VAR] = ",".join([x for x in (env.get(hodmod.HUB_VAR) or "").split(",") if x] + ["roster"])
+        env[hodmod.HUB_DATA_VAR] = HODMODS.feature_root()
+    bench_rows = {}
+    save_notes = remap_saves(cfg, pkgs, bench_rows)   # (last: a refused start never rewrites the save)
+    if roster_lines:   # (with the benched characters' rows of the save written last: one profile's, §7)
+        newest = max(bench_rows.values(), key=lambda v: v["mtime"], default={"rows": {}})
+        try:
+            roster.write(HODMODS.feature_root(), roster_lines, newest["rows"])
+        except OSError as e:
+            raise chapterpack.PackError("the game was not started: the character roster could not be written (%s)"
+                                        % e) from None
     save_notes = ([HODMODS.store_note] if HODMODS.store_note else []) + list(getattr(HODMODS, "store_newer", [])) + save_notes
-    save_notes = kd["notes"] + aot_notes + save_notes
+    save_notes = kd["notes"] + aot_notes + save_notes + (roster_plan["notes"] if roster_plan else [])
     return {"act": act, "env": env, "feats": feats, "off": off, "also": also, "save_notes": save_notes,
             "kinds": kd["summary"]}
 
@@ -994,6 +1072,61 @@ def start_env(env_add, base=None):
            k not in ("HOD_REDIRECTS", hodmod.HUB_DATA_VAR, hodmod.HUB_VAR, aotcache.AOT_VAR)}
     env.update(env_add)
     return env
+
+
+_LAST_START = {}   # (the last Play from this Mod Loader: its command and game variables, for Start Instance 2-6)
+_INSTANCES = {}   # (instance number -> its process from this Mod Loader: one start each while it runs)
+
+
+def _instance_running(n):
+    p = _INSTANCES.get(int(n))
+    return p is not None and p.poll() is None
+
+
+def launch_instance(n):
+    """Start Instance n (2-6): the same game program as the last Play, with the instance's own folder and options
+    (instances.py). The game mods are the ones of that Play; instance 1 must be running."""
+    cfg = config()
+    if not _LAST_START or not game_running():
+        raise chapterpack.PackError("start the game with Play first (instance 1), then the other instances")
+    if not gamepaths.same_file(_LAST_START["exe"], cfg.get("exe")):
+        raise chapterpack.PackError("the game in Settings changed since Play: press Play again")
+    cmd = _LAST_START["cmd"]
+    if not cmd or os.path.basename(cmd[0]).lower() != "harmonyrecomp.exe":
+        raise chapterpack.PackError("instances need the game program itself (harmonyrecomp.exe), not a launcher")
+    old = _INSTANCES.get(int(n))
+    if old is not None and old.poll() is None:
+        raise chapterpack.PackError("instance %s is running already (close its window first)" % n)
+    sets = instances.settings(_load)
+    try:   # (playing in a Steam room: the instance is a local guest there, with its own place: STEAM_TUNNEL_SPEC 8.6)
+        slot = ONLINE.guest_slot(int(n))
+    except RuntimeError as e:
+        raise chapterpack.PackError("instance %s was not started: %s" % (n, e)) from None
+    try:
+        try:
+            folder = instances.prepare(DATA, int(n), cfg["exe"], cfg["content_root"], sets["own_pads"])
+        except (instances.InstanceError, OSError) as e:
+            raise chapterpack.PackError("instance %s was not started: %s" % (n, e)) from None
+        env = start_env(instances.start_env(_LAST_START["env"], int(n), folder, sets))
+        if slot:
+            vals, more = ONLINE.guest_values(int(n), slot, gamepaths.game_config_path(cfg["exe"]))
+            steamtunnel.set_values(os.path.join(folder, "harmonyrecomp.toml"), vals)
+            env.update(more)
+        _INSTANCES[int(n)] = procs.start_detached(instances.start_cmd(cmd, folder), cwd=gamepaths.launch_cwd(cmd), env=env)
+    except BaseException:
+        if slot:
+            ONLINE.guest_gone(int(n))
+        raise
+    # (Play's game mods kept in this game too, by a session of its own on its own process: the Survival arena, stage
+    # times, module writes... which only go in while the loader watches that game)
+    HODMODS.after_instance(int(n), cfg, _LAST_START.get("act") or [], _INSTANCES[int(n)].pid)
+    if slot:
+        return {"msg": "starting instance %s as a local guest in your Steam room (%s; its window title ends with "
+                       "\"Instance %s\"): use Search in its online menu to find the team" % (n, steamtunnel.VIP % slot, n),
+                "folder": folder, "address": steamtunnel.VIP % slot}
+    note = instances.online_note(cfg["exe"])
+    return {"msg": "starting instance %s (its window title ends with \"Instance %s\"; it joins instance 1's room by "
+                   "its code, F6 > Online)%s" % (n, n, "; " + note if note else ""), "folder": folder}
 
 
 def launch_game(pressed=None):
@@ -1060,13 +1193,22 @@ def launch_game(pressed=None):
         if not cmd or not (os.path.isfile(cmd[0]) or shutil.which(cmd[0])):
             raise chapterpack.PackError("harmonyrecomp.exe was not found: check Settings")
         env = start_env(st["env"])
+        i_env, i_args = instances.play_extras(instances.settings(_load), cfg["exe"])   # (instance 1: device, pad)
+        env.update(i_env)
+        if cmd and os.path.basename(cmd[0]).lower() == "harmonyrecomp.exe":
+            cmd = cmd + i_args
+        _LAST_START.update(cmd=list(cmd), env=dict(st["env"]), exe=cfg["exe"], content_root=cfg["content_root"],
+                           act=list(act))
         procs.start_detached(cmd, cwd=gamepaths.launch_cwd(cmd), env=env)   # (outlives the loader, and HoD Tools.exe)
         HODMODS.after_start(cfg, act, procs.find_pid)
+        loud = no_pefile_note(cfg)
+        if loud:
+            print("WARNING: " + loud, flush=True)
         # (keep the loader open only for mods it puts in while the game runs: values for game modules or their code
         # libraries, at each stage start; a mod that goes in as the game starts needs nothing more from it)
         stay = [m["title"] for m in act if m["check"]["plan"].get("modules") or m["check"]["plan"].get("early_lib")
                 or m["check"]["plan"].get("stage_time") or m["check"]["plan"].get("survival_arena")]
-        _launch_set(state="starting", msg="starting the game: your chapters are checked once it reaches its main menu" +
+        _launch_set(state="starting", alert=loud, msg="starting the game: your chapters are checked once it reaches its main menu" +
                     (" (game mods: %s%s)" % (", ".join(m["title"] for m in act),
                                              "; keep the Mod Loader open while you play: it puts %s in as stages load"
                                              % ", ".join(stay) if stay else "") if act else "") +
@@ -1238,6 +1380,7 @@ def state(running=None, sync=True):
     st["version"] = VERSION
     st["capabilities"] = hodmod.CAPABILITIES
     st["hodmod_session"] = HODMODS.status()
+    st["instance_sessions"] = HODMODS.instance_status()   # (Start Instance 2-6's games: {"n": {patch id: status}})
     st["window"] = {"supported": gamepaths.window_support(cfg.get("exe")), "mode": gamepaths.window_mode(cfg.get("exe")),
                     "default": gamepaths.WINDOW_DEFAULTS.get(gamepaths.build_family(cfg.get("exe"))),
                     "file": gamepaths.game_config_path(cfg.get("exe"))}
@@ -1299,6 +1442,9 @@ def state(running=None, sync=True):
             info.update(ok=False, error=str(e), title=info.get("title") or os.path.basename(m.get("path", "?")))
         info["exists"] = os.path.exists(m.get("path", ""))
         info["needs_sound_heap_mib"] = int(info.get("needs_sound_heap_mib") or 16)   # (-1: too large for any size)
+        if info.get("needs_rom"):   # (2026-12-05: enemies drawn from the player's ROM: is it on this PC, ownrom.py)
+            from hodlib.scratch import ownrom
+            info["rom_needs"] = ownrom.pack_status(m["path"])
         p = installed.get(m["id"])
         # (installed, but its file was made again since: Install puts the new one in at the same numbers)
         info["replaced"] = bool(p and info["ok"] and _update_ready(info, p["mod"]))
@@ -1481,6 +1627,36 @@ def _orphan_id(m, known):
                 all(str(mod.get(k, "")) == str(m.get(k, "")) for k in same):
             return mod["loader_id"]
     return None
+
+
+def _need_roms(man, path, title):
+    """(2026-12-05) A chapter whose enemies are drawn from the player's ROM installs only once that ROM is on this PC."""
+    if man.get("needs_rom"):
+        from hodlib.scratch import ownrom
+        why = ownrom.pack_refusal(path, title)
+        if why:
+            raise chapterpack.PackError(why)
+
+
+def chapter_rom(mod_id):
+    """A chapter's card's "Choose your copy…": the player picks their ROM (the system's dialog) and the files its
+    enemies use are taken from it into this PC's store (hodlib/scratch/ownrom.py). -> {ready, cancelled?}"""
+    from hodlib.scratch import ownrom
+    e = find_mod(mod_id)
+    needs = [n for n in ownrom.pack_needs(e["path"]) if not ownrom.ready(n["own"])]
+    if not needs:
+        return {"ok": True, "ready": True}
+    label = needs[0]["label"]
+    p = browse("dump:" + str(needs[0]["kind"]))
+    if not p:
+        return {"ok": True, "cancelled": True}
+    for n in needs:
+        if n["label"] == label:
+            try:
+                ownrom.take(n["own"], p)
+            except ownrom.RomError as ex:
+                raise chapterpack.PackError("%s: %s" % (label, ex))
+    return {"ok": True, "ready": not any(not ownrom.ready(n["own"]) for n in ownrom.pack_needs(e["path"]))}
 
 
 def find_mod(mod_id):
@@ -1703,6 +1879,7 @@ def install(mod_id, chapter, package=None):
     own = current["installed"]["package"] if moving else None   # (its own music never clashes with itself)
     test = next((p for p in packages(cfg) if p["kind"] == "editor" and _what(p) == "editor test chapter"), None)
     man = chapterpack.read_manifest(e["path"])
+    _need_roms(man, e["path"], (current or {}).get("title") or man.get("title") or mod_id)
     twin = same_level_installed(packages(cfg), _pack_uuid(man, e["path"]), mod_id)
     if twin:   # (one uuid is one level: two installs of it would be two chapters of one thing, §4)
         raise chapterpack.PackError("this level is installed already as %s (chapter %s): one level is installed once, "
@@ -1855,6 +2032,9 @@ def apply_plan(want, base):
                     raise chapterpack.PackError("%s and %s both have package %d" % (y["title"], x["title"], x["package"]))
                 if x["chapter"] == y["chapter"]:
                     raise chapterpack.PackError("%s and %s both have chapter %d" % (y["title"], x["title"], x["chapter"]))
+    for x in plan:   # (enemies drawn from the player's ROM: it must be on this PC first, ownrom.py)
+        if x["change"]:
+            _need_roms(chapterpack.read_manifest(x["path"]), x["path"], x["title"])
     stages = st["stage_count"] - sum(len(p["stages"]) for p in ours.values()) + len(plan)
     if stages > MAX_STAGES:
         raise chapterpack.PackError("the chapter list holds %d stages: this plan has %d" % (MAX_STAGES, stages))
@@ -2058,8 +2238,13 @@ def forget(mod_id, delete_file):
 # ---------------------------------------------------------------- music packs (.hodmusic)
 # A list of their own (music.json) and folders of their own (HoDMusic_NN): never in the chapter plan, whose Install
 # takes out every HoDMod_NN it does not hold. Older packs (an Xbox content file, a zip holding one, an unpacked folder)
-# are converted to a .hodmusic in loader_data/music when they are added.
+# are converted to a .hodmusic in loader_data/music when they are added. A soundtrack pack (hodlib/rommusic.py: recipes
+# only) is kept as it came; its music is made from the player's own copy of the game (music_render, in the background)
+# into loader_data/music/rendered/<entry id>.hodmusic, which is what Install puts in the game. The copy of each game
+# the player chose is remembered (music_roms.json), so the next pack from that game is made straight away.
 MUSIC_DIR = os.path.join(DATA, "music")
+_MUSIC_JOBS = {}          # {entry id: {state, step, done, total, error}} (soundtrack packs being made)
+_MUSIC_JOBS_LOCK = threading.Lock()
 
 
 _MUSIC_MAN = {}
@@ -2140,6 +2325,10 @@ def music_state(cfg, pk):
                 "converted_from": e.get("converted_from") or ""}
         try:
             m = _music_manifest(e["path"])
+            if m.get("soundtrack"):   # (made from the player's own game: the made copy's tracks once it is there)
+                info["soundtrack"] = _soundtrack_state(e, m)
+                if info["soundtrack"]["made"]:
+                    m = _music_manifest(e["rendered"])
             info.update(ok=True, title=m["title"], author=m["author"], summary=m["summary"],
                         needs_sound_heap_mib=m.get("needs_sound_heap_mib") or 16,
                         tracks=[{"cue": t["cue"], "title": t["title"], "seconds": t["seconds"], "codec": t["codec"]}
@@ -2151,7 +2340,7 @@ def music_state(cfg, pk):
         # (changed: the file was made again since it went in, e.g. a track's loop or volume edited in the Music tab and
         # exported again; the game still has the old copy until it is installed again: the page offers Update)
         info["installed"] = {"package": p["package"], "folder": p["name"],
-                             "changed": _pack_replaced(info, p["mod"])} if p else None
+                             "changed": _pack_replaced(dict(info, path=_music_src(e, info)), p["mod"])} if p else None
         info["used_by"] = _music_users(pk, {str(t["cue"]).lower() for t in info.get("tracks") or []})
         known.add(e["id"])
         out.append(info)
@@ -2163,6 +2352,110 @@ def music_state(cfg, pk):
                         "installed": {"package": p["package"], "folder": p["name"]},
                         "error": "installed, but not in this list"})
     return out
+
+
+def _music_roms():
+    """{game code: path} of the copies of games the player chose for soundtrack packs."""
+    d = _load("music_roms.json", {})
+    return {str(k): str(v) for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+
+
+def _file_sha(path):
+    """sha256 of a soundtrack pack's file (a few KB: its recipe only), so any new version of it is made again."""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _soundtrack_made(e):
+    """The entry's made copy is there and was made from the pack file it has now (a new version dropped since is
+    made again)."""
+    r = e.get("rendered")
+    if not (r and os.path.isfile(r) and os.path.isfile(e["path"])):
+        return False
+    try:
+        return _file_sha(e["path"]) == e.get("rendered_from")
+    except Exception:  # noqa: BLE001  (unreadable now)
+        return False
+
+
+def _soundtrack_state(e, m):
+    from hodlib import rommusic
+    with _MUSIC_JOBS_LOCK:
+        job = dict(_MUSIC_JOBS[e["id"]]) if e["id"] in _MUSIC_JOBS else None
+    code = m["rom"]["code"]
+    path = _music_roms().get(code) or ""
+    return {"rom": dict(m["rom"], kind=rommusic.rom_kind(code)), "made": _soundtrack_made(e), "job": job,
+            "notes": [str(x) for x in _list(e.get("render_notes"))][:4], "rom_path": path if os.path.isfile(path) else ""}
+
+
+def _music_src(e, info=None):
+    """The file Install puts in the game: a soundtrack pack's made copy, else the pack itself."""
+    if (info or {}).get("soundtrack") is not None:
+        return e["rendered"] if info["soundtrack"]["made"] else e["path"]
+    return e["rendered"] if e.get("rendered") and _soundtrack_made(e) else e["path"]
+
+
+def music_render(entry_id, rom_path):
+    """Make a soundtrack pack's music from the player's own copy of its game, in the background (the page follows it
+    in the music list's job)."""
+    e = _music_find(entry_id)
+    try:
+        man = musicpack.read_manifest(e["path"])
+    except musicpack.MusicPackError as ex:
+        raise chapterpack.PackError(str(ex))
+    if not man.get("soundtrack"):
+        raise chapterpack.PackError("that music pack needs no game of yours")
+    if not os.path.isfile(rom_path):
+        raise chapterpack.PackError("choose your copy of %s (a file)" % man["rom"]["name"])
+    with _MUSIC_JOBS_LOCK:
+        if (_MUSIC_JOBS.get(entry_id) or {}).get("state") == "running":
+            raise chapterpack.PackError("its music is being made already")
+        _MUSIC_JOBS[entry_id] = {"state": "running", "step": "Opening your copy of the game", "done": 0,
+                                 "total": len(man["tracks"]), "error": ""}
+    out = os.path.join(MUSIC_DIR, "rendered", entry_id + musicpack.EXT)
+    src_hash = _file_sha(e["path"])
+    code = man["rom"]["code"]
+
+    def progress(done, total, title):
+        with _MUSIC_JOBS_LOCK:
+            _MUSIC_JOBS.setdefault(entry_id, {}).update(done=done, total=total,
+                                                        step=("Making %s" % title)[:120] if title else "Checking")
+
+    def run():
+        try:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            _man, notes = musicpack.render_recipe_pack(e["path"], rom_path, out, progress)
+            with LOCK:
+                entries = _load("music.json", [])
+                for x in entries:
+                    if x["id"] == entry_id:
+                        x.update(rendered=out, rendered_from=src_hash, render_notes=notes)
+                if not any(x["id"] == entry_id for x in entries):   # (forgotten while it was made)
+                    os.remove(out)
+                _store("music.json", entries)
+                roms = _music_roms()
+                roms[code] = os.path.abspath(rom_path)
+                _store("music_roms.json", roms)
+            with _MUSIC_JOBS_LOCK:
+                _MUSIC_JOBS.setdefault(entry_id, {}).update(state="done", step="Done", done=len(man["tracks"]))
+        except Exception as ex:  # noqa: BLE001  (the page shows why)
+            with _MUSIC_JOBS_LOCK:
+                _MUSIC_JOBS.setdefault(entry_id, {}).update(state="error", error=str(ex) or type(ex).__name__)
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def _soundtrack_added(e):
+    """A soundtrack pack just added: made straight away from the copy of its game the player chose before."""
+    try:
+        man = musicpack.read_manifest(e["path"])
+        if man.get("soundtrack") and not _soundtrack_made(e):
+            path = _music_roms().get(man["rom"]["code"])
+            if path and os.path.isfile(path):
+                music_render(e["id"], path)
+    except (musicpack.MusicPackError, chapterpack.PackError, OSError):
+        pass   # (the list shows it, with its Choose your copy button)
+    return e
 
 
 def _music_users(pk, cues):
@@ -2223,6 +2516,10 @@ def _music_same_pack(man):
 
 def music_add(data, name):
     """Add a music pack from bytes (a .hodmusic, or an older pack that is converted) or a path (file or folder)."""
+    return _soundtrack_added(_music_add(data, name))
+
+
+def _music_add(data, name):
     src_name = os.path.basename(str(name).rstrip("/\\")) or "music pack"
     if isinstance(data, str) and os.path.isfile(data) and data.lower().endswith(musicpack.EXT):
         musicpack.read_manifest(data)
@@ -2333,6 +2630,14 @@ def music_install(entry_id, package=None):
     st, pk = state(), packages(cfg)
     try:
         man = musicpack.read_manifest(e["path"])
+        if man.get("soundtrack"):   # (its music, made from the player's own game, is what goes in)
+            if not _soundtrack_made(e):
+                raise chapterpack.PackError("make its music from your copy of %s first (Choose your copy)"
+                                            % man["rom"]["name"])
+            src = e["rendered"]
+            man = musicpack.read_manifest(src)
+        else:
+            src = e["path"]
     except musicpack.MusicPackError as ex:
         raise chapterpack.PackError(str(ex))
     mine = next((p for p in pk if p["kind"] == "music" and (p["mod"] or {}).get("loader_id") == entry_id), None)
@@ -2360,8 +2665,8 @@ def music_install(entry_id, package=None):
     from hodlib import build_package
     try:
         header = build_package.header_template(headers_dir(cfg))
-        musicpack.install(e["path"], marketplace(cfg), headers_dir(cfg), pkg, header,
-                          extra={"loader_id": entry_id, "pack_sha256": modlist.pack_hash(e["path"])})
+        musicpack.install(src, marketplace(cfg), headers_dir(cfg), pkg, header,
+                          extra={"loader_id": entry_id, "pack_sha256": modlist.pack_hash(src)})
     except (musicpack.MusicPackError, ValueError) as ex:
         raise chapterpack.PackError(str(ex))
     warnings = []
@@ -2404,6 +2709,11 @@ def music_forget(entry_id, delete_file):
             ours = False
     if delete_file and ours and os.path.exists(e["path"]):
         os.remove(e["path"])
+    r = e.get("rendered")   # (a soundtrack pack's made copy: always the loader's own)
+    if r and os.path.isfile(r) and os.path.dirname(os.path.abspath(r)) == os.path.abspath(os.path.join(MUSIC_DIR, "rendered")):
+        os.remove(r)
+    with _MUSIC_JOBS_LOCK:
+        _MUSIC_JOBS.pop(entry_id, None)
     _store("music.json", [x for x in _load("music.json", []) if x["id"] != entry_id])
 
 
@@ -2690,6 +3000,15 @@ def _free_chapter_path(title):
         dest = os.path.join(DATA, "mods", "%s_%d%s" % (stem, n, chapterpack.EXT))
         n += 1
     return dest
+
+
+def _charbuild_add(data, name):
+    """A .hodmod made by Build a character (charhost/charbuild.py), added as a dropped one is (/api/mods/add)."""
+    if len(data) > hodmod.MAX_ZIP:
+        raise hodmod.PatchError("that character is too large for a game mod")
+    added = HODMODS.add(data, name)
+    _PKG_DIRTY[0] = True   # (a new version of a mod that is on: its package is made again)
+    return added
 
 
 def _add_from_list(cfg, path, lst):
@@ -3119,9 +3438,10 @@ def stores_api(action, req):
         if action == "import_plan":
             versions = {modstores.uuid32(m["uuid"]): m["version"] for m in HODMODS.list(cfg)
                         if not m.get("broken") and m.get("uuid") and isinstance(m.get("version"), int)}
-            return {"plan": modstores.import_plan(root, str(req["from"]), u, x, versions)}
+            return {"plan": modstores.import_plan(root, str(req["from"]), u, x, versions, HODMODS.stores_big())}
         if action == "import":
-            return {"result": modstores.import_stores(root, str(req["from"]), u, x, bool(req.get("replace")))}
+            return {"result": modstores.import_stores(root, str(req["from"]), u, x, bool(req.get("replace")),
+                                                       big=HODMODS.stores_big())}
         if action == "clear":
             n, bk = modstores.clear(root, u, x)
             return {"cleared": n, "backup": bk}
@@ -3510,7 +3830,11 @@ def _hodmod_packages_sync(cfg, failed):
         inst = have.get((m["id"], spec["id"]))
         pkg = inst["package"] if inst and inst["package"] <= spec["max_package"] else None
         try:
-            spec = modpackage.reseat(spec, _start_seat(m, spec))   # (this start's seat: its def, art and names)
+            spec = hodmod.start_package(spec, (m.get("check") or {}).get("plan"))   # (this start's item numbers in
+            # its def-clone: a changed number changes the def, so the content hash below makes it again)
+            bench = _start_bench(m, spec)   # (benched: its record at its parking id, its files at bench names)
+            spec = modpackage.bench(spec, *bench) if bench else modpackage.reseat(spec, _start_seat(m, spec))   # (this
+            # start's seat: its def, art and names)
             res = HODMODS.resources_of(m["patch"])
             if pkg is not None:   # (number 0 is a number too)
                 try:
@@ -3762,6 +4086,44 @@ def _player_modules(cfg, wanted, mk, notes, failed):
                 _PKG_BUILDING.append(msg)
 
 
+def _roster_prepare(cfg, act):
+    """roster.prepare's plan (roster.txt's lines without rows, the redirect table's extra files, notes) when this start
+    benches a character and the placed proxy has the roster, else None (an earlier start's roster goes). A character
+    whose mod start_setup dropped (not in `act`) takes no part: its seat takes no swap, and a benched one stays out,
+    with a note (plan "lines" only "roster 1" when nobody is left: the
+    proxy still takes the benched packages' records out of the game's table). Raises PackError."""
+    seats = getattr(HODMODS, "start_seats", None)
+    root = HODMODS.feature_root()
+    if seats is None or not seats.bench or not HODMODS.roster_ready():
+        roster.clear(root)
+        return None
+    mk = marketplace(cfg)
+    try:
+        have = modpackage.installed(mk)
+        where = {}
+        for m in act:
+            for c in m["patch"].m.get("characters") or []:
+                if c["uuid"] in seats.at or c["uuid"] in seats.bench:
+                    inst = have.get((m["id"], c.get("package")))
+                    where[c["uuid"]] = (m["uuid"], inst["folder"] if inst else None)
+        out = [u for u in list(seats.at) + list(seats.bench) if u not in where]   # (a mod dropped this start)
+        return roster.prepare(root, seats, where, mk, HODMODS._game_data(cfg), out=out)
+    except (roster.RosterError, OSError, ValueError) as e:
+        raise chapterpack.PackError("the game was not started: the character roster could not be made (%s)" %
+                                    e) from None
+
+
+def _start_bench(m, spec):
+    """(parking id, seat) when the character of mod entry `m`'s package `spec` is benched this start (its scan's plan
+    "bench", built for the first seat of its template: modpackage.bench), else None."""
+    plan = (m.get("check") or {}).get("plan") or {}
+    bench, swap = plan.get("bench") or {}, plan.get("bench_seats") or {}
+    for c in m["patch"].m.get("characters") or []:
+        if isinstance(c, dict) and c.get("package") == spec["id"] and c.get("uuid") in bench and swap.get(c["uuid"]):
+            return bench[c["uuid"]], swap[c["uuid"]][0]
+    return None
+
+
 def _start_seat(m, spec):
     """The seat this start gives the character of mod entry `m`'s package `spec` (its scan's plan "seats", by the
     manifest's "characters" entry naming that package), or None (no character, or not seated)."""
@@ -3773,8 +4135,11 @@ def _start_seat(m, spec):
 
 
 def _host_seats(m):
-    """{character uuid: seat} of mod entry `m` this start (its scan's plan "seats"), or None when it has none."""
-    return ((m.get("check") or {}).get("plan") or {}).get("seats") or None
+    """{character uuid: seat} of mod entry `m` this start (its scan's plan "seats"; a benched character None: it has
+    no host build of its own, playerhost.hosts_of_mod), or None when it has none."""
+    plan = (m.get("check") or {}).get("plan") or {}
+    out = dict(plan.get("seats") or {}, **{u: None for u in plan.get("bench") or {}})
+    return out or None
 
 
 def _character_hosts(cfg, wanted, mk, notes, failed):
@@ -3869,8 +4234,60 @@ def _start_after_build(state, msg):
 
 
 # ---------------------------------------------------------------- game mods' resources (hodlib/resources.py)
+_UNLOCKS = {}   # (mod id -> the Steamless step's state for an Inti Creates game: {state, what, error})
+_UNLOCK_LOCK = threading.Lock()
+
+
+def _inti_data(dump):
+    """The data folder beside an Inti Creates game's program (raises when there is none: not the game's program)."""
+    from hodlib import inti
+    g_folder = os.path.dirname(os.path.abspath(dump))
+    data = next((os.path.normpath(os.path.join(g_folder, *parts)) for parts in inti.DATA_FOLDERS
+                 if os.path.isdir(os.path.normpath(os.path.join(g_folder, *parts)))), None)
+    if data is None:
+        raise hodmod.PatchError("the game's data folder is not beside that program: choose the game's own program")
+    return data
+
+
+def _unlock_run(mid, sid, dump):
+    """Steamless (got when missing) on a copy of the game's program, its keys found and kept; then the files taken."""
+    from hodlib import inti, steamless
+
+    def step(what):
+        with _UNLOCK_LOCK:
+            _UNLOCKS[mid] = {"state": "running", "what": what, "error": ""}
+    folder = None
+    try:
+        if inti.wrapped(dump) and not steamless.have():
+            step("Downloading Steamless from GitHub (about 600 KB)")
+            steamless.get()
+        if inti.wrapped(dump):
+            step("Unpacking a copy of the game's program with Steamless")
+            folder, unpacked = steamless.unpack(dump)
+        else:   # (a program already unpacked: its keys are read from it as it is)
+            unpacked = dump
+        step("Finding the game's file keys in the unpacked copy")
+        keys = inti.find_keys(unpacked, _inti_data(dump))
+        inti.save_keys(inti.program_sha256(dump), keys)
+        step("The game's keys were found: taking the files out")
+        r = resources_api("extract", {"id": mid, "source": sid, "path": dump})
+        if not r.get("job"):
+            raise inti.IntiError("the keys were kept, but taking the files out did not start")
+        with _UNLOCK_LOCK:   # (after the files' job has started: the page keeps polling that job)
+            _UNLOCKS[mid] = {"state": "done", "what": "The game's keys were found", "error": ""}
+    except Exception as e:   # (any failure ends the step: never left "running")
+        traceback.print_exc()
+        with _UNLOCK_LOCK:
+            _UNLOCKS[mid] = {"state": "failed", "what": "", "error": str(e)}
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)   # (both copies of the program: never kept)
+
+
 def resources_api(action, req):
-    """extract {id, source, path}: take the files out of that dump (in the background; poll with status);
+    """extract {id, source, path}: take the files out of that dump (in the background; poll with status); for an
+    Inti Creates game whose keys are not found yet: {needs: "steamless", plan}, and the page asks the player;
+    steamless {id, source, path, agreed}: Steamless on a copy of the program, the keys found, then extract;
     status {id}; cancel {id}; forget {id, source}: drop one source's files."""
     from hodlib import resources
     mid = str(req.get("id", ""))
@@ -3884,6 +4301,12 @@ def resources_api(action, req):
         sid, dump = str(req.get("source", "")), str(req.get("path", ""))
         if not os.path.isfile(dump):
             raise hodmod.PatchError("choose your copy of the game (a file)")
+        kind = next((s["kind"] for s in res.status()["sources"] if s["id"] == sid), None)
+        if kind == "inti-game":   # (its keys come from the player's own program, unpacked by Steamless once)
+            from hodlib import inti, steamless
+            if not inti.keys_complete(inti.cached_keys(inti.program_sha256(dump))):   # (none, or older ones)
+                _inti_data(dump)
+                return {"ok": True, "needs": "steamless", "plan": steamless.plan(dump), "source": sid, "path": dump}
         made = any(o["build"] and o["build"]["kind"] in hodmod.RESOURCE_RECIPES for o in p.m["overlays"]) or \
             any(f.get("data") for f in p.m.get("features") or []) or bool(hodmod.behaviour_builds(p.m))
         cfg = config()
@@ -3894,11 +4317,30 @@ def resources_api(action, req):
                 then_what="Making the mod's files from them and your game files (a few seconds)")}
         except resources.ResourceError as e:
             raise hodmod.PatchError(str(e)) from None
+    if action == "steamless":
+        if not req.get("agreed"):
+            raise hodmod.PatchError("Steamless is downloaded and run only when you agree: the page asks first")
+        sid, dump = str(req.get("source", "")), str(req.get("path", ""))
+        if not os.path.isfile(dump):
+            raise hodmod.PatchError("choose your copy of the game (a file)")
+        if next((s["kind"] for s in res.status()["sources"] if s["id"] == sid), None) != "inti-game":
+            raise hodmod.PatchError("only an Inti Creates game's source needs Steamless")
+        _inti_data(dump)   # (never Steamless on a program that is not the game's)
+        with _UNLOCK_LOCK:
+            if (_UNLOCKS.get(mid) or {}).get("state") == "running":
+                return {"ok": True, "unlock": dict(_UNLOCKS[mid])}
+            _UNLOCKS[mid] = {"state": "running", "what": "Starting", "error": ""}
+        threading.Thread(target=_unlock_run, args=(mid, sid, dump), daemon=True).start()
+        return {"ok": True, "unlock": dict(_UNLOCKS[mid])}
     if action == "status":
         job = HODMODS.jobs.view(mid)
         if job and job["state"] != "running":   # (the files are there or not: in a room, its host is told soon)
             ONLINE.recheck()
-        return {"ok": True, "job": job, "resources": res.status()}
+        with _UNLOCK_LOCK:   # (a finished step is told once, then dropped: never mistaken for a later one)
+            unlock = dict(_UNLOCKS[mid]) if mid in _UNLOCKS else None
+            if unlock and unlock["state"] != "running":
+                del _UNLOCKS[mid]
+        return {"ok": True, "job": job, "resources": res.status(), "unlock": unlock}
     if action == "cancel":
         HODMODS.jobs.cancel(mid)
         return {"ok": True}
@@ -3914,6 +4356,48 @@ def resources_api(action, req):
         HODMODS.jobs.clear(mid)   # (the last result shown no longer holds)
         return {"ok": True, "resources": res.status()}
     raise hodmod.PatchError("unknown resources action %s" % action)
+
+
+def romchar_api(action, req):
+    """Character from a ROM (tools/charhost/romchar.py, docs/research/ROM_CHARACTER.md): list (the characters and
+    hosts); detect {path}: the ROM's game and characters; build {path, character, host}: the character's .hodmod made
+    (recipes only), added as a game mod, and its files taken from that ROM in the background (as the mod's "Files from
+    your own games" would)."""
+    from charhost import romchar
+    from charhost import make_test_character as MT
+    if action == "list":
+        return {"ok": True, "characters": [dict(id=k, name=c["name"], game=romchar.GAMES[c["game"]], twin=c["twin"])
+                                           for k, c in romchar.CHARACTERS.items()],
+                "hosts": [{"id": h, "title": MT.MODS[h]["title"]} for h in romchar.hosts()]}
+    dump = str(req.get("path", ""))
+    if not os.path.isfile(dump):
+        raise hodmod.PatchError("choose your own copy of the game (a file)")
+    if action == "detect":
+        try:
+            code = romchar.rom_code(dump)
+        except romchar.RomCharError as e:
+            raise hodmod.PatchError(str(e)) from None
+        return {"ok": True, "code": code, "game": romchar.GAMES.get(code[:3], ""),
+                "characters": romchar.characters_for(code)}
+    if action == "build":
+        cfg = config()
+        if not cfg.get("exe"):
+            raise chapterpack.PackError("choose the game in Settings first")
+        char = str(req.get("character", ""))
+        host = str(req.get("host", "")) or (romchar.CHARACTERS.get(char) or {}).get("twin")
+        old = HODMODS.patch_of(romchar.mod_id(char, host)) if host else None   # (built before: this replaces it)
+        if old and game_running():
+            raise hodmod.PatchError("close the game first: this character's mod is there already and would change")
+        try:
+            data, info = romchar.build(dump, char, host, exe=gamepaths.game_exe(cfg["exe"]),
+                                       version=old.m["version"] + 1 if old else 1)
+        except romchar.RomCharError as e:
+            raise hodmod.PatchError(str(e)) from None
+        added = HODMODS.add(data, "romchar-%s-%s%s" % (info["character"], info["host"], hodmod.EXT))
+        _PKG_DIRTY[0] = True
+        job = resources_api("extract", {"id": added["id"], "source": "rom", "path": dump})["job"]
+        return {"ok": True, "hodmod": added, "info": info, "job": job}
+    raise hodmod.PatchError("unknown action %s" % action)
 
 
 # ---------------------------------------------------------------- native file dialogs (on this machine)
@@ -4015,8 +4499,20 @@ def browse(kind, initial=""):
                 return ""
             exts = dumps.pick_extensions(kind[5:])   # (a .zip holding one too)
             what = {"ps1-disc": "PS1 disc images", "nds-rom": "NDS ROMs", "gba-rom": "GBA ROMs",
-                    "pc98-hdi": "PC-98 hard-disk images"}[kind[5:]] + " (or a .zip of one)"
+                    "nes-rom": "NES ROMs", "pc98-hdi": "PC-98 hard-disk images",
+                    "dxlib-game": "The game's program (.exe), in the folder where it is installed",
+                    "png-game": "The game's program (.exe), in the folder where it is installed",
+                    "inti-game": "The game's program (COTM.exe in its exe folder, or game.exe), where it is "
+                                 "installed",
+                    "pc-game": "The game's program (.exe), in the folder where it is installed",
+                    "j2me-jar": "J2ME phone games (.jar)"}[kind[5:]]
+            what += "" if kind[5:] in dumps.FOLDER_KINDS else " (or a .zip of one)"
+            if kind[5:] in dumps.COLLECTION_KINDS:   # (Konami's Steam collections: hodlib/m2collection.py)
+                what += " or a Castlevania collection's game.exe (Steam)"
             p = dialogs.open_file("Choose your own copy of the game", [(what, ";".join("*" + e for e in exts))], initial)
+        elif kind == "romtiles":   # (a chapter whose tiles come from the player's own ROM: hodlib/romtiles.py)
+            p = dialogs.open_file("Choose your own GBA or DS ROM (or Order of Shadows .jar)", [(
+                "GBA or DS ROMs, J2ME .jar (or a .zip of one)", "*.gba;*.nds;*.jar;*.zip")], initial)
         elif kind == "save-export":
             p = dialogs.save_file("Export the save", [("Saves", "*.hodsave")], initial, "hodsave")
         elif kind == "save-import":
@@ -4036,13 +4532,13 @@ def browse(kind, initial=""):
 
 
 # ---------------------------------------------------------------- HTTP
-READ_ONLY_POSTS = {"/api/launch", "/api/state", "/api/window", "/api/setup/detect", "/api/saves", "/api/saves/clear",
+READ_ONLY_POSTS = {"/api/launch", "/api/launch_instance", "/api/instances", "/api/state", "/api/window", "/api/setup/detect", "/api/saves", "/api/saves/clear",
                    "/api/saves/clear_options", "/api/saves/clear_selected", "/api/list/current",   # (saves/clear: a chapter's save data, not what Start starts)
                    "/api/list/export", "/api/hodmods/check", "/api/hodmods/resources/status", "/api/reveal",
                    "/api/list/declined", "/api/stores/list", "/api/stores/view", "/api/stores/remove_note",
                    "/api/stores/export", "/api/stores/import_plan", "/api/stores/import", "/api/stores/clear",
                    "/api/stores/restore", "/api/stores/delete", "/api/stores/prune",
-                   "/api/save_backups"}   # (stores: mod save data, not
+                   "/api/save_backups", "/api/romchar/list", "/api/romchar/detect"}   # (stores: mod save data, not
 #                                                                               what Start starts; /api/list/check can
 #                                                                               add mods: add: true; it is a change)
 
@@ -4085,9 +4581,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with LOCK:   # not while a change is renaming the files this reads
                     st = state(running)
                 return self.send_json(st)
+            if url.path == "/api/proxylog":   # the live log: ?start=0-4&offset=n&mods=id,id (proxylog.py; read-only)
+                q = urllib.parse.parse_qs(url.query)
+                exe = gamepaths.game_exe(config().get("exe"))
+                if not exe:
+                    return self.send_json({"error": "no game is set up (Settings)"}, 400)
+                mods = set(filter(None, q.get("mods", [""])[0].split(","))) or None
+                return self.send_json(proxylog.read(os.path.join(os.path.dirname(exe), "hodmods"),
+                                                    int(q.get("start", ["0"])[0]), int(q.get("offset", ["0"])[0]), mods))
+            if url.path == "/api/hodmods/reloadable":   # the running start's Debug script mods Reload takes
+                running = game_running()   # (slow: outside the lock)
+                with LOCK:
+                    return self.send_json({"running": running, "mods": HODMODS.reloadable() if running else []})
             if modview.handle_get(self, url, urllib.parse.parse_qs(url.query)):   # the HoD Mods tab (read-only look into a .hodmod)
                 return
             if charviewer.handle_get(self, url, urllib.parse.parse_qs(url.query)):   # the Character Viewer (read-only)
+                return
+            if artbrowse.handle_get(self, url, urllib.parse.parse_qs(url.query)):   # Art & Sounds (the player's own games)
+                return
+            if charbuild.handle_get(self, url, urllib.parse.parse_qs(url.query)):   # Build a character (its page)
                 return
             path = "/index.html" if url.path in ("/", "") else url.path
             full = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
@@ -4119,15 +4631,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not modview.handle_post(self, url, self.body(modview.MAX_UPLOAD * 2)):
                     self.send_error(404)
                 return
+            if url.path.startswith("/api/artbrowse/"):   # Art & Sounds: its own lock; previews in memory, never saved
+                artbrowse.handle_post(self, url, self.body(1 << 20))
+                return
             if url.path.startswith("/api/online/"):   # the Online panel: its own lock (the launch takes LOCK)
                 st = online_route(url.path, json.loads(self.body(1 << 16) or b"{}"))
                 return self.send_json(st, 400 if st["error"] else 200)
             if url.path == "/api/reveal":   # {what}: Settings' Open in Explorer (no change: outside the lock)
                 req = json.loads(self.body(1 << 12) or b"{}")
                 return self.send_json({"ok": True, "path": reveal(str(req.get("what", "")))})
+            if url.path == "/api/chapter/rom":   # {id}: its enemies' ROM picked (a native dialog): never under the lock
+                req = json.loads(self.body(1 << 12) or b"{}")
+                return self.send_json(chapter_rom(str(req.get("id", ""))))
             if url.path == "/api/browse":   # a native dialog can stay open a while: never under the lock
                 req = json.loads(self.body(1 << 20) or b"{}")
                 return self.send_json({"path": browse(req.get("kind", "mod"), req.get("initial", ""))})
+            if url.path == "/api/romtiles/source":   # {path}: the player's own ROM for chapters with ROM tiles
+                req = json.loads(self.body(1 << 12) or b"{}")   # (romtiles has its own lock)
+                try:
+                    game = romtiles.add_source(str(req["path"]))
+                except romtiles.RomTilesError as e:   # (not a ROM, or not one of the games: the page says why)
+                    return self.send_json({"error": str(e)}, 400)
+                return self.send_json({"ok": True, "game": game, "games": romtiles.status()})
             if url.path == "/api/music/upload":   # a music pack dropped on the page: it streams in outside the lock
                 tmp = _music_upload(self)
                 try:
@@ -4139,6 +4664,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         os.remove(tmp)
                     except OSError:
                         pass
+            if url.path.startswith("/api/charbuild/"):   # Build a character: a character from parts, added as a game mod
+                req = json.loads(self.body(8 << 20) or b"{}")
+                with LOCK:
+                    st = charbuild.handle_post(url.path, req, config(), _charbuild_add)
+                return self.send_json(st, 400 if st.get("error") else 200)
+            if url.path == "/api/hodmods/reload":   # {id}: Reload a Debug script mod in the running game (v0.20 F)
+                req = json.loads(self.body(1 << 12) or b"{}")
+                if not game_running():   # (slow: outside the lock)
+                    raise hodmod.PatchError("Reload works while the game runs: start it from here first")
+                with LOCK:
+                    return self.send_json(dict(HODMODS.reload_behaviour(str(req.get("id", ""))), ok=True))
             if url.path == "/api/list/upload":   # a mod list dropped on the page (raw bytes): it arrives outside the lock
                 tok, dest = keep_upload(self)
                 with LOCK:
@@ -4192,6 +4728,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "music": music_add(p, p)})
         if path == "/api/music/install":
             return self.send_json({"ok": True, "result": music_install(str(req["id"]), req.get("package"))})
+        if path == "/api/music/render":   # {id, path}: a soundtrack pack's music made from the player's copy of the game
+            return self.send_json({"ok": music_render(str(req["id"]), str(req.get("path") or ""))})
         if path == "/api/music/uninstall":
             return self.send_json({"ok": True, "removed": music_uninstall(int(req["package"]))})
         if path == "/api/music/forget":
@@ -4278,6 +4816,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json(check_list(_list_path(req), bool(req.get("add"))))
         if path.startswith("/api/hodmods/resources/"):   # a game mod's files from the player's own games
             return self.send_json(resources_api(path.rsplit("/", 1)[1], req))
+        if path.startswith("/api/romchar/"):   # Character from a ROM: list, detect {path}, build {path, character, host}
+            return self.send_json(romchar_api(path.rsplit("/", 1)[1], req))
         if path == "/api/list/declined":   # {id, on}: the import's "I don't have them" for a mod's files
             return self.send_json(set_declined(str(req.get("id", "")), bool(req.get("on"))))
         if path == "/api/mods/replace":   # {id: the entry just added, old: the installed entry it is a newer export of}
@@ -4301,6 +4841,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if path == "/api/launch":   # check what is installed, start the game, then check its chapter list
             return self.send_json({"ok": True, "launch": launch_game()})
+        if path == "/api/launch_instance":   # Start Instance 2-6 (instances.py)
+            return self.send_json({"ok": True, "result": launch_instance(int(req["n"]))})
+        if path == "/api/instances":   # the instances' settings and this PC's output devices
+            return self.send_json({"settings": instances.settings(_load), "devices": instances.audio_devices()})
+        if path == "/api/instances/save":
+            try:
+                return self.send_json({"ok": True, "settings": instances.save_settings(_store, req)})
+            except instances.InstanceError as e:
+                raise chapterpack.PackError(str(e)) from None
         if path == "/api/install":
             return self.send_json({"ok": True, "result": install(req["id"], int(req["chapter"]))})
         if path == "/api/apply":   # the page's whole plan: every mod that is to be in the game, and where

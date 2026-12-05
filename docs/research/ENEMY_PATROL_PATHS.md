@@ -218,7 +218,7 @@ Four independent gates. Any one of them alone keeps a default chapter untouched:
 
 Online: the rows come with the chapter, and a default chapter has none on any machine. In a custom chapter every
 player needs the chapter (as today); a machine without the proxy feature sees the host's own AI commands only. The
-open question of where enemy think runs online applies (section 6).
+question of where enemy think runs online is answered in §6.1 (it runs on every machine; the path does too).
 
 ### 4.2 Fallback D3 (clones), only if hooks on stock enemies are ever unwanted
 
@@ -252,9 +252,8 @@ The costs are in section 3, D3.
 
 ## 6. Open points to check before building
 
-- **Online:** does enemy think run on every machine or only the host (spec §9 open item)? If it runs everywhere,
-  the path run is deterministic and the host's type 15 commands correct any drift. If it runs only on the host,
-  clients need the path applied too (the same table on every machine).
+- **Online:** answered 2026-12-05 in §6.1: enemy think runs on every machine, so the path does too; nothing
+  corrects the walk for most path classes.
 - **The frame order** of think, collide and integrate (above), so the path velocity is collided in the same frame.
 - **Per class:** idle states that write their own velocity every frame (axe_am, halfh, buer, succ, eye, fu_he,
   spec00). The engine's write comes after the think, so it wins, but check that their turn timers don't fight the
@@ -266,6 +265,70 @@ The costs are in section 3, D3.
   - a stuck walker skips to the next point;
   - **a default chapter played with the feature on behaves exactly as stock** (no detour in the log, enemies
     unchanged).
+
+### 6.1 Online: where enemy AI runs, and what it means for paths (answered 2026-12-05)
+
+Static reading of v0.6.0 (the generated code and `work/re/default_image.bin`; Opus). The full reading, with the class
+table and the addresses, is in `ONLINE_SYNC_AND_DESYNC.md` §1.6.
+
+**Where enemy AI runs.**
+- **Every machine runs every enemy's think.** The base think wrapper (vt+0x1C `822417E0`) calls the class's think
+  (vt+0x70) every frame while the enemy is active (+0x117) and not stoned (+0x220), then its collision
+  (`82243EA8`). Neither it, nor the base update (vt+0x14 `82241300`), nor the enemy manager (`8224BB40`) tests for
+  online or host.
+- **The AI's view of the players is shared and late online.** The manager's nearest-player pick and the target write
+  `822438F0` (+96/+100) read each player from the session's position history at session time − 0.5 s (`82440B70`,
+  clock `82440F20`). The local player goes through its own history the same way (a branch of its own in `82440B70`).
+  So each machine's AI sees the same player positions at the same moment, and the copies decide alike.
+- **35 of the 56 exe classes have no host check and send nothing** (the 9 bosses use type 10, 12 classes type 15). Their whole AI runs on each machine on its own:
+  wake test, idle walk, attacks. Nothing sends their position. Only HP deltas (type 3), deaths (type 9) and respawns
+  (type 16) are shared. Of the path classes, ya_skl, axe_am, minoHD, grasha, sf_bor, eye, harpy, fu_he and majo are
+  in this group.
+- **12 exe classes split host and guest with type 15:** YA_SK7, succ, imp, pros, maze, sakyu, final, dula00, frank,
+  frdm, thdm and sedm. Each one's think still runs everywhere, but its decision points (rolls, wake, attack choice) run
+  only on the host. The host sends the net id, an action and a packed point. On a guest, the class's receiver (vt+0x80
+  through the manager's type-15 handler `8224B838`) sets the state and keeps the point as a target. For succ,
+  `82359910` puts the point in +0xF4F8 and the state in +0xF3A4. It is not a per-frame position write. Bosses use
+  type 10 instead.
+- **DLC enemies:** every module's think runs everywhere, and the module is told whether this machine hosts (s86). The
+  stand-in's type-15 receiver (vt+0x80 `82254720`) forwards to the module's s83, and `82254750` sends what the module
+  queues. Which modules use this is per module, not read here.
+
+**What it means for paths.**
+- **The path runs on every machine, not only the host.** The hooks run in each machine's proxy from its own kind
+  file, which the Mod Loader writes from that machine's installed chapter. Owed 277's old expectation ("only the host
+  drives them") was wrong and is corrected.
+- **The two copies walk in step.** They share the path, the start point and the speed (px/s times the frame's dt),
+  and the wake test reads the shared, late player positions, so both copies leave the path at about the same moment.
+- **Drift, which nothing corrects for the 9 path classes without type 15.** Stock wandering enemies (halfh, fm68, eye and
+  others) drift the same way today.
+  1. The spawn and start differ by up to a frame or a room load (the start countdown, type 6).
+  2. Pauses and the stuck rule counted frames until 2026-12-05 (a machine that dropped frames paused longer in real
+     time). They now count seconds of the game's own frame time (fixed below), so this drift is gone.
+  3. A hit counts only on the attacker's machine. Type 3 carries the damage and a hit-flag byte (`8224B6FC`).
+     Whether that flag wakes the other copy wasn't read.
+  4. Stone from a hit freezes the copy only on the attacker's machine. +0x220 skips the think and the update.
+- **What the host's commands correct.** For those 9 path classes: nothing; a death (type 9) still ends the enemy everywhere.
+  For succ, imp and sakyu, the guest's copy leaves its idle state when the host's command arrives, and the command's
+  point re-aims it. That is read for succ (its think's decision points are host-gated, `82356B90`); imp and sakyu
+  follow the same pattern (INFERRED). The idle walk itself is never corrected.
+- **Scripted enemies on a path** (`hod.enemy_path` in an `instead` think): the script runs on every machine. On a
+  guest, the host's position record (spec "Scripted enemies online", OE-5) replaces the velocity, so the guest
+  follows the host's place on the path. This is the only path case that is corrected.
+- **Enemy Maker AI copies** (`move path`, extend copies) run their AI on every machine. They read the shared target
+  (+96/+100) and seed their random numbers from the handle (the same on every machine when the spawn order is the
+  same: INFERRED). Nothing corrects them, as with those 9 path classes.
+- **A guest without the feature** (Enhanced Level Editor Features off) sees its copies stand while the host's walk.
+  The mod-mismatch notice (`ONLINE_SYNC_AND_DESYNC.md` (3)) shows the difference.
+
+**Fixes before the two-player tests.** Nothing blocks them.
+- **Done 2026-12-05 (`enemypaths.h`):** path pauses, the 2 s stuck rule and Glasya Labolas's 3 s lost rule count
+  seconds. Each frame the integrate hook stores the dt the game's integrate 0x82241F10 moves the enemy by (its f1:
+  pos += vel * f1; read at ctx+0x158; a value that can't be a frame's falls back to 1/60) on the enemy's record, and
+  `step` / `path_step` (`move path`, `hod.enemy_path`) count by it. No clock of the hook's own. The file's pause
+  field stays 60ths of a second (the editor's seconds x 60). Harness: a 1 s pause lasts 1 s at 30, 60 and 120 fps;
+  game: 0.5 s pauses measured 0.48-0.53 s.
+- Done here: owed 277 now says what to expect.
 
 ## 7. Built (2026-12-04): classes, minibosses and bosses, flyers, Enemy Maker copies, DLC enemies
 
@@ -313,7 +376,7 @@ gravity), the ones whose whole life is one state with shots or dives (Altair, Uk
 | Class | Verdict | Reason |
 |---|---|---|
 | minoHD | built | a distinct idle state, its own wake test, the face helper |
-| grasha, sakyu | built (§8) | grasha: a second idle flag, no resume; sakyu: a function-pointer state, its own flip, "No disguise" only |
+| grasha, sakyu | built (§8) | grasha: a second idle flag, hops by its lunge, resumes after 3 s unseen; sakyu: a function-pointer state, its own flip, "No disguise" only |
 | evil, pros | refused (§8) | evil: collision at its feet only; pros: her turn is her own multi-sprite function |
 | dula00 | refused | scripted entrance; wake not decoded |
 | final | refused | no idle before the fight (acts on a timer) |
@@ -352,6 +415,9 @@ hook; its path moves only when asked, one frame per call, through `path_step(bas
   `enemy_path(e, speed, flying, dst) -> 1/0/2/-1` with two f64 at dst. Only the mod's own live enemies; the script
   passes the velocity to `hod.enemy_move`. Each call is one frame of the path (pauses count calls): call it once a
   think. Without the proxy's path file (or offline harnesses) it answers nil.
+  Game-tested 2026-12-05 (owed 302, PASS): a Lua Bat clone walked a pingpong path at 60 px/s with 1.0 s pauses,
+  a WASM one (flying) went round a box path with 0.5 s pauses, one with no path got nil and stood still
+  (patrol_check/make_path302_mod.py, mkpath302.py).
 
 **"Extend" copies: the path does not come back by itself.** An extend copy keeps the class's own think, so the hook
 walks it while the class is idle, until its AI first moves it (`g_ep_ai_moved`); from then on its AI owns it. When
@@ -360,14 +426,25 @@ held `move` keeps going with no rule firing, a rule may be about to fire on a ti
 read idle while the AI's own state is mid-plan), so an automatic return would fight the AI over the velocity. The AI
 hands it back itself with `move path` (for example `if has_path: move path` in its calm state). Decided on Opus.
 
-**Glasya Labolas (grasha): built.** Idle while in state 1 (its idle and also its fight hub) **and** its alert byte +0xF3F4 reads 0
-(`flag_off`: its sight checks 0x82322610 set it for good); after that the hook never resumes it (`no_resume`), so its fight is
-unchanged. It has no walk animation (it hops), so it slides along the path in its idle pose; turning uses the face helper.
+**Glasya Labolas (grasha): built; hops and resumes since 2026-12-05.** Idle while in state 1 (its idle and also its fight hub)
+**and** its alert byte +0xF3F4 reads 0 (`flag_off`: the idle's first test sets it when its sight test 0x82322610 sees a
+player: a box of dx -200..180, dy -100..80 and two ray checks). It has no walk animation, so the hook writes no velocity
+(`hop_state`): at its idle animation's loop end (sprite 0's +74 reads 0, as its idle checks) it turns it toward the point
+with the face helper, or, facing it, asks its room-ahead test 0x82322E38(obj, 1) and writes state 4 and step +0xF3D0 = 0,
+exactly as its idle starts its lunge (animation 13 x 6 loops, then the hop 14 at 90 px/s; its side +0xF3E0 is read from
+the sprite's flip at each think's start). A point counts as reached within 0.6 of a measured hop; three hops without
+progress or refused for room: the next point. **Resume:** while it is awake and the path's Resume is on, the hook calls
+its sight test each frame; after 3 s in a row unseen (summed dt) it clears +0xF3F4 between its moves (state 1), so it is
+idle again and back on its path; its idle sets the flag again on sight (the flag has no other effect in its code).
 
 **Succubus (sakyu): built, "No disguise" only.** Its state +0xF3A8 is a function pointer: idle is 0x823489B0
 (`fn_idle`). It turns by sprite 0's flip (+260 sprites; flip 2 right, 0 left: `flips_a`, written as the vt+0x70 leaf
 0x8225C258 stores it at sprite+0x30) and +0xF3CC is set to the same flip (`xs_off`: her handler 0x82348600 compares the two to notice a turn). A disguised Succubus never
 reaches that idle function before it reveals itself, so it just waits as before; the editor note says so.
+Why a disguised one can't walk a path (read 2026-12-05): her disguise handler 0x82348600 plays animation 8, turns her to
+face a player on her level every frame (vt+0x70 flip) and starts animation 9 (0x823487D0) when she turns; her change
+plays 10 and 11, then the mover 0x82348B10, the first code that writes her velocity (with animation 1). No disguised
+state moves or has a walking picture, so a path could only slide a standing woman who keeps turning to the player.
 
 **Refused:**
 - **evil:** its collision is tested only at its feet, so a path could carry its body through a wall or ceiling.
@@ -377,6 +454,38 @@ reaches that idle function before it reveals itself, so it just waits as before;
   the left edge of its patrol box (the whole room in the test level) and it crossed from there, whatever the path
   said; a path that only works inside an invisible box isn't usable.
 - Unchanged: dula00, final, ent, wdrag, the three demons, frank and the true bosses (§7 table).
+
+### 8.1 Moving pictures: the slide check (2026-12-05, game)
+
+The user saw path enemies slide in a still picture. Every class a path moves was played in view at once
+(`patrol_check/mkview.py fly` / `walk`, the player standing at x 60, full-size frames every ~60 ms cut per enemy,
+memory rows with each sprite's animation and, for DLC enemies, part 0's animation +0 and speed +16):
+
+| Enemy | Picture while the path moves it | Verdict |
+|---|---|---|
+| ya_skl, axe_am, succ, minoHD, @copies (data-only, gravity) | their walk (0), stand at the points | moves |
+| sakyu ("No disguise") | her one floating animation (1), wings beating | moves |
+| grasha | its own lunge (13, 14) since 2026-12-05 | moves |
+| DLL_FCbat, DLL_FCcrow | flight 1 (the hook plays it), hang / perch 0 at the points | moves |
+| DLL_FCbigbat, DLL_PSgaibon, DLL_FuKetsugan | their own idle loop (flapping, bobbing) | moves |
+| harpy, sf_bor, fu_he, majo | their own idle loop (flapping, drifting, pulsing, broom flame) | moves |
+| eye | its own wander picture, a nearly still eyeball, as when it wanders by itself | as stock |
+| imp | faded out, as in its own idle | as stock |
+| Enemy Maker copy with `move path` (extend after handing back, replace) | its stand (2) | **slid: fixed** |
+| a game mod's scripted enemy (`hod.enemy_path`) | whatever its script last chose | **slid: script's job** |
+
+- **`move path` fixed:** `enemypaths.h` `path_anim(b, obj, k)` (hodai_exe.h `Services::path_anim`, asked by move 9)
+  answers the class's walk animation when it moves and its first sprite shows the stand, the stand when it waits
+  and the sprite shows the walk; -1 otherwise (any other animation, a class with no row, DLC and hop classes, an
+  extend copy whose own think is not idle). The AI plays it through its own `anim` (own_anim_busy kept). Owed 303
+  re-run: the extend copy walks back with animation 0; the replace copy walks with 0 (it slid in 2 before).
+- **Scripted enemies: no API change (decided on Opus).** Only the mod knows which of its animations is a walk, and
+  `hod.enemy_path` already says when it starts walking ("walk" / 1) or waits ("wait" / 0, "end" / 2). The script
+  sets the picture with `hod.enemy_sprite(e, {anim = n})` (WASM `enemy_sprite(e, 1, n, 0, 0, 0)`) when that state
+  changes (the request writes the layer's speed 1.0 and time 0). Game: the test mod's Bat-template enemies slid in
+  the hang picture with the 302 scripts; with one call on a state change they flap (`path302/lpath.lua`, `wpath.c`).
+- **Warnings:** no class a path moves slides now, so the editor's level check has nothing to warn about. A class
+  that can't be given a moving picture is refused instead (R. Medusa Head, evil, pros; a disguised Succubus waits).
 
 ## 9. The tables' size (2026-12-04, release review MAJOR 2)
 

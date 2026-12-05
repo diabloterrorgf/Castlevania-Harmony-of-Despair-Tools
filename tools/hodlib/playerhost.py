@@ -783,8 +783,9 @@ def host_info(t, seat, values=None):
 def hosts_of_mod(manifest, seats=None):
     """[(package spec, {"host", "character", "seat"})] of a parsed manifest's markup characters: each "characters"
     entry whose uuid a behaviour.characters entry gives a host, with its package (the entry's "package") and its seat
-    (`seats`: this start's {uuid: seat}, else the entry's "seat"). Raises PlayerHostError for a character whose
-    package, seat or template is not there."""
+    (`seats`: this start's {uuid: seat}, else the entry's "seat"; a uuid `seats` maps to None is benched this start,
+    CHARACTER_ROSTER_DESIGN §2: it plays on a seat's host after a swap, so it has no host build of its own and is
+    left out). Raises PlayerHostError for a character whose package, seat or template is not there."""
     m = manifest if isinstance(manifest, dict) else {}
     beh = m.get("behaviour") if isinstance(m.get("behaviour"), dict) else {}
     bcs = beh.get("characters") or []
@@ -802,6 +803,8 @@ def hosts_of_mod(manifest, seats=None):
         if not isinstance(c, dict) or c.get("uuid") not in hosts:
             continue
         u = c["uuid"]
+        if seats is not None and u in seats and seats[u] is None:   # (benched)
+            continue
         spec = specs.get(c.get("package"))
         if spec is None:
             raise PlayerHostError("character %s: its package %r is not one of the mod's" % (u, c.get("package")))
@@ -1047,7 +1050,7 @@ def expected_seats(manifest, seats):
     (each entry's "package", S2) and `seats` ({character uuid: seat}: charseats.Seats.at). {} without either."""
     out = {}
     for c in (manifest or {}).get("characters") or [] if seats else []:
-        if isinstance(c, dict) and isinstance(c.get("package"), str) and c.get("uuid") in seats:
+        if isinstance(c, dict) and isinstance(c.get("package"), str) and seats.get(c.get("uuid")) is not None:
             out[c["package"]] = seats[c["uuid"]]
     return out
 

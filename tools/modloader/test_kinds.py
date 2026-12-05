@@ -1,5 +1,5 @@
 """Offline test: engine kinds (spec v0.28, hodlib/kinds.py; plan COMPILED_MODS_TO_LUA_PLAN.md K1, K1a, K5): the
-collision_shapes / gimmick_tags / menu_icons validators, the per-shape tables against today's six blocks, the shared
+collision_shapes / gimmick_tags / menu_icons / menu_labels validators, the per-shape tables against today's six blocks, the shared
 vector file, merging and conflicts, the per-room stage tables, the kind files, the .hodmod block (no scripts with
 kinds), Enhanced Level Editor Features version 7/8 and the start path (_kinds_plan / _kinds_tables / chapter_needs:
 the legacy translation, the "update the HoD proxy" refusal). No game is started.
@@ -260,6 +260,37 @@ refused(lambda: kinds.resolve_frames(rows, {"card-icon": {"card_frame": 70000, "
         "no number")
 mixed = kinds.resolve_frames(I([{"slot": "enchanted", "characters": [2], "frame": 5, "dim_frame": 6}]), None)
 check(mixed[0]["frame"] == 5, "numbers stay numbers")
+
+# ---------------------------------------------------------------- menu_labels: the equipment list's header per character
+L = kinds.parse_menu_labels
+lb = L([{"slot": "rb", "characters": [12], "text": "Action Card"},
+        {"slot": "enchanted", "characters": [12], "text": "Attribute Card"},
+        {"slot": "enchanted", "characters": [2], "text": "Familiar"}])
+check([(r["slot"], r["characters"], r["text"]) for r in lb] == [("rb", [12], "Action Card"),
+      ("enchanted", [12], "Attribute Card"), ("enchanted", [2], "Familiar")], "menu labels: Nathan's two, Alucard's one")
+refused(lambda: L([{"slot": "rb", "characters": [1], "text": "X"}]), "Soma", "Soma")
+refused(lambda: L([{"slot": "rb", "characters": [3], "text": "X"}]), "character 3", "from 2")
+refused(lambda: L([{"slot": "armour", "characters": [2], "text": "X"}]), "a slot other than rb / enchanted", "slot")
+refused(lambda: L([{"slot": "rb", "characters": [2], "text": ""}]), "an empty text", "text")
+refused(lambda: L([{"slot": "rb", "characters": [2], "text": "x" * 25}]), "a text over 24", "text")
+refused(lambda: L([{"slot": "rb", "characters": [2], "text": " Card"}]), "a space at an end", "text")
+refused(lambda: L([{"slot": "rb", "characters": [2], "text": "Kart\u00e9"}]), "a byte outside ASCII", "text")
+refused(lambda: L([{"slot": "rb", "characters": [2], "text": "A"}, {"slot": "rb", "characters": [2], "text": "A"}]),
+        "a character's slot twice in one mod", "twice")
+refused(lambda: L([{"slot": "rb", "characters": [2], "text": "A", "frame": 1}]), "an unknown key", "slot, characters")
+check(L([{"slot": "rb", "characters": [{"character": "x", "as": "id"}], "text": "A"}])[0]["characters"][0]["character"]
+      == "x", "a character reference stays for resolve_characters")
+la = kinds.parse_block({"menu_labels": [{"slot": "rb", "characters": [12], "text": "Action Card"}]})
+lc = kinds.parse_block({"menu_labels": [{"slot": "rb", "characters": [12], "text": "Card"}]})
+refused(lambda: kinds.merge([("a", A, "Mod A", la), ("b", B, "Mod B", lc)]), "one character's header twice",
+        "character 12")
+ml = kinds.merge([("a", A, "Mod A", la), ("b", B, "Mod B", la)])
+check(len(ml["menu_labels"]) == 1, "identical label rows: once")
+lt = kinds.files_text(ml, {})
+check(lt == {"menu_labels.txt": "kinds 1\nlabel rb 12 a Action Card\n"}, "menu_labels.txt: %s" % lt)
+check(kinds.summary(ml, {}) == ['kinds: menu_labels rb 12 "Action Card"'], "the summary line")
+check(kinds.HUB_IDS["menu_labels"] == "menu-icons" and "menu_labels" in behaviourmod.BLOCK_KEYS,
+      "menu_labels: the menu-icons hub rows, a behaviour block key")
 
 # ---------------------------------------------------------------- the .hodmod block
 fam = ["wrexxial", "dojutsu"]

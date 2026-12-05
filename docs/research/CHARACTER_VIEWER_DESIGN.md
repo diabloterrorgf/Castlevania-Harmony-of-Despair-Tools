@@ -154,7 +154,8 @@ character"). Script states' handlers are Lua the maker generates; the viewer's s
 
 ## 7. Not in v1 (Character Maker steps)
 
-Weapon art and weapon hit clips per weapon class; motion chains in code; per-frame SE of base characters; editing.
+Weapon art, hit clips, per-state code sounds and more motion reads are in section 9 (2026-12-05). Still open: motion
+chains in code, editing.
 
 ## 8. In-game checks (runner 26, 2026-12-03; results in `game-test-results.md`)
 
@@ -179,3 +180,66 @@ Weapon art and weapon hit clips per weapon class; motion chains in code; per-fra
   voice from swing or to place it on the first frame. Entries 277/278 are code, not data, so there is no per-state
   voice-id log.
 - **CV-G3: skipped.** The test13 package has no script states.
+
+## 9. Weapons, code sounds and more motions (2026-12-05, read from the code)
+
+Facts are [code] unless marked. The module facts come from `tools/charhost/scan_charview.py` (a dev tool; needs
+capstone and the unpacked module images), which writes them into `charviewer_states.json` as `"scan"` blocks. The
+viewer only reads that file and the game's data files at run time.
+
+### 9.1 Weapons
+
+- **Weapon table** `WEPN`: base `data/player/weaponset.dat`, DLC `data/item/weaponset_dlcNN.dat` (first index from the
+  header, as `hodlib/items` reads it). Records are 150 bytes from file offset 0x14 (exe `8246D8E8`). Fields the exe
+  reads: +0x04 u32 class (`8246C700`; 2 short sword, 4/5 sword, 6 rapier, 8 katana, 9 axe, 10 knuckles, 11 club,
+  12 throwing, 14 shield, 15 staff, 16 book, 17 whip, 18 spear; 7, 19, 20 not named), +0x2E u16 swing SE id
+  (`8246C9C0`), +0x34 u32 character bits (bit id-1), +0x3C name text index, +0x50 + 4 x (id-1) the character's
+  sprite word (low byte first, 0xFF = none, up to 4; `8246E108`).
+- **Weapon art path** (`8246CA28`): Alucard (id 2) `data/opd/weapon/ar/P_ARSH%02X.OPD` for class 14, else
+  `P_ARSW%02X.OPD`; Shanoa (id 6) `wp/p_rap%02x.opd`; everyone else `wp/p_wp%02x.opd`. DLC rows read the art from
+  their own package.
+- **Drawing:** the weapon is its own component (draw `824699B8`, update `82469598`, hit query `82469D18`). It draws at
+  the player's position (`82448730`) and facing, so the viewer draws it at the body's pivot. Its sprite runs at rate
+  1.0; animation 0 is the swing. The hit test uses **box 0** of the weapon's current frame (`823D34E0` with box index
+  0); other boxes are not hit clips (shown as "other").
+- **Start of the swing [game]:** what sets the weapon's animation to 0 at the start of the attack was not found
+  (the state machine in `82469598` is not fully read). The viewer starts the weapon's clock with the body clip of
+  states 23-25, and the game agrees (2026-12-05, `game-test-results.md`): Soma's axe (motion 145, frames 128-140)
+  shows on the body's first attack frame and changes on the same frames as the body.
+- **Swing sound:** the exe's `82450FA8` plays the row's +0x2E SE when an attack starts, but only if ctrl entry 263
+  (vt+1052, asked with the weapon index) says yes. The scan runs entry 263 on every index: Soma mutes weapons 17, 67,
+  69, 71, 72 and 76; Alucard mutes 7, 17, 34, 57, 110, 120 and 121; Shanoa mutes 121, 133 and 134; Yoko, Maria and
+  Axe Armor play none; the others play all. Some Alucard rows name odd cues (Muramasa's +0x2E is 63,
+  SE_EN_HARPIE_4WAY). The viewer shows what the row says.
+- **Motions by weapon class:** only Soma's attack states 23-25 switch on the class (ctrl+0x140) through a byte table and
+  a jump table. The scan reads every case, and these match the RE doc. Alucard's pairing is not a class switch (it
+  goes by sub-kind and weapon index, ALUCARD_TEMPLATE_RE.md), so it is not shown.
+- **Host characters:** their weapon rows live in their package (`host-weapon-art`). The viewer lists weapons for the
+  12 game characters only.
+
+### 9.2 Sounds from the code
+
+- **Per frame: none.** No module guards a sound on the art frame (ctrl+0x1C, the current cell). In all 12 modules
+  the sounds start in a state's enter or swing code ("on enter"), or in its update under conditions the scan does not
+  read ("during the state"). So the viewer lists no key-timed sounds for the game characters, and says so.
+- **The path:** each frame the exe reads ctrl entry 277 (`lwz r3,0x320(r3)`, the voice field). A nonzero value goes
+  to `82453960`, which plays voice id → entry 276 cue (one voice at a time). Entry 278 pops SE ids from the vector at
+  ctrl+0x32C, and `82453918` → `82250AD8` plays each one.
+- **Module helpers** (same in all 12): `set_voice`, `chance_voice` (rand/8 % 100 < 30, so 30%) and `push_se`. The
+  scan follows each state's enter, update and swing words two calls deep, and records each helper call's id. An id can
+  be a constant, a stack list picked by `rand % n` ("1 of n at random"), a table by the attack's soul or spell id
+  (ctrl+0x138, through entry 279), an answer function (entry 287 answers 3 for the jump kick), or "computed" (not
+  read: states 34/36, and entry 279 in Jonathan, Charlotte and Shanoa). Exit code is skipped: its sounds belong to
+  the state it leaves for.
+- **Totals:** 116 constant SEs, 54 constant voices, 58 random lists, 18 by-param tables, 35 computed.
+- **Page:** "on enter" sounds play at the start of each pass. A random list plays one of its choices, a chance sound
+  plays at its chance, and by-param and "during" sounds play only from their buttons.
+
+### 9.3 More state → motion reads
+
+The scan finds the state vtables (enter, update, exit, acc, reset, and the swing for 23-25) from each state's init
+(lis/addi → stw 0(obj), also inside constructors). It reads 37-43 states per module (Soma's 39 match the RE doc), and
+collects the motion request constants (ctrl+0x248) from enter code and from callees used by 3 states or fewer. Against
+the RE docs it agrees on 165 states. On 37 states it misses motions that are set through jump tables or shared
+helpers; the doc's ids stay for those. It adds motions to 245 states. The page lists the scanned ones as "read from the
+state's code".

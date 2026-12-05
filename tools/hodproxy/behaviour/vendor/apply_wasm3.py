@@ -20,7 +20,11 @@ FLAGS = ["-Dd_m3GuardedMemory=0", "-DM3_THREAD_LOCAL=", "-DM3_HAS_THREAD_LOCAL=0
          "-Dd_m3HasRefTypes=0", "-Dd_m3HasExtendedConst=0", "-Dd_m3HasMultiMemory=0", "-Dd_m3HasMemory64=0",
          "-Dd_m3HasCompactImports=0", "-Dd_m3HasWideArithmetic=0", "-Dd_m3HasAtomics=0",
          "-Dd_m3HasExceptionHandling=0", "-Dd_m3HasTypedRefs=0", "-Dd_m3HasStackSwitching=0", "-Dd_m3HasSnapshots=0",
-         "-Dd_m3HasGasMetering=1", "-Dd_m3VerboseErrorMessages=0", "-Dd_m3RecordBacktraces=0", "-Dd_m3MaxFunctionStackHeight=2048"]
+         "-Dd_m3HasGasMetering=1", "-Dd_m3VerboseErrorMessages=0", "-Dd_m3RecordBacktraces=1", "-Dd_m3EntryKeepsFrame=0",
+         "-Dd_m3MaxFunctionStackHeight=2048"]
+# (backtraces, follow-up B: each frame keeps its code position only; d_m3EntryKeepsFrame=0 keeps op_Entry's
+#  tail call, so the native stack per WASM call level is what it was: 132 KB at the deepest thin recursion, against
+#  216 KB with the entry frame kept; the function of a frame is found from its offset, bh_wasm_function_at)
 
 P = []
 
@@ -103,6 +107,65 @@ uint64_t bh_wasm_gas_left (IM3Runtime i_runtime)  /* HoD */
 patch("m3_compile.c", "a divide or remainder costs 900 units, 20 adds (upstream's ewasm table: 36,000, 800 adds, ~2,500 per handler)",
       """    c_gasDivide  = 36000""",
       """    c_gasDivide  = 900   /* HoD: was 36000 (ewasm's), 800 adds for a ~20-40 cycle op (benchmark a34d06c) */""")
+patch("wasm3.h", "a backtrace frame's function from its module offset (tracebacks, follow-up B)",
+      """/* HoD: the gas units left in the running (or last) entry's budget, 0 when spent or unarmed (per-frame budgets) */
+uint64_t       bh_wasm_gas_left    (IM3Runtime i_runtime);""",
+      """/* HoD: the gas units left in the running (or last) entry's budget, 0 when spent or unarmed (per-frame budgets) */
+uint64_t       bh_wasm_gas_left    (IM3Runtime i_runtime);
+/* HoD: the function of i_module whose body holds the module byte offset i_offset (a backtrace frame's), and its
+   index in the module's function space (imports first); NULL when none (tracebacks, follow-up B) */
+IM3Function    bh_wasm_function_at (IM3Module i_module, uint32_t i_offset, uint32_t* o_index);""")
+patch("m3_env.c", "(its definition)",
+      """uint64_t bh_wasm_gas_left (IM3Runtime i_runtime)  /* HoD */
+{
+#if d_m3HasGasMetering
+    return i_runtime->gasRemaining > 0 ? (uint64_t)i_runtime->gasRemaining : 0;
+#else
+    (void)i_runtime;
+    return 0;
+#endif
+}""",
+      """uint64_t bh_wasm_gas_left (IM3Runtime i_runtime)  /* HoD */
+{
+#if d_m3HasGasMetering
+    return i_runtime->gasRemaining > 0 ? (uint64_t)i_runtime->gasRemaining : 0;
+#else
+    (void)i_runtime;
+    return 0;
+#endif
+}
+
+IM3Function bh_wasm_function_at (IM3Module i_module, uint32_t i_offset, uint32_t* o_index)  /* HoD */
+{
+    if (!i_module || !i_module->wasmStart) return NULL;
+    for (u32 i = 0; i < i_module->numFunctions; ++i) {
+        IM3Function f = &i_module->functions[i];
+        if (!f->wasm || !f->wasmEnd || f->wasm < i_module->wasmStart) continue;
+        u64 lo = (u64)(f->wasm - i_module->wasmStart), hi = (u64)(f->wasmEnd - i_module->wasmStart);
+        if (i_offset >= lo && i_offset < hi) {
+            if (o_index) *o_index = i;
+            return f;
+        }
+    }
+    return NULL;
+}""")
+
+patch("m3_env.c", "a freed runtime frees its last trap's backtrace frames (tracebacks, follow-up B)",
+      """    m3_Free(i_runtime->originStack);
+
+#if d_m3EnableValidation
+    m3_Free(i_runtime->validator);
+#endif""",
+      """    m3_Free(i_runtime->originStack);
+
+#if d_m3RecordBacktraces
+    ClearBacktrace(i_runtime);  /* HoD: a trapped runtime's frames (only the next call cleared them) */
+#endif
+
+#if d_m3EnableValidation
+    m3_Free(i_runtime->validator);
+#endif""")
+
 
 def main():
     os.makedirs(DST, exist_ok=True)

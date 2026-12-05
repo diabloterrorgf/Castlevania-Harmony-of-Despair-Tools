@@ -7,6 +7,11 @@ GET  /musicexports/<file>                an exported .hodmusic (download)
 POST /api/musicpacks/<op>                new, save, delete, add_library, convert, export (JSON, as every editor POST)
 POST /api/musicpacks/source_preview      {filename, data} -> WAV: a file the browser can't play (MIDI, WMA, ...), decoded
                                          for the import box's loop editor (static/loopedit.js)
+POST /api/musicpacks/rom_open            {path} -> {code, name, kind, items}: a game's music to pick (hodlib/rommusic.py)
+POST /api/musicpacks/rom_browse          {} -> {path}: the system's file dialog for a copy of a game
+POST /api/musicpacks/rom_listen          {path, source} -> WAV: its first 30 seconds
+POST /api/musicpacks/rom_add             {id, path, source, title, loop, rate, channels} -> {draft}: a track of the game
+                                         rendered into a soundtrack pack (its export carries only the recipe)
 The packs are installed by the Mod Loader (hodlib/musicpack.py has the format).
 """
 import base64
@@ -51,7 +56,46 @@ def state():
             "budget": musicpack.TRACK_BUDGET, "max_tracks": musicpack.MAX_TRACKS, "encoder": xmatracks.any_encoder(),
             "xact": dict(xnatools.find(), job=xnatools.job(), plan=xnatools.plan()),
             "ffmpeg": dict(ffmpegtools.find(), job=ffmpegtools.job(), plan=ffmpegtools.plan()),
-            "reference": reference_tracks(), "convert": {k: v for k, v in convert_job().items() if k != "draft"}}
+            "reference": reference_tracks(), "convert": {k: v for k, v in convert_job().items() if k != "draft"},
+            "roms": _known_roms()}
+
+
+def _known_roms():
+    """The copies of games this PC's Music tab was given (soundtrack packs): [{code, name, path}]."""
+    from hodlib import romsound
+    return [{"code": k, "name": romsound.ROMS[k]["name"], "path": v} for k, v in sorted(musicpack.rom_paths().items())
+            if k in romsound.ROMS and os.path.isfile(v)]
+
+
+LISTEN_SECONDS = 30.0
+
+
+def rom_open(path):
+    from hodlib import rommusic
+    try:
+        with rommusic.open_rom(path) as rom:
+            items = rommusic.music_list(rom)
+            musicpack.remember_rom(rom.code, os.path.abspath(path))
+            return {"code": rom.code, "name": rom.name, "kind": rom.kind, "path": os.path.abspath(path), "items": items}
+    except rommusic.RomMusicError as e:
+        raise musicpack.MusicPackError(str(e))
+
+
+def rom_listen(path, source):
+    """WAV bytes of a game track's first seconds (22 kHz stereo, its peak at -1 dBFS)."""
+    from hodlib import rommusic
+    try:
+        with rommusic.open_rom(path) as rom:
+            p = rommusic.parse({"rom": rom.code, "rate": 22050, "channels": 2, "tracks": [
+                {"cue": "BGM_LISTEN", "source": source, "loop": "none", "seconds": LISTEN_SECONDS}]})
+            r = rommusic.render_track(rom, p["tracks"][0], p)
+    except rommusic.RomMusicError as e:
+        raise musicpack.MusicPackError(str(e))
+    pcm = r["pcm"]
+    out = bytearray(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + pcm.nbytes, b"WAVE", b"fmt ", 16, 1, 2, 22050,
+                                22050 * 4, 4, 16, b"data", pcm.nbytes))
+    out += pcm.astype("<i2").tobytes()
+    return out
 
 
 # ---------------------------------------------------------------- the game's own music, to master imports against
@@ -343,6 +387,22 @@ def handle_post(h, url, q):
     req = json.loads(h.body() or b"{}")
     op = url.path[len("/api/musicpacks/"):]
     pid = str(req.get("id") or "")
+    if op == "rom_listen":   # (audio, not JSON)
+        try:
+            src = req.get("source")
+            if not isinstance(src, dict):
+                raise ValueError("choose a track")
+            wav = rom_listen(str(req.get("path") or ""), src)
+        except (musicpack.MusicPackError, ValueError, TypeError, OSError) as e:
+            h.send_json({"error": str(e)}, 400)
+            return True
+        h.send_response(200)
+        h.send_header("Content-Type", "audio/wav")
+        h.send_header("Content-Length", str(len(wav)))
+        h.send_header("Cache-Control", "no-store")
+        h.end_headers()
+        h.wfile.write(wav)
+        return True
     if op == "source_preview":   # (audio, not JSON)
         try:
             if len(str(req.get("data") or "")) > MAX_PREVIEW_UPLOAD * 4 // 3 + 256:   # (before decoding it)
@@ -369,6 +429,21 @@ def handle_post(h, url, q):
             out = {"ok": True}
         elif op == "add_library":
             out = {"draft": musicpack.add_library_track(pid, str(req.get("cue") or ""))}
+        elif op == "rom_open":
+            out = rom_open(str(req.get("path") or ""))
+        elif op == "rom_browse":   # (this PC's own dialog: the editor's server runs here)
+            from hodlib import dialogs
+            out = {"path": dialogs.open_file("Choose your copy of the game", [
+                ("Games (GBA, DS ROMs, a J2ME .jar, a .zip of one, a Steam collection's or a PC game's .exe)",
+                 "*.gba;*.nds;*.jar;*.zip;*.exe"), ("All files", "*.*")], str(req.get("initial") or ""))}
+        elif op == "rom_add":
+            src = req.get("source")
+            if not isinstance(src, dict):
+                raise ValueError("choose a track")
+            loop = req.get("loop") if req.get("loop") in ("auto", "none") else "auto"
+            num = lambda k: None if req.get(k) in (None, "") else int(req[k])  # noqa: E731
+            out = {"draft": musicpack.add_rom_track(pid, str(req.get("path") or ""), src, str(req.get("title") or ""),
+                                                   loop=loop, rate=num("rate"), channels=num("channels"))}
         elif op == "convert":   # runs in the background: the page follows it with convert_job (its progress bar)
             name = os.path.basename(str(req.get("filename") or req.get("name") or "pack").replace("\\", "/").rstrip("/"))
             if req.get("files"):   # an unpacked folder

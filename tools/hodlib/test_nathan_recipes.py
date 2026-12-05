@@ -146,7 +146,8 @@ def synthetic(tmp):
           "(the older kinds' unchanged)")
     check(set(rr.PACKAGE_KINDS) == {"cotm-nathan-art", "cotm-nathan-bank", "nathan-module", "nathan-menu-art",
                                     "cotm-worm-art", "cotm-cerberus-art", "cotm-bomber-art", "cotm-kit-modules",
-                                    "host-weapon-art", "rom-sprite", "rom-sound", "module-clone", "character-menu-art"} and
+                                    "host-weapon-art", "rom-sprite", "rom-sound", "module-clone", "character-menu-art",
+                                    "host-body-art", "host-voice-bank"} and
           all(c in hodmod.CAPABILITIES for c in rr.CAPABILITY.values()), "the package kinds; every capability is the "
           "Mod Loader's")
     check([rr.is_game(k) for k in ("cotm-nathan-art", "nathan-module", "nathan-menu-art", "card-icon-art")] ==

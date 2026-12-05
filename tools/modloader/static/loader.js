@@ -14,10 +14,10 @@ const L = { state: null, plan: [], base: {}, sel: null, selMod: null, ctxMod: nu
 // (the server's requests that change nothing: modloader.py READ_ONLY_POSTS; any other is this tab's own change, whose
 // result the page shows: not the note that a waiting Start was called off by it)
 const READ_ONLY = new Set(['/api/launch', '/api/state', '/api/window', '/api/setup/detect', '/api/saves', '/api/saves/clear', '/api/saves/clear_options', '/api/saves/clear_selected',
-  '/api/list/current', '/api/list/export', '/api/hodmods/check', '/api/hodmods/resources/status', '/api/browse', '/api/reveal',
+  '/api/list/current', '/api/list/export', '/api/hodmods/check', '/api/hodmods/resources/status', '/api/browse', '/api/chapter/rom', '/api/reveal',
   '/api/list/declined', '/api/stores/list', '/api/stores/view', '/api/stores/remove_note', '/api/stores/export',
   '/api/stores/import_plan', '/api/stores/import', '/api/stores/clear', '/api/stores/restore', '/api/stores/delete',
-  '/api/stores/prune', '/api/save_backups']);
+  '/api/stores/prune', '/api/save_backups', '/api/romchar/list', '/api/romchar/detect', '/api/hodmods/reload']);
 async function api(path, body, raw) {
   if (body !== undefined && !READ_ONLY.has(path)) L.ownChange = true;
   const opts = { method: body === undefined ? 'GET' : 'POST', headers: { 'X-HoD-Loader': '1' } };
@@ -48,7 +48,7 @@ async function refresh(quiet) {
   const ln = st.launch || {}, lk = `${ln.time}|${ln.state}|${ln.msg}`;   // starting the game: what the check found
   if (ln.time && lk !== L.launchKey) {
     L.launchKey = lk;
-    if (ln.msg) status('Game: ' + ln.msg, ['error', 'timeout', 'closed'].includes(ln.state));
+    if (ln.msg) status((ln.alert ? ln.alert + '. ' : '') + 'Game: ' + ln.msg, !!ln.alert || ['error', 'timeout', 'closed'].includes(ln.state));
     else if (L.launchWas === 'waiting' && ((!L.pressed && !L.ownChange) || /starts by itself/.test($('status').textContent))) status('Game: the start that waited for a build was called off by a change: press Start again');
     L.pressed = false; L.ownChange = false;   // (used up by the launch state they changed)
   }
@@ -59,6 +59,15 @@ async function refresh(quiet) {
     L.sessKey = sk;
     status('Game mods: ' + Object.entries(ss).map(([k, v]) => `${hmTitle(k)}: ${v.state === 'applied' ? 'in the game' : v.msg}`).join('; '),
       Object.values(ss).some((v) => v.state === 'failed'));
+  }
+  const is = st.instance_sessions || {};   // (Start Instance 2-6's games: each has its own game mods session)
+  const ik = JSON.stringify(Object.entries(is).map(([n, s]) => [n, Object.entries(s).map(([k, v]) => [k, v.state, v.msg])]));
+  if (ik !== L.instKey) {
+    const was = L.instKey; L.instKey = ik;
+    const live = Object.entries(is).filter(([, s]) => Object.values(s).some((v) => v.state !== 'ended'));
+    if (was !== undefined && live.length) status(live.map(([n, s]) => `Game mods in instance ${n}: ` + Object.entries(s)
+      .map(([k, v]) => `${hmTitle(k)}: ${v.state === 'applied' ? 'in the game' : v.msg}`).join('; ')).join('. '),
+      live.some(([, s]) => Object.values(s).some((v) => v.state === 'failed')));
   }
   syncPlan();
   syncHm();
@@ -307,6 +316,12 @@ function hmProblems(add) {
   }
 }
 const hmSession = (id) => (L.state.hodmod_session || {})[id];
+function hmInstBadges(id) {   // the game mod in Start Instance 2-6's games (their own sessions), while they run
+  return Object.entries(L.state.instance_sessions || {}).map(([n, s]) => [n, s[id]])
+    .filter(([, v]) => v && v.state !== 'ended')
+    .map(([n, v]) => `<span class="badge${v.state === 'failed' ? ' bad' : ' mod'}" title="${esc(`Instance ${n}: ${v.msg || ''}`)}">#${n} ${v.state === 'applied' ? 'in the game' : v.state === 'failed' ? 'failed' : 'waiting'}</span>`)
+    .join('');
+}
 function hmBadge(id) {   // a game mod in the package list
   const m = hmOf(id) || {}, was = !!L.hmBase.on[id], s = hmSession(id);
   if (m.status === 'incompatible') return `<span class="badge bad" title="${esc(m.reason || '')}">can't be on</span>`;
@@ -325,7 +340,8 @@ function hmBadge(id) {   // a game mod in the package list
       && (!s || s.state === 'ended')
       ? '<span class="badge new" title="Not in the running game: it goes in when the game is next started from the Mod Loader.">from the next start</span>'
     : '<span class="badge mod">on</span>';
-  return maybe ? `<span class="badges">${maybe}${st}</span>` : st;
+  const inst = hmInstBadges(id);
+  return maybe || inst ? `<span class="badges">${maybe}${st}${inst}</span>` : st;
 }
 function hmOptText(id) {   // a game mod's chosen settings, short (each option's chosen label)
   return ((hmOf(id) || {}).options || []).map((o) => {
@@ -395,8 +411,10 @@ function hmFilesStep(id, title, note, lack) {
       for (let k = 0; k < 7200; k++) {   // (an hour at most: a disc image read out of a zip on a slow drive)
         let j;
         try { j = await api('/api/hodmods/resources/status', { id }); } catch (e) { break; }
-        if (!j.job || j.job.state !== 'running') break;
-        $('im-msg').textContent = `${title}: ${j.job.what || 'taking the files out of your copy'}…`;
+        if (j.unlock && j.unlock.state === 'failed') { status(`${title}: ${j.unlock.error}`, true); break; }
+        const unlocking = j.unlock && j.unlock.state === 'running';   // (Steamless and the keys, before the files)
+        if (!unlocking && (!j.job || j.job.state !== 'running')) break;
+        $('im-msg').textContent = `${title}: ${unlocking ? j.unlock.what : (j.job.what || 'taking the files out of your copy')}…`;
         await new Promise((t) => setTimeout(t, 500));
       }
       $('im-msg').textContent = '';
@@ -456,8 +474,16 @@ function hmResRender(id, r, job) {
       if (pick) {
         const r2 = await api('/api/browse', { kind: 'dump:' + pick.dataset.kind });
         if (!r2.path) return;
-        const j = await api('/api/hodmods/resources/extract', { id, source: pick.dataset.resPick, path: r2.path });
-        hmResRender(id, r, j.job);
+        let j = await api('/api/hodmods/resources/extract', { id, source: pick.dataset.resPick, path: r2.path });
+        if (j.needs === 'steamless') {   // (an Inti Creates game: its keys come from the player's own program)
+          const ask = 'To read this game\'s files, the Mod Loader needs keys from your own copy of its program, which ' +
+            'Steam ships wrapped (SteamStub). It can use Steamless (atom0s\'s open-source SteamStub remover, ' +
+            j.plan.page + ') to unpack a COPY of the program once; your game\'s install is only read.\n\n' +
+            j.plan.steps.map((t) => '• ' + t).join('\n') + '\n\nGo ahead?';
+          if (!window.confirm(ask)) { status('Nothing was downloaded: without the keys, this game\'s files can\'t be read'); return; }
+          j = await api('/api/hodmods/resources/steamless', { id, source: j.source, path: j.path, agreed: true });
+          status(j.unlock.what || 'Unpacking a copy of the program…');
+        } else hmResRender(id, r, j.job);
         hmResPoll(id);
       } else if (forget) {
         const j = await api('/api/hodmods/resources/forget', { id, source: forget.dataset.resForget });
@@ -479,6 +505,8 @@ function hmResPoll(id, tries = 0) {   // the extraction's progress, until it end
       return;
     }
     if ($('dlg-hmopts').open && $('dlg-hmopts').dataset.mod === id) hmResRender(id, j.resources, j.job);
+    if (j.unlock && j.unlock.state === 'running') { status(j.unlock.what + '…'); hmResPoll(id); return; }
+    if (j.unlock && j.unlock.state === 'failed') { status(j.unlock.error, true); return; }
     if (j.job && j.job.state === 'running') hmResPoll(id);
     else {
       await refresh(true);
@@ -857,11 +885,11 @@ function renderMusic() {   // music packs: their own list, installed straight aw
       m.installed ? `installed as ${esc(m.installed.folder)}` : 'not installed'].filter(Boolean).join(' · ') +
       (m.installed && m.installed.changed ? ' · <span class="warn" title="The pack was made again (e.g. the loop or volume of its tracks edited in the Music tab and exported again). The game still has the copy installed before: Update puts the new one in.">⚠ changed since it was installed: Update puts the new version in the game</span>' : '')
       : esc(m.error || 'cannot read') + (m.orphan || m.exists ? '' : ' (file missing)');
-    const heap = musicHeapNote(m) + ((m.used_by || []).length ? `<span class="meta">Used by: ${esc(m.used_by.join(', '))}</span>` : '');
+    const heap = musicHeapNote(m) + soundtrackNote(m, i) + ((m.used_by || []).length ? `<span class="meta">Used by: ${esc(m.used_by.join(', '))}</span>` : '');
     const acts = m.orphan ? `<button class="ghost" data-music="out" data-i="${i}">Take out</button>`
       : (m.installed ? (m.installed.changed ? `<button class="ghost" data-music="in" data-i="${i}" ${m.ok && L.state.configured ? '' : 'disabled'} title="Install the pack's new version in place of the old one">Update</button>` : '') +
         `<button class="ghost" data-music="out" data-i="${i}">Take out</button>`
-        : `<button class="ghost" data-music="in" data-i="${i}" ${m.ok && L.state.configured ? '' : 'disabled'}>Install</button>`) +
+        : `<button class="ghost" data-music="in" data-i="${i}" ${m.ok && L.state.configured && (!m.soundtrack || m.soundtrack.made) ? '' : 'disabled'}${m.soundtrack && !m.soundtrack.made ? ' title="Make its music from your copy of the game first"' : ''}>Install</button>`) +
         `<button class="ghost" data-music="tracks" data-i="${i}" title="Show the tracks">Tracks</button>` +
         `<button class="ghost" data-music="forget" data-i="${i}" title="Remove from this list (takes it out of the game first)">Remove</button>`;
     const open = L.musicOpen === (m.id || 'o' + n);
@@ -869,6 +897,20 @@ function renderMusic() {   // music packs: their own list, installed straight aw
       `<span class="acts">${acts}</span><span class="meta">${meta}</span>` + heap +
       (open ? `<ol class="tracks">${m.tracks.map((t) => `<li>${esc(t.title)} <span class="muted">(${esc(t.cue)}${t.seconds ? ', ' + Math.round(t.seconds) + ' s' : ''}${t.codec ? ', ' + esc(t.codec) : ''})</span></li>`).join('')}</ol>` : '') + '</li>';
   }).join('') : '<li><span></span><span class="muted small">No music packs yet: add a .hodmusic or an older pack.</span></li>';
+}
+function soundtrackNote(m, i) {   // a soundtrack pack: its music is made from the player's own copy of the game
+  const s = m.soundtrack;
+  if (!s) return '';
+  const j = s.job, game = esc(s.rom.name);
+  if (j && j.state === 'running') {
+    if (!L.musicPoll) L.musicPoll = setTimeout(async () => { L.musicPoll = null; await refresh(); }, 1500);
+    return `<span class="meta">Making its music from your ${game}: ${esc(j.step)} (${j.done} of ${j.total})…</span>`;
+  }
+  const again = s.rom_path ? `<button class="ghost" data-music="make" data-i="${i}" title="${esc(s.rom_path)}">Make it from my copy</button>` : '';
+  const pick = `<button class="ghost" data-music="pick" data-i="${i}">Choose your copy…</button>`;
+  if (s.made) return `<span class="meta">♪ Made from your ${game}` + (s.notes.length ? ` · <span class="warn">⚠ ${esc(s.notes.join('; '))}</span>` : '') + '</span>';
+  return `<span class="meta ${j && j.state === 'error' ? 'warn' : ''}">${j && j.state === 'error' ? '⚠ ' + esc(j.error) + ' · ' : ''}` +
+    `This pack carries no audio: its music is made from your own ${game} (a ${s.rom.kind === 'nds-rom' ? 'DS ROM' : s.rom.kind === 'gba-rom' ? 'GBA ROM' : 'copy of the game'}, or a .zip of it). ${again}${pick}</span>`;
 }
 function chapterHeapNote(m) {   // a chapter whose largest music bank needs more sound memory than the stock game has
   const need = +m.needs_sound_heap_mib || 16;
@@ -901,6 +943,13 @@ $('music').addEventListener('click', async (e) => {
   const act = b.dataset.music;
   if (act === 'tracks') { const k = m.id || 'o' + (m.installed || {}).package; L.musicOpen = L.musicOpen === k ? null : k; renderMusic(); return; }
   try {
+    if (act === 'pick' || act === 'make') {   // (a soundtrack pack: its music from the player's own copy of the game)
+      const s = m.soundtrack;
+      const path = act === 'make' ? s.rom_path : (await api('/api/browse', { kind: 'dump:' + s.rom.kind })).path;
+      if (!path) return;
+      await api('/api/music/render', { id: m.id, path });
+      status(`Making the music of ${m.title} from your ${s.rom.name}…`);
+    } else
     if (act === 'in') {
       status(`${m.installed ? 'Updating' : 'Installing'} ${m.title}…`);
       const r = await api('/api/music/install', { id: m.id });
@@ -962,6 +1011,8 @@ function charLines(m) {
     const name = esc(c.name || c.short);
     const seat = c.seat != null ? `id ${c.seat} on this start` + (c.pin != null ? ' (kept at this id this release)' : '')
       + (c.preferred != null && c.preferred !== c.seat ? ` (it prefers ${c.preferred})` : '')
+      : c.bench != null ? `on the bench this start (id ${c.bench}): swap it in on seat ${(c.swap || []).join(' or ')} ` +
+        'on the character-select screen'
       : c.no_seat ? 'no seat' : 'gets an id 12-15 when it is on';
     const why = c.seat == null && c.no_seat ? `<span class="meta bad">No seat for ${name}: ${esc(c.no_seat)}</span>` : '';
     return `<span class="meta">Character ${name}: ${seat} · <code title="${esc(c.uuid)}">${esc(c.short)}</code> ` +
@@ -1042,14 +1093,36 @@ function renderMods(inPlan) {
                          emNote(m),
                          proxyNote(m),
                          hodmodNeedNote(m),
+                         romNeedNote(m),
                          chapterHeapNote(m),
                          madeWith(m.made_with), esc(m.path.split(/[\\/]/).pop())].filter(Boolean).join(' · ')
       : esc(m.error || 'cannot read') + (m.exists ? '' : ' (file missing)');
-    li.innerHTML = `<span class="title">${esc(m.title || '?')}</span>${where}<span class="meta">${meta}</span>`;
+    li.innerHTML = `<span class="title">${esc(m.title || '?')}</span>${where}<span class="meta">${meta}</span>${m.ok ? romNeedLine(m) : ''}`;
     ul.appendChild(li);
   }
   $('drop-hint').classList.toggle('hidden', L.state.mods.length > 0 || hmList().some((g) => !g.builtin));
 }
+// (2026-12-05) A chapter whose enemies are drawn from the player's own ROM (hodlib/scratch/ownrom.py): which ROM, and
+// "Choose your copy…" while it is not on this PC (Install refuses until then)
+function romNeedLine(m) {
+  const needs = m.rom_needs || [];
+  if (!needs.length) return '';
+  const miss = needs.filter((n) => !n.ready), labels = [...new Set(needs.map((n) => n.label))];
+  if (!miss.length) return `<span class="meta">Its enemies are drawn from your ${esc(labels.join(' and '))} (here)</span>`;
+  return `<span class="meta warn">Needs your ${esc([...new Set(miss.map((n) => n.label))].join(' and '))} for ${esc([...new Set(miss.map((n) => n.title))].join(', '))} ` +
+    `(never shared: each player's own copy draws them) <button type="button" class="ghost small" data-rom="${esc(m.id)}">Choose your copy…</button></span>`;
+}
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest && ev.target.closest('button[data-rom]');
+  if (!b) return;
+  ev.stopPropagation();
+  b.disabled = true;
+  try {
+    const r = await api('/api/chapter/rom', { id: b.dataset.rom });
+    if (!r.cancelled) status(r.ready ? 'Your copy is ready: the chapter can be installed' : 'That copy did not have everything: choose another', !r.ready);
+    await refresh();
+  } catch (err) { status(err.message, true); } finally { b.disabled = false; }
+}, true);
 function renderChapters() {   // the chapter list as it will be after Install
   const st = L.state, ol = $('slots');
   ol.innerHTML = '';
@@ -1111,6 +1184,7 @@ $('mods').addEventListener('click', (e) => {
 $('mods').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');
   if (!li) return;
+  if (e.target.closest('[data-rom-pick]')) { romPick(); return; }   // (a chapter's "needs your own ROM": Pick ROM…)
   selectMod(L.selMod === li.dataset.id ? null : li.dataset.id);
   render();
 });
@@ -1149,6 +1223,24 @@ function hodmodNeedNote(m) {
     return `<span class="${on ? '' : 'warn'}" title="${why} The game starts only with it on (Game mods).">` +
       `${on ? '✓' : '⚠'} needs the game mod ${name}${id === 'time-limit' && tl ? ` (time limit ${tl})` : ''}${on ? '' : ': turn it on in Game mods'}</span>`;
   }).join(' · ');
+}
+// Tiles or a far background drawn from the player's own GBA / DS ROM (hodlib/romtiles.py): the chapter carries only
+// the recipe, and Install draws the art from the ROM the player picks here (one per game, kept in loader_data).
+function romNeedNote(m) {
+  return (m.needs_roms || []).map((r) => r.have
+    ? `<span title="Some of its tiles come from your own ${esc(r.name)} ROM; Install draws them from it.">✓ uses your ${esc(r.name)} ROM</span>`
+    : `<span class="warn" title="Some of its tiles come from a ${esc(r.name)} ROM, which the chapter does not carry. Pick your own copy (.gba / .nds, or a .zip of one); Install then draws them from it.">` +
+      `⚠ needs your own ${esc(r.name)} ROM <button type="button" class="ghost" data-rom-pick>Pick ROM…</button></span>`).join(' · ');
+}
+async function romPick() {
+  try {
+    const p = (await api('/api/browse', { kind: 'romtiles' })).path;
+    if (!p) return;
+    const r = await api('/api/romtiles/source', { path: p });
+    const g = (r.games || []).find((x) => x.game === r.game);
+    status(`ROM tiles: ${g ? g.name : r.game} will be read from ${p}`);
+    await refresh();
+  } catch (e) { status('ROM tiles: ' + e.message, true); }
 }
 function proxyNote(m) {
   return m.needs_proxy ? `<span class="warn" title="Some of its custom enemies are made from base-game enemies. The game finds them only through the HoD proxy (dxgi.dll), which this loader puts next to the game when you install. Without it those enemies are simply missing. Online, both players need the proxy and this level.">needs the HoD proxy (base-game custom enemies)</span>` : '';
@@ -1351,7 +1443,8 @@ function closeQuestion() {
   if (!L.state) return '';
   if (changes().length || hmChanges().length) return 'dirty';
   const ss = L.state.hodmod_session || {};
-  return L.state.game_running && Object.values(ss).some((v) => v.state === 'waiting'
+  const all = Object.values(ss).concat(...Object.values(L.state.instance_sessions || {}).map((s) => Object.values(s)));
+  return L.state.game_running && all.some((v) => v.state === 'waiting'
       || (v.state === 'applied' && (v.needs_loader !== false || v.checking)))
     ? 'playing' : '';
 }
@@ -1459,7 +1552,11 @@ document.addEventListener('drop', async (e) => {
     status(`Adding ${f.name}…`);
     try {
       const r = await api((game ? '/api/hodmods/upload?name=' : '/api/mods/upload?name=') + encodeURIComponent(f.name), f, true);
-      if (game) { selectHm(r.hodmod.id); status(r.hodmod.update ? `Added an update of ${r.hodmod.title}, which comes with the tools (used while it is newer than the tools' own; right-click it to remove the update)` : `Added the game mod ${r.hodmod.title} (off until you turn it on)`); }
+      if (game) {
+        const nw = r.hodmod.name_warnings || [];   // (hod.* names this engine doesn't have: luanames.py)
+        const note = nw.length ? ` · Note: ${nw.length} hod.* name${nw.length > 1 ? 's' : ''} its scripts use ${nw.length > 1 ? 'are' : 'is'} not in this HoD Tools' engine (a typo, or a newer engine's call), e.g. ${nw[0]}` : '';
+        selectHm(r.hodmod.id); status((r.hodmod.update ? `Added an update of ${r.hodmod.title}, which comes with the tools (used while it is newer than the tools' own; right-click it to remove the update)` : `Added the game mod ${r.hodmod.title} (off until you turn it on)`) + note, !!note);
+      }
       else if (!(await offerReplace(r, f.name))) { selectMod(r.mod.id); status(`Added ${r.mod.title}`); }
     } catch (er) { status(`${f.name}: ${er.message}`, true); }
   }
@@ -1770,7 +1867,8 @@ $('btn-play').onclick = async () => {
   try {
     const r = await api('/api/launch', {});
     L.launchKey = `${r.launch.time}|${r.launch.state}|${r.launch.msg}`;
-    status('Game: ' + r.launch.msg);
+    // (alert: said first and in red, e.g. code mods off for this start because this Python has no pefile)
+    status((r.launch.alert ? r.launch.alert + '. ' : '') + 'Game: ' + r.launch.msg, !!r.launch.alert);
     if (r.launch.state !== 'waiting') L.waitPlanKey = undefined;   // (no wait from this press: its plan is no baseline)
   } catch (e) { status(e.message, true); L.waitPlanKey = undefined; }
   finally { L.pressed = false; L.ownChange = false; $('btn-play').disabled = false; refresh(true).catch(() => {}); }
@@ -1840,6 +1938,51 @@ $('sv-groups').addEventListener('change', (e) => {
   svPreview();
 });
 $('sv-file').onchange = svLoad;
+// Character from a ROM (tools/charhost/romchar.py): pick a DS ROM, a character in it, a host; the server makes the mod,
+// adds it and takes its files from that ROM.
+const RC = { path: '', list: null };
+async function rcOpen() {
+  $('rc-note').textContent = '';
+  try {
+    if (!RC.list) RC.list = await api('/api/romchar/list', {});
+    $('rc-host').innerHTML = RC.list.hosts.map((h) => `<option value="${esc(h.id)}">${esc(h.title)}</option>`).join('');
+  } catch (e) { $('rc-note').textContent = e.message; }
+  $('dlg-romchar').showModal();
+}
+function rcChars(ids) {
+  const chars = RC.list.characters.filter((c) => ids.includes(c.id));
+  $('rc-char').innerHTML = chars.map((c) => `<option value="${esc(c.id)}" data-twin="${esc(c.twin)}">${esc(c.name)}</option>`).join('');
+  $('rc-char').disabled = $('rc-host').disabled = $('rc-build').disabled = !chars.length;
+  rcTwin();
+}
+function rcTwin() {
+  const o = $('rc-char').selectedOptions[0];
+  if (o) $('rc-host').value = o.dataset.twin;
+}
+$('btn-romchar').onclick = rcOpen;
+$('rc-close').onclick = () => $('dlg-romchar').close();
+$('rc-char').onchange = rcTwin;
+$('rc-pick').onclick = async () => {
+  try {
+    const { path } = await api('/api/browse', { kind: 'dump:nds-rom' });
+    if (!path) return;
+    const r = await api('/api/romchar/detect', { path });
+    RC.path = path;
+    $('rc-rom').textContent = `${r.game || r.code}: ${path}`;
+    $('rc-note').textContent = r.characters.length ? '' : `This ROM (${r.code}) holds none of the characters this makes yet.`;
+    rcChars(r.characters);
+  } catch (e) { $('rc-note').textContent = e.message; rcChars([]); }
+};
+$('rc-build').onclick = async () => {
+  $('rc-build').disabled = true;
+  $('rc-note').textContent = 'Making the character from your ROM (this takes a little while)…';
+  try {
+    const r = await api('/api/romchar/build', { path: RC.path, character: $('rc-char').value, host: $('rc-host').value });
+    $('rc-note').textContent = `Added "${r.hodmod.title}" (${r.info.frames} poses on ${r.info.pages} pages). Its files are being made from your ROM: turn it on under Game mods and press Install.`;
+    refresh(true);
+  } catch (e) { $('rc-note').textContent = e.message; }
+  $('rc-build').disabled = false;
+};
 $('btn-saves').onclick = async () => {
   $('sv-msg').textContent = '';
   try {
@@ -2353,6 +2496,12 @@ function renderOnline(s) {
   $('on-launch').classList.toggle('hidden', !(s.phase === 'hosting' || s.phase === 'joined'));
   $('on-launch').disabled = !s.own_address;
   $('on-leave').classList.toggle('hidden', !(inRoom || pending));
+  // (a local guest: another copy of the game on this PC with its own place in the room, once your game runs online)
+  const older = s.older || [], guests = s.guests || [];
+  $('on-guest-row').classList.toggle('hidden', s.phase !== 'playing');
+  $('on-guest').disabled = !!older.length || guests.length >= 5 || !!ON.guestBusy;
+  $('on-guest-note').textContent = older.length ? `${older.join(', ')} ${older.length === 1 ? 'has' : 'have'} an older Mod Loader: local guests need everyone on this version.`
+    : guests.length ? `Local guests here: instance ${guests.join(', ')}.` : '';
   const errs = Object.entries(s.bridge_errors || {}).map(([n, e]) => `127.66.0.${n}: ${e}`);
   renderRoomShare(s);
   if (!ON.steadyBusy) $('on-steady').checked = s.steady !== false;
@@ -2414,8 +2563,96 @@ $('on-copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('on-code-show').textContent); $('on-copy').textContent = 'Copied'; } catch (e) { $('on-copy').textContent = 'Select and copy'; }
   setTimeout(() => { $('on-copy').textContent = 'Copy'; }, 1500);
 };
+$('on-guest').onclick = async () => {
+  ON.guestBusy = true;
+  $('on-guest').disabled = true;
+  try { await onlineAct('/api/online/guest'); } finally { ON.guestBusy = false; }
+};
 $('on-launch').onclick = async () => {
   if (ON.last && ON.last.version_mismatch && !confirm('The room\'s host has a different game build, so the game may not show their team. Start anyway?')) return;
   const r = await onlineAct('/api/online/launch');
   if (!r.error) refresh(true);
 };
+
+// --- the live log (Mod log…): /api/proxylog tails the HoD proxy's log (proxylog.py); filtered here, never changed ---
+const LG = { lines: [], offset: 0, start: 0, timer: null, mods: new Set(), busy: false, gen: 0, again: false };
+const LG_RANK = { debug: 0, info: 1, engine: 1, proxy: 1, warn: 2, error: 3 };
+function lgShown(l) {
+  const mod = $('lg-mod').value, min = LG_RANK[$('lg-level').value], find = $('lg-find').value.toLowerCase();
+  if (mod === '-' ? l.mod : mod && l.mod !== mod) return false;
+  if ((LG_RANK[l.level] ?? 1) < min) return false;
+  return !find || l.text.toLowerCase().includes(find);
+}
+function lgRender() {
+  const out = $('lg-out'), shown = LG.lines.filter(lgShown).slice(-4000);
+  out.innerHTML = shown.map((l) => `<span class="l-${esc(l.level)}">${esc(l.text)}</span>`).join('\n');
+  if ($('lg-follow').checked) out.scrollTop = out.scrollHeight;
+  const sel = $('lg-mod'), have = new Set([...sel.options].map((o) => o.value));
+  for (const m of [...LG.mods].sort()) if (!have.has(m)) sel.add(new Option(m, m));
+}
+async function lgPoll() {
+  if (LG.busy) { LG.again = true; return; }   // (one read at a time; a restart meanwhile reads again after it)
+  LG.busy = true;
+  LG.again = false;
+  const gen = LG.gen;
+  try {
+    const ids = hmList().map((m) => m.id).join(',');
+    const r = await api(`/api/proxylog?start=${LG.start}&offset=${LG.offset}&mods=${encodeURIComponent(ids)}`);
+    if (gen !== LG.gen) return;   // (the view restarted while this was read: its answer is another start's)
+    if (r.reset) LG.lines = [];
+    LG.offset = r.offset;
+    if (r.lines.length) {
+      for (const l of r.lines) if (l.mod) LG.mods.add(l.mod);
+      const w = LG.reload, said = w && r.lines.find((l) => l.text.includes(`${w.id}: reload ${w.seq}: `));
+      if (said) { LG.reload = null; LG.note = said.text; }   // (the engine's answer to the last Reload, kept shown)
+      LG.lines.push(...r.lines);
+      if (LG.lines.length > 20000) LG.lines.splice(0, LG.lines.length - 20000);
+      lgRender();
+    }
+    if (LG.note) { $('lg-msg').textContent = LG.note; return; }
+    $('lg-msg').textContent = r.exists ? `${r.file}: ${(r.size / 1024).toFixed(1)} KB, written ${new Date(r.mtime * 1000).toLocaleString()}${LG.start ? '' : ' (read every second)'}`
+      : `${r.file}: none yet (the game writes it when it starts with the HoD proxy)`;
+  } catch (e) { if (gen === LG.gen) $('lg-msg').textContent = e.message; } finally {
+    LG.busy = false;
+    if (LG.again) lgPoll();
+  }
+}
+function lgRestart() { LG.gen++; LG.lines = []; LG.offset = 0; LG.start = Number($('lg-start').value); lgRender(); lgPoll(); }
+// Reload (spec v0.20 F): the running start's script mods with Debug on; the engine's answer shows here from the log
+async function lgReloadList() {
+  try {
+    const r = await api('/api/hodmods/reloadable'), sel = $('lg-reload-mod'), was = sel.value;
+    sel.innerHTML = '';
+    for (const m of r.mods) sel.add(new Option(`${m.title} (${m.when === 'now' ? 'at once' : 'at the next stage start'})`, m.id));
+    if (r.mods.some((m) => m.id === was)) sel.value = was;
+    $('lg-reload-row').hidden = !r.mods.length;
+  } catch (e) { $('lg-reload-row').hidden = true; }
+}
+$('lg-reload').onclick = async () => {
+  const id = $('lg-reload-mod').value;
+  if (!id) return;
+  $('lg-reload').disabled = true;
+  try {
+    const r = await api('/api/hodmods/reload', { id });
+    LG.reload = { id, seq: r.seq };
+    LG.note = `Reload ${r.seq} of ${id} asked (${r.changed.length ? r.changed.join(', ') : 'no file'} changed): ${r.when === 'now' ? 'at once' : 'at the next stage start'}; the game's answer shows here.`;
+    $('lg-msg').textContent = LG.note;
+    if (LG.start !== 0) { $('lg-start').value = '0'; lgRestart(); }
+  } catch (e) { LG.note = e.message; $('lg-msg').textContent = e.message; } finally { $('lg-reload').disabled = false; }
+};
+$('btn-log').onclick = () => {
+  $('dlg-log').showModal();
+  LG.note = '';
+  lgReloadList();
+  lgRestart();
+  clearInterval(LG.timer);
+  LG.timer = setInterval(() => { if (LG.start === 0) lgPoll(); }, 1000);
+};
+$('lg-start').onchange = lgRestart;
+for (const id of ['lg-mod', 'lg-level', 'lg-find']) $(id).oninput = lgRender;
+$('lg-clear').onclick = () => { LG.lines = []; lgRender(); };
+$('lg-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(LG.lines.filter(lgShown).map((l) => l.text).join('\n')); $('lg-msg').textContent = 'Copied.'; } catch (e) { $('lg-msg').textContent = e.message; }
+};
+$('lg-close').onclick = () => $('dlg-log').close();
+$('dlg-log').onclose = () => { clearInterval(LG.timer); LG.timer = null; };

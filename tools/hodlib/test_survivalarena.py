@@ -160,6 +160,16 @@ g = FakeGame(LIST, mode=sa.SURVIVAL)
 g.guest = (lambda orig: (lambda a, n: None if a == sa.SET_PATH else orig(a, n)))(g.guest)
 w = sa.Watcher(g, "stage31_99")
 ok("a failed read of the build check: nothing yet, no refusal", w.tick() is None and not w.checked and not g.writes)
+g = FakeGame(LIST, mode=sa.SURVIVAL, path=bytes(len(sa.SET_PATH_TEXT)))
+w = sa.Watcher(g, "stage31_99")
+ok("the build check reading zeros (memory not filled yet): nothing yet, no refusal",
+   w.tick() is None and not w.checked and not g.writes)
+for k, b in enumerate(sa.SET_PATH_TEXT):
+    g.mem[sa.SET_PATH + k] = b
+ok("... and once it is filled, the swap", w.tick() == "swapped" and w.checked)
+g = FakeGame(LIST, mode=sa.SURVIVAL, path=b"stage/survival_set.dax")
+g.put32(sa.STAGE_MANAGER, 0)
+ok("no build check before the stage manager is there (no early refusal)", sa.Watcher(g, "stage31_99").tick() is None)
 g = FakeGame(LIST, mode=sa.SURVIVAL)
 g.put32(g.mgr + sa.OFF_LIST_END, g.lst + 4 * 1000)
 ok("a damaged list length writes nothing", sa.Watcher(g, "stage31_99").tick() is None and not g.writes)

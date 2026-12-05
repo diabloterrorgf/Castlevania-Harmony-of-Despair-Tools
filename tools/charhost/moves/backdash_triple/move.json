@@ -1,0 +1,15 @@
+{
+ "id": "backdash_triple",
+ "name": "Chained backdash",
+ "summary": "The game's own backdash, chained: press backdash again during one to start the next at once, up to the count, then a short rest. Optionally longer or shorter backdashes.",
+ "kind": "modifier",
+ "states": 0,
+ "trigger": "backdash",
+ "triggers": ["backdash"],
+ "motions": {},
+ "params": {
+  "count": {"default": 3, "min": 2, "max": 5, "whole": true, "label": "Backdashes in a row"},
+  "rest": {"default": 0.5, "min": 0.0, "max": 2.0, "label": "Rest after the last one (s)"},
+  "distance": {"default": 1.0, "min": 0.5, "max": 2.0, "label": "Backdash speed and distance (times the native)"}
+ }
+}

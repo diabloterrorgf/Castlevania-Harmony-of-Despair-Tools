@@ -1,0 +1,123 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-pc-icons",
+ "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000005",
+ "version": 1,
+ "title": "Example: item icons from Touhou Luna Nights and Gestalt: Steam & Cinder (Steam)",
+ "summary": "Example for mod makers: two pc-game sources (the player's own installed Touhou Luna Nights and Gestalt: Steam & Cinder, Steam) and two rom-icon recipes on the item sub sheet: Sakuya's pocket watch (the sprite item_time_up, 24x28 shrunk to 14x16) in cell 90, a sword from Gestalt's 16x16 gear icon set (iconset_16x16_gear_weapons, the top-left 16x16) in cell 91. The cells are free ones: an item shows them once a mod points its icon number there. Nothing is shipped; the installs are only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "file-overlay",
+  "pcgame-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "luna",
+    "kind": "pc-game",
+    "label": "Touhou Luna Nights (Steam) install",
+    "hint": "Choose touhou_luna_nights.exe in the game's folder.",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "LUNANIGHTS-STEAM",
+      "files": {
+       "touhou_luna_nights.exe": "866d17df7f00819d99fe1954fcf6e47c223483c50aa116a17683bc49e2a291f0"
+      }
+     }
+    ]
+   },
+   {
+    "id": "gestalt",
+    "kind": "pc-game",
+    "label": "Gestalt: Steam & Cinder (Steam) install",
+    "hint": "Choose Gestalt.exe in the game's folder.",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "GESTALT-STEAM",
+      "files": {
+       "GameAssembly.dll": "aa494310e168cdd075d0d605c4d9523d63cf4f34a76f41828fa2679af6e164c9"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/luna/item_time_up.frames",
+    "from": "luna",
+    "get": {
+     "path": "data.win/sprites/item_time_up"
+    },
+    "sha256": "e2971f0725af02b41c0837fbb94a3b74a8f8dc7944b54249ca7e4264cfd0846c"
+   },
+   {
+    "name": "raw/gestalt/iconset_16x16_gear_weapons.frames",
+    "from": "gestalt",
+    "get": {
+     "path": "Gestalt_Data/sharedassets0.assets/textures/iconset_16x16_gear_weapons"
+    },
+    "sha256": "d57616836eef41dbc35b8f3d1306b9cee12a074ab80a9fca29e7a0643a9bcff5"
+   }
+  ],
+  "make": []
+ },
+ "overlays": [
+  {
+   "id": "icon-luna",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "6ff8a31bec04bee0b9a616c7552efe7cc4c418eaf26093e513e48dba68407750",
+   "sha256": "0c8688a49fe95d993bf18a70f07ff2e00d2f0612ab91e97fc83d93a4010ae7a0",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "LUNANIGHTS-STEAM",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 90,
+       "file": "data.win/sprites/item_time_up",
+       "size": [
+        14,
+        16
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "icon-gestalt",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "0c8688a49fe95d993bf18a70f07ff2e00d2f0612ab91e97fc83d93a4010ae7a0",
+   "sha256": "7f5e529183bd7c7a8ec6ddd4992fc1bb88226f62eb95f586d5ccc5a923c7a83f",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "GESTALT-STEAM",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 91,
+       "file": "Gestalt_Data/sharedassets0.assets/textures/iconset_16x16_gear_weapons",
+       "rect": [
+        0,
+        0,
+        16,
+        16
+       ]
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

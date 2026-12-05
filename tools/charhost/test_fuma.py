@@ -8,7 +8,9 @@ vtable; the per-seat patches for seats 12-15 (his private id function li r3,<sea
 silent) and no package_files patch (his entry 147 already answers 1: a DLC character); the three own_weapon imm16
 patches (the four cmplwi 0x90 against his sword's index 144) taking the package's weapon index; the word patch
 wave_request (the three wave shot requests name 144, the wave shot's registry id) and wave_level (the init's li r5,-1
-for ctrl+752 becomes li r5,0); the free motion ids;
+for ctrl+752 becomes li r5,0); base_id_sites at 8244D4E8's two id tests (0x8244D518, 0x8244D5E4: the host answers
+11 there, so the exe sets its wave level 0/1/2 as Getsu's; checked against the generated exe code when
+present); the free motion ids;
 his sword art (DLC 16's p_wpad, one page); a fuma host entry with every native_off group, and commands refused (no
 command table). With the development checkout's game (skipped cleanly without it): dllFuma.dll and player_fuma.def
 against the template, the seat clones 12-15 (the id answers the seat, entry 147 li r3,1, the body name in place, the
@@ -18,7 +20,9 @@ four compares naming the package's weapon index), find_id_vtable on the plain cl
 slot and class 17, the record's weapon, his three DLC 16 sub-weapons opened for the seat, no voice bank).
 """
 import copy
+import glob
 import os
+import re
 import struct
 import sys
 
@@ -48,6 +52,9 @@ FUMA_FREE = [197, 198, 199, 200, 201, 203, 205, 206, 207, 208, 209, 210, 211, 21
              221, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 241, 242, 243, 245, 246, 247, 248, 249,
              250, 254, 257, 258, 260, 261, 262, 263, 264, 265, 266, 267]
 GROUPS = ["subweapon", "weapon_y", "weapon_x", "action_53"]
+SETTER = 0x147B8       # (ctrl vtable entry 136, vt+544: stw r4,752(r3); blr, the wave level's setter)
+LEVEL_SITES = {0x8244D518: 0x8244D4E8, 0x8244D5E4: 0x8244D4E8}   # (base_id_sites: return address -> function)
+GEN = os.path.join(REPO, "recomps", "wrexxial", "HarmonyRecomp", "generated", "default")
 WEAPON = 0x9E         # (the test character's weapon index, make_test_character MODS["fuma"])
 
 
@@ -167,6 +174,46 @@ def patches(t):
           "def rows: the model folder the body's path, 3 collection ids (to +0x98), weapon item 0xC3")
 
 
+def id_sites(t):
+    """Fix 3: the exe's 8244D4E8 sets the wave level (ctrl+752, through the module's setter vt+544) only for character
+    ids 10-11; base_id_sites makes a host answer the module's id 11 at exactly its two id tests, its seat elsewhere."""
+    got = {T.num(s["lr"]): T.num(s["function"]) for s in t.get("base_id_sites", [])}
+    check(got == LEVEL_SITES, "base_id_sites: 8244D4E8's two id tests (0x8244D518, 0x8244D5E4), nothing else")
+    check(T.validate(t) == [] and t["module"]["character_id"] == 11,
+          "the sites pass the schema; the id answered there is the module's 11")
+    refused(t, lambda c: c["base_id_sites"][0].update(lr="0x8244D51A"), "not word-aligned", "an unaligned site")
+    refused(t, lambda c: c["base_id_sites"][1].update(lr="0x8244D518"), "named twice", "a site named twice")
+    refused(t, lambda c: c["base_id_sites"][0].update(function="0x8244D520"), "after its function's start",
+            "a site before its function")
+    refused(t, lambda c: c["base_id_sites"][0].update(lr="0x9244D518"), "not a number in", "a site outside the exe")
+    if not os.path.isdir(GEN):
+        print("skip  the sites against the generated exe code (no %s)" % GEN)
+        return
+    body = None
+    for f in glob.glob(os.path.join(GEN, "*.cpp")):
+        txt = open(f, encoding="utf-8", errors="replace").read()
+        k = txt.find("DEFINE_REX_FUNC(sub_8244D4E8) {")
+        if k >= 0:
+            body = txt[k:txt.find("\n}", k)]
+            break
+    if body is None:
+        check(False, "8244D4E8 in the generated exe code")
+        return
+    asm = [ln.strip()[3:] for ln in body.splitlines() if ln.strip().startswith("// ")]
+    lrs = re.findall(r"ctx\.lr = 0x([0-9A-F]+);", body)
+    after = {}
+    for lr in LEVEL_SITES:   # (the two asm lines after each site: the id compares)
+        m = re.search(r"ctx\.lr = 0x%08X;(?:.*\n){1,4}?\s*// (cmpwi cr6,r3,10)\s*\n(?:.*\n){1,4}?\s*// (cmpwi cr6,r3,11)"
+                      % lr, body)
+        after[lr] = bool(m)
+    check(all(after.values()) and len([x for x in lrs if int(x, 16) in LEVEL_SITES]) == 2,
+          "each site returns from the ctrl's vt+576 call and the exe compares the id with 10 and 11 (%s)" % after)
+    check(asm.count("lwz r11,576(r11)") == 2 and asm.count("lwz r11,544(r11)") == 2 and asm.count("li r4,-1") == 1 and
+          "bl 0x8245d320" in asm and "lwz r3,2348(r29)" in asm and asm.count("cmplwi cr6,r11,20") == 1,
+          "8244D4E8: two id reads (vt+576), two setter calls (vt+544: -1, then 0/1/2), the level from 8245D320 "
+          "over entity+2348, threshold 20; no other id test there")
+
+
 def motions(t):
     check(T.free_motions(t) == FUMA_FREE and len(FUMA_FREE) == 54, "host:fuma's 54 free motion ids")
     used = {73, 74, 75, 202, 204, 220, 222, 223, 236, 237, 238, 239, 240, 244, 251, 252, 253, 255, 256, 259}
@@ -219,11 +266,16 @@ def real(t):
           all(u32(image, r) == cmp_word(g, 0x90) for r, g in CMP.items()) and
           all(u32(image, r) == LWZ_R4 and u32(image, r + 4) >> 26 == 18 for r in REQ) and
           u32(image, LEVEL) == LI_R5_M1 and u32(image, 0x11ACC) == 0x90A302F0 and
-          not any(u32(image, 0x25F0 + 4 * k) for k in range(114)),
+          not any(u32(image, 0x25F0 + 4 * k) for k in range(114)) and
+          u32(image, VT + 4 * 136) == base0 + SETTER and
+          image[SETTER:SETTER + 8].hex() == "908302f04e800020" and
+          image[u32(image, VT + 4 * 235) - base0:][:8].hex() == "386000034e800020" and
+          u32(image, VT + 4 * 144) == base0 + ID,
           "the plain image: the id function referred to by entries 143/144 only; entry 147 -> li r3,1; 145/146/274/"
           "286/287 -> li r3,0 (no bank path); the four cmplwi 0x90; the three lwz r4,0x138(r11) each before a bl; li r5,-1 "
           "for stw r5,0x2F0(r3); the "
-          "voice cue table all 0")
+          "voice cue table all 0; the wave level setter entry 136 (vt+544) -> rva 0x147B8 stw r4,752(r3); entry 235 "
+          "(vt+940) answers 3; entry 144 (vt+576) the id function")
     for seat in T.SEATS:
         base = pm.seat_constants(seat)["image_base"]
         try:
@@ -327,6 +379,7 @@ if __name__ == "__main__":
     schema(tt)
     motions(tt)
     patches(tt)
+    id_sites(tt)
     host_entry()
     real(tt)
     test_character()

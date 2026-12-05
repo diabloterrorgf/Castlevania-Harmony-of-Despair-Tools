@@ -46,6 +46,7 @@ namespace redirects {
 struct Entry {
   std::wstring real;          // the replacement (absolute, as written in the table; longp's \\?\ form past 240 chars)
   WIN32_FILE_ATTRIBUTE_DATA info;   // its attributes, times and size, read when the table is read
+  const Entry* volatile over = nullptr;   // an alias in force (set_alias, the roster): what this path serves instead
 };
 struct VDir {
   WIN32_FILE_ATTRIBUTE_DATA info;   // what it answers: its nearest real folder's, as a folder
@@ -62,6 +63,7 @@ struct Table {
   std::unordered_map<std::wstring, int> dirs;                     // normalised folders with a listed entry (1)
   std::unordered_map<std::wstring, VDir> vdirs;                   // normalised new folders
   std::wstring root_game;                                         // the game data root (normalised)
+  std::wstring root_update, root_content;                         // (normalised; empty when not given)
 };
 static const char kNewFolders[] = "hodredirects new-folders";   // (the Mod Loader looks for these bytes)
 
@@ -321,6 +323,7 @@ static void load_table() {
   if (!header) return off("the table is empty");
   if (root_game.empty() && !guess_game_root(root_game)) return off("no \"root game\" line, and the game data folder was not found");
   t->root_game = root_game;
+  t->root_update = root_update, t->root_content = root_content;
   if (rows.size() > 200000) return off("more than 200000 files");
   const std::wstring base_pre = base.back() == L'\\' ? base : base + L"\\";
   const std::wstring final_pre = base_final.back() == L'\\' ? base_final : base_final + L"\\";
@@ -463,16 +466,27 @@ static BOOL CALLBACK load_once(PINIT_ONCE, PVOID, PVOID*) {
   SetLastError(keep);
   return TRUE;
 }
-// the entry for a path the runtime names, or null (not listed, or the table is off)
+static volatile LONG g_alias_disk_n;   // (aliased paths not in the table: set_alias)
+static const Entry* find_disk_alias(const std::wstring& k);
+// what an entry serves now: its alias when one is in force (set_alias), else itself
+static const Entry* cur(const Entry* e) {
+  const Entry* o = e ? e->over : nullptr;
+  return o ? o : e;
+}
+// the entry for a path the runtime names (its alias when one is in force), or null (not listed, or the table is off)
 static const Entry* find(const wchar_t* p, std::wstring* key_out = nullptr) {
   InitOnceExecuteOnce(&g_once, load_once, nullptr, nullptr);
-  if (!g_t || !p) return nullptr;
+  if (!p || (!g_t && !g_alias_disk_n)) return nullptr;
   std::wstring k;
   if (!norm(p, k)) return nullptr;
-  auto it = g_t->files.find(k);
-  if (it == g_t->files.end()) return nullptr;
+  auto it = g_t ? g_t->files.find(k) : decltype(g_t->files.end()){};
+  if (!g_t || it == g_t->files.end()) {
+    const Entry* d = find_disk_alias(k);   // (a file on disk with an alias in force: the roster)
+    if (d && key_out) *key_out = std::move(k);
+    return d;
+  }
   if (key_out) *key_out = std::move(k);
-  return &it->second;
+  return cur(&it->second);
 }
 
 // a game data file as the game would open it (rel: "data/...", relative to the game data root, no . or ..): true with
@@ -525,6 +539,90 @@ static const VDir* find_vdir(const wchar_t* p) {
 static void set_errno(int e) {
   if (g_errno) *g_errno() = e;
 }
+// ---- aliases (the roster, CHARACTER_ROSTER_DESIGN.md §2 R-b, §7): a game path re-pointed at run time
+// game: the absolute path the runtime names (normalised here); real: the absolute file it is to serve from now on; real
+// null or empty: back to what it served at boot. The path must be one the runtime listed at boot: a line of the table,
+// or a file on disk (a stock game file, or a package's file): a new path can't appear later. The replacement must be
+// exactly the size the runtime listed (it keeps each file's boot size, rexglue HostPathEntry::size_, and reads that
+// many bytes). The caller checks that real lies in its own data folder. Entries made here are never freed (pointers
+// stay valid for calls that found the old one). Meant for the select screen: a file already open keeps its handle.
+static SRWLOCK g_alias_lock = SRWLOCK_INIT;
+static std::unordered_map<std::wstring, const Entry*>* g_alias_made;   // (heap; real path -> its entry, reused)
+static std::unordered_map<std::wstring, Entry*>* g_alias_disk;         // (heap; aliased paths not in the table)
+// a path not in the table with an alias in force (find's second look), or null
+static const Entry* find_disk_alias(const std::wstring& k) {
+  if (!g_alias_disk_n) return nullptr;
+  AcquireSRWLockShared(&g_alias_lock);
+  const Entry* r = nullptr;
+  if (g_alias_disk) {
+    auto it = g_alias_disk->find(k);
+    if (it != g_alias_disk->end() && it->second->over) r = it->second->over;
+  }
+  ReleaseSRWLockShared(&g_alias_lock);
+  return r;
+}
+static bool set_alias(const wchar_t* game, const wchar_t* real, const char** why, bool dry = false) {   // (dry: checks only)
+  if (g_installed) InitOnceExecuteOnce(&g_once, load_once, nullptr, nullptr);
+  if (!g_installed) return *why = "redirects are not installed", false;
+  std::wstring key;
+  if (!game || !norm(game, key)) return *why = "the game path is not an absolute path without . or ..", false;
+  bool clear = !real || !*real;
+  std::wstring rn, lp;
+  if (!clear) {
+    if (!norm(real, rn)) return *why = "the replacement is not an absolute path without . or ..", false;
+    lp = longp(real);
+  }
+  AcquireSRWLockExclusive(&g_alias_lock);
+  const char* err = nullptr;
+  Entry* base = nullptr;
+  if (g_t) {
+    auto it = g_t->files.find(key);
+    if (it != g_t->files.end()) base = &it->second;
+  }
+  if (!base) {
+    if (!g_alias_disk) g_alias_disk = new std::unordered_map<std::wstring, Entry*>();
+    auto it = g_alias_disk->find(key);
+    if (it != g_alias_disk->end()) {
+      base = it->second;
+    } else if (!clear) {
+      Entry* n = new Entry{longp(key), {}};
+      if (!o_GetFileAttributesExW(n->real.c_str(), GetFileExInfoStandard, &n->info) ||
+          (n->info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        delete n;
+        err = "the game path is neither a line of the redirect table nor a file on disk";
+      } else {
+        g_alias_disk->emplace(key, n);
+        InterlockedIncrement(&g_alias_disk_n);
+        base = n;
+      }
+    }
+  }
+  const Entry* e = nullptr;
+  if (!err && base && !clear && _wcsicmp(lp.c_str(), base->real.c_str())) {   // (its own file: no alias)
+    if (!g_alias_made) g_alias_made = new std::unordered_map<std::wstring, const Entry*>();
+    auto m = g_alias_made->find(rn);
+    if (m != g_alias_made->end()) {
+      e = m->second;
+    } else {
+      Entry* n = new Entry{lp, {}};
+      if (!o_GetFileAttributesExW(n->real.c_str(), GetFileExInfoStandard, &n->info) ||
+          (n->info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        delete n;
+        err = "the replacement file is missing";
+      } else {
+        g_alias_made->emplace(rn, n);
+        e = n;
+      }
+    }
+    if (e && (e->info.nFileSizeHigh != base->info.nFileSizeHigh || e->info.nFileSizeLow != base->info.nFileSizeLow))
+      e = nullptr, err = "the replacement's size differs from the file the runtime listed at boot";
+  }
+  if (!err && base && !dry) base->over = e;   // (null: what it served at boot)
+  ReleaseSRWLockExclusive(&g_alias_lock);
+  if (err) *why = err;
+  return !err;
+}
+
 static volatile LONG g_events;   // (the first 50 redirect events are logged)
 static void event(const char* what, const wchar_t* p) {
   LONG n = InterlockedIncrement(&g_events);
@@ -563,6 +661,13 @@ static HANDLE WINAPI h_CreateFileW(LPCWSTR p, DWORD acc, DWORD share, LPSECURITY
   if ((acc & w) && !racc) racc = GENERIC_READ;
   if (acc & w) event("opened read-only (write access dropped):", p);
   HANDLE h = o_CreateFileW(e->real.c_str(), racc, share | FILE_SHARE_READ, sa, OPEN_EXISTING, fl, t);
+#if HOD_ROSTER_PROBE
+  {   // (the roster probe, R3: every open of a listed player file, and what it served)
+    static volatile LONG n_watch;
+    if (p && wcsstr(p, L"player") && InterlockedIncrement(&n_watch) <= 400)
+      logf("roster-probe: open %s -> %s", u8(p).c_str(), u8(e->real).c_str());
+  }
+#endif
   if (h == INVALID_HANDLE_VALUE) {
     DWORD err = GetLastError();
     if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {   // (removed meanwhile: stock, read-only)
@@ -624,7 +729,7 @@ static void fix_entry(const std::wstring& dir, WIN32_FIND_DATAW* fd) {
   if (!norm((dir + L"\\" + name).c_str(), k)) return;
   auto it = g_t->files.find(k);
   if (it == g_t->files.end()) return;
-  const WIN32_FILE_ATTRIBUTE_DATA& i = it->second.info;
+  const WIN32_FILE_ATTRIBUTE_DATA& i = cur(&it->second)->info;
   fd->nFileSizeHigh = i.nFileSizeHigh;
   fd->nFileSizeLow = i.nFileSizeLow;
   fd->ftCreationTime = i.ftCreationTime;
@@ -646,7 +751,7 @@ static void fill_info(const WIN32_FILE_ATTRIBUTE_DATA& i, const wchar_t* name, b
 static void fill_added(const Added& a, WIN32_FIND_DATAW* fd) {
   if (a.d) return fill_info(a.d->info, a.name.c_str(), true, fd);
   memset(fd, 0, sizeof *fd);
-  const WIN32_FILE_ATTRIBUTE_DATA& i = a.e->info;
+  const WIN32_FILE_ATTRIBUTE_DATA& i = cur(a.e)->info;
   fd->dwFileAttributes = i.dwFileAttributes & ~FILE_ATTRIBUTE_DIRECTORY;
   fd->ftCreationTime = i.ftCreationTime;
   fd->ftLastAccessTime = i.ftLastAccessTime;

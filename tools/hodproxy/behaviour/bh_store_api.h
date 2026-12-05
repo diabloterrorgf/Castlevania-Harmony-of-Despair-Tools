@@ -43,7 +43,7 @@ static bool store_put(Mod& m, const char* k, size_t kn, StoreText* t, const char
   else if (!store_writable(m)) *why = "read-only";
   else {
     int i = smap_find(st->live, k, kn);
-    if (t && i < 0 && st->live.n >= kStoreMaxKeys) *why = "store full (1,024 keys)";
+    if (t && i < 0 && st->live.n >= kStoreMaxKeys) *why = "store full (16,384 keys)";
     else if (t && smap_size_with(st->live, k, kn, t->len) > kStoreMaxBytes) *why = "store full";
     else if (!t && i < 0) ok = true;   // (nothing to delete)
     else if (!store_before_change(st)) *why = "no memory";

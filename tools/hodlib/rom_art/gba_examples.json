@@ -1,0 +1,1341 @@
+{
+ "about": [
+  "Example recipes for the GBA Harmony of Dissonance and Aria of Sorrow releases (ROM_ART_RECIPES.md 13):",
+  "each is a rom-sprite or rom-icon entry's params for one release (its game code is the key's end). A recipe for ACHE",
+  "runs on the European ACHP too (it keeps the USA offsets); BXKE-/BXKP- are the two games on the Double Pack carts. The offsets were found on each release's dump and checked:",
+  "every release draws the same pixels (hodlib/test_gba_art.py)."
+ ],
+ "rom-sprite": {
+  "juste-ACHE": {
+   "rom": "ACHE",
+   "sources": {
+    "juste": {
+     "format": "gba-sprite",
+     "sprite": "0x132990",
+     "gfx_list": "0xe1b80",
+     "palettes": "0x124104",
+     "anims": {
+      "at": "0x4b1ad0",
+      "count": 52
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_juste.opd",
+     "pages": "f_juste",
+     "col": "c_juste.col",
+     "to": "package:data/juste/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "juste",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "juste",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 1,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 2,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 3,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 4,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 5,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 6,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 7,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 8,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 9,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 10,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 11,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "juste-ACHJ": {
+   "rom": "ACHJ",
+   "sources": {
+    "juste": {
+     "format": "gba-sprite",
+     "sprite": "0x12a0a0",
+     "gfx_list": "0xd9290",
+     "palettes": "0x11b814",
+     "anims": {
+      "at": "0x4b2330",
+      "count": 52
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_juste.opd",
+     "pages": "f_juste",
+     "col": "c_juste.col",
+     "to": "package:data/juste/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "juste",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "juste",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 1,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 2,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 3,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 4,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 5,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 6,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 7,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 8,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 9,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 10,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 11,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "juste-BXKE-ACH": {
+   "rom": "BXKE-ACH",
+   "sources": {
+    "juste": {
+     "format": "gba-sprite",
+     "sprite": "0x1b24b0",
+     "gfx_list": "0x1616a0",
+     "palettes": "0x1a3c24",
+     "anims": {
+      "at": "0x5315f0",
+      "count": 52
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_juste.opd",
+     "pages": "f_juste",
+     "col": "c_juste.col",
+     "to": "package:data/juste/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "juste",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "juste",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 1,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 2,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 3,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 4,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 5,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 6,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 7,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 8,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 9,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 10,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 11,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "juste-BXKP-ACH": {
+   "rom": "BXKP-ACH",
+   "sources": {
+    "juste": {
+     "format": "gba-sprite",
+     "sprite": "0x1b24b0",
+     "gfx_list": "0x1616a0",
+     "palettes": "0x1a3c24",
+     "anims": {
+      "at": "0x5315f0",
+      "count": 52
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_juste.opd",
+     "pages": "f_juste",
+     "col": "c_juste.col",
+     "to": "package:data/juste/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "juste",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "juste",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 0,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 1,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 2,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 3,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 4,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 5,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 6,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 7,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 8,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 9,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 10,
+       "trim": true
+      },
+      {
+       "src": "juste",
+       "frame": 11,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "soma-A2CE": {
+   "rom": "A2CE",
+   "sources": {
+    "soma": {
+     "format": "gba-cells",
+     "gfx_list": "0xe11d4",
+     "palettes": "0x2097d4",
+     "cell": [
+      64,
+      64
+     ],
+     "origin": [
+      -32,
+      -47
+     ],
+     "anims": {
+      "at": "0x639660",
+      "count": 83
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_soma.opd",
+     "pages": "f_soma",
+     "col": "c_soma.col",
+     "to": "package:data/soma/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "soma",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "soma",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 1,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 2,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 3,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 4,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 5,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 6,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 7,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 8,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 9,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 10,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 11,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 12,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 13,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 14,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 15,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 16,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "soma-A2CP": {
+   "rom": "A2CP",
+   "sources": {
+    "soma": {
+     "format": "gba-cells",
+     "gfx_list": "0xe11e8",
+     "palettes": "0x2097e8",
+     "cell": [
+      64,
+      64
+     ],
+     "origin": [
+      -32,
+      -47
+     ],
+     "anims": {
+      "at": "0x6396b8",
+      "count": 83
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_soma.opd",
+     "pages": "f_soma",
+     "col": "c_soma.col",
+     "to": "package:data/soma/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "soma",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "soma",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 1,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 2,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 3,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 4,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 5,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 6,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 7,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 8,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 9,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 10,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 11,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 12,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 13,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 14,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 15,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 16,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "soma-A2CJ": {
+   "rom": "A2CJ",
+   "sources": {
+    "soma": {
+     "format": "gba-cells",
+     "gfx_list": "0xdf71c",
+     "palettes": "0x1cf8a0",
+     "cell": [
+      64,
+      64
+     ],
+     "origin": [
+      -32,
+      -47
+     ],
+     "anims": {
+      "at": "0x5fd67c",
+      "count": 83
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_soma.opd",
+     "pages": "f_soma",
+     "col": "c_soma.col",
+     "to": "package:data/soma/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "soma",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "soma",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 1,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 2,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 3,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 4,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 5,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 6,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 7,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 8,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 9,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 10,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 11,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 12,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 13,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 14,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 15,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 16,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "soma-BXKE-A2C": {
+   "rom": "BXKE-A2C",
+   "sources": {
+    "soma": {
+     "format": "gba-cells",
+     "gfx_list": "0x8e10d4",
+     "palettes": "0xa26980",
+     "cell": [
+      64,
+      64
+     ],
+     "origin": [
+      -32,
+      -47
+     ],
+     "anims": {
+      "at": "0xe4fe70",
+      "count": 83
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_soma.opd",
+     "pages": "f_soma",
+     "col": "c_soma.col",
+     "to": "package:data/soma/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "soma",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "soma",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 1,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 2,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 3,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 4,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 5,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 6,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 7,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 8,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 9,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 10,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 11,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 12,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 13,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 14,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 15,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 16,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  },
+  "soma-BXKP-A2C": {
+   "rom": "BXKP-A2C",
+   "sources": {
+    "soma": {
+     "format": "gba-cells",
+     "gfx_list": "0x8e10e8",
+     "palettes": "0xa26994",
+     "cell": [
+      64,
+      64
+     ],
+     "origin": [
+      -32,
+      -47
+     ],
+     "anims": {
+      "at": "0xe4fec8",
+      "count": 83
+     }
+    }
+   },
+   "template": {
+    "opd": "opd/skill/rbc/p_rbc08.opd",
+    "csr": "opd/skill/rbc/f_rbc08.csr",
+    "col": "opd/skill/rbc/c_rbc08.col"
+   },
+   "sprites": [
+    {
+     "opd": "p_soma.opd",
+     "pages": "f_soma",
+     "col": "c_soma.col",
+     "to": "package:data/soma/",
+     "pack": "rows",
+     "palettes": [
+      {
+       "src": "soma",
+       "index": 0
+      }
+     ],
+     "frames": [
+      {
+       "src": "soma",
+       "anim": 0,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 0,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 1,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 2,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 3,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 4,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 5,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 6,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 7,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 8,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 9,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 10,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 11,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 12,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 13,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 14,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 15,
+       "trim": true
+      },
+      {
+       "src": "soma",
+       "anim": 1,
+       "step": 16,
+       "trim": true
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "rom-icon": {
+  "fire-book-ACHE": {
+   "rom": "ACHE",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 85,
+     "pages": [
+      "0xe8a04",
+      "0xeaa08",
+      "0xeca0c",
+      "0xeea10"
+     ],
+     "palettes": "0x124104",
+     "icon": 87,
+     "palette": 2
+    }
+   ]
+  },
+  "fire-book-ACHJ": {
+   "rom": "ACHJ",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 85,
+     "pages": [
+      "0xe0114",
+      "0xe2118",
+      "0xe411c",
+      "0xe6120"
+     ],
+     "palettes": "0x11b814",
+     "icon": 87,
+     "palette": 2
+    }
+   ]
+  },
+  "fire-book-BXKE-ACH": {
+   "rom": "BXKE-ACH",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 85,
+     "pages": [
+      "0x168524",
+      "0x16a528",
+      "0x16c52c",
+      "0x16e530"
+     ],
+     "palettes": "0x1a3c24",
+     "icon": 87,
+     "palette": 2
+    }
+   ]
+  },
+  "fire-book-BXKP-ACH": {
+   "rom": "BXKP-ACH",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 85,
+     "pages": [
+      "0x168524",
+      "0x16a528",
+      "0x16c52c",
+      "0x16e530"
+     ],
+     "palettes": "0x1a3c24",
+     "icon": 87,
+     "palette": 2
+    }
+   ]
+  },
+  "short-sword-A2CE": {
+   "rom": "A2CE",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 86,
+     "pages": [
+      "0x1c5e00",
+      "0x1c7e04",
+      "0x1c9e08"
+     ],
+     "palettes": "0x2099fc",
+     "icon": 64,
+     "palette": 2
+    }
+   ]
+  },
+  "short-sword-A2CP": {
+   "rom": "A2CP",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 86,
+     "pages": [
+      "0x1c5e14",
+      "0x1c7e18",
+      "0x1c9e1c"
+     ],
+     "palettes": "0x209a10",
+     "icon": 64,
+     "palette": 2
+    }
+   ]
+  },
+  "short-sword-A2CJ": {
+   "rom": "A2CJ",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 86,
+     "pages": [
+      "0x1a0cd4",
+      "0x1a2cd8",
+      "0x1a4cdc"
+     ],
+     "palettes": "0x1cfac8",
+     "icon": 64,
+     "palette": 2
+    }
+   ]
+  },
+  "short-sword-BXKE-A2C": {
+   "rom": "BXKE-A2C",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 86,
+     "pages": [
+      "0x9c9d30",
+      "0x9cbd34",
+      "0x9cdd38"
+     ],
+     "palettes": "0xa26ba8",
+     "icon": 64,
+     "palette": 2
+    }
+   ]
+  },
+  "short-sword-BXKP-A2C": {
+   "rom": "BXKP-A2C",
+   "sheet": "sub",
+   "icons": [
+    {
+     "cell": 86,
+     "pages": [
+      "0x9c9d44",
+      "0x9cbd48",
+      "0x9cdd4c"
+     ],
+     "palettes": "0xa26bbc",
+     "icon": 64,
+     "palette": 2
+    }
+   ]
+  }
+ }
+}

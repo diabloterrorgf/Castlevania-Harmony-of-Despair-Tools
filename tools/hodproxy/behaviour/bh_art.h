@@ -1,5 +1,6 @@
 // bh_art.h: the sprite loader and draw the engine's hod.draw path uses (audit A1, 2026-12-01: moved here unchanged
-// from glyphs.h, whose art still uses it). A sprite the Mod Loader serves as a game file (redirects.h), loaded with
+// from glyphs.h, whose art still uses it). A sprite the Mod Loader serves as a game file (redirects.h), or one in a
+// HoD package (2026-12-05, the Order of Shadows game check GT-1b: a mod's package sprite was "not there"), loaded with
 // the game's own resource preload, found with its sprite lookup and drawn with its sprite draw on a scratch copy of a
 // body sprite instance. Base-game functions only.
 #pragma once
@@ -30,6 +31,17 @@ struct Art {
   uint64_t stage_ms;       // when the first request for this manager was sent
   bool gave_up;            // (4 requests sent for this manager, none found: only looked for, every kArtLateLookMs)
   bool late_logged;        // (the "not loaded" line is written for this manager)
+  // A sprite in a HoD package rather than the game's data: the caller's finder (set before art_check) gives the one
+  // package that holds the file, and its mount (the game's name for the package's device, "DLC14") is asked for at
+  // the first request. The preload then gets "DLC14:data/..." as the game's own resource paths are written
+  // ("%s:data/enemy/dictionary/enemy_%03d.dds"; a bare "data/..." reaches only D:, and the "DLCnn:\data\..." form
+  // crashed the loader in Dana's Glyphs, refectio.cpp RequestLoad). The resource is keyed by its bare file name
+  // either way (ENEMY_DLLS.md section 8), so the lookup is unchanged.
+  int (*find_pkg)(const char* rel, std::wstring& host);           // -> package number (host: its file), else -1
+  bool (*mount)(void* ctx, uint8_t* b, int pkg, char* out, size_t n);   // the package's mount name; false: none
+  int pkg;                 // the package that holds it (-1: a game file)
+  char device[0x24];       // its mount name, once known
+  bool mount_told;         // (the "not mounted" line is written)
 };
 constexpr uint64_t kArtLateLookMs = 5000;   // how often art not found after the 4th request is looked for again
 constexpr uint32_t kFileManager = 0x8291D9E8;   // the file records (825B5568): count at +0, 0x34-byte records at +8
@@ -37,19 +49,27 @@ constexpr uint32_t kFileManager = 0x8291D9E8;   // the file records (825B5568): 
 static bool art_check(Art& a, uint32_t last, bool layout_ok) {
   InitializeSRWLock(&a.lock);
   a.name_choice = -1;
+  a.pkg = -1;
+  a.device[0] = 0;
+  a.mount_told = false;
   std::wstring host;
   bool have = false;
 #ifdef HOD_FEATURE_REDIRECTS
   have = redirects::game_file(a.rel, host);
 #endif
   if (!layout_ok) return logf("%s: art settings refused: nothing is drawn", a.id), false;
+  if (!have && a.find_pkg && a.mount) {
+    a.pkg = a.find_pkg(a.rel, host);
+    have = a.pkg >= 0;
+  }
   if (!have) return logf("%s: no art (%s is not there): nothing is drawn", a.id, a.rel), false;
   a.frames = opd_frames(host);
   if (!a.frames) return logf("%s: art %s is not a sprite file: nothing is drawn", a.id, a.rel), false;
   if (last >= a.frames)
     return logf("%s: art %s has %u frames, its layout needs %u: nothing is drawn", a.id, a.rel, (unsigned)a.frames,
                 (unsigned)last + 1), false;
-  logf("%s: art %s (%u frames)", a.id, a.rel, (unsigned)a.frames);
+  if (a.pkg >= 0) logf("%s: art %s (%u frames, from package %02d)", a.id, a.rel, (unsigned)a.frames, a.pkg);
+  else logf("%s: art %s (%u frames)", a.id, a.rel, (unsigned)a.frames);
   a.on = true;
   return true;
 }
@@ -82,7 +102,7 @@ static uint32_t art_resource(Art& a, void* ctx, uint8_t* b, uint32_t body) {
   return 0;
 }
 // ask the game to load the sprite (its skill-resource preload, by its game path: the base data root, where the
-// Mod Loader serves it) for the current resource manager (a.lock held)
+// Mod Loader serves it, or its package's device) for the current resource manager (a.lock held)
 static void art_request(Art& a, void* ctx, uint8_t* b) {
   uint32_t manager = rd(b, kResourceManager), s = art_scratch(a, ctx, b);
   if (!manager || !rd(b, kResourceRegistry) || !s) return;
@@ -91,12 +111,20 @@ static void art_request(Art& a, void* ctx, uint8_t* b) {
   a.requested_for = manager;
   a.since_ms = now;
   a.attempts++;
-  size_t n = strlen(a.rel);
-  if (n + 1 > kScrBytes - kScrPath) return;
-  memcpy(b + s + kScrPath, a.rel, n + 1);
+  char path[kScrBytes - kScrPath];
+  if (a.pkg >= 0 && !a.device[0] && !a.mount(ctx, b, a.pkg, a.device, sizeof a.device)) {
+    a.device[0] = 0;
+    if (!a.mount_told)
+      a.mount_told = true, logf("%s: art %s: package %02d is not mounted: not loaded", a.id, a.rel, a.pkg);
+    return;
+  }
+  int n = a.pkg >= 0 ? snprintf(path, sizeof path, "%s:%s", a.device, a.rel) : snprintf(path, sizeof path, "%s", a.rel);
+  if (n <= 0 || (size_t)n >= sizeof path) return;
+  memcpy(b + s + kScrPath, path, (size_t)n + 1);
   uint64_t args[2] = {s + kScrPath, 0};
   hub::call(ctx, b, kFnLoadResource, args, 2);
-  logf("%s: art requested (attempt %u)", a.id, (unsigned)a.attempts);
+  logf("%s: art requested (attempt %u)%s%s", a.id, (unsigned)a.attempts, a.pkg >= 0 ? " as " : "",
+       a.pkg >= 0 ? path : "");
 }
 // what the game's preload registry holds for the sprite's file (82486F58: a std::map at registry+0x74 keyed by the
 // FNV-1 of the path's file name, head node at +0x78; nodes {+0 left, +8 right, +0xC hash, +0x10 entry, +0x15 is-nil},

@@ -74,3 +74,4 @@ button.danger { color: var(--danger); }
 .mp-status audio { height: 28px; }
 .mp-credit { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-status .err { color: var(--danger); }
+.mp-box.disabled-box { opacity: .55; }

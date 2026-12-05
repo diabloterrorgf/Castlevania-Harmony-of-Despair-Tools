@@ -27,8 +27,9 @@ file repeats them only where Getsu differs.
    144** (fixed 2026-12-04, §6 "The wave's shot"): the wave is DLC 16's shot DLL `dllshotFChadouken`, found by
    (type 10, id 144), so the three requests' `lwz r4,0x138(r11)` become `li r4,0x90` (`word` patch `wave_request`).
    **The wave also needs ctrl+752, the wave's level** (`word` patch `wave_level`, same section): the exe sets it only
-   for character ids 10-11, so a host kept the init's -1 and its wave never showed. Stock Getsu's damage is the
-   wave's, not the blade's.
+   for character ids 10-11, so a host kept the init's -1 and its wave never showed. Fix 3 (`base_id_sites`, §6): the
+   host answers id 11 at the two id tests in `8244D4E8`, so its wave grows from 0 to 1 and 2 as Getsu's. Stock
+   Getsu's damage is the wave's, not the blade's.
 5. **He is silent.** The module names no voice bank (entry 274 is the shared `li r3,0`) and his 114-word cue table is
    all 0. The template has no voice patches; a mod can't give a Getsu host a voice through the module (check GF13).
 6. **ctrl is 848 bytes** (Simon 844): +0x348 the wave timer (f32), +0x34C the wave-fired flag (u8).
@@ -207,8 +208,64 @@ penned Axe Armor kept 5000 HP (stock Getsu: 4978). The path, in `generated/defau
 - **Fix 2:** `word` patch `wave_level`: `li r5,-1` (0x38A0FFFF) → `li r5,0` (0x38A00000) at rva 0x11A50: a host
   starts at stock Getsu's first wave. Game run after the rebuild (`fix2`, seat 13 test character): ctrl+752 = 0,
   the wave shows on each standing swing and a penned Axe Armor goes 5000 → 4996 → 4991 → 4987 → 4982, as stock
-  Getsu's (5000 → 4996 → 4991 → 4987). Limit: the host's wave doesn't grow with the sword's level (the exe's
-  level pick is for ids 10-11 only).
+  Getsu's (5000 → 4996 → 4991 → 4987). Fix 2 only sets the starting level; Fix 3 makes it grow as Getsu's.
+- **Fix 3 (2026-12-05, Opus) [code], no game run yet: the wave grows as Getsu's.** What `8244D4E8` (r3 the exe's
+  player entity, entity+2340 = 0x924 the module ctrl) does, read in `generated/default` (the same code in Wrexxial's
+  `HarmonyRecomp/generated/default`):
+  1. id = ctrl vt+576 (return address **0x8244D518**); for 10-11 only: setter vt+544 (rva 0x147B8, `stw r4,752(r3);
+     blr`, ctrl vtable entry 136) with **-1**.
+  2. n = ctrl vt+940 (entry 235, rva 0x11070 `li r3,3`); n ≤ 1 → return 0. entity+2352 ≠ 1 (not the local player)
+     → return entity+2656.
+  3. `8245D320(entity+2348, &level, &max)`: entity+2348 indexes the 808-byte character records at [0x8291D968] (+4
+     start, +8 end; +0 the record's character id, `8245C6E8` finds a record by it). max = u16 record+790 (the count)
+     × 9; max = 0 → return 0 (no record gives 0 too). u16 record+788 is the mode (the def's +0x8C u8 = 2, +0x8D u8
+     count 3, +0x90 three u32 ids 0x620-0x622 [inferred mapping: the def fields as the template's `def` and
+     `check_def` read them in player_fuma.def; offsets 0x8C/0x8D/0x90, not 0x88/0x89/0x8C]). **Mode 2** (Getsu): per id
+     in [record+796], type = the last k with T[k] ≤ id in the type table **T = 0x821D4878** (17 u32, TU image
+     `work/re/default_image.bin`: 0, 1, 41, 51, 551, **1551**, 1651, 1851, 1861, 2061, 2161, 2211, 2221, 2321, 7321,
+     8321, 8331), sub = id − T[type] (`823C8BE8`): 0x620-0x622 → **type 5 (sub-weapons), sub 17, 18, 19**; then
+     `823CA6D8(record+0, type, sub)`:
+     - type 5 (and 9-11) takes the counter path; 6-8 the nibble path; < 5 or > 11 → 0;
+     - **owned gate:** the save byte at S + 4120 + 1000 + id, S = 0x82933588 (`82223348` returns it), i.e.
+       **0x82934988 + id** (0x620-0x622: **0x82934FA8, 0x82934FA9, 0x82934FAA**): high nibble 0 → level 0;
+     - **counter:** the u32 at S + 4120 + 4 × ((record id − 1) × 50 + sub + 2446) = **0x82936BD8 + 4 × (50 × (record
+       id − 1) + sub)** (record id 1-16 and sub < 50, else 0): a **per-character** table of 16 × 50 u32, by the
+       record's character id;
+     - **level** = 1 + the number of thresholds ≤ the counter, the 8 u32 at **0x821D48C0-0x821D48DC** (T+72 ..
+       T+100: **16, 64, 256, 1024, 4096, 16384, 32768, 99999**), so 1-9 for an owned sub-weapon (counter < 16 → 1,
+       ≥ 99999 → 9).
+     The three levels are summed; the sum is capped at max (27). (Mode 1 sums the owned bytes' high nibbles, each
+     capped at 9; not Getsu's.)
+     Getsu (record id 11): counters **0x829373EC, 0x829373F0, 0x829373F4** (sub 17, 18, 19). The seat-13 host
+     (record id 13): **0x8293757C, 0x82937580, 0x82937584**. Arithmetic: 0x82936BD8 + 4 × (50 × 10 + 17) = 0x82936BD8
+     + 0x814 = 0x829373EC; 0x82936BD8 + 4 × (50 × 12 + 17) = 0x82936BD8 + 0x9A4 = 0x8293757C.
+     **What raises a counter:** `8245D008(handle, kind, sub)` (callers: `82490CF0`, which passes kind/sub from its
+     object [inferred: the player's shot hit path], `8249A050`, `82534B38`, and four item uses with kind 3): only
+     for a local player (entity+2352 = 1, the entity from `8245CD58(handle)`); kind 1 → type 5, 3 → 9, 6 → 10,
+     7 → 11; amount = max(1, a stat-based value from `82452ED0(entity, 12)`); the counter is indexed by the ctrl's
+     **vt+576** (return address 0x8245D114, not a base_id_site) and capped at 99999. So a host's use raises **its
+     own** slot (id 13 at seat 13), the slot its record reads, and stock Getsu's slot 10 is never touched by it.
+  4. level < 20 → 0; else level < max → 5; else 9 (`823CACE0(that, n)` gives the return value, not id-gated).
+  5. id = ctrl vt+576 again (return address **0x8244D5E4**); for 10-11 only: setter with 0 → **0**, 5 → **1**, 9 →
+     **2**.
+  Callers: the exe's weapon object update `8246F5C0` (each swing's weapon object) and `82461F50` (the player's status
+  record, its +70 byte). `82450658` (ctrl+2660 into the setter when entity+2352 = 1) is gated by ctrl vt+1060(256),
+  not by the id, so it runs for a host as for Getsu. **The id test is exe code only**, so no module patch can reach it
+  (a `word` patch never writes a branch, and the module has no call to `8245D320`); a module-wide id of 11 (vt+576)
+  would change every other id reader.
+  **Fix:** template key `base_id_sites` (as Axe Armor's, AXEARMOR_TEMPLATE_RE): the two return addresses above. The
+  HoD proxy's `char_id` thunk takes the seat clone's entry 144 (the private `li r3,<seat>` at rva 0x11068 checks out)
+  and answers **11** when `ctx.lr` is one of the two, the seat everywhere else; entry 143 keeps the stub. So the host
+  runs Getsu's whole level rule, `8245D320` over its **own** record (entity+2348: the seat's def, which keeps Getsu's
+  three collection ids unless the mod changes them) and its **own** per-character counters, at the same moments. Stock Getsu is untouched (his ctrl vtable
+  isn't the clone's). Nothing else changes: no module patch, no proxy code; `gen_charhost.py` writes the two sites
+  into `charhost_templates.h` (fuma row: `11, 2, {0x8244D518, 0x8244D5E4}`), so the proxy needs a rebuild.
+  **Regression against Fix 2 (as stock Getsu):** step 1 now writes -1 on every call, so the host ends at **-1 (no
+  wave)** wherever the function returns before step 5: a def whose collection count is 0 (max 0) or a record index
+  out of range, on the local player; and every non-local copy (entity+2352 ≠ 1; it never fires the wave itself,
+  ctrl+556 = 0). Fix 2 alone left 0 in both cases. Stock Getsu does exactly the same. A host whose sub-weapons are
+  not owned (gate bytes high nibble 0) gets level 0 for each: wave 0. Owed: GF14.
+  Other exe id tests for 10/11 (`823784C8` at 0x82378560, `8252B158` at 0x8252B318) are not traced and left alone.
 
 ## 8. R6: boxes and the equipment (design 12g)
 
@@ -234,7 +291,8 @@ GF1 (stock Getsu layout: ctrl+0 = 0x83632890, ctrl+528 = 0, ctrl+332 = 0, body+3
 opens `chost13/p_ch13.opd`, his body draws, X swings with the package's sword art; its `c_fuma.col` name), GF7 (script
 state in slot 37; a hit still knocks back; the native 20 still works), GF8 (each native_off group), GF9 (move
 scales), GF10 (air jumps), GF11 (air_mode, crouch, in_water), **GF12** (at seat 13: the wave fires once per swing with
-the package's sword, standing/crouching/air, and each of his three sub-weapons), GF13 (silent: no bank opened). All
+the package's sword, standing/crouching/air, and each of his three sub-weapons), GF13 (silent: no bank opened), **GF14** (the wave level 0/1/2 follows the collection levels on the host as on
+stock Getsu; Fix 3). All
 need the proxy's `fuma` line (§11) and the user's OK for a game run.
 
 ## 11. Facts for the template and the proxy (summary)
@@ -243,7 +301,8 @@ need the proxy's `fuma` line (§11) and the user's OK for a game run.
 0x31330/0x31334, init 0x10090, teardown 0x11018, ctrl vtable 0x2890 (id 0x11068 `li r3,11` behind 143/144), update
 entry 3 0x11010, setState 0x14690, attack request 0x12EE8, martial query 0x14638, TryHurt 0x1C760, no-floor 0x1C8B0,
 hurt table 0x2838, state ctor 0x1C6F8, jump ctor 0x18E38, sprite 0x1C68 (≤ 39), no banks, voice table 0x25F0 (all 0),
-motion table 0x1D90, 144 compares 0x112F0/0x1149C/0x116B8/0x11860. Slots 37-52 on state 20's vtable (0x3378).
+motion table 0x1D90, 144 compares 0x112F0/0x1149C/0x116B8/0x11860, wave level setter 0x147B8 (entry 136);
+`base_id_sites` 0x8244D518, 0x8244D5E4 (id 11 at `8244D4E8`'s two tests). Slots 37-52 on state 20's vtable (0x3378).
 `native_off`: `subweapon` 0x80, `weapon_y` 0x40, `weapon_x` 0x20, `action_53`. The HoD proxy's `gen_charhost.py` needs
 `"fuma"` in `TEMPLATES` and the EXTRA line
 `"fuma": {"ctor": (0x1C6F8, 26), "tryhurt": (0x1C760, 84), "nofloor": (0x1C8B0, 30), "startmotion": (0x1BEF8, 29)}`

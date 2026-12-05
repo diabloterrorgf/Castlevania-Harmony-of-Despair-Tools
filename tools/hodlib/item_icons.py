@@ -19,6 +19,8 @@ SotN's familiar card: its seven card relics (Bat ... Nosedevil Card, relics 18-2
 """
 import struct
 
+from . import dumps as _dumps
+
 CELL, COLUMNS = 16, 16
 HEADER = 128
 SUB_SHEET = "data/gimmick/icon/icon00_sub.dds"
@@ -70,6 +72,55 @@ def icon_pixels(icon):
         for r, g, b, a in row:
             out.append((0x8000 | (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)) if a else 0)
     return out
+
+
+# An icon with an id (rom-icon's "id", item-icon-art's "id", "id2" ...) may move: when its cell holds another drawing
+# (the game's or another mod's), it goes into the next free cell after it on that sheet (cells this recipe names for
+# its other icons skipped), and the mod's rows that name it as {"icon": id} (hodmod: table-edit params, item_slots
+# "set") take the cell it got. Without an id a taken cell is refused, as before. Where each icon with an id went is
+# the run's "<sheet>.cells.json" output ({id: cell}), which hodmod reads (output kind "cells", never a game file).
+ICON_ID_RE = r"[a-z0-9][a-z0-9_-]{0,39}"
+MAX_MOD_ICONS = 64   # (icons with an id per mod: spec v0.21 G)
+
+
+def cells_name(sheet):
+    """The run output that says where a recipe's icons with an id went."""
+    return "icon00_%s.cells.json" % sheet
+
+
+def check_id(v, what):
+    import re
+    if not isinstance(v, str) or not re.fullmatch(ICON_ID_RE, v):
+        raise IconError("%s: an icon id is 1-40 lower-case letters, digits, - and _ (starting with a letter or digit)"
+                        % what)
+    return v
+
+
+def place_icons(data, entries, sheet="sub"):
+    """(sheet, {id: cell}): each (cell, icon, id or None) put in its cell in order (put_icon); one with an id whose
+    cell is taken goes into the next free cell after it, skipping the cells the entries name. IconError when a cell
+    without an id is taken, or no cell after it is free."""
+    width, height = sheet_size(data)
+    last = (height // CELL) * COLUMNS - 1
+    named = {c for c, _i, _id in entries}
+    got, used = {}, set()
+    for cell, icon, iid in entries:
+        px = icon if isinstance(icon, list) and len(icon) == CELL * CELL and isinstance(icon[0], int) else \
+            icon_pixels(icon)
+        if iid is None or cell_pixels(data, cell) == px or cell_is_empty(data, cell):
+            data = put_icon(data, cell, px, sheet)
+            at = cell
+        else:
+            at = next((c for c in range(cell + 1, last + 1) if c not in named and c not in used and
+                       cell_is_empty(data, c)), None)
+            if at is None:
+                raise IconError("icon %s: cell %d of the %s sheet is taken and no cell after it is free" % (
+                    iid, cell, sheet))
+            data = put_icon(data, at, px, sheet)
+        used.add(at)
+        if iid is not None:
+            got[iid] = at
+    return data, got
 
 
 def put_icon(data, cell, icon, sheet="sub"):
@@ -191,19 +242,110 @@ def with_card_icon(sheet, dra, cell=CARD_CELL):
 #       frame (cotm_gfx's part records from `parts` up to the first that ends a frame, at most MAX_COTM_PARTS) drawn
 #       from 4-bit tiles at `tiles` (BIOS LZ77 when lz77; tile_base: the VRAM tile the game loads them at) in the
 #       16-colour palette at `palette` (ROM offsets, numbers or "0x..." strings). At most 16x16, centred in the cell.
-#       Nathan's card: parts 0x454140, tiles 0x4548A4 (0x1BC0 bytes, tile_base 768), palette 0x453EC0.
+#       Nathan's card: parts 0x454140, tiles 0x4548A4 (0x1BC0 bytes, tile_base 768), palette 0x453EC0. The European
+#       ROM (AAMP) runs these recipes too where it keeps the USA offsets (hodlib/gba_art.RELEASES).
+#   ACHE, ACHJ (Harmony of Dissonance USA (and Europe), Japan), A2CE, A2CP, A2CJ (Aria of Sorrow USA, Europe,
+#       Japan): {pages, palettes, icon, palette}: item icon `icon` (16x16, 64 to a page, 8 to a row, as the game's item
+#       tables count them less one) of the graphics pages at the offsets `pages` (1-8, gba_art.Page), in palette
+#       `palette` of the palette list at `palettes` (gba_art.palette; Aria's items name it plus 4). Offsets per release:
+#       docs/research/ROM_ART_RECIPES.md 13.
 #   PC98-RUSTY (Rusty's PC-98 hard-disk image): {tbl, rgb, frame} and optionally dat (the .TBL's name with .DAT),
 #       crop [x0, x1] (the columns kept, the whole height) and size [w, h] (nearest-neighbour to it, at most 16x16):
 #       frame `frame` of a .TBL/.DAT sheet (hodlib/pc98.py) in the .RGB's colours, centred in the cell. Rusty's
 #       sub-weapon pickups: PAGE2.TBL frames 6-9 in BG1.RGB, crop [6, 26], size [16, 15].
+#   RKS-STEAM, RKSF-STEAM (an installed Rosenkreuzstilette or Freudenstachel, Steam: a DxLib game's folder): {file,
+#       rect} and optionally size: the pixels rect [x, y, w, h] of the .bmp `file` (a path into the game's archives,
+#       hodlib/dxlib.py), black transparent, nearest-neighbour to size [w, h] (at most 16x16; without size the rect
+#       is at most 16x16), centred in the cell. Spiritia's head: data/graphic/system.dat/item_1up.bmp rect
+#       [2, 27, 53, 37], size [16, 11]; Freudenstachel's Schnee Kristall: data/graphic/weapon.dat/schnee_kristal.bmp
+#       rect [0, 0, 32, 32], size [16, 16].
+#   CSPLUS-STEAM, LAMULANA-STEAM (an installed Cave Story+ or La-Mulana, Steam: a png-game folder): {file, rect} and
+#       optionally size: the pixels rect [x, y, w, h] of the .png `file` (a path in the game's folder,
+#       hodlib/cavestory_lamulana.py), alpha below 128 transparent, nearest-neighbour to size [w, h] (at most 16x16;
+#       without size the rect is at most 16x16), centred in the cell. Cave Story+'s Polar Star: the 1x weapon icons
+#       data/Graphic/Classic/data/ArmsImage.0.png rect [32, 0, 16, 16]; La-Mulana's Leather Whip:
+#       data/graphics/00/00item.png rect [362, 86, 28, 28], size [16, 16].
+#   COTM-STEAM, COTM2-STEAM, GGDP-STEAM, GGSD-STEAM (an installed Bloodstained: Curse of the Moon or Curse of the
+#       Moon 2, Grim Guardians: Demon Purge or Gal Guardians: Servants of the Dark, Steam: an Inti Creates game's
+#       folder; Gal Guardians' names are the game's logical ones, "CgAssets/OBJ/Eff/ItemCmm/ItemCmm.osb"): {file,
+#       frame} and optionally crop [x, y, w, h] (of the drawn frame, from its top left)
+#       and size [w, h]: frame `frame` of the sprite bank `file` (the game's name for it, hodlib/inti.py) drawn,
+#       cropped, nearest-neighbour to size (at most 16x16; without size the frame or crop is at most 16x16), centred
+#       in the cell (ROM_ART_RECIPES.md 17).
+#   LUNANIGHTS-STEAM, GESTALT-STEAM (an installed Touhou Luna Nights or Gestalt: Steam & Cinder, Steam: a GameMaker or
+#       Unity game's folder, hodlib/pcgames.py): {file} and optionally frame (0), rect [x, y, w, h] (in the frame;
+#       absent: all of it) and size: frame `frame` of the frames the path `file` gives (data.win/sprites/<name>,
+#       <file>.assets/sprites/<prefix>, <file>.assets/textures/<name>), alpha under 128 transparent,
+#       nearest-neighbour to size [w, h] (at most 16x16; without size the picture is at most 16x16), centred.
+#       Sakuya's pocket watch: data.win/sprites/item_time_up, size [14, 16]; a Gestalt sword:
+#       Gestalt_Data/sharedassets0.assets/textures/iconset_16x16_gear_weapons rect [0, 0, 16, 16].
+#   NES-CV1-USA, NES-CV2-USA, NES-CV3-USA (the USA Castlevania NES ROMs, hodlib/dumps.NES_GAMES): {frame} and the keys
+#       of rom-sprite's nes-sprite source (hodlib/nes_gfx.parse_source: chr, palettes, table + cpu + layout or inline
+#       frames, sprites, base, master): that metasprite frame in its sprite palettes, at most 16x16, centred. CV1's
+#       dagger pickup: frame 80 of the table at 0xFBE (docs/research/ROM_ART_RECIPES.md section 14).
+#   OOS-J2ME (Castlevania: Order of Shadows's .jar, or a .zip holding it: hodlib/j2me.py): {file} and one of frame (the
+#       picture's frame as the game cuts it: metainfo.bin's frame width) or rect [x, y, w, h], and optionally size:
+#       the picture (a resource number, "40"), palette transparency kept, nearest-neighbour to size [w, h] (at most
+#       16x16; without size at most 16x16), centred. The items are resource 40, 8x8 frames: frame 0 the Hamburger
+#       (ROM_ART_RECIPES.md section 22).
 # Each icon goes into its cell as put_icon does (the same sheet when it is there already; a taken cell is refused).
 ROM_ICON_ROMS = {"SLUS_00067": {"source": "ps1-disc", "name": "Castlevania: Symphony of the Night (USA)",
                                 "capability": "sotn-convert"},
                  "AAME": {"source": "gba-rom", "name": "Castlevania: Circle of the Moon (USA)",
                           "capability": "cotm-convert"},
+                 "ACHE": {"source": "gba-rom", "name": "Castlevania: Harmony of Dissonance (USA)",
+                          "capability": "hodis-convert"},
+                 "ACHJ": {"source": "gba-rom", "name": "Castlevania: Byakuya no Concerto (Japan)",
+                          "capability": "hodis-convert"},
+                 "A2CE": {"source": "gba-rom", "name": "Castlevania: Aria of Sorrow (USA)", "capability": "aos-convert"},
+                 "A2CP": {"source": "gba-rom", "name": "Castlevania: Aria of Sorrow (Europe)",
+                          "capability": "aos-convert"},
+                 "A2CJ": {"source": "gba-rom", "name": "Castlevania: Akatsuki no Minuet (Japan)",
+                          "capability": "aos-convert"},
+                 # (the Double Packs: a code per game on the cart, gba_art.RELEASES; the whole 16 MB ROM)
+                 "BXKE-ACH": {"source": "gba-rom", "name": "Castlevania Double Pack (USA): Harmony of Dissonance",
+                              "capability": "hodis-convert"},
+                 "BXKE-A2C": {"source": "gba-rom", "name": "Castlevania Double Pack (USA): Aria of Sorrow",
+                              "capability": "aos-convert"},
+                 "BXKP-ACH": {"source": "gba-rom", "name": "Castlevania Double Pack (Europe): Harmony of Dissonance",
+                              "capability": "hodis-convert"},
+                 "BXKP-A2C": {"source": "gba-rom", "name": "Castlevania Double Pack (Europe): Aria of Sorrow",
+                              "capability": "aos-convert"},
                  # (a PC-98 hard disk has no game code: the name a pc98-hdi source's accept entries give Rusty, as
                  # rom-sprite's; the release is told by its files' sha256)
-                 "PC98-RUSTY": {"source": "pc98-hdi", "name": "Rusty (PC-98, C-Lab)", "capability": "pc98-convert"}}
+                 "PC98-RUSTY": {"source": "pc98-hdi", "name": "Rusty (PC-98, C-Lab)", "capability": "pc98-convert"},
+                 # (a DxLib game's folder has no game code either: romart's names for the games, the release told by
+                 # its files' sha256)
+                 "RKS-STEAM": {"source": "dxlib-game", "name": "Rosenkreuzstilette (Steam)", "capability": "rks-convert"},
+                 "RKSF-STEAM": {"source": "dxlib-game", "name": "Rosenkreuzstilette Freudenstachel (Steam)",
+                                "capability": "rks-convert"},
+                 # (PC games whose art is .png pages, a png-game folder: no game code either)
+                 "CSPLUS-STEAM": {"source": "png-game", "name": "Cave Story+ (Steam)", "capability": "csplus-convert"},
+                 "LAMULANA-STEAM": {"source": "png-game", "name": "La-Mulana (Steam)",
+                                    "capability": "lamulana-convert"},
+                 # (an Inti Creates game's folder: romart's names, the release told by its program's sha256)
+                 "COTM-STEAM": {"source": "inti-game", "name": "Bloodstained: Curse of the Moon (Steam)",
+                                "capability": "inti-convert"},
+                 "COTM2-STEAM": {"source": "inti-game", "name": "Bloodstained: Curse of the Moon 2 (Steam)",
+                                 "capability": "inti-convert"},
+                 "GGDP-STEAM": {"source": "inti-game", "name": "Grim Guardians: Demon Purge (Steam)",
+                                "capability": "inti-convert"},
+                 "GGSD-STEAM": {"source": "inti-game", "name": "Gal Guardians: Servants of the Dark (Steam)",
+                                "capability": "inti-convert"},
+                 # (GameMaker and Unity games' folders: romart's names, the release told by its files' sha256)
+                 "LUNANIGHTS-STEAM": {"source": "pc-game", "name": "Touhou Luna Nights (Steam)",
+                                      "capability": "pcgame-convert"},
+                 "GESTALT-STEAM": {"source": "pc-game", "name": "Gestalt: Steam & Cinder (Steam)",
+                                   "capability": "pcgame-convert"},
+                 # (a J2ME phone game's .jar: its resources by number, hodlib/j2me.py)
+                 "OOS-J2ME": {"source": "j2me-jar", "name": "Castlevania: Order of Shadows (J2ME)",
+                              "capability": "oos-convert"}}
+# (the NES games: an iNES file has no game code, these are the names hodlib/dumps gives them by their body's SHA-1;
+# the ROM's body is read whole, one range, as rom-sprite reads it)
+for _g in _dumps.NES_GAMES.values():
+    ROM_ICON_ROMS[_g["code"]] = {"source": "nes-rom", "name": _g["name"], "capability": _g["capability"],
+                                 "size": _g["size"]}
+del _g
 SOTN_MAX_RELICS, SOTN_MAX_ICONS, SOTN_MAX_PALETTES = 30, 619, 512   # (the tables' sizes in DRA.BIN, USA)
 MAX_ROM_ICONS = 8
 BASE_CELLS = 128   # (16 x 8 cells a base sheet)
@@ -269,6 +411,20 @@ def _icon_cotm(ic, what):
     return out
 
 
+def _icon_gba(ic, what, rom_size=COTM_ROM_SIZE):
+    if set(ic) != {"cell", "pages", "palettes", "icon", "palette"}:
+        raise IconError("%s: {cell, pages, palettes, icon, palette}" % what)
+    pg = ic["pages"]
+    if not isinstance(pg, list) or not 1 <= len(pg) <= 8:
+        raise IconError("%s: pages, 1 to 8 offsets of the icon pages" % what)
+    out = {"cell": ic["cell"], "pages": [_offset(x, what + " page", rom_size - 1) for x in pg],
+           "palettes": _offset(ic["palettes"], what + " palettes", rom_size - 1)}
+    if not _whole(ic["icon"], 0, 64 * len(pg) - 1) or not _whole(ic["palette"], 0, 255):
+        raise IconError("%s: icon 0 to %d (64 a page), palette 0 to 255" % (what, 64 * len(pg) - 1))
+    out.update(icon=ic["icon"], palette=ic["palette"])
+    return out
+
+
 def _icon_pc98(ic, what):
     need, opt = {"cell", "tbl", "rgb", "frame"}, {"dat", "crop", "size"}
     if not need <= set(ic) <= need | opt:
@@ -291,7 +447,138 @@ def _icon_pc98(ic, what):
     return out
 
 
-_ICON_PARSERS = {"ps1-disc": _icon_sotn, "gba-rom": _icon_cotm, "pc98-hdi": _icon_pc98}
+def _icon_nes(ic, what, size):
+    from . import nes_gfx
+    try:
+        out = nes_gfx.parse_source({k: v for k, v in ic.items() if k not in ("cell", "frame")}, what, size)
+    except nes_gfx.NesGfxError as e:
+        raise IconError(str(e)) from None
+    if "frame" not in ic or not _whole(ic["frame"], 0, nes_gfx.MAX_FRAMES - 1):
+        raise IconError("%s: frame is a metasprite number, 0 to %d" % (what, nes_gfx.MAX_FRAMES - 1))
+    out.update(cell=ic["cell"], frame=ic["frame"])
+    return out
+
+
+def _icon_dxlib(ic, what):
+    from . import dxlib
+    need, opt = {"cell", "file", "rect"}, {"size"}
+    if not need <= set(ic) <= need | opt:
+        raise IconError("%s: {cell, file, rect} and optionally size" % what)
+    f = ic["file"]
+    if not isinstance(f, str) or not dxlib.PATH_RE.match(f) or not f.lower().endswith(".bmp") or any(
+            x in (".", "..") for x in f.split("/")):
+        raise IconError("%s: file is the path of a .bmp in the game's folder or archives" % what)
+    r = ic["rect"]
+    if not (isinstance(r, list) and len(r) == 4 and all(_whole(v, 0, dxlib.MAX_SHEET) for v in r) and r[2] and r[3]):
+        raise IconError("%s: rect is [x, y, w, h] of the sheet, w and h 1 or more" % what)
+    out = {"cell": ic["cell"], "file": f, "rect": list(r)}
+    if "size" in ic:
+        out["size"] = _pair(ic["size"], 1, CELL, what + " size", "[w, h], 1 to %d each" % CELL)
+    elif r[2] > CELL or r[3] > CELL:
+        raise IconError("%s: rect is %dx%d: give a size of at most %dx%d to shrink it to" % (what, r[2], r[3], CELL, CELL))
+    return out
+
+
+def _icon_inti(ic, what):
+    from . import inti
+    need, opt = {"cell", "file", "frame"}, {"crop", "size"}
+    if not need <= set(ic) <= need | opt:
+        raise IconError("%s: {cell, file, frame} and optionally crop, size" % what)
+    f = ic["file"]
+    if not isinstance(f, str) or not inti.PATH_RE.match(f) or not f.lower().endswith(".osb") or any(
+            x in (".", "..") for x in f.split("/")):
+        raise IconError("%s: file is the game's name of a sprite bank (.osb)" % what)
+    if not _whole(ic["frame"], 0, inti.MAX_FRAMES - 1):
+        raise IconError("%s: frame 0 to %d" % (what, inti.MAX_FRAMES - 1))
+    out = {"cell": ic["cell"], "file": f, "frame": ic["frame"]}
+    if "crop" in ic:
+        c = ic["crop"]
+        if not (isinstance(c, list) and len(c) == 4 and all(_whole(v, 0, 2 * inti.MAX_SIDE) for v in c) and c[2]
+                and c[3]):
+            raise IconError("%s: crop is [x, y, w, h] of the drawn frame, w and h 1 or more" % what)
+        out["crop"] = list(c)
+    if "size" in ic:
+        out["size"] = _pair(ic["size"], 1, CELL, what + " size", "[w, h], 1 to %d each" % CELL)
+    elif "crop" in ic and (ic["crop"][2] > CELL or ic["crop"][3] > CELL):
+        raise IconError("%s: crop is %dx%d: give a size of at most %dx%d to shrink it to" % (
+            what, ic["crop"][2], ic["crop"][3], CELL, CELL))
+    return out
+
+
+def _icon_png(ic, what):
+    from . import cavestory_lamulana as cslm
+    need, opt = {"cell", "file", "rect"}, {"size"}
+    if not need <= set(ic) <= need | opt:
+        raise IconError("%s: {cell, file, rect} and optionally size" % what)
+    f = ic["file"]
+    if not cslm.good_path(f) or not f.lower().endswith(".png"):
+        raise IconError("%s: file is the path of a .png in the game's folder" % what)
+    r = ic["rect"]
+    if not (isinstance(r, list) and len(r) == 4 and all(_whole(v, 0, cslm.MAX_SHEET) for v in r) and r[2] and r[3]):
+        raise IconError("%s: rect is [x, y, w, h] of the page, w and h 1 or more" % what)
+    out = {"cell": ic["cell"], "file": f, "rect": list(r)}
+    if "size" in ic:
+        out["size"] = _pair(ic["size"], 1, CELL, what + " size", "[w, h], 1 to %d each" % CELL)
+    elif r[2] > CELL or r[3] > CELL:
+        raise IconError("%s: rect is %dx%d: give a size of at most %dx%d to shrink it to" % (what, r[2], r[3], CELL, CELL))
+    return out
+
+
+def _icon_j2me(ic, what):
+    from . import j2me
+    need, opt = {"cell", "file"}, {"frame", "rect", "size"}
+    if not need <= set(ic) <= need | opt or ("frame" in ic) == ("rect" in ic):
+        raise IconError("%s: {cell, file} and one of frame or rect, and optionally size" % what)
+    f = ic["file"]
+    if not isinstance(f, str) or not j2me.MIDI_RE.match(f):
+        raise IconError("%s: file is a picture's resource number in the .jar (\"40\")" % what)
+    out = {"cell": ic["cell"], "file": f}
+    if "frame" in ic:
+        if not _whole(ic["frame"], 0, j2me.MAX_RESOURCES - 1):
+            raise IconError("%s: frame 0 to %d" % (what, j2me.MAX_RESOURCES - 1))
+        out["frame"] = ic["frame"]
+    else:
+        r = ic["rect"]
+        if not (isinstance(r, list) and len(r) == 4 and all(_whole(v, 0, j2me.MAX_SIDE) for v in r) and r[2] and r[3]):
+            raise IconError("%s: rect is [x, y, w, h] of the picture, w and h 1 or more" % what)
+        out["rect"] = list(r)
+    if "size" in ic:
+        out["size"] = _pair(ic["size"], 1, CELL, what + " size", "[w, h], 1 to %d each" % CELL)
+    elif "rect" in out and (out["rect"][2] > CELL or out["rect"][3] > CELL):
+        raise IconError("%s: rect is %dx%d: give a size of at most %dx%d to shrink it to" % (
+            what, out["rect"][2], out["rect"][3], CELL, CELL))
+    return out
+
+
+def _icon_pc(ic, what):
+    from . import pcgames
+    need, opt = {"cell", "file"}, {"frame", "rect", "size"}
+    if not need <= set(ic) <= need | opt:
+        raise IconError("%s: {cell, file} and optionally frame, rect, size" % what)
+    f = ic["file"]
+    if not pcgames.frames_path(f) or any(x in (".", "..") for x in f.split("/")):
+        raise IconError("%s: file is data.win/sprites/<name>, <file>.assets/sprites/<prefix> or "
+                        "<file>.assets/textures/<name>" % what)
+    out = {"cell": ic["cell"], "file": f, "frame": ic.get("frame", 0)}
+    if not _whole(out["frame"], 0, pcgames.MAX_FRAMES - 1):
+        raise IconError("%s: frame 0 to %d" % (what, pcgames.MAX_FRAMES - 1))
+    if "rect" in ic:
+        r = ic["rect"]
+        if not (isinstance(r, list) and len(r) == 4 and all(_whole(v, 0, pcgames.MAX_SIDE) for v in r) and r[2]
+                and r[3]):
+            raise IconError("%s: rect is [x, y, w, h] in the frame, w and h 1 or more" % what)
+        out["rect"] = list(r)
+    if "size" in ic:
+        out["size"] = _pair(ic["size"], 1, CELL, what + " size", "[w, h], 1 to %d each" % CELL)
+    elif "rect" in out and (out["rect"][2] > CELL or out["rect"][3] > CELL):
+        raise IconError("%s: rect is %dx%d: give a size of at most %dx%d to shrink it to" % (
+            what, out["rect"][2], out["rect"][3], CELL, CELL))
+    return out
+
+
+_ICON_PARSERS = {"ps1-disc": _icon_sotn, "gba-rom": _icon_cotm, "pc98-hdi": _icon_pc98, "dxlib-game": _icon_dxlib,
+                 "png-game": _icon_png,
+                 "inti-game": _icon_inti, "pc-game": _icon_pc, "j2me-jar": _icon_j2me}
 
 
 def parse(p):
@@ -306,7 +593,15 @@ def parse(p):
     icons = p["icons"]
     if not isinstance(icons, list) or not 1 <= len(icons) <= MAX_ROM_ICONS:
         raise IconError("icons: 1 to %d" % MAX_ROM_ICONS)
-    one = _ICON_PARSERS[ROM_ICON_ROMS[p["rom"]]["source"]]
+    r = ROM_ICON_ROMS[p["rom"]]
+    if r["source"] == "nes-rom":   # (offsets are checked against the ROM body's size)
+        def one(ic, what):
+            return _icon_nes(ic, what, r["size"])
+    else:
+        one = _ICON_PARSERS[r["source"]]
+    if ROM_ICON_ROMS[p["rom"]]["source"] == "gba-rom" and p["rom"] != "AAME":
+        from . import gba_art as ga
+        one = lambda ic, what: _icon_gba(ic, what, ga.size(p["rom"]))   # noqa: E731 (a Double Pack's: 16 MB)
     out = []
     for k, ic in enumerate(icons):
         what = "icon %d" % k
@@ -314,9 +609,14 @@ def parse(p):
             raise IconError("%s: an object with a cell" % what)
         if not _whole(ic["cell"], 0, BASE_CELLS - 1):
             raise IconError("%s: cell 0 to %d" % (what, BASE_CELLS - 1))
-        out.append(one(ic, what))
+        iid = check_id(ic["id"], what) if "id" in ic else None   # (may move to a free cell: place_icons)
+        out.append(one({k: v for k, v in ic.items() if k != "id"}, what))
+        if iid is not None:
+            out[-1]["id"] = iid
     if len({ic["cell"] for ic in out}) != len(out):
         raise IconError("icons: a cell is used twice")
+    if len({ic["id"] for ic in out if "id" in ic}) != sum(1 for ic in out if "id" in ic):
+        raise IconError("icons: an id is used twice")
     return {"rom": p["rom"], "sheet": p["sheet"], "icons": out}
 
 
@@ -331,19 +631,33 @@ def rom_spec(p):
     if r["source"] == "ps1-disc":
         inputs = ("DRA.BIN",)
     elif r["source"] == "gba-rom":
-        inputs = (_range_key(0, COTM_ROM_SIZE),)
+        from . import gba_art as ga
+        inputs = (_range_key(0, ga.size(p["rom"])),)
+    elif r["source"] == "nes-rom":
+        inputs = (_range_key(0, r["size"]),)
+    elif r["source"] in ("dxlib-game", "png-game", "inti-game", "pc-game"):
+        inputs = tuple(dict.fromkeys(ic["file"] for ic in p["icons"]))
+    elif r["source"] == "j2me-jar":   # (a frame number needs metainfo.bin: the frame width)
+        from . import j2me
+        inputs = tuple(dict.fromkeys([ic["file"] for ic in p["icons"]] +
+                                     [j2me.META for ic in p["icons"] if "frame" in ic]))
     else:
         seen = []
         for ic in p["icons"]:
             seen += [k for k in (ic["tbl"], ic["dat"], ic["rgb"]) if k not in seen]
         inputs = tuple(seen)
-    return {"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": False,
-            "capability": r["capability"]}
+    from . import gba_art as ga
+    return dict({"kind": r["source"], "game_code": p["rom"], "inputs": inputs, "fallback": False,
+                 "capability": r["capability"]}, **ga.spec_codes(p["rom"]))
 
 
 def outputs(p):
-    """{name: ("file", game path, False)}: the one sheet, the game's own file changed."""
-    return {"icon00_%s.dds" % p["sheet"]: ("file", sheet_path(p["sheet"]), False)}
+    """{name: ("file", game path, False)}: the one sheet, the game's own file changed; with icons that have an id, also
+    where they went ({cells_name: ("cells", sheet)})."""
+    out = {"icon00_%s.dds" % p["sheet"]: ("file", sheet_path(p["sheet"]), False)}
+    if any("id" in ic for ic in p["icons"]):
+        out[cells_name(p["sheet"])] = ("cells", p["sheet"])
+    return out
 
 
 def package_folders(p):
@@ -368,10 +682,18 @@ def _centred(w, h, rgba, what):
     return rows
 
 
-def cotm_icon(rom, ic):
-    """A CotM OAM frame (parsed icon params) as 16 rows of 16 (r, g, b, a); rom: the ROM's bytes (cotm_gfx.check_rom)."""
+def cotm_icon(rom, ic, have="AAME"):
+    """A CotM OAM frame (parsed icon params) as 16 rows of 16 (r, g, b, a); rom: the ROM's bytes (gba_art.release), have:
+    its release (the European ROM: the icon's offsets must be where it keeps the USA ROM's, gba_art.check_range)."""
     from . import cotm_gfx as cg
+    from . import gba_art as ga
     what = "the frame at 0x%X" % ic["parts"]
+    try:
+        for k, size in (("parts", 8 * MAX_COTM_PARTS), ("palette", 32),
+                        ("tiles", ic["tiles_size"] + (ic["tiles_size"] // 8 + 8 if ic["lz77"] else 0))):
+            ga.check_range(have, ic[k], min(size, COTM_ROM_SIZE - ic[k]), what + "'s " + k)
+    except ga.GbaArtError as e:
+        raise IconError(str(e)) from None
     try:
         t = ic["tiles"]
         tiles = cg.lz77(rom, t) if ic["lz77"] else rom[t:t + ic["tiles_size"]]
@@ -394,6 +716,24 @@ def cotm_icon(rom, ic):
         pal = cg.palette5(rom, ic["palette"])
     except cg.CotmGfxError as e:
         raise IconError("%s: %s" % (what, e)) from None
+    rgba = [(0, 0, 0, 0) if not v else cg.rgb8(pal[v]) + (255,) for v in px]
+    return _centred(w, h, rgba, what)
+
+
+def gba_icon(rom, ic, have):
+    """A Harmony of Dissonance / Aria of Sorrow item icon (parsed icon params) as 16 rows of 16 (r, g, b, a); rom: the
+    ROM's bytes (gba_art.release), have: its release."""
+    from . import cotm_gfx as cg
+    from . import gba_art as ga
+    what = "icon %d" % ic["icon"]
+    try:
+        def guard(off, size):
+            ga.check_range(have, off, size, what)
+        for at in ic["pages"]:
+            guard(at, 4)
+        w, h, px, pal = ga.icon(rom, ic["pages"], ic["palettes"], ic["icon"], ic["palette"], what, guard)
+    except ga.GbaArtError as e:
+        raise IconError(str(e)) from None
     rgba = [(0, 0, 0, 0) if not v else cg.rgb8(pal[v]) + (255,) for v in px]
     return _centred(w, h, rgba, what)
 
@@ -438,6 +778,123 @@ def pc98_icon(read, ic):
     return _centred(w, h, rgba, what)
 
 
+def nes_icon(body, ic, name="the NES frame"):
+    """An NES metasprite frame (parsed icon params) as 16 rows of 16 (r, g, b, a); body: the ROM's body."""
+    from . import nes_gfx
+    what = "%s %d" % (name, ic["frame"])
+    try:
+        sp = nes_gfx.Sprites(ic, body, name)
+        _x, _y, w, h, px = sp.image(ic["frame"])
+        pal = sp.rgb()
+    except nes_gfx.NesGfxError as e:
+        raise IconError(str(e)) from None
+    rgba = [(0, 0, 0, 0) if not v else pal[v] + (255,) for v in px]
+    return _centred(w, h, rgba, what)
+
+
+def dxlib_icon(read, ic):
+    """A DxLib game's .bmp rect (parsed icon params) as 16 rows of 16 (r, g, b, a); read(path) -> the file's bytes."""
+    from . import dxlib
+    x, y, w, h = ic["rect"]
+    what = "%s [%d, %d, %d, %d]" % (ic["file"], x, y, w, h)
+    try:
+        rgba = dxlib.picture_rgba(read(ic["file"]), ic["rect"], ic["file"])
+    except dxlib.DxlibError as e:
+        raise IconError(str(e)) from None
+    if "size" in ic:
+        rgba = _nearest(w, h, rgba, *ic["size"])
+        w, h = ic["size"]
+    return _centred(w, h, rgba, what)
+
+
+def inti_icon(read, ic, banks=None):
+    """A sprite bank's frame (parsed icon params), cropped and shrunk, as 16 rows of 16 (r, g, b, a); read(path) ->
+    the bank's bytes (banks: {path: inti.Sprites} kept between icons)."""
+    from . import inti
+    what = "%s frame %d" % (ic["file"], ic["frame"])
+    try:
+        if banks is None or ic["file"] not in banks:
+            sp = inti.Sprites(read(ic["file"]), ic["file"])
+            if banks is not None:
+                banks[ic["file"]] = sp
+        else:
+            sp = banks[ic["file"]]
+        _x, _y, w, h, rgba = sp.frame(ic["frame"])
+    except inti.IntiError as e:
+        raise IconError(str(e)) from None
+    if not w * h:
+        raise IconError("%s draws nothing" % what)
+    if "crop" in ic:
+        cx, cy, cw, ch = ic["crop"]
+        if cx + cw > w or cy + ch > h:
+            raise IconError("%s is %dx%d: crop [%d, %d, %d, %d] is outside it" % (what, w, h, cx, cy, cw, ch))
+        rgba = [rgba[(cy + y) * w + cx + x] for y in range(ch) for x in range(cw)]
+        w, h = cw, ch
+    if "size" in ic:
+        rgba = _nearest(w, h, rgba, *ic["size"])
+        w, h = ic["size"]
+    return _centred(w, h, rgba, what)
+
+
+def png_game_icon(read, ic):
+    """A PC game's .png rect (parsed icon params) as 16 rows of 16 (r, g, b, a); read(path) -> the file's bytes."""
+    from . import cavestory_lamulana as cslm
+    x, y, w, h = ic["rect"]
+    what = "%s [%d, %d, %d, %d]" % (ic["file"], x, y, w, h)
+    try:
+        rgba = cslm.picture_rgba(read(ic["file"]), ic["rect"], ic["file"])
+    except cslm.PngGameError as e:
+        raise IconError(str(e)) from None
+    if "size" in ic:
+        rgba = _nearest(w, h, rgba, *ic["size"])
+        w, h = ic["size"]
+    return _centred(w, h, rgba, what)
+
+
+def j2me_icon(read, ic):
+    """An Order of Shadows picture's frame or rect (parsed icon params) as 16 rows of 16 (r, g, b, a); read(name) -> a
+    resource's bytes."""
+    from . import cavestory_lamulana as cslm
+    from . import j2me
+    png = read(ic["file"])
+    try:
+        if "frame" in ic:
+            rects = j2me.frame_rects(png, j2me.metainfo(read(j2me.META)), int(ic["file"]))
+            if ic["frame"] >= len(rects):
+                raise IconError("resource %s has %d frames, no %d" % (ic["file"], len(rects), ic["frame"]))
+            rect = rects[ic["frame"]]
+            what = "resource %s frame %d" % (ic["file"], ic["frame"])
+        else:
+            rect = ic["rect"]
+            what = "resource %s [%d, %d, %d, %d]" % ((ic["file"],) + tuple(rect))
+        rgba = cslm.picture_rgba(png, rect, "resource " + ic["file"])
+    except (cslm.PngGameError, j2me.J2meError) as e:
+        raise IconError(str(e)) from None
+    w, h = rect[2], rect[3]
+    if "size" in ic:
+        rgba = _nearest(w, h, rgba, *ic["size"])
+        w, h = ic["size"]
+    elif w > CELL or h > CELL:
+        raise IconError("%s is %dx%d: give a size of at most %dx%d to shrink it to" % (what, w, h, CELL, CELL))
+    return _centred(w, h, rgba, what)
+
+
+def pc_icon(read, ic):
+    """A GameMaker or Unity game's frame (parsed icon params) as 16 rows of 16 (r, g, b, a); read(path) -> FRAMES."""
+    from . import pcgames
+    what = "%s frame %d" % (ic["file"], ic["frame"])
+    try:
+        w, h, rgba = pcgames.picture_rgba(read(ic["file"]), ic["frame"], ic.get("rect"), what)
+    except pcgames.PcGameError as e:
+        raise IconError(str(e)) from None
+    if "size" in ic:
+        rgba = _nearest(w, h, rgba, *ic["size"])
+        w, h = ic["size"]
+    elif w > CELL or h > CELL:
+        raise IconError("%s is %dx%d: give a size of at most %dx%d to shrink it to" % (what, w, h, CELL, CELL))
+    return _centred(w, h, rgba, what)
+
+
 def run(p, disc, read, carried_files=None):
     """{icon00_<sheet>.dds: bytes}: the game's sheet (read(rel under data/)) with each icon in its cell. disc: the
     source's files by the keys rom_spec names (read_file)."""
@@ -455,14 +912,33 @@ def run(p, disc, read, carried_files=None):
         drawn = [sotn_icon(dra, *(sotn_relic_icon(dra, ic["relic"]) if "relic" in ic else (ic["icon"], ic["palette"])))
                  for ic in p["icons"]]
     elif src == "gba-rom":
-        from . import cotm_gfx as cg
+        from . import gba_art as ga
         try:
-            rom = cg.check_rom(disc.read_file(_range_key(0, COTM_ROM_SIZE)))
-        except cg.CotmGfxError as e:
+            rom, have = ga.release(disc.read_file(_range_key(0, ga.size(p["rom"]))), p["rom"])
+        except ga.GbaArtError as e:
             raise IconError(str(e)) from None
-        drawn = [cotm_icon(rom, ic) for ic in p["icons"]]
+        draw = cotm_icon if p["rom"] == "AAME" else gba_icon
+        drawn = [draw(rom, ic, have) for ic in p["icons"]]
+    elif src == "nes-rom":
+        body = disc.read_file(_range_key(0, ROM_ICON_ROMS[p["rom"]]["size"]))
+        drawn = [nes_icon(body, ic) for ic in p["icons"]]
+    elif src == "dxlib-game":
+        drawn = [dxlib_icon(disc.read_file, ic) for ic in p["icons"]]
+    elif src == "pc-game":
+        drawn = [pc_icon(disc.read_file, ic) for ic in p["icons"]]
+    elif src == "png-game":
+        drawn = [png_game_icon(disc.read_file, ic) for ic in p["icons"]]
+    elif src == "j2me-jar":
+        drawn = [j2me_icon(disc.read_file, ic) for ic in p["icons"]]
+    elif src == "inti-game":
+        banks = {}
+        drawn = [inti_icon(disc.read_file, ic, banks) for ic in p["icons"]]
     else:
         drawn = [pc98_icon(disc.read_file, ic) for ic in p["icons"]]
-    for ic, icon in zip(p["icons"], drawn):
-        sheet = put_icon(sheet, ic["cell"], icon, p["sheet"])
-    return {"icon00_%s.dds" % p["sheet"]: sheet}
+    sheet, got = place_icons(sheet, [(ic["cell"], icon, ic.get("id")) for ic, icon in zip(p["icons"], drawn)],
+                             p["sheet"])
+    out = {"icon00_%s.dds" % p["sheet"]: sheet}
+    if any("id" in ic for ic in p["icons"]):
+        import json
+        out[cells_name(p["sheet"])] = json.dumps(got, sort_keys=True).encode("utf-8")
+    return out

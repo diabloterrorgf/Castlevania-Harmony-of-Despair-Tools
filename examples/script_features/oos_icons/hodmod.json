@@ -1,0 +1,77 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-oos-icons",
+ "uuid": "8d2f4c1a-6b3e-4f7a-9c5d-1e8b2a4f6c05",
+ "version": 1,
+ "title": "Example: an item icon from Castlevania: Order of Shadows (J2ME)",
+ "summary": "Example for mod makers: the j2me-jar source (the player's own Order of Shadows .jar, either v1.0.8 build, or the .zip of both) and a rom-icon recipe on the item sub sheet: frame 3 of the game's item icons (resource 40, 8x8, centred in the 16x16 cell) in cell 94. The cell is a free one: an item shows it once a mod points its icon number there. Nothing is shipped; the .jar is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "file-overlay",
+  "oos-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "oos",
+    "kind": "j2me-jar",
+    "label": "Castlevania: Order of Shadows (J2ME) .jar",
+    "accept": [
+     {
+      "id": "v108",
+      "label": "v1.0.8 (either build, or the .zip of both)",
+      "game_code": "OOS-J2ME",
+      "files": {
+       "metainfo.bin": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/oos/metainfo.bin",
+    "from": "oos",
+    "get": {
+     "path": "metainfo.bin"
+    },
+    "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+   },
+   {
+    "name": "raw/oos/res_40.png",
+    "from": "oos",
+    "get": {
+     "path": "40"
+    },
+    "sha256": "218149bc9ee35f176545ce29ccda4af9c4c0bca4a4f2f2545098116b84e2ba60"
+   }
+  ],
+  "make": []
+ },
+ "overlays": [
+  {
+   "id": "icon-oos",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "6ff8a31bec04bee0b9a616c7552efe7cc4c418eaf26093e513e48dba68407750",
+   "sha256": "6378a15d3f20758cdd832797a1e0294f95dfc43b7e8054caec7ac240663c81a2",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "OOS-J2ME",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 94,
+       "file": "40",
+       "frame": 3
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

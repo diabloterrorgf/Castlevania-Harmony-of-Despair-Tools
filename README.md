@@ -108,7 +108,7 @@ editor's Install refuses ("set to another game folder").
 | `game/game-data`, `game/content` | the imported game and DLC (HarmonyRecomp layout) |
 | `library/` | extracted stages: layer PNGs, deduplicated 16 px tilesets, collision, placements, catalogs |
 | `projects/` | editor projects (`*.json`); `projects/assets/` pictures usable as far backgrounds |
-| `examples/` | Example Castle, a finished level with one of everything a player meets (copy it to `projects/` and its `music/` to `projects/music/` to open it; the release package leaves it out) and the console script that built it |
+| `examples/` | Example Castle, a finished level with one of everything a player meets (copy it to `projects/` and its `music/` to `projects/music/` to open it; the release package leaves it out) and the console script that built it; `levels/`, example levels the editor copies into `projects/` once at its start (Group Switch Example: enemy-switch groups, made by `build_group_switch_example.py`; the package ships them) |
 | `tools/hodlib/` | file formats: arc, dds, set/hit2/def, txrc text, package builder |
 | `tools/editor/` | editor server + browser UI |
 | `external/` | recomp sources (`hod-editor` branch) and the runtime SDK used by `build-runtime.cmd` |

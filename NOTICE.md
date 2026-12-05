@@ -26,6 +26,12 @@ by this project's license.
   Apache License v2.0 with LLVM Exceptions in its `LICENSE`) is included as source for the proxy's compiled WebAssembly
   tier. The drop-in package also ships `wamrc.exe`, WAMR's AOT compiler built with **LLVM 20.1.8** (same license; with
   parts of zydis and zycore, MIT), in `HoD Editor Files\tools\bin\wamr` with their license files.
+- **python-fsb5's Vorbis header table** (Simon Pinfold, HearthSim, MIT license,
+  https://github.com/HearthSim/python-fsb5 at commit 5acfaed9b44167eeebbd5f0414745cc23a2104a7) is included as data in
+  `tools/hodlib/fsb5/vorbis_headers.bin`: the Vorbis setup headers FMOD leaves out of FSB5 banks, which
+  `tools/hodlib/fsb5vorbis.py` puts back so ffmpeg can decode a game's sounds (Gestalt's). Its license and source are in
+  `tools/hodlib/fsb5/LICENSE.txt`; the drop-in package ships it and copies it as
+  `HoD Editor Files\licenses\python-fsb5-LICENSE.txt`.
 - **SoundFonts** offered by the editor are downloaded from their authors on request, under their own licenses
   (listed in the editor and in `toolchain/soundfonts/README.md`). None are included here.
 - **The drop-in package** built by `tools/make_package.py` holds the tools compiled with Nuitka (Apache License

@@ -75,7 +75,7 @@
    "title": "Example Rusty art",
    "built_package": 17,
    "make": {
-    "data/rusty/p_rusty_bird.opd": {
+    "data/rusty/": {
      "kind": "rom-sprite",
      "params": {
       "rom": "PC98-RUSTY",

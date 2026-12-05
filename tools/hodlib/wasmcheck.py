@@ -44,6 +44,11 @@ HOD_IMPORTS = {
     "data_len": "i(*i*i)", "data_str": "i(*i*i*i)", "data_key": "i(*i*ii*i)", "after": "i(Fi)", "every": "i(Fi)",
     "cancel": "i(i)", "shared_num": "F(*i)", "shared_set_num": "i(*iF)", "shared_str": "i(*i*i)",
     "shared_set_str": "i(*i*i)", "shared_del": "i(*i)", "debug_on": "i()", "debug_assert": "v(i*i)",
+    "debug_box": "i(FFFFiiF)", "debug_line": "i(FFFFiiF)", "debug_point": "i(FFiiF)", "debug_text": "i(FF*iiiF)",
+    "debug_watch": "i(*i*i)",
+    "debug_record": "i(i*ii)",
+    "debug_fields": "i(i*i)", "debug_hooks": "i(*i*i)", "debug_stats": "i(*i)", "debug_mark": "i(*i)",
+    "debug_measure": "F(*i)", "debug_net": "i(i)",
     "on": "i(*iii)", "deferred": "i(i)", "claim_skill": "i(iiiFii)", "damage_rule": "i(iiiiFiFi)",
     "attack_rule": "i(iiiFi)", "modifier": "i(iiiFFFi)", "set_modifier": "i(iFF)", "modifier_limits": "i(iFF)", "drain_hp": "i(iF)", "clear_enemy_shots": "i(iiii)", "withdraw": "i(i)",
     "rule_uses": "i(i)", "body_override": "i(iii*i)", "body_override_palette": "i(iii*i*i)",
@@ -52,11 +57,13 @@ HOD_IMPORTS = {
     "add_mastery": "i(iiii)", "equip": "i(iii)", "skill_power": "F(iiii)", "sprite": "i(*i)", "sprite_ready": "i(i)",
     "frame_rect": "i(ii*)", "draw": "i(iiFFFFFFii)", "draw_quads": "i(ii*ii)", "players": "i(*i)",
     "spend_mp": "i(iF)", "restore_mp": "i(iF)", "floor_push": "F(FF)", "wall": "i(FF)", "stage_size": "i(*)", "camera": "i(*)",
-    "bytes_len": "i(*i)", "bytes_read": "i(*ii*i)", "sound": "i(*iFF)", "sound_bank": "i(*i*i)", "music": "i(*i)", "music_now": "i(*i)", "stage": "i(*i)",
+    "bytes_len": "i(*i)", "bytes_read": "i(*ii*i)", "sound": "i(*iFF)", "sound_bank": "i(*i*i)", "music": "i(*i)", "music_now": "i(*i)", "voice_language": "i(*ii)", "stage": "i(*i)",
     "net_send": "i(i*ii)", "strike": "i(iFFFFFiFiFi)", "strike_touched": "i(i)", "guard_box": "i(i*)",
     "nearest_enemy": "i(FFF*)",
     # Familiars G3/G5/G11 (bh_strike.h): enemy hurt boxes, owned copies, a strike that re-aims at its target
     "enemy_boxes": "i(FFFFi*i)", "owned": "i(iii)", "strike_target": "i(iFFFFFiFiFiF)",
+    # Dana's request 2026-12-04 (bh_strike.h): a character's saved loadout word, no player needed
+    "saved_equip": "i(ii)",
     # DSS G6 (bh_history.h): a player's body n updates ago (x, y, frame, facing)
     "body_history": "i(ii*)",
     "menu_text": "i(*i*i)",
@@ -65,8 +72,14 @@ HOD_IMPORTS = {
     "item_text": "i(ii)",
     "menu_footer": "i(iii)",
     "input_suppress": "i(iii)",
+    "input_history": "i(i*i)",
+    "input_inject": "i(iii)",
+    "trace": "i(i*ii)",
+    "input_hold_for": "i(iiiii*i)",
+    "input_release": "i(i)",
     # Dana's request 1 (bh_solid.h): script-made solid cells, the cell read
     "solid_box": "i(iFFFFi)", "solid_clear": "i(iFFFF)", "cell": "i(FF)",
+    "solid_box_shape": "i(iFFFFii)",   # (the same with a shape: 0 full, 1 bottom half)
     # Lua/WASM parity (bh_debugview.h, bh_game_api.h): the debug view and the ceiling push-out
     "ceiling_push": "F(FF)", "key": "i(*i)", "collision_boxes": "i(*i)", "cells": "i(FFFF*i*)",
     "cell_runs": "i(FFFF**i)", "cell_mask": "i(FF*)",

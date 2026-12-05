@@ -25,7 +25,7 @@ import os
 import sys
 import zipfile
 
-from . import gamepaths, hodmod, luacheck, resources
+from . import gamepaths, hodmod, luacheck, luanames, resources
 
 _TOOLS = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TITLE_ID = "58410A7A"
@@ -68,7 +68,7 @@ def run(path, chosen=None, loader_data=None, exe=None):
         lua = ["(the Lua check could not run: %s)" % e]
     exe_path, gd, pk = _game(loader_data, exe)
     out = {"patch": p, "lua": lua, "record": {}, "values": p.option_values(chosen), "resources": None,
-           "game": exe_path}
+           "game": exe_path, "names": luanames.check(luacheck.lua_scripts(p))}
     if not exe_path:
         out["result"] = {"status": "incompatible", "reason": "no game found: choose it in the Mod Loader's Settings, or "
                                                              "pass --game <harmonyrecomp.exe>"}
@@ -176,6 +176,8 @@ def _report(r, out=sys.stdout):
             w("  %s\n" % m)
     else:
         w("Lua: %s\n" % ("every script loads" if luacheck.lua_scripts(p) else "no Lua scripts"))
+    for m in r.get("names") or []:   # (warnings: the run's exit code doesn't change; luanames.py)
+        w("hod names: %s\n" % m)
     if r["resources"] == "missing":
         w("resources: not taken: add the mod in the Mod Loader and take its files (the gear), then run this again\n")
     w("status: %s%s\n" % (res["status"], ": " + res["reason"] if res.get("reason") else ""))

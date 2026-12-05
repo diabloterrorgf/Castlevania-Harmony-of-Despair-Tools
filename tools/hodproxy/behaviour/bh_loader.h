@@ -22,6 +22,10 @@
 //                     store_from <32 hex>  0-4 other mods' stores to start from (v0.22 G; never its own, each once)
 //                     debug_store 1      the test store (only with debug 1; otherwise ignored)
 //                     mod_version <n>    the .hodmod version, 1-1000000, once (v0.24: the store's version guard)
+//                     motion <template> <action> <anim>   0-16: word 0 of a base-game character's motion table entry
+//                                        <action> (0-1023) becomes .opd animation <anim> (0-65535) in every player's
+//                                        own copy (bh_basemotions.h; spec "Base-module motions"); <template> a
+//                                        character host template's name; each (template, action) once across mods
 //   <script id>.lua  UTF-8 text, at most 1 MB (loaded as text only)
 //   <script id>.wasm at most 4 MB, through the pre-validator (bh_wasmcheck.h) and wasm3
 //   <name>.json      JSON (bh_data.h: strict, depth ≤32), at most 4 MB for all of the mod's data files
@@ -45,11 +49,13 @@
 #include "bh_wasm.h"
 #include "bh_api.h"
 #include "bh_pure.h"
+#include "bh_basemotions.h"
 
 namespace bh {
 
 static const int kMaxMods = 64;
 static int g_seat_mod[kMaxHostChars] = {-1, -1, -1, -1};
+static const int kFirstBenchId = 17, kLastBenchId = 31;   // (the roster's bench ids: a character line may name one)
 // host characters' load steps (bh_character.h)
 static bool char_line_init(HostChar& c, char* why, size_t whyn);
 static bool char_config(Mod& m, char* why, size_t whyn);
@@ -67,10 +73,22 @@ struct LoadedMod {
   char wasm_id[kMaxScripts][41];
   uint32_t wasm_len[kMaxScripts];
   PureSet* pure;                  // its pure functions (bh_pure.h; null: none)
+  // reload without restarting the game (bh_reload.h, spec v0.20 F / v0.21 F)
+  char* manifest;                 // the start's behaviour.txt bytes (malloc'd; a reload needs them unchanged)
+  uint32_t manifest_len;
+  bool declared;                  // its manifest's declarations were all made (rows, seats, enemies, motions)
+  bool motions_dropped;           // it failed at the start after its motion lines: load_refuse dropped them
+  uint32_t reload_seq;            // the last request number read for it in reload.txt (0: none yet)
+  uint8_t reload_want;            // 0 none, 1 at the next stage start, 2 now (bh_reload.h RW_*)
+  uint32_t reloads;               // reloads done this start
 };
 
 static LoadedMod* g_mods[kMaxMods];
 static int g_nmods;
+static wchar_t g_feature_dir[MAX_PATH];   // HOD_FEATURE_DATA without a trailing separator ("" none; bh_reload.h)
+static int g_load_api = 1;                // the engine API the mods loaded under (bh_reload.h)
+static int g_start_nsprites;              // the sprite table's size after the start's loads (bh_reload.h: the proxy
+                                          //  sizes its art once, at boot)
 
 // .hodmod id rule: ^[a-z0-9][a-z0-9-]{0,39}$
 static bool id_ok(const char* s, size_t n) {
@@ -169,6 +187,12 @@ struct Manifest {
   } chars[kMaxHostChars];
   int npure;                              // pure <id> <script> <kind> <default> <export> (§14)
   PureDecl pure[kMaxPure];
+  int nmotions;                           // motion <template> <action> <anim> (bh_basemotions.h)
+  struct {
+    char tmpl[17];
+    int32_t action;
+    uint32_t anim;
+  } motions[kMaxMotionLines];
 };
 
 // A pure line's value: <id> <script> <kind> <default> <export>, single spaces or tabs between
@@ -420,6 +444,38 @@ static bool manifest_parse(const char* text, size_t len, int engine_api, Manifes
       m->nrows++;
       continue;
     }
+    if (k == 6 && !memcmp(ln, "motion", 6)) {   // motion <template> <action 0-1023> <anim 0-65535> (bh_basemotions.h)
+      char tmp[96], tmpl[24] = {}, extra = 0;
+      long act = -1, anim = -1;
+      if (vn >= sizeof tmp) vn = sizeof tmp - 1;
+      memcpy(tmp, val, vn);
+      tmp[vn] = 0;
+      int got = sscanf(tmp, "%23s %ld %ld %c", tmpl, &act, &anim, &extra);
+      size_t tn = strlen(tmpl);
+      bool tmpl_ok = tn >= 1 && tn <= 16 && tmpl[0] >= 'a' && tmpl[0] <= 'z';
+      for (size_t i = 1; i < tn && tmpl_ok; i++) tmpl_ok = (tmpl[i] >= 'a' && tmpl[i] <= 'z') || (tmpl[i] >= '0' && tmpl[i] <= '9');
+      bool digits = true;   // (after the name: decimal digits and blanks only, no sign or hex)
+      for (size_t i = tn; i < vn && digits; i++) digits = tmp[i] == ' ' || tmp[i] == '\t' || (tmp[i] >= '0' && tmp[i] <= '9');
+      if (got != 3 || !tmpl_ok || !digits || act < 0 || act > kMotionMaxAction || anim < 0 || anim > kMotionMaxAnim) {
+        snprintf(why, whyn, "behaviour.txt line %d: motion <template> <action 0-%d> <anim 0-%d>", line_no,
+                 kMotionMaxAction, kMotionMaxAnim);
+        return false;
+      }
+      if (m->nmotions >= kMaxMotionLines) {
+        snprintf(why, whyn, "behaviour.txt: more than %d motion lines", kMaxMotionLines);
+        return false;
+      }
+      for (int i = 0; i < m->nmotions; i++)
+        if (m->motions[i].action == act && !strcmp(m->motions[i].tmpl, tmpl)) {
+          snprintf(why, whyn, "behaviour.txt line %d: motion %s %ld listed twice", line_no, tmpl, act);
+          return false;
+        }
+      memcpy(m->motions[m->nmotions].tmpl, tmpl, tn + 1);
+      m->motions[m->nmotions].action = (int32_t)act;
+      m->motions[m->nmotions].anim = (uint32_t)anim;
+      m->nmotions++;
+      continue;
+    }
     if (k == 4 && !memcmp(ln, "item", 4)) {   // item <type 1-15> <index 0-65535> (an added item row; ITEM_EVENTS_RE §5.4)
       long ty = -1, ix = -1;
       char tail[8] = {};
@@ -454,12 +510,14 @@ static bool manifest_parse(const char* text, size_t len, int engine_api, Manifes
       tmp[vn] = 0;
       char extra = 0;
       int got = sscanf(tmp, "%47s %7s %23s %c", name, st, tmpl, &extra);
-      if (strlen(st) == 2 && st[0] == '1' && st[1] >= '0' && st[1] <= '9') seat = (st[0] - '0') * 10 + (st[1] - '0');   // (decimal 1x only)
+      if (strlen(st) == 2 && st[0] >= '1' && st[0] <= '3' && st[1] >= '0' && st[1] <= '9') seat = (st[0] - '0') * 10 + (st[1] - '0');   // (decimal 10-39 only)
       size_t tn = strlen(tmpl);
       bool tmpl_ok = tn >= 1 && tn <= 16 && tmpl[0] >= 'a' && tmpl[0] <= 'z';
       for (size_t i = 1; i < tn && tmpl_ok; i++) tmpl_ok = (tmpl[i] >= 'a' && tmpl[i] <= 'z') || (tmpl[i] >= '0' && tmpl[i] <= '9');
-      if (got != 3 || !id_ok(name, strlen(name)) || seat < kFirstHostSeat || seat >= kFirstHostSeat + kMaxHostChars || !tmpl_ok) {
-        snprintf(why, whyn, "behaviour.txt line %d: character <name> <seat 12-15> <template>", line_no);
+      bool host_seat = seat >= kFirstHostSeat && seat < kFirstHostSeat + kMaxHostChars;
+      bool bench_id = seat >= kFirstBenchId && seat <= kLastBenchId;   // (the roster's bench: roster.h)
+      if (got != 3 || !id_ok(name, strlen(name)) || !(host_seat || bench_id) || !tmpl_ok) {
+        snprintf(why, whyn, "behaviour.txt line %d: character <name> <seat 12-15 or bench id 17-31> <template>", line_no);
         return false;
       }
       if (m->nchars >= kMaxHostChars) {
@@ -674,18 +732,21 @@ static void loaded_free(LoadedMod* lm) {
   anchor_clear(0, &lm->mod);   // (bh_anchor.h: its anchors)
   isup_clear(0, &lm->mod);   // (bh_inputsup.h: its masks)
   solid_clear(&lm->mod);   // (bh_solid.h: its solid cells)
+  base_motion_drop(&lm->mod);   // (bh_basemotions.h: its motion lines)
   rules_free(lm->mod.rules);
   store_free(lm->mod.store);
   lm->mod.store = nullptr;
   for (DrawList& d : lm->mod.draws)   // (no reader left: the mods are freed only after the game is done with them)
     for (DrawBuf*& b : d.buf)
       if (b) HeapFree(GetProcessHeap(), 0, b), b = nullptr;
+  free(lm->manifest);
   free(lm);
 }
 
 // Turns a loading mod off: logs why and frees its runtimes (its memory goes back; the record stays for the log)
 static void load_refuse(LoadedMod* lm, const char* why) {
   mod_log(lm->mod, "not loaded: %s", why);
+  base_motion_drop(&lm->mod);   // (bh_basemotions.h: a refused mod claims no motion)
   lm->mod.off.store(true);
   loaded_close(lm);
 }
@@ -694,6 +755,7 @@ static void load_refuse(LoadedMod* lm, const char* why) {
 // null when out of memory.
 static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index, int engine_api,
                               void (*sink)(const char*));
+static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man, char* why, size_t whyn);
 static LoadedMod* load_one(const wchar_t* dir, const char* id, uint16_t index, int engine_api,
                            void (*sink)(const char*)) {
   LoadedMod* lm = load_one_in(dir, id, index, engine_api, sink);
@@ -729,12 +791,22 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
   }
   Manifest& man = *man_p;
   bool ok = manifest_parse((const char*)buf, len, engine_api, &man, why, sizeof why);
+  if (ok) {   // (kept for a reload: bh_reload.h takes only an unchanged manifest)
+    lm->manifest = (char*)malloc(len ? len : 1);
+    if (lm->manifest) memcpy(lm->manifest, buf, len), lm->manifest_len = (uint32_t)len;
+  }
   free(buf);
   if (!ok) {
     load_refuse(lm, why);
     return lm;
   }
   lm->mod.debug = man.debug == 1;
+  if (lm->mod.debug) {   // (debug mode: the debug-font art for hod.debug.box/line/point/text/watch, bh_debugdraw.h; the
+    // Mod Loader serves it then. One of the mod's 16 sprites; none left: the calls return false, one line)
+    int id = sprite_add(lm->mod, kDebugArtPath, sizeof kDebugArtPath - 1, nullptr, 0);
+    if (id > 0) lm->mod.dbg_art = (int8_t)id;
+    else mod_log(lm->mod, "debug draws off: no sprite left for the debug art (16 per mod, 32 in all)");
+  }
   if (man.uuid[0]) {   // (mod save data: the store's key and settings, v0.22 A)
     bool dbg = man.debug_store == 1 && lm->mod.debug;
     if (man.debug_store == 1 && !lm->mod.debug) mod_log(lm->mod, "store: debug_store without debug mode: the real store");
@@ -748,7 +820,7 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
   // one of its seats (ev_claims; the line is v0.10's claim scoping by the character's row)
   for (int i = 0; i < man.nchars; i++) {
     int s = man.chars[i].seat - kFirstHostSeat;
-    if (g_seat_mod[s] >= 0 && g_seat_mod[s] != index) {
+    if (s >= 0 && s < kMaxHostChars && g_seat_mod[s] >= 0 && g_seat_mod[s] != index) {
       snprintf(why, sizeof why, "character %s: seat %d is also another mod's character", man.chars[i].name, man.chars[i].seat);
       load_refuse(lm, why);
       return lm;
@@ -761,8 +833,10 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
     }
   }
   for (int i = 0; i < man.nchars; i++) {
-    g_seat_mod[man.chars[i].seat - kFirstHostSeat] = index;
-    lm->mod.char_seats |= (uint16_t)(1u << man.chars[i].seat);
+    if (man.chars[i].seat < kFirstBenchId) {   // (a benched one takes a seat only through the roster: char_swap)
+      g_seat_mod[man.chars[i].seat - kFirstHostSeat] = index;
+      lm->mod.char_seats |= (uint16_t)(1u << man.chars[i].seat);
+    }
     memcpy(lm->mod.chars[i].name, man.chars[i].name, sizeof man.chars[i].name);
     memcpy(lm->mod.chars[i].tmpl, man.chars[i].tmpl, sizeof man.chars[i].tmpl);
     lm->mod.chars[i].seat = man.chars[i].seat;
@@ -820,58 +894,102 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
     d.mod = index;
     nfield_lines += d.nfields;
   }
+  // base-module motions (bh_basemotions.h): each line's template known to this proxy, its action inside the motion
+  // table, each (template, action) one mod's. Registered before any script runs; a later failure leaves them (an off
+  // mod's entries are not written: base_motions_for)
+  for (int i = 0; i < man.nmotions; i++) {
+    const charhost::Template* t = charhost::template_named(man.motions[i].tmpl);
+    if (!t || man.motions[i].action >= t->motion_count) {
+      snprintf(why, sizeof why, t ? "motion %s %d: past its motion table (%d entries)" :
+               "motion %s %d: this proxy has no character host template of that name%.0d", man.motions[i].tmpl,
+               (int)man.motions[i].action, t ? t->motion_count : 0);
+      load_refuse(lm, why);
+      return lm;
+    }
+    if (base_motion_owner(t, man.motions[i].action)) {
+      snprintf(why, sizeof why, "motion %s %d is also another mod's", man.motions[i].tmpl, (int)man.motions[i].action);
+      load_refuse(lm, why);
+      return lm;
+    }
+  }
+  for (int i = 0; i < man.nmotions; i++)
+    if (!base_motion_add(&lm->mod, charhost::template_named(man.motions[i].tmpl), man.motions[i].action,
+                         man.motions[i].anim)) {
+      base_motion_drop(&lm->mod);
+      load_refuse(lm, "too many motion lines across the behaviour mods");
+      return lm;
+    }
+  if (man.nmotions)   // (the line carries the mark the Mod Loader looks for in this DLL: motion lines are read)
+    mod_log(lm->mod, "%d base-module motion(s) (%s)", man.nmotions, kMotionsMark);
   // (the mark the Mod Loader looks for in this DLL: field lines are read, spec v0.30 B)
   static const char kFieldsMark[] = "hodfields 1";
   if (man.nenemies)
     mod_log(lm->mod, "%d enemies and shots declared, %d field lines (%s)", man.nenemies, nfield_lines, kFieldsMark);
   if (lm->mod.debug) mod_log(lm->mod, "debug mode on (log cap 1 MB, hod.debug calls on)");
+  lm->declared = true;   // (from here on only its runtimes and data load: what a reload makes again)
+  if (!load_runtimes(lm, dir, man, why, sizeof why)) {
+    lm->motions_dropped = man.nmotions > 0;
+    load_refuse(lm, why);
+  }
+  return lm;
+}
+
+// The part of a load a reload runs again (bh_reload.h): the data and binary files, the host characters' data, the Lua
+// scripts, the WASM modules and their hod_init, the pure functions. Returns false with why on a failure (the caller
+// turns the mod off).
+static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man, char* why, size_t whyn) {
+  wchar_t path[MAX_PATH + 64];
+  uint8_t* buf = nullptr;
+  size_t len = 0;
+  ReadResult rr;
+  bool ok = true;
   // data: every file parsed before any script runs (≤4 MB in all, counted in the mod's 16 MB)
   if (man.ndata && !(lm->mod.data = data_new(&lm->mod))) {
-    load_refuse(lm, "no memory for the data");
-    return lm;
+    snprintf(why, whyn, "no memory for the data");
+    return false;
   }
   for (int i = 0; i < man.ndata && ok; i++) {
     if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.json", dir, man.data[i]) < 0) {
-      snprintf(why, sizeof why, "the mod's folder path is too long");
+      snprintf(why, whyn, "the mod's folder path is too long");
       ok = false;
       break;
     }
     rr = read_file(path, kDataMaxBytes - lm->mod.data->src_bytes, &buf, &len);
     if (rr != READ_OK) {
-      if (rr == READ_TOO_BIG) snprintf(why, sizeof why, "%s.json: the data is over 4 MB in all", man.data[i]);
-      else snprintf(why, sizeof why, "%s.json %s", man.data[i], read_text(rr));
+      if (rr == READ_TOO_BIG) snprintf(why, whyn, "%s.json: the data is over 4 MB in all", man.data[i]);
+      else snprintf(why, whyn, "%s.json %s", man.data[i], read_text(rr));
       ok = false;
       break;
     }
-    ok = data_add(lm->mod.data, man.data[i], buf, len, why, sizeof why);
+    ok = data_add(lm->mod.data, man.data[i], buf, len, why, whyn);
     free(buf);
   }
   // binary files: read as they are (≤32 MB in all, outside the mod's 16 MB)
   if (ok && man.nbin && !(lm->mod.bins = bins_new())) {
-    snprintf(why, sizeof why, "no memory for the binary data");
+    snprintf(why, whyn, "no memory for the binary data");
     ok = false;
   }
   for (int i = 0; i < man.nbin && ok; i++) {
     if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.bin", dir, man.bin[i]) < 0) {
-      snprintf(why, sizeof why, "the mod's folder path is too long");
+      snprintf(why, whyn, "the mod's folder path is too long");
       ok = false;
       break;
     }
     rr = read_file(path, kBinMaxBytes - lm->mod.bins->total, &buf, &len);
     if (rr != READ_OK) {
-      if (rr == READ_TOO_BIG) snprintf(why, sizeof why, "%s.bin: the binary data is over 32 MB in all", man.bin[i]);
-      else snprintf(why, sizeof why, "%s.bin %s", man.bin[i], read_text(rr));
+      if (rr == READ_TOO_BIG) snprintf(why, whyn, "%s.bin: the binary data is over 32 MB in all", man.bin[i]);
+      else snprintf(why, whyn, "%s.bin %s", man.bin[i], read_text(rr));
       ok = false;
       break;
     }
     if (!bins_add(lm->mod.bins, man.bin[i], buf, len)) {
       free(buf);
-      snprintf(why, sizeof why, "%s.bin: the binary data is over 32 MB in all", man.bin[i]);
+      snprintf(why, whyn, "%s.bin: the binary data is over 32 MB in all", man.bin[i]);
       ok = false;
     }
   }
   // host characters: the `characters` data entry of each (slot order, native_off, move, commands), before any script
-  if (ok && lm->mod.nchars && !char_config(lm->mod, why, sizeof why)) ok = false;
+  if (ok && lm->mod.nchars && !char_config(lm->mod, why, whyn)) ok = false;
   // Lua: every script's text, then one load (the first script is the entry)
   ScriptSrc src[kMaxScripts];
   uint8_t* texts[kMaxScripts] = {};
@@ -879,13 +997,13 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
   for (int i = 0; i < man.n && ok; i++) {
     if (man.s[i].kind != SK_LUA) continue;
     if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.lua", dir, man.s[i].id) < 0) {
-      snprintf(why, sizeof why, "the mod's folder path is too long");
+      snprintf(why, whyn, "the mod's folder path is too long");
       ok = false;
       break;
     }
     rr = read_file(path, kLuaMaxBytes, &buf, &len);
     if (rr != READ_OK) {
-      snprintf(why, sizeof why, "%s.lua %s", man.s[i].id, read_text(rr));
+      snprintf(why, whyn, "%s.lua %s", man.s[i].id, read_text(rr));
       ok = false;
       break;
     }
@@ -906,12 +1024,13 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
     nlua++;
   }
   if (ok && nlua) {
-    lm->lua = lm_new(&lm->mod);
-    if (!lm->lua) {
-      snprintf(why, sizeof why, "no memory for the Lua state");
+    LuaMod* nl = lm_new(&lm->mod);   // (a reload: the slot keeps the old closed state until a new one is made)
+    if (nl) lm->lua = nl;
+    if (!nl) {
+      snprintf(why, whyn, "no memory for the Lua state");
       ok = false;
     } else if (!lm_load(lm->lua, src, nlua)) {
-      snprintf(why, sizeof why, "a Lua script failed at load%s%s", lm->lua->last_error[0] ? ": " : "",
+      snprintf(why, whyn, "a Lua script failed at load%s%s", lm->lua->last_error[0] ? ": " : "",
                lm->lua->last_error);
       ok = false;
     }
@@ -921,13 +1040,13 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
   for (int i = 0; i < man.n && ok; i++) {
     if (man.s[i].kind != SK_WASM) continue;
     if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.wasm", dir, man.s[i].id) < 0) {
-      snprintf(why, sizeof why, "the mod's folder path is too long");
+      snprintf(why, whyn, "the mod's folder path is too long");
       ok = false;
       break;
     }
     rr = read_file(path, kWasmMaxBytes, &buf, &len);
     if (rr != READ_OK) {
-      snprintf(why, sizeof why, "%s.wasm %s", man.s[i].id, read_text(rr));
+      snprintf(why, whyn, "%s.wasm %s", man.s[i].id, read_text(rr));
       ok = false;
       break;
     }
@@ -937,20 +1056,40 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
     lm->wasm_bytes[w] = buf;
     lm->wasm_len[w] = (uint32_t)len;
     snprintf(lm->wasm_id[w], sizeof lm->wasm_id[w], "%s", man.s[i].id);
-    lm->wasm[w] = wm_load(&lm->mod, buf, (uint32_t)len, api_link_wasm, nullptr, !man.s[i].nocompile);
-    if (!lm->wasm[w] || lm->mod.off.load()) {
-      snprintf(why, sizeof why, "%s.wasm refused%s%s", man.s[i].id,
-               lm->wasm[w] && lm->wasm[w]->last_error[0] ? ": " : "", lm->wasm[w] ? lm->wasm[w]->last_error : "");
+    WasmMod* nw = wm_load(&lm->mod, buf, (uint32_t)len, api_link_wasm, nullptr, !man.s[i].nocompile);
+    if (nw) lm->wasm[w] = nw;   // (a reload: the slot keeps the old closed module unless a new one loaded, never null)
+    if (!nw || lm->mod.off.load()) {
+      snprintf(why, whyn, "%s.wasm refused%s%s", man.s[i].id, nw && nw->last_error[0] ? ": " : "",
+               nw ? nw->last_error : "");
       ok = false;
       break;
+    }
+    // its source map when the mod ships one (<id>.wasm.map, at most 1 MB: tracebacks' file:line, bh_wasmtrace.h);
+    // never a reason to refuse the mod
+    if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.wasm.map", dir, man.s[i].id) >= 0) {
+      uint8_t* mb = nullptr;
+      size_t ml = 0;
+      ReadResult mr = read_file(path, kSrcMapMaxBytes, &mb, &ml);
+      if (mr == READ_OK) {
+        char mwhy[64];
+        lm->wasm[w]->srcmap = wm_srcmap_parse((const char*)mb, ml, mwhy, sizeof mwhy);
+        if (lm->wasm[w]->srcmap)
+          mod_log(lm->mod, "%s.wasm.map: %u rows, %d files", man.s[i].id, lm->wasm[w]->srcmap->n,
+                  lm->wasm[w]->srcmap->nsrc);
+        else
+          mod_log(lm->mod, "%s.wasm.map ignored: %s", man.s[i].id, mwhy);
+        free(mb);
+      } else if (mr != READ_MISSING) {
+        mod_log(lm->mod, "%s.wasm.map ignored: %s", man.s[i].id, mr == READ_TOO_BIG ? "over 1 MB" : read_text(mr));
+      }
     }
     IM3Function f = nullptr;
     if (!m3_FindFunction(&f, lm->wasm[w]->rt, "hod_init")) {
       if (m3_GetArgCount(f) != 0 || m3_GetRetCount(f) != 0) {
-        snprintf(why, sizeof why, "%s.wasm: hod_init must take and return nothing", man.s[i].id);
+        snprintf(why, whyn, "%s.wasm: hod_init must take and return nothing", man.s[i].id);
         ok = false;
       } else if (wm_call(lm->wasm[w], "hod_init", 0, nullptr, kWasmLoadUnits, kLoadCpuMs, nullptr) != WCALL_OK) {
-        snprintf(why, sizeof why, "%s.wasm: hod_init failed: %s", man.s[i].id, lm->wasm[w]->last_error);
+        snprintf(why, whyn, "%s.wasm: hod_init failed: %s", man.s[i].id, lm->wasm[w]->last_error);
         ok = false;
       }
     }
@@ -965,15 +1104,14 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
       sc[nsc++] = {lm->wasm_id[w], lm->wasm_bytes[w], lm->wasm_len[w], may};
     }
     lm->pure = new PureSet();
-    if (!pure_load(lm->mod, *lm->pure, man.pure, man.npure, sc, nsc, false, why, sizeof why)) ok = false;
+    if (!pure_load(lm->mod, *lm->pure, man.pure, man.npure, sc, nsc, false, why, whyn)) ok = false;
   }
-  if (ok && lm->mod.nchars && !char_check_declared(lm->mod, why, sizeof why)) ok = false;
+  if (ok && lm->mod.nchars && !char_check_declared(lm->mod, why, whyn)) ok = false;
   if (ok && lm->mod.off.load()) {
-    snprintf(why, sizeof why, "turned off while loading");
+    snprintf(why, whyn, "turned off while loading");
     ok = false;
   }
-  if (!ok) load_refuse(lm, why);
-  return lm;
+  return ok;
 }
 
 // Reads HOD_BEHAVIOUR and HOD_FEATURE_DATA and loads every listed mod in order. Returns the number loaded (on).
@@ -1001,6 +1139,9 @@ static int load_mods(int engine_api, void (*sink)(const char*)) {
   DWORD dn = GetEnvironmentVariableW(L"HOD_FEATURE_DATA", data, MAX_PATH);
   bool have_data = dn && dn < MAX_PATH;
   while (have_data && dn > 3 && (data[dn - 1] == L'\\' || data[dn - 1] == L'/')) data[--dn] = 0;
+  g_load_api = engine_api;
+  if (have_data) memcpy(g_feature_dir, data, (dn + 1) * sizeof(wchar_t));
+  else g_feature_dir[0] = 0;
   int loaded = 0, listed = 0;
   bool stores_booted = false;
   for (const char* p = list; *p;) {
@@ -1070,10 +1211,51 @@ static int load_mods(int engine_api, void (*sink)(const char*)) {
     }
   }
   if (listed) say("behaviour: %d of %d mods loaded", loaded, listed);
+  for (int i = 0; i < g_nmods; i++)   // (characters on the bench: no player until the roster swaps them onto a seat)
+    for (int k = 0; g_mods[i] && k < g_mods[i]->mod.nchars; k++)
+      if (g_mods[i]->mod.chars[k].seat >= kFirstBenchId)
+        say("behaviour: %s: character %s waits on the bench (id %d)", g_mods[i]->mod.id, g_mods[i]->mod.chars[k].name,
+            g_mods[i]->mod.chars[k].seat);
+  g_start_nsprites = g_nsprites.load();
   if (uint32_t every = timing_read_env(g_frame_no.load(std::memory_order_relaxed)))
     say("behaviour: handler timing on (HOD_BH_TIMING=%u): a \"timing:\" line per mod and tier every %u stage frames",
         every, every);
   return loaded;
+}
+
+// The roster (roster.h; CHARACTER_ROSTER_DESIGN.md §2 R-b): the host character on bench id `bench` (17-31) takes seat
+// `seat` (12-15): its mod's claims, events and character data now reach that seat's player; the seat's character, if
+// a mod has one, takes the bench id (no player). The game thread, on the select screen (no stage running). false with
+// why, nothing changed: no loaded mod has a character on that bench id, or its mod is off.
+static bool char_swap(int seat, int bench, char* why, size_t whyn) {
+  if (seat < kFirstHostSeat || seat >= kFirstHostSeat + kMaxHostChars || bench < kFirstBenchId || bench > kLastBenchId) {
+    snprintf(why, whyn, "seat %d / bench id %d out of range", seat, bench);
+    return false;
+  }
+  int bmi = -1;
+  HostChar* bc = nullptr;
+  for (int i = 0; i < g_nmods && !bc; i++)
+    for (int k = 0; g_mods[i] && k < g_mods[i]->mod.nchars && !bc; k++)
+      if (g_mods[i]->mod.chars[k].seat == bench) bmi = i, bc = &g_mods[i]->mod.chars[k];
+  if (!bc) {
+    snprintf(why, whyn, "no loaded behaviour mod has a character on bench id %d", bench);
+    return false;
+  }
+  if (g_mods[bmi]->mod.off.load()) {
+    snprintf(why, whyn, "%s is off (it failed): its character can't take a seat", g_mods[bmi]->mod.id);
+    return false;
+  }
+  int smi = g_seat_mod[seat - kFirstHostSeat];
+  LoadedMod* sm = smi >= 0 && smi < g_nmods ? g_mods[smi] : nullptr;
+  for (int k = 0; sm && k < sm->mod.nchars; k++)
+    if (sm->mod.chars[k].seat == seat) {
+      sm->mod.chars[k].seat = bench;
+      sm->mod.char_seats &= (uint16_t)~(1u << seat);
+    }
+  bc->seat = seat;
+  g_mods[bmi]->mod.char_seats |= (uint16_t)(1u << seat);
+  g_seat_mod[seat - kFirstHostSeat] = bmi;
+  return true;
 }
 
 }  // namespace bh

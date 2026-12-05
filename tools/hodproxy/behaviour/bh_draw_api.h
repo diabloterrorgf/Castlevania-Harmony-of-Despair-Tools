@@ -236,7 +236,12 @@ static DrawList* draw_list_here(Mod& m) {
 // Phase 2 of a draw: queued into this player's list (false: full, or no buffer free this frame)
 static bool draw_queue(Mod& m, DrawList* d, const DrawCmd& c, const QuadVert* v = nullptr, uint32_t nv = 0) {
   DrawBuf* b = drawlist_back(*d, g_frame_no.load(std::memory_order_relaxed));
-  return v ? drawlist_add_quads(b, c, v, nv) : drawlist_add(b, c);
+  bool ok = v ? drawlist_add_quads(b, c, v, nv) : drawlist_add(b, c);
+  if (!ok) {
+    if (b) mod_limit(m, LIM_DRAWS, "draws: a player's list is full this frame (512 draws, 2048 quad corners): later draws refused");
+    else mod_limit(m, LIM_DRAW_FRAME, "draws: no free buffer this frame (the frame's draws dropped; the renderer was behind)");
+  }
+  return ok;
 }
 
 // FNV-1 of a resource name (the game's 825BFF28, case-sensitive: bh_art.h's fnv1)

@@ -287,6 +287,35 @@ def game_art_of(info):
     return g if isinstance(g, dict) and isinstance(g.get("base"), str) else None
 
 
+def rom_of(info):
+    """(2026-12-05) own.json's "rom" record {game, label, spec, art} of a build with a ROM block (ownrom.py), or None."""
+    r = info.get("rom") if isinstance(info, dict) else None
+    return r if isinstance(r, dict) and isinstance(r.get("label"), str) and isinstance(r.get("spec"), str) else None
+
+
+def rom_art_of(info):
+    """Its sprites are drawn from the player's ROM (never shared)."""
+    r = rom_of(info)
+    return bool(r and r.get("art"))
+
+
+def drawn_of(info):
+    """Its sprites (and an auto portrait) are drawn on each PC: from the game's files or a ROM's, never shared."""
+    return bool(game_art_of(info)) or rom_art_of(info)
+
+
+def rom_needs_message(label, rom_label):
+    return "%s needs your %s: choose it in the Mod Loader" % (label, rom_label)
+
+
+def need_rom_here(own, label):
+    """Refuse (CustomEnemyError "<enemy> needs your <label>: choose it in the Mod Loader") when this PC's store of its
+    ROM's files is not ready."""
+    from . import ownrom
+    if not ownrom.ready(own):
+        raise ce.CustomEnemyError(rom_needs_message(label, ownrom.label_of(own["rom"])))
+
+
 def _auto_portrait(info):
     r = info.get("rebuild")
     return isinstance(r, dict) and r.get("portrait") == "auto"
@@ -308,7 +337,8 @@ def need_game_here(base, label, content_dir=None, game_data=None):
 
 
 def check_rebuild(folder, info, label):
-    """A game-art build's "rebuild" record and source/ pictures are there and well formed (CustomEnemyError)."""
+    """A game-art (or ROM) build's "rebuild" record and source/ pictures are there and well formed (CustomEnemyError).
+    -> its own section."""
     from . import ownedit
     r = info.get("rebuild")
     if not isinstance(r, dict) or r.get("portrait") not in ("author", "auto") or not isinstance(r.get("own"), dict):
@@ -318,12 +348,22 @@ def check_rebuild(folder, info, label):
         own = ownedit.validate(r["own"], label)
     except ownedit.OwnEditError as ex:
         raise ce.CustomEnemyError("%s: its rebuild record is damaged (%s)" % (label, ex))
-    if own["name"] != info.get("name") or not ownedit.uses_game_art(own) or own["from"]["base"] != game_art_of(info)["base"]:
+    if not rebuild_matches(own, info):
         raise ce.CustomEnemyError("%s: its rebuild record is not this build's" % label)
-    for n in ownedit.source_pictures(own):
+    for n in ownedit.source_pictures(own) if drawn_of(info) else ():
         if not os.path.isfile(os.path.join(folder, "source", n)):
             raise ce.CustomEnemyError("%s: its picture %s is missing from its build" % (label, n))
     return own
+
+
+def rebuild_matches(own, info):
+    """A rebuild record's own section is this build's: name, game frames and base, ROM block and ROM frames."""
+    from . import ownedit, ownrom
+    game, rom = game_art_of(info), rom_of(info)
+    if own["name"] != info.get("name") or ownedit.uses_game_art(own) != bool(game) or (
+            game and own["from"]["base"] != game["base"]) or bool(own.get("rom")) != bool(rom):
+        return False
+    return not rom or (ownrom.spec_hash(own["rom"]) == rom["spec"] and ownedit.uses_rom_art(own) == bool(rom.get("art")))
 
 
 def listed_files(info):
@@ -332,7 +372,7 @@ def listed_files(info):
     its rebuild record's source/ pictures (the set check_pack_store wants)."""
     from . import ownedit
     name = info.get("name")
-    game = game_art_of(info)
+    game = drawn_of(info)   # (2026-12-05: a ROM-art build's sprites are drawn on each PC too)
     out = {"own.json", "%s.xex" % name}
     if shot_of(info):
         out.add(shot_of(info)["xex"])
@@ -379,7 +419,7 @@ def unshared(package_dir):
                     if rel == "portrait.dds" or rel.startswith("sprites/"):
                         out.add("%s/%s/%s" % (STAGE_DIR, n, rel))
             continue
-        if game_art_of(info):
+        if drawn_of(info):
             keep = {staged_name(r) for r in listed_files(info)} | set(listed_files(info))   # (as stage() names them,
             # M5; an older package's dllshot copy too: finalize_one renames it on install)
             for dp, _, fs in os.walk(d):
@@ -412,7 +452,7 @@ def check_pack_store(files, name, image_base):
         check_info(info, "its build")
     except ce.CustomEnemyError as ex:
         raise ValueError(str(ex))
-    game = game_art_of(info)
+    game = drawn_of(info)
     listed = {(fn if fn.endswith(".xex") else "sprites/" + fn): sha for fn, sha in info["sha256"].items()}
     if info.get("portrait"):
         listed["portrait.dds"] = info.get("portrait_sha256")
@@ -427,7 +467,7 @@ def check_pack_store(files, name, image_base):
             own = ownedit.validate(r.get("own"))
         except ownedit.OwnEditError as ex:
             raise ValueError(str(ex))
-        if own["name"] != name or not ownedit.uses_game_art(own) or own["from"]["base"] != game["base"]:
+        if own["name"] != name or not rebuild_matches(own, info):
             raise ValueError("its rebuild record is not this build's")
         want |= {"source/" + n for n in ownedit.source_pictures(own)}
         if info.get("portrait") and r["portrait"] == "author":
@@ -437,7 +477,7 @@ def check_pack_store(files, name, image_base):
             raise ValueError("unexpected files")
         want |= set(listed)
     if set(files) != want or (name + ".xex") not in listed:
-        raise ValueError("files missing or extra" + (" (it must not carry game pictures)" if game else ""))
+        raise ValueError("files missing or extra" + (" (it must not carry game pictures or ROM pictures)" if game else ""))
     for rel in files:
         sha = listed.get(rel)
         if sha is not None and hashlib.sha256(files[rel]).hexdigest() != sha:
@@ -457,7 +497,7 @@ def game_art_files(folder, info, label, content_dir=None, root=None, warnings=No
     try:
         st = store(name, root)
         mine = read_store(st)
-        if xs and mine.get("sha256", {}).get(name + ".xex") == xs and game_art_of(mine):
+        if xs and mine.get("sha256", {}).get(name + ".xex") == xs and drawn_of(mine):
             files = {}
             for fn, sha in mine["sha256"].items():
                 if fn.endswith(".xex"):
@@ -477,19 +517,25 @@ def game_art_files(folder, info, label, content_dir=None, root=None, warnings=No
                 return files, portrait
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError, ce.CustomEnemyError):
         pass
-    check_rebuild(folder, info, label)
-    need_game_here(game_art_of(info)["base"], label, content_dir, game_data)
-    base = game_art_of(info)["base"]
+    own = check_rebuild(folder, info, label)
+    game = game_art_of(info)
+    if game:
+        need_game_here(game["base"], label, content_dir, game_data)
+    if rom_art_of(info):   # (2026-12-05: drawn from this PC's store of the player's ROM, ownrom.py)
+        need_rom_here(own, label)
+    where = "your game's files" if game else "your %s" % rom_of(info)["label"]
     try:
         files, portrait = ownedit.rebuild_art(info["rebuild"], os.path.join(folder, "source"), content_dir, game_data)
     except ownedit.OwnEditError as ex:
-        raise ce.CustomEnemyError("%s: its pictures could not be drawn from your game's files (%s)" % (label, ex))
+        raise ce.CustomEnemyError("%s: its pictures could not be drawn from %s (%s)" % (label, where, ex))
     except ce.CustomEnemyError:
         raise
     except Exception as ex:   # (M4d: anything else from the drawing, e.g. a game file this PC reads differently)
-        from .ownstart import base_title
-        raise ce.CustomEnemyError("%s: its pictures could not be drawn from %s's files in your game (%s: %s)"
-                                  % (label, base_title(base), type(ex).__name__, str(ex)[:200]))
+        if game:
+            from .ownstart import base_title
+            where = "%s's files in your game" % base_title(game["base"])
+        raise ce.CustomEnemyError("%s: its pictures could not be drawn from %s (%s: %s)"
+                                  % (label, where, type(ex).__name__, str(ex)[:200]))
     rec = {fn: sha for fn, sha in (info.get("sha256") or {}).items() if not fn.endswith(".xex")}
     ps = info.get("portrait_sha256")
     if set(files) != set(rec) or any(hashlib.sha256(b).hexdigest() != rec.get(fn) for fn, b in files.items()) or \
@@ -570,16 +616,22 @@ def stage(dst, e, modules=None):
     if bool(own.get("boss")) != bool(info.get("boss")):   # (the boss setting is in its XEX: guestlib EnemySpec.boss)
         raise ce.CustomEnemyError("%s: its boss setting differs from the one its build was made with: build it again" % e["name"])
     game = game_art_of(info)
-    if game:   # (M4 step 5: game pictures never go into a package; the install draws them from that PC's game)
-        check_rebuild(src, info, e["name"])
-        need_game_here(game["base"], e["name"])
+    rom = rom_of(info)
+    drawn = drawn_of(info)
+    if game or rom:   # (M4 step 5: game pictures never go into a package; the install draws them from that PC's game;
+        # 2026-12-05: likewise a ROM's pictures and sounds, from that PC's store of the player's ROM)
+        rown = check_rebuild(src, info, e["name"])
+        if game:
+            need_game_here(game["base"], e["name"])
+        if rom:
+            need_rom_here(rown, e["name"])
     for fn, sha in (info.get("sha256") or {}).items():
         p = os.path.join(src, fn) if fn.endswith(".xex") else os.path.join(src, "sprites", fn)
-        if game and not fn.endswith(".xex") and not os.path.exists(p):   # (a build that came without them: drawn on install)
+        if drawn and not fn.endswith(".xex") and not os.path.exists(p):   # (a build that came without them: drawn on install)
             continue
         if not os.path.exists(p) or _sha(p) != sha:
             raise ce.CustomEnemyError("%s: its built file %s is missing or changed: build it again" % (e["name"], fn))
-    if not portrait_ok(src, info) and not (game and _auto_portrait(info) and not os.path.exists(os.path.join(src, "portrait.dds"))):
+    if not portrait_ok(src, info) and not (drawn and _auto_portrait(info) and not os.path.exists(os.path.join(src, "portrait.dds"))):
         raise ce.CustomEnemyError("%s: its built file portrait.dds is missing or changed: build it again" % e["name"])
     t = os.path.join(dst, *STAGE_DIR.split("/"), name.lower())
     if os.path.isdir(t):
@@ -623,7 +675,31 @@ def stage(dst, e, modules=None):
     if game:   # (the dependency, for the Mod Loader's notes: the base whose game files draw its pictures on install)
         from .ownstart import needs_text
         out["game_art"] = {"base": game["base"], "needs": needs_text(game["base"])}
+    if rom:   # (the player's ROM it needs, for the Mod Loader and the chapter's manifest: needs_rom)
+        out["rom"] = {"game": rom["game"], "label": rom["label"], "spec": rom["spec"], "art": bool(rom.get("art"))}
     return out
+
+
+def rom_sound_clips(folder, info, e):
+    """{sound index: (PCM16 bytes, frames)} of a level entry's sounds that come from the player's ROM, decoded from this
+    PC's store with the ROM block of the build's rebuild record. Raises CustomEnemyError ("needs your <label>")."""
+    from . import ownedit, ownrom
+    rs = ownedit.rom_sounds(e.get("sounds"))
+    if not rs:
+        return {}
+    if not rom_of(info):
+        raise ce.CustomEnemyError("%s: its sounds come from a ROM its build has no record of: its author must build it "
+                                  "again" % e["name"])
+    own = check_rebuild(folder, info, e["name"])
+    need_rom_here(own, e["name"])
+    try:
+        for i, spec in rs:
+            ownrom.check_sound(own["rom"], spec, e["name"], 'its sound "%s"' % e["sounds"][i].get("name"))
+        got = ownrom.sound_clips(own["rom"], [spec for _, spec in rs], ownrom.reader(own))
+    except ownrom.RomError as ex:
+        raise ce.CustomEnemyError("%s: its sounds could not be drawn from your %s (%s)" % (
+            e["name"], ownrom.label_of(own["rom"]), ex))
+    return {i: c for (i, _), c in zip(rs, got)}
 
 
 def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
@@ -721,9 +797,9 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
         os.makedirs(os.path.join(dst, "dll", "shot"), exist_ok=True)
         shutil.copyfile(carried, os.path.join(dst, "dll", "shot", sh["name"] + ".dll"))
     sp = os.path.join(dst, "data", "enemy", name)
-    game = game_art_of(info)
     warned = []   # (M4d: redrawn sprites that differ from the author's: installed, with a note)
-    drawn = game_art_files(src, info, e["name"], content_dir, warnings=warned, game_data=game_data) if game else None   # (this PC's game files)
+    drawn = game_art_files(src, info, e["name"], content_dir, warnings=warned, game_data=game_data) \
+        if drawn_of(info) else None   # (this PC's game files, or its store of the player's ROM)
     if os.path.isdir(sp):
         shutil.rmtree(sp)
     if drawn:   # (data/enemy/<name>/ and the dictionary are made on install: a .hodchapter never carries them)
@@ -741,9 +817,13 @@ def finalize_one(dst, pkg, k, e, taken, content_dir, game_data=None):
         if [s.get("name") for s in e["sounds"]] != list(info.get("sounds") or ()):
             raise ce.CustomEnemyError("%s: its sounds differ from the ones its build was made with: its author must "
                                       "build it again" % e["name"])
+        clips = rom_sound_clips(src, info, e)   # (2026-12-05: sounds from the player's ROM, decoded on this PC)
         try:
-            files = enemysounds.bank_from_assets(soundlib.own_tag(name), e["sounds"], os.path.join(dst, *ce.SOUNDS_DIR.split("/")))
-        except (enemysounds.SoundError, soundlib.SoundSpecError) as ex:
+            for i, s in enumerate(e["sounds"]):
+                if i not in clips:
+                    clips[i] = enemysounds.read_wav(os.path.join(dst, *ce.SOUNDS_DIR.split("/"), s["file"]))
+            files = enemysounds.build_bank(soundlib.own_tag(name), [clips[i] for i in range(len(e["sounds"]))])
+        except (enemysounds.SoundError, soundlib.SoundSpecError, KeyError, TypeError) as ex:
             raise ce.CustomEnemyError("%s: its sounds could not be made into a bank (%s)" % (e["name"], ex))
         os.makedirs(os.path.join(dst, "data", "sound"), exist_ok=True)
         for fn, blob in files.items():

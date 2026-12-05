@@ -85,7 +85,11 @@ enum PlayerField : uint8_t {
                  //  its centre (sub_82448730, each frame). The position's place differs per character (game-read
                  //  2026-12-04 on a floor at 736: Soma 736 with box -40..-1, Jonathan 736 with -43..-1, Alucard 711
                  //  with -19..24). Music zones' feet
-  PF_EQUIP0,     // the equipment's 15 item words: PF_EQUIP0 + slot
+  PF_BOX_LEFT,   // that box in world pixels (y down, the Level Editor's frame), the game's own sums: left = the position
+  PF_BOX_TOP,    //  +0x8D4 + box +2432, top = +0x8D8 + +2436, right = +0x8D4 + +2440, bottom = +0x8D8 + +2444 (= PF_FEET_Y);
+  PF_BOX_RIGHT,  //  PF_X / PF_Y are its middle. Music zones test it (2026-12-05: a zone anywhere on the body switches,
+  PF_BOX_BOTTOM, //  not only one at the feet)
+  PF_EQUIP0,    // the equipment's 15 item words: PF_EQUIP0 + slot
   PF_COUNT = PF_EQUIP0 + 15
 };
 
@@ -220,11 +224,12 @@ struct GameBridge {
   uint32_t (*soul_orb)(void* ctx, uint8_t* base, uint32_t enemy, uint32_t player, double x, double y);
   int (*object_kind)(uint8_t* base, uint32_t object);
   // Solid cells (bh_solid.h): one stage cell (cx, cy) of the stage map [0x8291D918] (+16 header w/h, +20 the u16
-  // grid, +24 the overlay byte layer), plain guest reads and writes. SOLID_READ: the cell read 823C31D8's answer (the
-  // overlay byte when non-zero, else the grid's low byte; 3 off the grid or without the grid). SOLID_FILL: on the grid,
-  // grid low byte 0 and overlay 0: overlay = 3 and *stamp = the overlay's address -> 1; else 0. SOLID_CLEAR: the
-  // overlay still at *stamp, on the grid and holding 3: overlay = 0 -> 1; else 0. SOLID_HELD: the same test as CLEAR,
-  // no write. -1: no stage map (or no overlay, for FILL / CLEAR / HELD).
+  // grid, +24 the overlay byte layer), plain guest reads and writes. op's low byte is the SolidOp, bits 8-15 the fill's
+  // code (0 = 0x03; bh_solid.h kSolidCodes: 0x03 full, 0x33 bottom half). SOLID_READ: the cell read 823C31D8's answer
+  // (the overlay byte when non-zero, else the grid's low byte; 3 off the grid or without the grid). SOLID_FILL: on the
+  // grid, grid low byte 0 and overlay 0: overlay = code and *stamp = the overlay's address -> 1; else 0. SOLID_CLEAR:
+  // the overlay still at *stamp, on the grid and holding code: overlay = 0 -> 1; else 0. SOLID_HELD: the same test as
+  // CLEAR, no write. -1: no stage map (or no overlay, for FILL / CLEAR / HELD).
   int (*cell)(uint8_t* base, int op, int32_t cx, int32_t cy, uint32_t* stamp);
   // Dana's request 7b: this machine's camera view in stage pixels (x0, y0, x1, y1; y down); false: no camera now
   bool (*camera)(uint8_t* base, double* r);
@@ -234,6 +239,21 @@ struct GameBridge {
   int (*music)(void* ctx, uint8_t* base, const char* cue);
   bool (*music_now)(uint8_t* base, char* out, size_t n);
   bool (*stage_name)(uint8_t* base, char* out, size_t n);
+  // hod.trace (follow-up B): a field of a player's character module by its template name (charhost templates: a
+  // native player's module found by its ctrl vtable fingerprint, a host seat's clone once charhost checked it), or
+  // "grounded" (air_mode in the template's grounded list); *type 0 number, 1 boolean, 2 integer. false: no template
+  // matches, no such field, or unreadable now
+  bool (*player_tmpl)(uint8_t* base, uint32_t player, const char* name, size_t n, double* out, int* type);
+  // hod.debug.hooks (follow-up B part 7): the fingerprinted functions of host template tmpl (charhost kTemplates; in
+  // the order of bh_debugx.h kHookNames: constructor, try_hurt, no_floor, martial_query, voice_silent, start_motion,
+  // slot_accept) checked in a module of it in memory now: st[i] 1 found, 0 missing, -1 none in this template. Returns
+  // where it looked: 12-15 that host seat's clone, 1 a base-game player's module (the one the movement modifiers met),
+  // 0 none of its modules in memory now (st untouched). Plain guest reads.
+  int (*hooks)(uint8_t* base, int tmpl, int8_t* st, int n);
+  // Dana's request (2026-12-04, hod.saved_equip): a character's equipment slot word in this machine's save model (the
+  // loadout the equipment screens edit and the stage start loads: save + 0x28 + (character - 1) x 60 + 4 x slot);
+  // -1 when there is no game object yet
+  int64_t (*saved_equip)(uint8_t* base, int character, int slot);
 };
 enum SolidOp { SOLID_READ, SOLID_FILL, SOLID_CLEAR, SOLID_HELD };
 static GameBridge g_game;   // (set once at boot, before any hook runs; tests set their own)
@@ -335,6 +355,10 @@ static bool game_music_now(char* out, size_t n) {
 static bool game_stage_name(char* out, size_t n) {
   uint8_t* base = game_read_base();
   return base && g_game.stage_name && g_game.stage_name(base, out, n);
+}
+static int game_hooks(int tmpl, int8_t* st, int n) {   // (hod.debug.hooks; 0 without the bridge's function: the tests)
+  uint8_t* base = game_read_base();
+  return base && g_game.hooks ? g_game.hooks(base, tmpl, st, n) : 0;
 }
 static bool game_camera(double* r) {
   uint8_t* base = game_read_base();
@@ -455,6 +479,15 @@ static bool game_host_rd(uint32_t player, int obj, uint32_t off, int type, doubl
   double v = 0;
   if (!player || !base || !g_game.host_rd || !g_game.host_rd(base, player, obj, off, type, &v) || !std::isfinite(v)) return false;
   *out = v;
+  return true;
+}
+static bool game_player_tmpl(uint32_t player, const char* name, size_t n, double* out, int* type) {
+  uint8_t* base = game_read_base();
+  double v = 0;
+  int ty = 0;
+  if (!player || !base || !g_game.player_tmpl || !g_game.player_tmpl(base, player, name, n, &v, &ty) || !std::isfinite(v))
+    return false;
+  *out = v, *type = ty;
   return true;
 }
 static bool game_host_wr(uint32_t player, int obj, uint32_t off, int type, double v) {

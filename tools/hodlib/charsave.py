@@ -21,6 +21,15 @@ known holder on any seat: after 0.7.1 seat 12 is pooled like 13-15, so non-zero 
 fallback file as "unclaimed" (never overwritten, never filed under a character); otherwise nobody's. Nathan is treated like any
 character (CS-3): with him off, his rows sit in his mod's save folder.
 
+The roster (docs/research/CHARACTER_ROSTER_DESIGN.md §3, §7): the HoD proxy swaps characters onto seats in game, so
+after each good game save write it writes <content root>\\hodmods\\_profiles\\<XUID>\\characters.json: {"format": 1,
+"written", "seats": {"12": {"character": uuid, "mod": uuid}, ...}, "bench": {uuid: {"mod": uuid, "rows": hex 290}}}.
+When its "save_sha256" equals the sha256 of the savedata.dat being moved (the save it describes: a new game, a restored
+backup or an imported save never takes another save's map), its seats are the holders (instead of the record's
+"character" kind) and its bench rows are filed into each mod's character_rows.bin with the item numbers of the start
+that wrote them (the record found at this start, before its own remap). A damaged file is passed over with a
+note (the record's holders stand). The mover's bench_out gets this start's benched characters' rows for roster.txt.
+
 character_rows.bin: b"HODCROWS", u32 format, u32 CRC-32 of the payload, u32 payload length (big-endian), then the
 payload, UTF-8 JSON: {"characters": {uuid: {"rows": hex of 290 bytes, "items": {item kind: {uuid: index}} or null,
 "seat", "name", "written"}}}. A damaged file refuses the start (never overwritten on a guess).
@@ -62,6 +71,9 @@ FALLBACK = "_characters"          # <root>\hodmods\_characters\<XUID>\: rows of 
 MAGIC, FORMAT = b"HODCROWS", 1
 HEAD = struct.Struct(">8sIII")
 FILE_MAX = 1 << 20
+CHARACTERS_FILE = "characters.json"   # (the proxy's, CHARACTER_ROSTER_DESIGN §7)
+CHARACTERS_FORMAT = 1
+FILED_FILE = "characters.filed"       # (beside it: the sha256 of the characters.json whose bench rows were filed)
 
 assert ROW_SIZE == 290 and ROW_F[0] == 88
 
@@ -203,19 +215,114 @@ def write_file(path, entries):
     saveremap._write_atomic(path, encode_file(out))
 
 
+# ------------------------------------------------------------------ the proxy's characters.json (the roster)
+def characters_path(save_path, xuid):
+    """<content root>\\hodmods\\_profiles\\<XUID>\\characters.json of a save in the game's layout, else None."""
+    root = saveremap.content_root_of(save_path, xuid)
+    if root is None:
+        return None
+    return os.path.join(root, "hodmods", "_profiles", xuid.upper(), CHARACTERS_FILE)
+
+
+def read_characters(raw, what=CHARACTERS_FILE):
+    """characters.json's bytes -> {"save_sha256": hex, "seats": {seat: (character uuid, mod uuid or None)}, "bench":
+    {character uuid: (mod uuid or None, 290 bytes)}}. Raises CharSaveError when it isn't one of format 1."""
+    try:
+        d = json.loads(raw.decode("utf-8"))
+        if not isinstance(d, dict) or d.get("format") != CHARACTERS_FORMAT:
+            raise ValueError
+        seats, bench = {}, {}
+        for k, e in (d.get("seats") or {}).items():
+            seat = int(k)
+            if seat not in SEATS or str(seat) != k or not isinstance(e, dict) or seat in seats:
+                raise ValueError
+            m = e.get("mod")
+            seats[seat] = (identity.parse(e["character"]), identity.parse(m) if m else None)
+        if len({u for u, _m in seats.values()}) != len(seats):
+            raise ValueError
+        for u, e in (d.get("bench") or {}).items():
+            if not isinstance(e, dict):
+                raise ValueError
+            rows = bytes.fromhex(e["rows"])
+            if len(rows) != ROW_SIZE:
+                raise ValueError
+            m = e.get("mod")
+            bench[identity.parse(u)] = (identity.parse(m) if m else None, rows)
+        if set(bench) & {u for u, _m in seats.values()}:
+            raise ValueError
+        sha = d["save_sha256"]
+        if not isinstance(sha, str) or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha.lower()):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError, identity.IdentityError):
+        raise CharSaveError("%s is damaged (it can't be read as the HoD proxy writes it)" % what) from None
+    return {"save_sha256": sha.lower(), "seats": seats, "bench": bench}
+
+
+def load_characters(save_path, xuid):
+    """The proxy's characters.json for this save when its save_sha256 is the sha256 of the savedata.dat at save_path
+    as it is on disk (the bytes the game last wrote, before this start's remap) -> read_characters(), None when there
+    is none or it describes another save. Raises CharSaveError when it is damaged."""
+    path = characters_path(save_path, xuid)
+    if path is None:
+        return None
+    try:
+        if os.path.getsize(path) > FILE_MAX:
+            raise CharSaveError("%s is too big" % path)
+        with open(path, "rb") as f:
+            raw = f.read()
+        with open(save_path, "rb") as f:
+            sha = saveremap.sha256(f.read())
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise CharSaveError("%s could not be read (%s)" % (path, e)) from None
+    live = read_characters(raw, path)
+    live["file_sha256"] = saveremap.sha256(raw)   # (which file this is: its bench rows are filed once, FILED_FILE)
+    return live if live["save_sha256"] == sha else None
+
+
+def _filed_path(save_path, xuid):
+    p = characters_path(save_path, xuid)
+    return p and os.path.join(os.path.dirname(p), FILED_FILE)
+
+
+def _filed_already(save_path, xuid, live):
+    """Whether this characters.json's bench rows were filed at an earlier start (the game wrote no save since: a start
+    that renumbers items without moving rows keeps the save's bytes, so the file still matches; filed again, its rows
+    would be read in the newer numbers)."""
+    try:
+        with open(_filed_path(save_path, xuid), encoding="utf-8") as f:
+            return f.read().strip() == live["file_sha256"]
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _mark_filed(save_path, xuid, live):
+    path = _filed_path(save_path, xuid)
+    if path:
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(live["file_sha256"] + "\n")
+        os.replace(path + ".tmp", path)
+
+
 # ------------------------------------------------------------------ the move (a saveremap hook)
 def plan_moves(before, want):
     """[(seat, old holder or None, new holder or None)] of the seats whose holder changes."""
     return [(s, before.get(s), want.get(s)) for s in SEATS if before.get(s) != want.get(s)]
 
 
-def mover(root, seats_now, owner_of=None, name=None, lock=None, now=None):
+def mover(root, seats_now, owner_of=None, name=None, lock=None, now=None, bench_now=None, bench_out=None):
     """The S6 hook for saveremap.remap_profile(hooks=[...]): fn(data, old, after, xuid, save_path) -> [note].
     root: the game's content root (where the mods' -SAVES folders are). seats_now: this start's {character uuid:
     seat} (charseats.Seats.numbers() of the mods that are on). owner_of(character uuid) -> its mod's uuid or None
     (this start's seats, then the catalog). lock: a context manager factory held while rows files are read and written
     (modstores.StoreLock). It sets after["character"] to the seats' holders after the move, so the record is updated
-    only by the write that moves the rows."""
+    only by the write that moves the rows. The roster: the holders come from the proxy's characters.json when it
+    describes this save (load_characters: its save_sha256), whose bench rows are filed first (in the item numbers of
+    the record found at this start, before its remap: `old`); bench_now: this start's {benched
+    character uuid: parking id}; bench_out: a {} that gets {xuid: {"mtime": the save's file time, "rows": {uuid: 290
+    bytes in this start's item numbers}}} of the benched characters that have rows (roster.txt's rows lines)."""
+    bench_now = {identity.parse(u): p for u, p in (bench_now or {}).items()}
     want = {}
     for u, s in (seats_now or {}).items():
         if s not in SEATS or s in want:
@@ -236,8 +343,22 @@ def mover(root, seats_now, owner_of=None, name=None, lock=None, now=None):
         return "the rows found on id %d with no record" % unclaimed[u] if u in unclaimed else name(u)
 
     def fn(data, old, after, xuid, save_path):
+        notes = []
+        try:
+            live = load_characters(save_path, xuid)
+        except CharSaveError as e:
+            live = None
+            notes.append("%s: the record's holders are used" % e)
+        jowner = {}
         before = holders(old, data)
-        if old is None or KIND not in old:   # (no record of holders: a first S6 start, or a record lost or damaged.
+        if live is not None:   # (the proxy's file is this save's: the seats as the game saved them; a seat it doesn't
+            # list (no roster seat line: no template) keeps the record's holder, unless that one moved in the game)
+            moved = {u for u, _m in live["seats"].values()} | set(live["bench"])
+            before = {s: u for s, u in before.items() if u not in moved and s not in live["seats"]}
+            before.update((s, u) for s, (u, _m) in live["seats"].items())
+            jowner = {u: m for u, m in live["seats"].values() if m}
+            jowner.update((u, m) for u, (m, _r) in live["bench"].items() if m)
+        if live is None and (old is None or KIND not in old):   # (no record of holders: a first S6 start, or a record lost or damaged.
             # Rows on a seat holders() names nobody for (13-15; 12 too with no record at all, pooled after 0.7.1)
             # then have no known holder; they are parked in the fallback file, never overwritten)
             for s in SEATS:
@@ -247,16 +368,33 @@ def mover(root, seats_now, owner_of=None, name=None, lock=None, now=None):
                     before[s] = u
         after[KIND] = {u: s for s, u in sorted(want.items())}
         moves = plan_moves(before, want)
-        if not moves:
-            return []
+        filed = live["bench"] if live is not None and not _filed_already(save_path, xuid, live) else {}
+        if not moves and not filed and not bench_now:
+            return notes
         items_now = item_numbers(after)
+        items_then = item_numbers(old) if old is not None else None   # (the numbers the proxy's rows are in: the
+        # start that wrote them, whose record this start found before its remap)
+
+        def owner2(u):
+            return owner(u) or (identity.parse(jowner[u]) if u in jowner else None)
         try:
             ctx = lock() if lock else _NoLock()
         except Exception as e:  # noqa: BLE001
             raise CharSaveError("the characters' rows could not be moved (%s)" % e) from None
         try:
             with ctx:
-                return _move(data, moves, items_now, xuid, owner, label, stamp, root)
+                if filed:
+                    _file_bench(filed, items_then, xuid, owner2, label, stamp, root)
+                    _mark_filed(save_path, xuid, live)
+                notes += _move(data, moves, items_now, xuid, owner2, label, stamp, root) if moves else []
+                if bench_now and bench_out is not None:
+                    rows = _bench_rows(data, moves, bench_now, items_now, xuid, owner2, root, notes, label)
+                    try:
+                        mt = os.path.getmtime(save_path)
+                    except OSError:
+                        mt = 0
+                    bench_out[xuid.upper()] = {"mtime": mt, "rows": rows}
+                return notes
         except CharSaveError:
             raise
         except OSError as e:
@@ -264,6 +402,44 @@ def mover(root, seats_now, owner_of=None, name=None, lock=None, now=None):
         except Exception as e:  # noqa: BLE001  (modstores.StoreBusy / StoreError from the lock)
             raise CharSaveError("the characters' rows could not be moved (%s)" % e) from None
     return fn
+
+
+def _file_bench(filed, items, xuid, owner, name, stamp, root):
+    """The proxy's bench rows (characters.json) into each character's mod's character_rows.bin, with the item numbers
+    `items` they are in (None: unknown, they then start empty)."""
+    files = {}
+    for u, (_m, rows) in sorted(filed.items()):
+        p = rows_path(root, owner(u), xuid)
+        if p not in files:
+            files[p] = load_file(p)
+        files[p][u] = {"rows": rows, "items": items, "seat": None, "name": name(u) or "", "written": stamp()}
+    for p in sorted(files):
+        write_file(p, files[p])
+
+
+def _bench_rows(data, moves, bench_now, items_now, xuid, owner, root, notes, name):
+    """{benched character uuid: its 290 bytes in this start's item numbers} for roster.txt: a character that left a
+    seat in this move has them in this start's numbers already; one with stored rows, remapped; none: left out."""
+    out = {}
+    files = {}
+    for u in sorted(bench_now):
+        p = rows_path(root, owner(u), xuid)
+        if p not in files:
+            files[p] = load_file(p)
+        e = files[p].get(u)
+        if e is None and owner(u):
+            fb = rows_path(root, None, xuid)
+            if fb not in files:
+                files[fb] = load_file(fb)
+            e = files[fb].get(u)
+        if e is None:
+            continue
+        rows, more = remap_rows(e["rows"], e.get("items"), items_now, SEATS[0])   # (a scratch save's seat 12: ids
+        # 17-31 have no rows in a save)
+        notes += ["%s: %s" % (name(u), t) for t in more]
+        if any(rows):
+            out[u] = rows
+    return out
 
 
 class _NoLock:

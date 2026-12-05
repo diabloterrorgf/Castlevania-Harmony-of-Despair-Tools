@@ -20,6 +20,25 @@ PS1 discs: the data track's ISO 9660 file system, from
 NDS ROMs: the NitroFS file system (FNT/FAT), game code at 0x0C. GBA ROMs: byte ranges, game code at 0xAC.
 PC-98 hard-disk images: the first MS-DOS FAT12/FAT16 partition's files by path (class Pc98Hdi); no game code, so a
 release is told by its files' sha256 (resources.py). Read into memory like a ROM when picked inside a zip.
+DxLib games on the PC (dxlib-game: Rosenkreuzstilette, Freudenstachel): the player picks the game's .exe and its
+install folder is read, files by path and on into the game's DxLib archives (hodlib/dxlib.py); no game code, as a
+PC-98 disk; never from a zip.
+GameMaker and Unity games on the PC (pc-game: Touhou Luna Nights, Gestalt: Steam & Cinder): the same, the engine
+told by what is next to the program (data.win, or a <name>_Data folder); paths go on into data.win or a Unity
+.assets file and give the art as frames (hodlib/pcgames.py).
+PC games whose art is plain files (png-game: Cave Story+, La-Mulana): the player picks the game's .exe and its install
+folder is read, files by path (hodlib/cavestory_lamulana.py); no game code; never from a zip.
+Inti Creates games on the PC (inti-game: Bloodstained: Curse of the Moon 1 and 2, Grim Guardians: Demon Purge, Gal
+Guardians: Servants of the Dark): the player picks the game's .exe and
+its data folder is read, a file by the game's name for it, decrypted and unpacked (hodlib/inti.py); no game code;
+never from a zip.
+Konami's Steam Castlevania collections (Advance, Anniversary, Dominus): for a gba-rom, nes-rom or nds-rom source the
+player may pick a collection's game.exe; the games it holds are read in memory (hodlib/m2collection.py, never written
+to) and resources.identify takes the first one a mod accepts (_Collection.candidates). A Dominus game is its NitroFS
+files by path (CollectionNds); its program code (ftc/) is not in the collection.
+J2ME phone games (j2me-jar: Castlevania: Order of Shadows): the player picks the game's .jar, or a .zip holding one or
+more .jar files; hodlib/j2me.py opens either itself (a .jar is a zip: it is not handed to open_zip below), reads its
+numbered resources by name and gives game code OOS-J2ME (the build told by the .jar's sha256).
 
 Any of them may also be picked inside a .zip (open_zip below): the zip must hold exactly one member with the kind's
 extension (folders and extras such as .txt/.nfo/.sfv are ignored), or for a PS1 disc one .cue and the .bin it names.
@@ -800,13 +819,108 @@ class GbaRom(_Rom):
             self.title = h[0xA0:0xAC].rstrip(b"\0").decode("ascii", "replace")
             self.game_code = h[0xAC:0xB0].decode("ascii", "replace")
             self.ident = {"game_code": self.game_code, "title": self.title}
-            self.label = "a GBA ROM (%s, %s)" % (self.title or "?", self.game_code)
+            from . import gba_art   # (a Castlevania release by name: "Castlevania: Aria of Sorrow (Europe, A2CP)")
+            known = gba_art.label(self.game_code)
+            self.label = "a GBA ROM (%s)" % known if known else "a GBA ROM (%s, %s)" % (self.title or "?", self.game_code)
         except BaseException:
             self.close()
             raise
 
     def read_file(self, path):
         raise DumpError("a GBA ROM is read by offset, not by file")
+
+
+# ================================================================ NES ROMs
+
+# (the NES releases whose readers are written: the sha1 of a dump's body, its PRG then CHR without the iNES header,
+# -> its game code, name, body size and capability; hodlib/nes_gfx.py, docs/research/ROM_ART_RECIPES.md section 14)
+NES_GAMES = {
+    "3dcb69a8c861c041aeb56c04e39adf6d332eda3a": {"code": "NES-CV1-USA", "name": "Castlevania (NES, USA, Rev A)",
+                                                 "size": 0x20000, "capability": "cv1-convert"},
+    "2447d6133573f7ed2cc49dc95b3130427bd4dc35": {"code": "NES-CV2-USA", "name": "Castlevania II: Simon's Quest (NES, USA)",
+                                                 "size": 0x40000, "capability": "cv2-convert"},
+    "23c4dafcc17fa75e8d682931702277659cd59735": {"code": "NES-CV3-USA",
+                                                 "name": "Castlevania III: Dracula's Curse (NES, USA)",
+                                                 "size": 0x60000, "capability": "cv3-convert"},
+}
+# (the Castlevania Anniversary Collection's copies of the same three games (hodlib/m2collection.py): the USA body with
+# a few bytes patched, by the sha1 of the body -> the USA release's code, and where it differs from that dump (merged
+# to 256-byte gaps): a recipe's own offsets must stay out of those (nes_gfx.Sprites))
+NES_COLLECTION = {
+    "c81d886de41b38d2f667c83a11f5a32a47f03365": {
+        "code": "NES-CV1-USA", "name": "Castlevania (NES, USA, the collection's patched copy)", "size": 0x20000,
+        "capability": "cv1-convert",
+        "differs": ((0x1400E, 0x15A1E), (0x1806A, 0x181E6), (0x1832A, 0x18DC1), (0x1917B, 0x1917C), (0x1936A, 0x193B9),
+                    (0x1979A, 0x19CC8), (0x19E92, 0x1A4C4), (0x1A63F, 0x1AA4D), (0x1AE8D, 0x1AEA8), (0x1B097, 0x1B0C0),
+                    (0x1B7EB, 0x1B99D), (0x1C015, 0x1FFFF))},
+    "feb9cf4973fc1268b078e333589082fd2e36e266": {
+        "code": "NES-CV2-USA", "name": "Castlevania II: Simon's Quest (NES, USA, the collection's patched copy)",
+        "size": 0x40000, "capability": "cv2-convert", "differs": ((0x10184, 0x101AA),)},
+    "699b58a61d8affa9e764bee2e72f34bc53c66d4d": {
+        "code": "NES-CV3-USA", "name": "Castlevania III: Dracula's Curse (NES, USA, the collection's patched copy)",
+        "size": 0x60000, "capability": "cv3-convert",
+        "differs": ((0xF16, 0xF17), (0xB67D, 0xB6A3), (0x2E1E9, 0x2E1EA), (0x32220, 0x323FD), (0x33680, 0x3369A))},
+}
+NES_MAGIC = b"NES\x1a"
+
+
+class NesRom(_Rom):
+    """An iNES ROM (.nes): a 16-byte header (PRG size in 16 KB units at 4, CHR in 8 KB at 5, a 512-byte trainer when
+    bit 2 of byte 6 is set; NES 2.0 headers' upper size bits at 9), then the body: PRG, then CHR. Offsets are into
+    the body, so a copy with another header (or a trainer) reads the same; the game code comes from the body's sha1
+    (NES_GAMES), "" when it is no release the loader knows."""
+    kind = "nes-rom"
+
+    def __init__(self, path=None, *, data=None):
+        super().__init__(path, data=data)
+        try:
+            h = _Rom.read_range(self, 0, 16) if self.size >= 16 else b""
+            if len(h) < 16 or h[:4] != NES_MAGIC:
+                raise DumpError("not an NES ROM (no iNES header)")
+            prg, chr_ = h[4], h[5]
+            if h[7] & 0x0C == 0x08:   # (NES 2.0: the size bytes' upper nibbles)
+                prg |= (h[9] & 0x0F) << 8
+                chr_ |= (h[9] >> 4) << 8
+            self.base = 16 + (512 if h[6] & 4 else 0)
+            self.body_size = prg * 0x4000 + chr_ * 0x2000
+            self.mapper = (h[6] >> 4) | (h[7] & 0xF0)
+            if not prg or self.base + self.body_size > self.size:
+                raise DumpError("not an NES ROM (its header names more data than the file holds)")
+            import hashlib
+            s1 = hashlib.sha1()
+            for at in range(0, self.body_size, CHUNK):
+                s1.update(_Rom.read_range(self, self.base + at, min(CHUNK, self.body_size - at)))
+            g = NES_GAMES.get(s1.hexdigest()) or NES_COLLECTION.get(s1.hexdigest())
+            if g and g["size"] != self.body_size:
+                g = None
+            self.game_code = g["code"] if g else ""
+            self.title = g["name"] if g else ""
+            self.ident = {"game_code": self.game_code, "title": self.title}
+            self.label = "an NES ROM (%s)" % (self.title if g else "mapper %d, %d KB, not a release the Mod Loader "
+                                              "knows: it reads the USA dumps of %s; Japanese and other releases are "
+                                              "not supported" % (self.mapper, self.body_size >> 10, ", ".join(
+                                                  x["name"].replace(" (NES, USA, Rev A)", " (Rev A)").replace(
+                                                      " (NES, USA)", "") for x in NES_GAMES.values())))
+        except BaseException:
+            self.close()
+            raise
+
+    def read_range(self, offset, size):
+        if offset < 0 or size < 0 or offset + size > self.body_size:
+            raise DumpError("the ROM has no bytes %#x-%#x (its body is %#x bytes)" % (offset, offset + size,
+                                                                                     self.body_size))
+        return _Rom.read_range(self, self.base + offset, size)
+
+    def content_sha256(self):
+        """sha256 of the body (PRG and CHR, no header): what an accept entry's sha256 is for an NES ROM."""
+        import hashlib
+        h = hashlib.sha256()
+        for at in range(0, self.body_size, CHUNK):
+            h.update(self.read_range(at, min(CHUNK, self.body_size - at)))
+        return h.hexdigest()
+
+    def read_file(self, path):
+        raise DumpError("an NES ROM is read by offset, not by file")
 
 
 # ================================================================ PC-98 hard-disk images
@@ -992,9 +1106,185 @@ class Pc98Hdi(_Rom):
         return self._chain(rec["cluster"], rec["size"]) if rec["size"] else b""
 
 
-KINDS = {"ps1-disc": Ps1Disc, "nds-rom": NdsRom, "gba-rom": GbaRom, "pc98-hdi": Pc98Hdi}
+def _dxlib_game(path):
+    """A DxLib game's install folder, from its program (hodlib/dxlib.py)."""
+    from . import dxlib
+    try:
+        return dxlib.Game(path)
+    except dxlib.DxlibError as e:
+        raise DumpError(str(e)) from None
+
+
+def _inti_game(path):
+    """An Inti Creates game's install folder, from its program (hodlib/inti.py)."""
+    from . import inti
+    return inti.Game(path)
+
+
+def _j2me_jar(path=None, *, data=None):
+    """A J2ME game's .jar, or a .zip holding it (hodlib/j2me.py: Castlevania: Order of Shadows)."""
+    from . import j2me
+    return j2me.Jar(path, data=data)
+
+
+# ================================================================ Steam collections
+
+COLLECTION_KINDS = ("gba-rom", "nes-rom", "nds-rom")    # (kinds a collection's game.exe may be picked for)
+
+
+class CollectionNds:
+    """A Dominus Collection game (hodlib/m2collection.py): its NitroFS files by path, read from alldata.bin; game
+    code and title its USA cartridge's (the files are byte for byte that release's but a few dozen, which each file's
+    sha256 check tells). A cartridge ROM range (a recipe's palette list in the game's code) is found by its bytes: the
+    mod's sha256 of the range, looked for among the palette lists the collection keeps (read_range with sha)."""
+    kind = "nds-rom"
+    ranges_by_content = True
+
+    def __init__(self, coll, member):
+        self.files = coll.ds_files(member.name)
+        self.game_code, self.title, self.where = member.code, member.label, coll.name
+        self.ident = {"game_code": self.game_code, "title": self.title}
+        self.label = "%s (%s), in the %s" % (member.label, member.code, coll.name)
+        self._coll, self._dra, self._pals = coll, member.name, None
+        self.f = open(os.path.join(coll.folder, "alldata.bin"), "rb")
+
+    def close(self):
+        if self.f:
+            self.f.close()
+            self.f = None
+
+    def content_sha256(self):
+        return ""    # (no cartridge image: an accept entry's whole-ROM sha256 never matches; its files' do)
+
+    def read_range(self, offset, size, sha=None):
+        """The cartridge's bytes offset..offset+size, found by their sha256 (sha) among the collection's palette
+        lists; refused without a sha (a range is not where the cartridge has it) or when no palette list holds it."""
+        if sha is None:
+            raise DumpError("a DS game in a collection is read by file: a ROM range is found by its sha256")
+        if not 0 < size <= MAX_FILE:
+            raise DumpError("a ROM range of %d bytes" % size)
+        if self._pals is None:
+            try:
+                self._pals = self._coll.ds_palettes(self._dra)
+            except self._coll.error as e:
+                raise DumpError(str(e)) from None
+        for _name, at, data in self._pals:
+            for o in range(at, min(at + 4096, len(data) - size + 1), 2):   # (the list and up to 4 KB into it)
+                if hashlib.sha256(data[o:o + size]).hexdigest() == sha:
+                    return data[o:o + size]
+        raise DumpError("bytes 0x%X-0x%X of the cartridge are not among the %s's palette lists (this recipe reads "
+                        "the game's code there, which the collection does not hold: it needs the cartridge ROM)" % (
+                            offset, offset + size, self.where))
+
+    def read_file(self, path):
+        key = path.replace("\\", "/").strip("/").lower()
+        if key not in self.files:
+            if NdsRom.FTC_RE.match(key):
+                raise DumpError("%s is the game's program code, which the %s does not hold (it runs the game as PC "
+                                "code): this recipe needs the cartridge ROM" % (key, self.where))
+            raise DumpError("%s is not in %s" % (path, self.label))
+        off, size = self.files[key]
+        if size > MAX_FILE:
+            raise DumpError("a file in the collection is larger than %d MB" % (MAX_FILE >> 20))
+        if self.f is None:
+            raise DumpError("the collection was closed")
+        self.f.seek(off)
+        data = self.f.read(size)
+        if len(data) != size:
+            raise DumpError("the collection's alldata.bin ends inside %s" % path)
+        return data
+
+
+class _Collection:
+    """A collection's game.exe opened for a ROM kind: .label, .collection (True), .games (each held game's label),
+    candidates(codes): its games of that kind, opened one at a time (only those whose game code is in codes when the
+    code is known before the game is read: a GBA ROM's header, a DS game's; an NES ROM's comes from its body)."""
+    collection = True
+
+    def __init__(self, path, kind):
+        from . import m2collection as m2
+        self.kind, self._m2 = kind, m2
+        self.coll = m2.Collection(path)
+        self._members = self.coll.members(kind)
+        self.games = [m.label for m in self._members]
+        self.skipped = []
+        self.label = "the %s" % self.coll.name
+        self.ident = {}
+        if not self._members:
+            raise DumpError("the %s holds no %s this loader reads%s" % (self.coll.name, {
+                "gba-rom": "GBA ROM", "nes-rom": "NES ROM", "nds-rom": "DS game"}[kind], COLLECTION_HINT))
+
+    def candidates(self, codes=None):
+        for m in self._members:
+            if codes and m.code and m.code not in codes:
+                continue
+            try:
+                if self.kind == "nds-rom":
+                    d = CollectionNds(self.coll, m)
+                else:
+                    data = m.read()
+                    d = KINDS[self.kind](data=data)
+                    if self.kind == "gba-rom":   # (the whole ROM's sha256: an accept entry's check)
+                        d.content_sha256 = (lambda b=data: hashlib.sha256(b).hexdigest())
+                    d.label = "%s, in the %s" % (d.label, self.coll.name)
+            except (self._m2.CollectionError, DumpError) as e:   # (one damaged game: the others are still tried)
+                self.skipped.append("%s (%s)" % (m.label, e))
+                continue
+            yield d
+
+    def read_file(self, path):
+        raise DumpError("a collection is read through the games it holds")
+
+    def read_range(self, offset, size):
+        raise DumpError("a collection is read through the games it holds")
+
+    def close(self):
+        pass
+
+
+COLLECTION_HINT = (" (the Advance Collection holds the GBA games, the Anniversary Collection the NES ones, the Dominus "
+                   "Collection the DS ones)")
+
+
+def _open_collection(path, kind):
+    from . import m2collection as m2
+    if not m2.is_collection(path):
+        raise DumpError("this program is not a Castlevania collection's game.exe (no windata\\alldata.psb.m beside "
+                        "it): choose the %s ROM, a .zip holding it, or the game.exe of the Castlevania Advance, "
+                        "Anniversary or Dominus Collection in its Steam folder" % {
+                            "gba-rom": "GBA", "nes-rom": "NES", "nds-rom": "NDS"}[kind])
+    try:
+        return _Collection(path, kind)
+    except m2.CollectionError as e:
+        raise DumpError(str(e)) from None
+
+
+def _png_game(path):
+    """A PC game's install folder whose art is plain files, from its program (hodlib/cavestory_lamulana.py)."""
+    from . import cavestory_lamulana as cslm
+    try:
+        return cslm.Game(path)
+    except cslm.PngGameError as e:
+        raise DumpError(str(e)) from None
+
+
+def _pc_game(path):
+    """A GameMaker or Unity game's install folder, from its program (hodlib/pcgames.py)."""
+    from . import pcgames
+    try:
+        return pcgames.Game(path)
+    except pcgames.PcGameError as e:
+        raise DumpError(str(e)) from None
+
+
+KINDS = {"ps1-disc": Ps1Disc, "nds-rom": NdsRom, "gba-rom": GbaRom, "pc98-hdi": Pc98Hdi, "nes-rom": NesRom,
+         "dxlib-game": _dxlib_game, "png-game": _png_game,
+         "inti-game": _inti_game, "pc-game": _pc_game, "j2me-jar": _j2me_jar}
 EXTENSIONS = {"ps1-disc": (".iso", ".bin", ".cue", ".chd"), "nds-rom": (".nds",), "gba-rom": (".gba",),
-              "pc98-hdi": (".hdi", ".nhd")}
+              "pc98-hdi": (".hdi", ".nhd"), "nes-rom": (".nes",), "dxlib-game": (".exe",), "png-game": (".exe",),
+              "inti-game": (".exe",), "pc-game": (".exe",), "j2me-jar": (".jar",)}
+FOLDER_KINDS = ("dxlib-game", "png-game", "inti-game",
+                "pc-game")   # (a game's install folder, from its program: never picked inside a zip)
 
 
 ARCHIVE_EXTENSIONS = (".zip",)
@@ -1012,8 +1302,10 @@ _OTHER_ARCHIVES = {b"7z\xbc\xaf\x27\x1c": "7z", b"Rar!\x1a\x07": "RAR"}
 
 
 def pick_extensions(kind):
-    """What the player may pick for a kind: its own extensions and a .zip holding one."""
-    return tuple(EXTENSIONS[kind]) + ARCHIVE_EXTENSIONS
+    """What the player may pick for a kind: its own extensions and a .zip holding one (a game's folder: its program
+    in its install folder only)."""
+    return tuple(EXTENSIONS[kind]) + (() if kind in FOLDER_KINDS else ARCHIVE_EXTENSIONS) + \
+        ((".exe",) if kind in COLLECTION_KINDS else ())   # (a Steam collection's game.exe)
 
 
 class _Zipped:
@@ -1236,7 +1528,7 @@ def _choose_member(zf, kind):
     files = [i for i in infos if not i.is_dir() and not _apple_double(i.filename)]
     exts = EXTENSIONS[kind]
     what = {"ps1-disc": "PS1 disc image", "nds-rom": ".nds ROM", "gba-rom": ".gba ROM",
-            "pc98-hdi": "PC-98 hard-disk image"}[kind]
+            "pc98-hdi": "PC-98 hard-disk image", "nes-rom": ".nes ROM"}[kind]
     cue = None
     if kind == "ps1-disc":
         cues = [i for i in files if _ext(i.filename) == ".cue"]
@@ -1301,7 +1593,7 @@ def open_zip(path, kind, temp_dir=None, progress=None, cancel=None):
 
 
 def open_dump(path, kind, temp_dir=None, progress=None, cancel=None):
-    """The dump at path, read as `kind` (ps1-disc, nds-rom, gba-rom, pc98-hdi), or inside a zip there (temp_dir: where a disc
+    """The dump at path, read as `kind` (ps1-disc, nds-rom, gba-rom, pc98-hdi, nes-rom), or inside a zip there (temp_dir: where a disc
     image is copied while it is read; progress(done bytes, total bytes, member) is told as a member is read, and
     cancel() returning True between chunks stops it with "stopped"); raises DumpError with what was found."""
     if kind not in KINDS:
@@ -1316,7 +1608,14 @@ def open_dump(path, kind, temp_dir=None, progress=None, cancel=None):
         if other:
             raise DumpError("this is a %s archive, which the Mod Loader cannot read: unzip it (or re-pack it as a "
                             ".zip) and choose that" % other)
+        if kind in COLLECTION_KINDS and _ext(path) == ".exe":
+            return _open_collection(path, kind)
+        if kind == "j2me-jar":   # (a .jar is itself a zip; j2me.Jar opens a .jar or a .zip of them)
+            return KINDS[kind](path)
         if _ext(path) in ARCHIVE_EXTENSIONS or head.startswith(b"PK\x03\x04"):
+            if kind in FOLDER_KINDS:
+                raise DumpError("choose the game's program (its .exe) in the folder where the game is installed, not "
+                                "an archive")
             return open_zip(path, kind, temp_dir, progress, cancel)
         return KINDS[kind](path)
     except OSError as e:
@@ -1330,6 +1629,9 @@ def open_dump(path, kind, temp_dir=None, progress=None, cancel=None):
 
 def dump_sha256(d, path):
     """sha256 of the whole dump: the zip member's when it came from a zip, else the file's."""
+    content = getattr(d, "content_sha256", None)   # (an NES ROM: its body's, the header not counted)
+    if content:
+        return content()
     arch = getattr(d, "archive", None)
     return arch["sha256"] if arch else file_sha256(path)
 

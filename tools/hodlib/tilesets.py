@@ -68,6 +68,12 @@ def clean_meta(m, name):
         out["source"] = {"width": int(src["width"]) if num(src.get("width")) else 0,
                          "height": int(src["height"]) if num(src.get("height")) else 0,
                          "scaled_to": [int(st[0]), int(st[1])] if isinstance(st, list) and len(st) == 2 and all(map(num, st)) else None}
+    if m.get("rom") is not None:   # (made from the player's own ROM: the recipe, never the art; romtiles.py)
+        from . import romtiles
+        try:
+            out["rom"] = romtiles.check_recipe(m["rom"])
+        except romtiles.RomTilesError as e:
+            raise ValueError("damaged tileset (ROM recipe: %s)" % e) from None
     return out
 
 
@@ -149,8 +155,64 @@ def list_all():
                 m = load_meta(d)
             except (OSError, ValueError):
                 continue          # a damaged tileset is skipped, not fatal
-            out.append({"name": d, "tiles": m["tiles"], "kind": m["kind"]})
+            row = {"name": d, "tiles": m["tiles"], "kind": m["kind"]}
+            if m.get("rom"):
+                from . import romtiles
+                row["rom"] = romtiles.label(m["rom"])
+                row["rom_game"] = m["rom"]["game"]
+                row["missing"] = not os.path.exists(os.path.join(ROOT, d, "tiles.png")) or \
+                    os.path.exists(os.path.join(ROOT, d, ROM_PLACEHOLDER))
+            out.append(row)
     return out
+
+
+ROM_PLACEHOLDER = "placeholder"   # (a ROM tileset whose picture this PC couldn't make yet: tiles.png is see-through)
+
+
+def import_rom(name, recipe, physics="empty", kind="both"):
+    """Create (or replace) a custom tileset from a ROM recipe (romtiles.py; its sha256 is filled in here). The
+    tileset.json keeps the recipe; tiles.png is made from the player's ROM and never shared."""
+    from . import romtiles
+    r = romtiles.check_recipe(recipe, need_sha=False)
+    pic = romtiles.render(r, check=False)
+    r["sha256"] = romtiles.picture_sha(pic)
+    if "sha256" in recipe and recipe["sha256"] != r["sha256"]:
+        raise ValueError("your ROM makes another picture than the one asked for")
+    atlas, n, ids = slice_image(Image.fromarray(pic, "RGBA"))
+    os.makedirs(path(name), exist_ok=True)
+    atlas.save(path(name, "tiles.png"))
+    _remove(path(name, ROM_PLACEHOLDER))
+    default = PHYSICS.get(physics, 0)
+    meta = {"name": name, "tiles": n, "kind": kind if kind in KINDS else "both",
+            "collision": [0] + [default] * (n - 1),
+            "source": {"width": int(pic.shape[1]), "height": int(pic.shape[0]), "scaled_to": None},
+            "cells": {"w": int(ids.shape[1]), "h": int(ids.shape[0]), "ids": ids.reshape(-1).tolist()},
+            "rom": r}
+    with _WRITE:
+        _write_json(path(name, "tileset.json"), meta)
+    return meta
+
+
+def rebuild_rom(name):
+    """Make a ROM tileset's tiles.png again from the player's own ROM (after a share pack brought only its recipe).
+    Raises romtiles.RomTilesError (no ROM, another release) or ValueError."""
+    from . import romtiles
+    meta = load_meta(name)
+    if not meta.get("rom"):
+        raise ValueError("%s is not made from a ROM" % name)
+    pic = romtiles.render(meta["rom"])
+    atlas, n, _ = slice_image(Image.fromarray(pic, "RGBA"))
+    if n != meta["tiles"]:
+        raise ValueError("the ROM's picture cuts into %d tiles, the tileset has %d" % (n, meta["tiles"]))
+    atlas.save(path(name, "tiles.png"))
+    _remove(path(name, ROM_PLACEHOLDER))
+    return meta
+
+
+def placeholder_atlas(tiles):
+    """A see-through tiles.png with room for `tiles` tiles: a ROM tileset this PC can't make yet still loads."""
+    rows = max(1, (tiles + COLS - 1) // COLS)
+    return Image.new("RGBA", (COLS * CELL, rows * CELL), (0, 0, 0, 0))
 
 
 def slice_image(img, scale_to=None, default_physics=0):

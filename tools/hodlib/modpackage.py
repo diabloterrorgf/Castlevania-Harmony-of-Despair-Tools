@@ -298,12 +298,13 @@ def _seat_files(pid, on, own, made, seat):
     return _seat_maps(pid, on, own, made, seat)[0]
 
 
-def _seat_maps(pid, on, own, made, seat):
+def _seat_maps(pid, on, own, made, seat, token=None):
     """A package's "seat_names" (CHARACTER_HOST_DESIGN.md §6.2): true puts the files it carries at its character
     host's placeholder names (seat_placeholders) at the seat's names ("chost13/p_body.opd", "VX_CH13.xsb"), the names
     the host build patches into the seat's clone, and every other file it carries or takes in a placeholder's folder
     (seat_folders: chost/) in the seat's folder (chost13/) under its own name -> ({own or taken path: the seat's path},
-    {a folder entry's folder in a placeholder's folder: the seat's folder}); ({}, {}) when off."""
+    {a folder entry's folder in a placeholder's folder: the seat's folder}); ({}, {}) when off. token: the text put
+    for "{seat}" instead of the seat's number (a benched character's names, bench())."""
     if on is None or on is False:
         return {}, {}
     if on is not True:
@@ -317,16 +318,17 @@ def _seat_maps(pid, on, own, made, seat):
     names = seat_placeholders(t)
     dirs = seat_folders(t)
     out, folders = {}, {}
+    tok = str(seat) if token is None else token
     for rel in list(own) + [k for k, r in made.items() if r.get("take")]:   # (and the files it takes from a run)
         hit = names.get(rel.lower())
         head, _, base = rel.rpartition("/")
         moved = dirs.get(head.lower() + "/") if head else None
         if hit:
-            out[rel] = hit[1].replace("{seat}", str(seat))
+            out[rel] = hit[1].replace("{seat}", tok)
         elif moved and not base:   # (a folder entry taking a run's folder: its outputs go in the seat's folder)
-            folders[rel] = moved.replace("{seat}", str(seat))
+            folders[rel] = moved.replace("{seat}", tok)
         elif moved:
-            out[rel] = moved.replace("{seat}", str(seat)) + base
+            out[rel] = moved.replace("{seat}", tok) + base
     if not out and not folders:
         raise ModPackageError("package %s: seat_names, but it carries none of host %s's per-seat files (%s)" % (
             pid, next(iter(hosts)), ", ".join(sorted(v[1].replace("{seat}", "") for v in names.values()))))
@@ -377,6 +379,145 @@ def reseat(spec, seat):
     if spec.get("seat_files") or spec.get("seat_folders"):   # (and every file in a placeholder's folder)
         out["seat_files"], out["seat_folders"] = _seat_maps(spec["id"], True, spec["own"], made, seat)
     return out
+
+
+BENCH_ART_RE = re.compile(r"(data/menu/(?:chara_SEL|ui_chara|ui_face|g_face))(\d\d)(\.dds)\Z", re.I)
+BENCH_TOKEN = "b%d"   # (a benched character's per-seat file names: "{seat}" -> b<parking id>, chostb17/..., VX_CHb17.xsb)
+
+
+def bench(spec, parking, seat):
+    """A parsed package of a host character moved to the bench (docs/research/CHARACTER_ROSTER_DESIGN.md §2 R-a, §7):
+    built as for `seat` (reseat: the first seat holding its template, whose names its record, voice cues and weapon
+    row use; its module is that seat's), then its def-clone's id is the parking id `parking` (17-31; the module name
+    stays "Test<seat>") and its def file data/player/player_test<parking>.def, its menu art at NN = parking - 1
+    (assemble renames the textures the menu-art kinds make for the seat), and its seat_names files at bench names
+    ("{seat}" -> b<parking>: chostb17/p_body.opd, VX_CHb17.xsb), which no seat's module names: the HoD proxy serves
+    them under the seat's names only while the character holds it (roster.txt alias lines). The spec gets "bench"
+    (the parking id) and "bench_names" ({bench name or folder: the seat's name or folder}: the alias lines' pairs).
+    Raises ModPackageError."""
+    from . import charseats
+    if spec.get("seat") is None or spec.get("player_module") is not None:
+        raise ModPackageError("package %s: only a character on a character host waits on the bench" % spec["id"])
+    if parking not in charseats.PARKING or seat not in charseats.SEATS:
+        raise ModPackageError("package %s: bench id %r on seat %r (17-31 on 12-15)" % (spec["id"], parking, seat))
+    s = reseat(spec, seat)
+    if not any(r["kind"] == "def-clone" and "seat" in r["params"] for r in s["make"].values()):
+        raise ModPackageError("package %s: a benched character's package makes its def-clone (its record)" %
+                              spec["id"])
+    made = {}
+    for rel, r in s["make"].items():
+        if r["kind"] == "def-clone" and "seat" in r["params"]:
+            r = dict(r, params=dict(r["params"], parking=parking))
+            m = SEAT_DEF_RE.match(rel)
+            if m:
+                rel = "%s%d%s" % (m.group(1), parking, m.group(3))
+        made[rel] = r
+    if len({k.lower() for k in made}) != len(made) or {k.lower() for k in made} & {
+            k.lower() for k in s["own"] + list(s["add"]) if k not in (s.get("seat_files") or {})}:
+        raise ModPackageError("package %s: its bench record's name is a file it carries already" % spec["id"])
+    out = dict(s, make=made, bench=parking, bench_names={})
+    if s.get("seat_files") or s.get("seat_folders"):
+        files, folders = _seat_maps(spec["id"], True, s["own"], made, seat, token=BENCH_TOKEN % parking)
+        out["seat_files"], out["seat_folders"] = files, folders
+        out["bench_names"] = dict({files[k]: v for k, v in s["seat_files"].items() if k in files},
+                                  **{folders[k]: v for k, v in s["seat_folders"].items() if k in folders})
+    return out
+
+
+def bench_art(out, spec):
+    """assemble's last step for a benched package (bench()): the menu textures named for its seat (NN = seat - 1)
+    renamed for its parking id (NN = parking - 1)."""
+    if not spec.get("bench"):
+        return out
+    old, new = "%02d" % (spec["seat"] - 1), "%02d" % (spec["bench"] - 1)
+    res = {}
+    for k, v in out.items():
+        m = BENCH_ART_RE.match(k)
+        res[m.group(1) + new + m.group(3) if m and m.group(2) == old else k] = v
+    if len({k.lower() for k in res}) != len(res):
+        raise ModPackageError("package %s: its menu art for bench id %d is a file it carries already" % (
+            spec["id"], spec["bench"]))
+    return res
+
+
+def _bench_name(prefix, name):
+    """A body page's or palette's name for a benched character: `prefix` + name (at most 15 letters, the .opd's name
+    field), else `prefix` + a digest of it (the extension kept for a palette)."""
+    stem, ext = (name[:-4], name[-4:]) if name.lower().endswith((".col", ".csr")) else (name, "")
+    new = prefix + stem + ext
+    if len(new) <= 15:
+        return new
+    return prefix + hashlib.sha1(name.lower().encode()).hexdigest()[:15 - len(prefix) - len(ext)] + ext
+
+
+def _opd_with_names(blob, names):
+    """An .opd's bytes with its page and palette names renamed ({old name: new name}; sprites.Opd._name_fields: a
+    u8 length and the text in a 16-byte field). -> (bytes, {old: new} of the names it holds)."""
+    import struct
+    from . import sprites
+    fd, tmp = tempfile.mkstemp(suffix=".opd")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(blob)
+        fields = sprites.Opd(tmp).name_fields
+    except (ValueError, IndexError, struct.error) as e:
+        raise ModPackageError("a benched character's body .opd can't be read (%s)" % e) from None
+    finally:
+        os.unlink(tmp)
+    out, used = bytearray(blob), {}
+    for at, kind, text in fields:
+        if kind == "label":
+            continue
+        new = names(text)
+        enc = new.encode("latin-1")
+        out[at:at + 16] = bytes([len(enc)]) + enc + bytes(15 - len(enc))
+        used[text] = new
+    return bytes(out), used
+
+
+def bench_body(out, spec):
+    """assemble's last step for a benched package (bench()): the game finds an .opd's pages and palette beside it by
+    name and keeps them by name, so a benched character's pages, which the HoD proxy serves in the seat's folder
+    beside the holder's (roster.txt, CHARACTER_ROSTER_DESIGN §7), get names of their own: each .opd in its bench
+    folders names them "b<parking id>" + their name, and the files are renamed to match."""
+    if not spec.get("bench"):
+        return out
+    prefix = BENCH_TOKEN % spec["bench"]
+    folders = {v.lower() for v in (spec.get("seat_folders") or {}).values()} | {
+        v.rpartition("/")[0].lower() + "/" for v in (spec.get("seat_files") or {}).values()
+        if v.lower().endswith(".opd")}
+    res = dict(out)
+    for k in [k for k in out if k.lower().endswith(".opd") and k.rpartition("/")[0].lower() + "/" in folders]:
+        b, used = _opd_with_names(out[k], lambda n: _bench_name(prefix, n))
+        res[k] = b
+        head = k.rpartition("/")[0] + "/"
+        for old, new in used.items():
+            for o, n in ((old, new), (old + ".csr", new + ".csr")):
+                hit = next((x for x in res if x.lower() == (head + o).lower()), None)
+                if hit is not None and o.lower() != n.lower():
+                    res[head + n] = res.pop(hit)
+    if len({k.lower() for k in res}) != len(res):
+        raise ModPackageError("package %s: its bench page names clash with a file it carries" % spec["id"])
+    return res
+
+
+BENCH_MODULE = "data/player/dllTest%d_b%d.dll"   # (a benched package's stand-in module file: seat, parking id)
+BENCH_MODULE_SIZE = 512
+
+
+def bench_module(out, spec):
+    """assemble's last step for a benched package (bench()): a stand-in file data/player/dllTest<seat>_b<parking>.dll.
+    The game's DLC loop (8245BFA8) makes a package's player records only for the def entries whose module name (here
+    "Test<seat>") is part of the path of a data/player/ .dll file in the same package, so without one the benched
+    record is never made. The file is never loaded: the swap keeps the seat's module path and the HoD proxy takes the
+    benched records out of the table right after it is built; its name is never the seat's own module
+    (dllTest<seat>.dll). Zeros, 512 bytes."""
+    if not spec.get("bench"):
+        return out
+    rel = BENCH_MODULE % (spec["seat"], spec["bench"])
+    if any(k.lower() == rel.lower() for k in out):
+        raise ModPackageError("package %s: it carries %s, its bench module's name" % (spec["id"], rel))
+    return dict(out, **{rel: bytes(BENCH_MODULE_SIZE)})
 
 
 def _shot_name_ok(pid, rel):
@@ -545,6 +686,8 @@ def assemble(spec, patch_files, res, pkg, read=None, mod_id=None):
             raise ModPackageError("package %s: %s can't be made (%s)" % (spec["id"], rel, e)) from None
     if len({k.lower() for k in out}) != len(spec["own"]) + len(spec["add"]) + count:
         raise ModPackageError("package %s: two of its files get the same name for package %d" % (spec["id"], pkg))
+    out = bench_module(bench_body(bench_art(out, spec), spec), spec)   # (a benched package: its art and pages named
+    # for it, and the stand-in module file its record needs)
     out = {k: v for k, v in out.items() if not re.fullmatch(r"000info/package\d+\.dat", k, re.I)}
     out["000info/package%02d.dat" % pkg] = b"PackageInfo\r\n"
     pm = spec.get("player_module")

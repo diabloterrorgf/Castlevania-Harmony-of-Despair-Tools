@@ -55,3 +55,21 @@ of her floor cell (level check). Notes: side-session-notes\local_e4aa0fe9-...\as
 - 0.4.0-ALPHA (`268ccfd`, rebuilt after) carries the gravity and Play fixes. Every enemy module is flagged "built with another version of the AI engine" until rebuilt.
 
 **Uncommitted:** nothing of mine. Throwaway test levels and the built test stores live in projects/ (git-ignored or untracked), see section 7.
+
+## Moved from START_HERE 2026-12-05
+
+**Status 2026-12-02:** enemies made from scratch are feature-complete offline: M1-M5 (own art, AI, attack box, own
+shots), own sounds (incl. a sound per shot, 028dfdb) and now the **boss setting** (`own.boss`: +61, boss music/defeat
+events from the getters s13/s14/s35; FROM_SCRATCH_ENEMY_DESIGN.md "Boss setting (2026-12-02)"). Nothing open offline.
+Owed in game: `enemy_maker_scripts/owed-game-tests.md` items 233-237 (boss, own sounds, attack-box hit) and 207, 226/230/231.
+**2026-12-03:** custom enemies may go in packages 9, 10 and 17-99 (`SAFE_PACKAGES`; the old six are `PREFERRED_PACKAGES`, tried first;
+`packages_for` says which a level's names fit); above 20 no kill count (ENEMY_DLLS.md "Kill counts"). Owed in game: item 238.
+Older status blocks: `ENEMY_MAKER_HISTORY.md`.
+- ~~The Mod Loader's game folder isn't passed to the from-scratch art lookup.~~ Done 2026-11-30 (game_data through ownedit.art_folder ... ownkind.finalize_one).
+- ~~The level check doesn't warn ahead of time that a base game/DLC is needed.~~ Done 2026-11-30 (ceCheck; tests/levelneeds.js).
+- ~~Ectoplasm copies: the blob alternates palette rows 7/8 (set both).~~ Done 2026-11-30 (BASE_GAME_PAL_MIRROR); in-game look owed.
+- ~~The Axe Knight's thrown axe stays stock colours~~ (own object loaded the stock `p_axe_am.opd`, ai_copies/axe_am.md).
+  Done 2026-11-30: proxy fix 766d954, passed in game (runner 3, 50af83d; record efa1bff).
+- ~~The Dead Warrior's own glide cuts `jump 48` to 28-46 px.~~ 2026-11-30: its skid writes vy = 0; engine keeps the
+  jump's vy (hodai_exe.h Services::vy_keep, vykeep_test.py); the proxy's kVyKeep fill passed in game 2026-11-30 (runner 3, 50af83d).
+- ~~Native-Linux process matching in procs.py doesn't work.~~ Done 2026-11-30 (unit test; not run on real Linux).

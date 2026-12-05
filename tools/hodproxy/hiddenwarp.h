@@ -1,8 +1,8 @@
 // hiddenwarp.h: the engine kind gimmick_tags (spec v0.28 A, D, F; plan §2.2): warpMirror options by a tag in the
 // mirror's params word 3, merged by the Mod Loader from the mods' `behaviour.gimmick_tags` into
 // HOD_FEATURE_DATA\kinds\gimmick_tags.txt. Hub builds (-DHOD_FEATURE_HUB=1) only. Hub feature "gimmick-tags" (named by
-// the loader when the merged table has rows); "hidden-warp" stays one release as the legacy switch, with Enhanced Level
-// Editor Features' three tags (HIDE, AUTO, DOOR) as test defaults. Research: docs/research/GIMMICK_PARAMS.md
+// the loader when the merged table has rows). The proxy holds no tags of its own (the old switch "hidden-warp" with
+// one mod's three tags is gone: the Mod Loader turns it into this kind). Research: docs/research/GIMMICK_PARAMS.md
 // (warpMirror), from the recompiled code (2026-11-29, 2026-11-30).
 //
 // How the game runs a warpMirror (vtable 821E7908): its parameter reader (slot 18, 823ADF68: r3 the object, r4/r5 its
@@ -35,9 +35,6 @@
 
 namespace hiddenwarp {
 
-constexpr uint32_t kHide = 0x48494445;   // ("HIDE")
-constexpr uint32_t kAuto = 0x4155544F;   // ("AUTO")
-constexpr uint32_t kDoor = 0x444F4F52;   // ("DOOR")
 constexpr uint32_t kVtable = 0x821E7908;   // (warpMirror's)
 constexpr uint32_t kMirrorText = 0x000C001A, kEnterText = 0x000C001C;   // ("Enter mirror", "Enter")
 constexpr uint32_t kPromptReply = 267;   // (825A0E88's r5 for the mirror's prompt)
@@ -110,21 +107,13 @@ static bool parse_tags(const std::string& text, char* why, size_t whyn) {
   if (!g_ntags) return snprintf(why, whyn, "the file has no tag rows"), false;
   return true;
 }
-// The legacy switch "hidden-warp" (one release): Enhanced Level Editor Features' three tags (kinds.ELEF_TAGS)
-static void legacy_tags() {
-  g_tags[0] = Tag{kHide, false, false, false, 0, "collision-shapes"};
-  g_tags[1] = Tag{kAuto, false, true, false, 0, "collision-shapes"};
-  g_tags[2] = Tag{kDoor, false, false, false, kEnterText, "collision-shapes"};
-  g_ntags = 3;
-}
-// The table, once (the hub asks every row's `when` at boot): "gimmick-tags" named -> the kind file decides; else
-// "hidden-warp" named -> the legacy tags. False: no row of either feature is installed.
+// The table, once (the hub asks every row's `when` at boot): "gimmick-tags" named -> the kind file decides. False: no
+// row is installed.
 static bool ready() {
   AcquireSRWLockExclusive(&g_boot_lock);
   if (!g_loaded) {
     g_loaded = true;
     if (hub::named("gimmick-tags")) {
-      if (hub::named("hidden-warp")) logf("kinds: warning: gimmick_tags: hidden-warp is ignored (the kind file decides)");
       std::string text;
       char why[200];
       int r = hub::kind_text("gimmick_tags.txt", text);
@@ -139,17 +128,13 @@ static bool ready() {
         logf("kinds: gimmick_tags on (%d tags from %s)", g_ntags, mods.c_str());
         g_ok = true;
       }
-    } else {
-      legacy_tags();
-      logf("hidden-warp: legacy switch: Enhanced Level Editor Features' tags HIDE, AUTO, DOOR");
-      g_ok = true;
     }
   }
   bool ok = g_ok;
   ReleaseSRWLockExclusive(&g_boot_lock);
   return ok;
 }
-static bool boot_tags() { return ready(); }   // (hub Spec::when of every row of both features)
+static bool boot_tags() { return ready(); }   // (hub Spec::when of every row)
 
 static int tag_row(uint32_t w3) {   // (row + 1, 0 none)
   for (int i = 0; i < g_ntags; i++)

@@ -446,6 +446,9 @@ TESTS += _SND_TESTS
 # (the boss setting, 2026-12-02: selftest_boss.py)
 from .selftest_boss import t_bossunit, t_bossxex, t_bosspackage, TESTS as _BOSS_TESTS  # noqa: E402
 TESTS += _BOSS_TESTS
+# (ROM art and sound for enemies made from scratch, 2026-12-05: selftest_rom.py)
+from .selftest_rom import t_romunit, t_rompackage, TESTS as _ROM_TESTS  # noqa: E402
+TESTS += _ROM_TESTS
 
 
 def main(argv):

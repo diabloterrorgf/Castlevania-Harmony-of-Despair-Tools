@@ -15,6 +15,10 @@ working manifest. Rules for every key: `docs/HODMOD_REFERENCE_FOR_AI.md`; every 
 | [`item_max_index/`](item_max_index/hodmod.json) | `item_slots` `max_index`: pin an item below an index the game code gates on | 5ffe649 |
 | [`attack_cancel/`](attack_cancel/main.lua) | `attack` answer `cancel`, `hurt`'s `by` for native sub-weapons | 75082ee |
 | [`camera_view/`](camera_view/main.lua) | `hod.camera()`: this machine's view in stage pixels | 75082ee |
+| [`debug_tools/`](debug_tools/main.lua) | Debug mode's draws `hod.debug.box` / `text` / `line` / `point` / `watch`, log levels and the tick / player columns (Mod Loader: Debug on, then Mod log…) | follow-up B |
+| [`input_tools/`](input_tools/main.lua) | `hod.input.hold_for` (the jump-kick input-order fix: Down a read after Jump in the air), `hod.input.history`, `hod.input.inject` and `hod.trace` into the mod log | follow-up B |
+| [`offline_test/`](offline_test/main.lua) | `hodtools test`: a mod's scripts run offline against its `tests/*.json` (no game), and `hod.debug.record` in debug mode for a recording that `hodtools test --from-log` turns into a test | follow-up B |
+| [`debug_inspect/`](debug_inspect/main.lua) | `hod.debug.fields`, `hod.debug.hooks`, `hod.debug.stats`, `hod.debug.mark` / `hod.debug.measure` and `hod.debug.net` (Debug option on for the last three), with an offline test | follow-up B |
 | [`solid_cells/`](solid_cells/main.lua) | `hod.solid_box`, `hod.solid_clear`, `hod.cell`: script-made terrain | 6714b5a |
 | [`equip_moves/`](equip_moves/main.lua) | `hod.modifier` stats `jump`, `air_jumps`, `backdash`, `kick`, kept across stages with an `after_update` sync | dce38b8 |
 | [`fused_ring/`](fused_ring/main.lua) | `hod.modifier` stat `ability.<name>`: one ring with the game's Thief Ring and Master Ring abilities, stacking with worn rings (spec "Equipment abilities"; proxy after 0.7.0) | 2026-12-04 |
@@ -26,6 +30,11 @@ working manifest. Rules for every key: `docs/HODMOD_REFERENCE_FOR_AI.md`; every 
 | [`code_patch_module_func/`](code_patch_module_func/hodmod.json) | a `host-module-func` write that finds a leaf function, and Glyphs v9's Shanoa weapon gate (items A and C) | 5ec8b1b, eb31ef3 |
 | [`builtin_update/`](builtin_update/hodmod.json) | Add takes a higher version of a built-in mod (item B) | cc9f4da |
 | [`pc98_rusty_art/`](pc98_rusty_art/hodmod.json) | the `pc98-hdi` resources block and a `pc98-tbl` `rom-sprite` recipe (item F) | c7f9860 |
+| [`rks_art/`](rks_art/hodmod.json), [`rksf_art/`](rksf_art/hodmod.json), [`rks_icons/`](rks_icons/hodmod.json) | the `dxlib-game` resources block (an installed Rosenkreuzstilette or Freudenstachel), a `dxlib-cells` `rom-sprite` recipe (Spiritia, Grolla) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 15) | 2026-12-05 |
+| [`luna_art/`](luna_art/hodmod.json), [`gestalt_art/`](gestalt_art/hodmod.json), [`pc_icons/`](pc_icons/hodmod.json) | the `pc-game` resources block (an installed Touhou Luna Nights or Gestalt: Steam & Cinder), a `pc-frames` `rom-sprite` recipe (Sakuya, Aletheia) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 16) | 2026-12-05 |
+| [`csplus_art/`](csplus_art/hodmod.json), [`lamulana_art/`](lamulana_art/hodmod.json), [`csplus_lamulana_icons/`](csplus_lamulana_icons/hodmod.json) | the `png-game` resources block (an installed Cave Story+ or La-Mulana), a `png-sheet` `rom-sprite` recipe (Quote by cells, Lemeza by a `.mdd`'s rects) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 18) | 2026-12-05 |
+| [`oos_art/`](oos_art/hodmod.json), [`oos_icons/`](oos_icons/hodmod.json) | the `j2me-jar` resources block (the player's own Castlevania: Order of Shadows `.jar`, either build, or the `.zip` of both), a `j2me-frames` `rom-sprite` recipe (Desmond), a `j2me-midi` `rom-sound` bank and `rom-icon` (`ROM_ART_RECIPES.md` 22) | 2026-12-05 |
+| [`cotm_art/`](cotm_art/hodmod.json), [`cotm2_art/`](cotm2_art/hodmod.json), [`cotm_icons/`](cotm_icons/hodmod.json) | the `inti-game` resources block (an installed Bloodstained: Curse of the Moon or Curse of the Moon 2), an `inti-osb` `rom-sprite` recipe (Zangetsu, Dominique) and `rom-icon` from both games (`ROM_ART_RECIPES.md` 17) | 2026-12-05 |
 
 Two of these are read-only: code patches are built-in only (`code_patch_module_func`), and `builtin_update` only works
 real character also needs its art, portrait and text (`tools/charhost/make_test_character.py` makes a whole one).

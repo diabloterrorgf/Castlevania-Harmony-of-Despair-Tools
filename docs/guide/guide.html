@@ -181,6 +181,12 @@
       foreground tile where it has one, else its background tile. A tileset prefab painted onto the other layer this way
       becomes plain tiles.</li>
     <li>Import your own picture as a tileset with the import button next to the tileset list.</li>
+    <li>Or take tiles from your own GBA or DS ROM (Castlevania: Dawn of Sorrow or Aria of Sorrow, USA), or from your own
+      copy of the phone game Castlevania: Order of Shadows (its .jar, or a .zip holding it): in the import
+      dialog choose <b>Your own GBA / DS ROM</b>, pick the ROM once, then a room and one of its layers. Import it as the
+      layer as laid out (the whole room's art becomes the brush), as its tiles in a grid, or as the level's parallax
+      background. Your level shares only which room and layer it used, never the art: other players need their own copy
+      of that ROM (the Mod Loader asks for it when they install your chapter).</li>
     <li><b class="ui">Copy from stage…</b>: choose any stage, drag a rectangle, choose what to take: foreground, background,
       collision, rooms, <b>Enemies</b> (with spawner areas) and <b>Gimmicks</b> (with their links; stage-wide gimmicks only
       with a whole-stage copy). Objects come from the difficulty you are editing; player starts never come along.</li>
@@ -751,7 +757,8 @@ state spit:
     zone to move it, or its corner to resize it; each zone's track can be changed in the list, and <kbd>Del</kbd>
     deletes the selected one.</p>
   <ul>
-    <li>When a player walks into a zone, the music fades to its track. If that track is already playing, nothing
+    <li>When a player walks into a zone, the music fades to its track. Any part of the player counts: a zone
+      at head height, or one you only reach by jumping, works too. If that track is already playing, nothing
       happens: walking back and forth never restarts it.</li>
     <li>Walking out keeps the music. A boss's music still starts as usual, and standing in a zone never takes it back.
       Keep zones away from boss doors: a boss whose music starts while a zone's track is still fading in may keep
@@ -976,6 +983,9 @@ state spit:
     <li><b>Character mods</b> can be built on any of the twelve playable characters (Simon, Jonathan, Charlotte, Maria,
       Richter, Alucard, Julius, Shanoa, Yoko, Soma, Getsu Fuma and Axe Armor); a mod built on a DLC character needs that
       DLC.</li>
+    <li><b>More than four new characters</b>: four sit on the game's character seats; with a HoD proxy that has the
+      roster, every further one waits <b>on the bench</b> (up to 15) and is swapped onto a seat whose character is built on
+      the same playable character, on the character-select screen. Its details say which seats it can take.</li>
     <li>Mod makers can check a finished file from a terminal with <code>hodtools check name.hodmod</code>, and
       <code>hodtools build-hashes name.hodmod</code> writes the mod again with the right hashes.</li>
   </ul>
@@ -1033,6 +1043,28 @@ state spit:
     checks first and does not save a mod the Mod Loader would refuse. The mods that come with the tools and the ones added in
     the Mod Loader are <b>never written</b>: save a copy elsewhere. A file you save over is kept as
     <code>name.hodmod.bak-&lt;date&gt;</code>. To play with the result: Mod Loader, Game mods, <b>Add…</b>.</li>
+  </ul>
+
+  <h3>Art and sounds from your own games: the Art &amp; Sounds page</h3>
+  <p>For mod makers: the <b>Art &amp; Sounds</b> link at the top of the Mod Loader opens a page (in its own browser tab)
+  that shows what the game mods' art and sound recipes can take from <b>your own copies</b> of other games: the
+  Castlevania ROMs and discs, the Order of Shadows phone game (.jar), Rusty's PC-98 disk, the PC games and Konami's
+  Steam collections the recipes read. Previews
+  are made on the fly from your files; nothing is saved, copied or sent.</p>
+  <ul>
+    <li><b>Add a source:</b> choose its kind (the list under it names the games each kind reads), press <b>Add…</b> and
+    pick your ROM (or a .zip of one), disc or disk image, or the game's program in its install folder. Click a source to
+    open it; <b>×</b> only takes it off the list.</li>
+    <li>Pick the <b>game</b> (a collection or a Double Pack holds several), then <b>Sprites</b>, <b>Sounds</b> or
+    <b>Icons</b>. Items marked <i>recipe</i> are ones a known mod or example already uses; <i>found</i> ones were found
+    in your copy (players, sound archives, songs, picture and sound files).</li>
+    <li><b>Sprites:</b> every frame, a palette picker, the sprite's animations; click frames to pick them (they play in
+    the order picked). The <b>Reader spec</b> box holds what the recipe will name: change it (a sheet's cell size, for
+    example) and press <b>Show</b>. <b>Icon from frame</b> makes an item icon of a PC game's frame.</li>
+    <li><b>Sounds:</b> <b>▶</b> plays a sound; tick <b>in the bank</b> on several to make one sound bank of them.</li>
+    <li><b>Make snippet</b> gives the recipe and the resources block for your copy, ready to put in a mod's
+    <code>hodmod.json</code>: <b>Copy</b> it, or open a mod on the HoD Mods page and press <b>Add to draft</b> (the page
+    then shows the Mod Loader's check of that mod; save it there).</li>
   </ul>
 
   <h3>Playing online together: mod lists (.hodlist)</h3>

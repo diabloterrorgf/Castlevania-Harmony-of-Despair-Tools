@@ -40,7 +40,9 @@ PAGES = {"musictab": "/music", "hodmods": "/hodmods?mod=collision-shapes"}
 # suites that don't open suite_ch1 but still read the player's game files
 NEEDS_GAME = {"enemylib", "customenemies", "catacombs", "clonekit", "previewgame"}
 SKIP_ALWAYS = {"testlevel": "helper: makes projects/suite_ch1.json; every level suite runs it first",
-               "charviewer": "a Mod Loader page: py:test_charviewer_page runs it"}
+               "charviewer": "a Mod Loader page: py:test_charviewer_page runs it",
+               "artbrowser": "a Mod Loader page: py:test_artbrowser_page runs it",
+               "charbuild": "a Mod Loader page: py:test_charbuild_page runs it"}
 
 
 # Runs first in every page the runner opens: notes script errors, unhandled rejections, console errors and warnings,
@@ -352,7 +354,8 @@ def main():
             words.append(a.lower())
         i += 1
     names = sorted(f[:-3] for f in os.listdir(TESTS) if f.endswith(".js"))
-    pys = [] if no_py else [("py:musicpacks_api", None), ("py:test_modview_page", None), ("py:test_charviewer_page", None)]
+    pys = [] if no_py else [("py:musicpacks_api", None), ("py:test_modview_page", None), ("py:test_charviewer_page", None),
+                            ("py:test_artbrowser_page", None), ("py:test_charbuild_page", None)]
     pick = lambda n: not words or any(w in n.lower() for w in words)  # noqa: E731
     names = [n for n in names if pick(n)]
     pys = [p for p in pys if pick(p[0])]
@@ -422,6 +425,10 @@ def main():
                 res = run_py([os.path.join(TESTS, "musicpacks_api.py"), str(ep)], timeout)
             elif label == "py:test_charviewer_page":
                 res = run_py([os.path.join(HERE, "modloader", "test_charviewer_page.py")], timeout)
+            elif label == "py:test_artbrowser_page":
+                res = run_py([os.path.join(HERE, "modloader", "test_artbrowser_page.py")], timeout)
+            elif label == "py:test_charbuild_page":
+                res = run_py([os.path.join(HERE, "modloader", "test_charbuild_page.py")], timeout)
             else:
                 res = run_py([os.path.join(HERE, "hodlib", "test_modview_page.py")], timeout)
             results.append((label,) + res)

@@ -93,7 +93,7 @@ function renderEdit() {
   };
   $('mp-tracks').innerHTML = d.tracks.map((t, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td>` +
     `<td><input data-k="title" value="${esc(t.title)}" maxlength="80"></td><td class="cue">${esc(t.cue)}</td>` +
-    `<td>${mmss(t.seconds)}</td><td>${codecTag(t)}${heapTag(t)} <span class="muted small">${t.source === 'library' ? 'library' : 'came with the pack'}</span></td>` +
+    `<td>${mmss(t.seconds)}</td><td>${codecTag(t)}${heapTag(t)} <span class="muted small">${t.source === 'library' ? 'library' : t.source === 'rom' ? 'from ' + esc((d.rom || {}).name || 'a game') : 'came with the pack'}</span></td>` +
     `<td class="lv">${editSummary(t)} <button data-act="edit" class="small" title="Loop points and volume of this track in the pack (listen and test the loop)">${M.openCue === t.cue ? 'Close ▴' : 'Edit ▾'}</button></td>` +
     `<td class="acts"><button data-act="play" title="Listen" ${t.preview ? '' : 'disabled'}>▶</button>` +
     `<button data-act="up" title="Earlier" ${i ? '' : 'disabled'}>▲</button><button data-act="down" title="Later" ${i < d.tracks.length - 1 ? '' : 'disabled'}>▼</button>` +
@@ -102,7 +102,82 @@ function renderEdit() {
   placeTrackPanel();
   $('mp-warn').innerHTML = (d.warnings || []).map((w) => `<div>⚠ ${esc(w)}</div>`).join('');
   $('mp-export').disabled = !d.tracks.length;
+  renderGame();
 }
+// ---------------------------------------------------------------- a game's tracks (soundtrack packs: hodlib/rommusic.py)
+function renderGame() {
+  const d = M.cur, roms = (M.state && M.state.roms) || [];
+  const game = d && d.tracks.some((t) => t.source === 'rom'), own = d && d.tracks.some((t) => t.source !== 'rom');
+  if (M.ownLocked !== !!game) {   // (only when it changes: the import box's own states stay otherwise)
+    M.ownLocked = !!game;
+    $('mp-own-box').classList.toggle('disabled-box', !!game);
+    for (const el of $('mp-own-box').querySelectorAll('button,input,select')) el.disabled = !!game;
+    if (!game) { renderEncoder(); renderXact(); renderFfmpeg(); }
+  }
+  $('mg-add').disabled = !!own;
+  if (own) $('mg-msg').textContent = 'This pack holds your own tracks: a game\'s tracks go in a pack of their own (New pack).';
+  const want = $('mg-known').value;
+  $('mg-known').innerHTML = '<option value="">Games you chose before…</option>' +
+    roms.map((r) => `<option value="${esc(r.path)}">${esc(r.name)}</option>`).join('');
+  if ([...$('mg-known').options].some((o) => o.value === want)) $('mg-known').value = want;
+  if (game && d.rom && !$('mg-path').value) {
+    const r = roms.find((x) => x.code === d.rom.code);
+    if (r) $('mg-path').value = r.path;
+  }
+}
+async function openGame(path) {
+  if (!path) return;
+  $('mg-msg').textContent = 'Opening ' + path + '…';
+  try {
+    const r = await api('/api/musicpacks/rom_open', { path });
+    M.game = r;
+    $('mg-path').value = r.path;
+    $('mg-game').textContent = r.name;
+    $('mg-item').innerHTML = r.items.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join('');
+    $('mg-pick').classList.remove('hidden');
+    $('mg-msg').textContent = `${r.items.length} to choose from. Listen, give it a title, then Add to pack (it is made here as each player's tools will make it: a few seconds).`;
+    M.state.roms = (M.state.roms || []).filter((x) => x.code !== r.code).concat([{ code: r.code, name: r.name, path: r.path }]);
+    renderGame();
+  } catch (e) { $('mg-msg').textContent = e.message; }
+}
+$('mg-known').onchange = () => { if ($('mg-known').value) openGame($('mg-known').value); };
+$('mg-open').onclick = () => openGame($('mg-path').value.trim());
+$('mg-browse').onclick = async () => {
+  try {
+    const r = await api('/api/musicpacks/rom_browse', { initial: $('mg-path').value.trim() });
+    if (r.path) openGame(r.path);
+  } catch (e) { $('mg-msg').textContent = e.message; }
+};
+$('mg-listen').onclick = async () => {
+  const x = M.game && M.game.items[+$('mg-item').value];
+  if (!x) return;
+  $('mg-msg').textContent = 'Making 30 seconds of it…';
+  try {
+    const r = await fetch('/api/musicpacks/rom_listen', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: M.game.path, source: x.source }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+    const a = $('mp-audio');
+    if (M.listenUrl) URL.revokeObjectURL(M.listenUrl);
+    M.listenUrl = URL.createObjectURL(await r.blob());
+    a.src = M.listenUrl; a.play().catch(() => {});
+    $('mg-msg').textContent = 'Playing the first 30 seconds of ' + x.label;
+  } catch (e) { $('mg-msg').textContent = e.message; }
+};
+$('mg-add').onclick = async () => {
+  const x = M.game && M.game.items[+$('mg-item').value];
+  if (!x || !M.cur) return;
+  if (!(await save())) return;
+  const [rate, channels] = $('mg-q').value.split(',').map(Number);
+  $('mg-msg').textContent = `Making ${x.label} (its loop found and made seamless)…`; $('mg-add').disabled = true;
+  try {
+    const r = await api('/api/musicpacks/rom_add', { id: M.cur.id, path: M.game.path, source: x.source,
+      title: $('mg-title').value.trim() || x.label.replace(/ \(.*$/, ''), loop: $('mg-loop').value, rate, channels });
+    const t = r.draft.tracks[r.draft.tracks.length - 1];
+    await load(r.draft.id);
+    $('mg-title').value = '';
+    $('mg-msg').textContent = `Added ${t.title}: ${mmss(t.seconds)}, ${t.loop ? 'loops' : 'plays once'}, ${(t.bytes / 1e6).toFixed(1)} MB in the game's sound memory`;
+  } catch (e) { $('mg-msg').textContent = 'Not added: ' + e.message; } finally { renderGame(); }
+};
 // ---------------------------------------------------------------- a track's loop and volume, after import
 function trackUrl(t) {   // its preview: the library's WAV (or MP3 of an XMA track), or the pack's own preview
   return t.source === 'library' ? `/music/${encodeURIComponent(t.cue)}.wav?v=${Date.now()}`
@@ -721,7 +796,7 @@ $('mp-export').onclick = async () => {
   $('mp-export-msg').textContent = 'Exporting…';
   try {
     const r = await api('/api/musicpacks/export', { id: M.cur.id });
-    $('mp-export-msg').innerHTML = `Wrote <a href="${esc(r.url)}">${esc(r.file)}</a> (${r.tracks} tracks, ${(r.bytes / 1e6).toFixed(1)} MB): ` +
+    $('mp-export-msg').innerHTML = `Wrote <a href="${esc(r.url)}">${esc(r.file)}</a> (${r.tracks} tracks, ${r.bytes < 1e5 ? (r.bytes / 1e3).toFixed(1) + ' KB: what to take from the game, no audio' : (r.bytes / 1e6).toFixed(1) + ' MB'}): ` +
       'add it to the Mod Loader (Music packs → Add…) to install it. Installed already? The game keeps the old copy ' +
       'until you click Update beside the pack in the Mod Loader.';
     await load();

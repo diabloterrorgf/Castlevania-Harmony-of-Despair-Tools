@@ -10,9 +10,15 @@
 // per equipment screen, loop over the display slots (0 X, 1 Y, 2 RB, 3 Enchanted, 4 B, 5-7 Up/Right/Down+B, 8-14
 // armour) and ask 823E0410(slot, dim) for p_ui_equip0's frame. Slot 3 answers frame 14 (65 dimmed), but each loop draws
 // slot 3 only while a byte of its screen object is set, and every screen sets that byte to "the current character is
-// Soma" when it opens (two other readers use it for a Soma-only widget, so it is never changed for good). For a listed
-// character: the byte is set only while the column draws, and slot 3 answers that character's frames. Everyone else:
-// native.
+// Soma" when it opens (so it is never changed for good). For a listed character: the byte is set only while the column
+// draws, and slot 3 answers that character's frames. Everyone else: native.
+//
+// The Enchanted row's name: two of those screens' draw functions (823E5950, whose column is 823E6958; 823ECAE0, whose
+// column is 823ED418) also show the screen's slot-3 name text only while that byte is set (823E5950: widget +116, the
+// name 823E60C8 writes for slot 13; 823ECAE0: widget +112, the name 823ED0A0 writes for slot 13). With the byte set
+// only around the column, a listed character's card icon drew but its name stayed blank there (seen in the game on
+// the Defensive Gear page's right-hand column; the third screen's draw, 823F36F8, shows every name widget). Both
+// draws now take the same hook: the byte is set while the whole draw runs (its column's own hook nests inside it).
 //
 // The table (read once at boot; a character listed by both sources takes the kind's row, with a warning):
 //   menu-icons: <HOD_FEATURE_DATA>\kinds\menu_icons.txt (kinds.py): "kinds 1", then
@@ -26,6 +32,16 @@
 //                       the five keys (older Mod Loaders write only the first two)              0..31 whole, default 0
 // Every frame is checked against the frame count of the p_ui_equip0.opd the game will open; a bad kind file or a frame
 // outside it turns that source off (one log line).
+//
+// The engine kind menu_labels (hub feature "menu-icons" too; kinds.py): the equipment list's header per character.
+//   <HOD_FEATURE_DATA>\kinds\menu_labels.txt: "kinds 1", then "label <slot> <character> <mod id> <text>" (slot rb or
+//   enchanted; characters 2, 12-15; text: the rest of the line, 1-24 bytes 0x20-0x7E). The list's header is set once by
+//   823EAC40 (r3 the list screen; at the list's open, 823E8100, and at each LB/RB page turn, 823E8500): it picks text
+//   0x100000 + n by the screen's display slot +348 (2 RB: 224 "Personal Skill"; 3 Enchanted: 25 "Enchantment Soul") and
+//   sets it on the header widget +184 through the widget's own set-text (vtable entry 2 of *(*(widget + 0x10)), as the
+//   Martial Arts rows in features.h). For a listed character, after the game's function, that call is made again with
+//   the label (in a hub block of its own, one 32-byte row per slot: the widget may keep the pointer). Everyone else, and
+//   the other slots: native.
 #pragma once
 
 #include <atomic>
@@ -48,6 +64,16 @@ static SRWLOCK g_set_lock = SRWLOCK_INIT;
 static uint32_t g_frame, g_dim, g_char[kChars];   // (card-icon.txt's values)
 static Icon g_icons[kChars];   // (the merged table: immutable once g_ok is set)
 static int g_nicons;
+// menu_labels: the list header per (slot, character)
+constexpr int kLabelSlots = 2, kLabelBytes = 24;
+constexpr uint32_t kListSlot = 348, kListHeader = 184, kLabelSlot0 = 2;   // (display slots 2 RB, 3 Enchanted)
+const char* const kLabelSlotNames[kLabelSlots] = {"rb", "enchanted"};
+struct Label { uint32_t character; int slot; char text[kLabelBytes + 1]; };
+static Label g_labels[kLabelSlots * kChars];
+static int g_nlabels;
+static std::atomic<bool> g_labels_ok;
+// The Mod Loader looks for this text in the DLL before it writes menu_labels.txt (kinds.LABELS_MARK); it is logged too
+static const char kLabelsMark[] = "hodlabels 1";
 static std::atomic<bool> g_ok;   // (set last, after the values)
 
 static uint32_t menu_frames() {   // the frame count of the menu sprite the game will open (0: not found)
@@ -118,6 +144,65 @@ static void read_menu_icons(uint32_t frames) {
   logf("kinds: menu_icons on (%d icons from %s)", n, mods.c_str());
 }
 
+// menu_labels.txt -> rows (false with the reason; nothing added)
+static bool parse_labels(const std::string& text, Label* out, int* n, std::string& mods, char* why, size_t whyn) {
+  *n = 0;
+  size_t pos = 0;
+  int line_no = 0;
+  while (pos < text.size()) {
+    size_t e = text.find('\n', pos);
+    std::string ln = text.substr(pos, (e == std::string::npos ? text.size() : e) - pos);
+    pos = e == std::string::npos ? text.size() : e + 1;
+    line_no++;
+    if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+    auto fail = [&](const char* w) { return snprintf(why, whyn, "line %d: %s", line_no, w), *n = 0, false; };
+    if (line_no == 1) {
+      if (ln != "kinds 1") return fail("the file does not start with \"kinds 1\"");
+      continue;
+    }
+    if (ln.find_first_not_of(' ') == std::string::npos) continue;
+    char a[16], slot[32], mod[80];
+    unsigned c = 0;
+    int used = 0;
+    if (sscanf(ln.c_str(), "%15s %31s %u %79s %n", a, slot, &c, mod, &used) != 4 || strcmp(a, "label"))
+      return fail("not \"label <slot> <character> <mod> <text>\"");
+    int s = -1;
+    for (int i = 0; i < kLabelSlots; i++)
+      if (!strcmp(slot, kLabelSlotNames[i])) s = i;
+    if (s < 0) return fail("an unknown slot (v1: rb, enchanted)");
+    if (!icon_character(c)) return fail("a character outside 2, 12-15");
+    std::string t = ln.substr((size_t)used);
+    if (t.empty() || t.size() > (size_t)kLabelBytes || t.front() == ' ' || t.back() == ' ') return fail("a text of 1-24 bytes");
+    for (char ch : t)
+      if ((uint8_t)ch < 0x20 || (uint8_t)ch > 0x7E) return fail("a text byte outside 0x20-0x7E");
+    bool dup = false;
+    for (int i = 0; i < *n; i++)
+      if (out[i].character == c && out[i].slot == s) {
+        if (t != out[i].text) return fail("two different labels for one slot and character");
+        dup = true;
+      }
+    if (dup) continue;
+    if (*n == kLabelSlots * kChars) return fail("more than 10 labels");
+    Label& l = out[(*n)++];
+    l.character = c, l.slot = s;
+    memcpy(l.text, t.c_str(), t.size() + 1);
+    if (mods.find(mod) == std::string::npos) mods += (mods.empty() ? "" : ", ") + std::string(mod);
+  }
+  return true;   // (no rows: nothing to show, not an error)
+}
+
+static void read_menu_labels() {
+  std::string text, mods;
+  char why[200];
+  int r = hub::kind_text("menu_labels.txt", text);
+  if (r == 0) return;   // (no labels in this start: nothing to say)
+  if (r < 0) return logf("kinds: menu_labels off (menu_labels.txt can't be read or is over 1 MB)");
+  if (!parse_labels(text, g_labels, &g_nlabels, mods, why, sizeof why))
+    return logf("kinds: menu_labels off (menu_labels.txt %s)", why);
+  if (mods.size() > 200) mods = mods.substr(0, 197) + "...";
+  if (g_nlabels) logf("kinds: menu_labels on (%d labels from %s; %s)", g_nlabels, mods.c_str(), kLabelsMark);
+}
+
 #ifndef HOD_RETIRED_NATHAN
 static void read_card_icon(uint32_t frames) {
   const char* id = "card-icon";
@@ -161,12 +246,15 @@ static bool ready() {
   if (!g_set.loaded) {
     g_set.loaded = true;
     g_nicons = 0;
+    g_nlabels = 0;
     bool menu = hub::named("menu-icons");
     uint32_t frames = menu_frames();
     if (menu) read_menu_icons(frames);
+    if (menu) read_menu_labels();
 #ifndef HOD_RETIRED_NATHAN
     if (!menu || hub::named("card-icon")) read_card_icon(frames);
 #endif
+    g_labels_ok = g_nlabels > 0;
     g_ok = g_nicons > 0;
   }
   bool ok = g_ok.load();
@@ -175,6 +263,11 @@ static bool ready() {
 }
 // hub Spec::when of all six hooks (of both features): the table read at boot; nothing to show: no hook at all
 static bool boot_settings() { return ready(); }
+// Spec::when of the list header hook: menu_labels has rows
+static bool boot_labels() {
+  ready();
+  return g_labels_ok.load();
+}
 
 // the current character's (the game context's byte +0xFC1) row, or null
 static const Icon* card_character(void* ctx, uint8_t* b) {
@@ -209,5 +302,39 @@ static void column(const hub::Next& next, void* ctx, uint8_t* b, uint32_t flag) 
 static void column_216(const hub::Next& next, void* ctx, uint8_t* b) { column(next, ctx, b, 216); }
 static void column_456(const hub::Next& next, void* ctx, uint8_t* b) { column(next, ctx, b, 456); }
 static void column_224(const hub::Next& next, void* ctx, uint8_t* b) { column(next, ctx, b, 224); }
+// a screen's draw (screen r3) that shows the Enchanted name only while the byte is set: the same scope as a column
+static void name_216(const hub::Next& next, void* ctx, uint8_t* b) { column(next, ctx, b, 216); }
+
+// 823EAC40 (the list screen r3): its header, then a listed character's label for display slot 2 / 3
+static void list_header(const hub::Next& next, void* ctx, uint8_t* b) {
+  uint32_t screen = (uint32_t)reg(ctx, 3);
+  next(ctx, b);
+  if (!screen || !g_labels_ok.load(std::memory_order_acquire) || !hubcore::block_ok(b, screen + kListSlot, 4)) return;
+  uint32_t ds = gc::rd(b, screen + kListSlot);
+  if (ds < kLabelSlot0 || ds >= kLabelSlot0 + kLabelSlots) return;
+  int slot = (int)(ds - kLabelSlot0);
+  uint64_t a[1] = {0}, game = 0;
+  if (!hub::call(ctx, b, kFnGame, a, 1, &game) || !(uint32_t)game) return;
+  uint8_t id = rd8(b, (uint32_t)game + kCharacterOffset);
+  const Label* l = nullptr;
+  for (int i = 0; i < g_nlabels && !l; i++)
+    if (g_labels[i].character == id && g_labels[i].slot == slot) l = &g_labels[i];
+  if (!l) return;
+  uint32_t s = hub::block("menu-labels", 32 * kLabelSlots, ctx, b);
+  if (!s) return;
+  uint32_t at = s + 32u * (uint32_t)slot;
+  for (int i = 0; i <= kLabelBytes; i++) {
+    wr8(b, at + i, (uint8_t)l->text[i]);
+    if (!l->text[i]) break;
+  }
+  uint32_t widget = hubcore::block_ok(b, screen + kListHeader, 4) ? gc::rd(b, screen + kListHeader) : 0;
+  uint32_t holder = widget && hubcore::block_ok(b, widget + 0x10, 4) ? gc::rd(b, widget + 0x10) : 0;
+  uint32_t label = holder && hubcore::block_ok(b, holder, 4) ? gc::rd(b, holder) : 0;
+  uint32_t vt = label && hubcore::block_ok(b, label, 4) ? gc::rd(b, label) : 0;
+  uint32_t fn = vt && hubcore::block_ok(b, vt + 8, 4) ? gc::rd(b, vt + 8) : 0;
+  if (!fn) return;
+  uint64_t args[3] = {label, at, 1};
+  hub::call(ctx, b, fn, args, 3);
+}
 
 }  // namespace cardicon

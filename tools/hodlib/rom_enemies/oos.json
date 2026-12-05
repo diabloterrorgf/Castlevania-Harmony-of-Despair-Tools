@@ -1,0 +1,1088 @@
+{
+ "game": "OOS-J2ME",
+ "table": "oos",
+ "label": "Castlevania: Order of Shadows (J2ME)",
+ "kind": "j2me-jar",
+ "accept": [
+  {
+   "id": "v108",
+   "label": "Castlevania: Order of Shadows (J2ME) v1.0.8",
+   "game_code": "OOS-J2ME",
+   "files": {
+    "metainfo.bin": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+   }
+  }
+ ],
+ "sounds": {
+  "format": "j2me-midi",
+  "midi": [
+   "186",
+   "187",
+   "188",
+   "189",
+   "190",
+   "191",
+   "192",
+   "193",
+   "194",
+   "195",
+   "196",
+   "197",
+   "198",
+   "199",
+   "200",
+   "201",
+   "202",
+   "203",
+   "204",
+   "205",
+   "206",
+   "207",
+   "208",
+   "209",
+   "210",
+   "211",
+   "212",
+   "213",
+   "214",
+   "215",
+   "216",
+   "217",
+   "218",
+   "219",
+   "220",
+   "221",
+   "222",
+   "223",
+   "224",
+   "225",
+   "226",
+   "227"
+  ],
+  "files": [
+   {
+    "name": "raw/rom/res_186.mid",
+    "from": "rom",
+    "get": {
+     "path": "186"
+    },
+    "sha256": "bcbb7c12ddb9f4e4c37ebb1774605652a68897f7c7748ada4e0b2e39bdbb93f3"
+   },
+   {
+    "name": "raw/rom/res_187.mid",
+    "from": "rom",
+    "get": {
+     "path": "187"
+    },
+    "sha256": "98ad68def7572f9d830b649d417850154cf0ea21bab8c3bc146f6819197de685"
+   },
+   {
+    "name": "raw/rom/res_188.mid",
+    "from": "rom",
+    "get": {
+     "path": "188"
+    },
+    "sha256": "70590bf5b41d4f3b3eb7ea2cba6c86c1b556b059711e976b615256aa470f7fa4"
+   },
+   {
+    "name": "raw/rom/res_189.mid",
+    "from": "rom",
+    "get": {
+     "path": "189"
+    },
+    "sha256": "c025e91609094ca26f0365d412c7b0dad3af7e0618acecc570609df7b7da5554"
+   },
+   {
+    "name": "raw/rom/res_190.mid",
+    "from": "rom",
+    "get": {
+     "path": "190"
+    },
+    "sha256": "83cd3ce83b6c458ab0a6a60936ec469cc5041a639e6b56ab719558b59959f030"
+   },
+   {
+    "name": "raw/rom/res_191.mid",
+    "from": "rom",
+    "get": {
+     "path": "191"
+    },
+    "sha256": "bd71ad138d4c9e475400fcd06773a650c801853a43987f9ac27d23d54dd82fc4"
+   },
+   {
+    "name": "raw/rom/res_192.mid",
+    "from": "rom",
+    "get": {
+     "path": "192"
+    },
+    "sha256": "6204e246e3516720c88ec02f5963f47bf9e9d8e28d19c41d1054d27748a38a96"
+   },
+   {
+    "name": "raw/rom/res_193.mid",
+    "from": "rom",
+    "get": {
+     "path": "193"
+    },
+    "sha256": "df76d014f85ee31e9299c1ffb785087147b76ba65e00549f59db0b50eddacadd"
+   },
+   {
+    "name": "raw/rom/res_194.mid",
+    "from": "rom",
+    "get": {
+     "path": "194"
+    },
+    "sha256": "88631d5a3322128aa0fdd1a89445017c351f5c39d6d0b83d9851a10c887b505d"
+   },
+   {
+    "name": "raw/rom/res_195.mid",
+    "from": "rom",
+    "get": {
+     "path": "195"
+    },
+    "sha256": "06b09b9c1d61e423b3fb4a2da51ac02f08f065e226015f850db8cb5c4e9639dc"
+   },
+   {
+    "name": "raw/rom/res_196.mid",
+    "from": "rom",
+    "get": {
+     "path": "196"
+    },
+    "sha256": "255a7c6671df9d4de767706913bcdf97bb121882746292187c8c5546b6737306"
+   },
+   {
+    "name": "raw/rom/res_197.mid",
+    "from": "rom",
+    "get": {
+     "path": "197"
+    },
+    "sha256": "a18cab9d07b5e8b428ac0ef069eeb3214d43786a040d150d3fe045eca6488fbe"
+   },
+   {
+    "name": "raw/rom/res_198.mid",
+    "from": "rom",
+    "get": {
+     "path": "198"
+    },
+    "sha256": "00141e5fcd9f8de4a8a321bc9b750c9d3796cd7d2d84df97d0e0f3a5dd05397f"
+   },
+   {
+    "name": "raw/rom/res_199.mid",
+    "from": "rom",
+    "get": {
+     "path": "199"
+    },
+    "sha256": "7af4b18266e4408d9cf7a0538f9cdefb3971c4a7390ff5055c3c77a1645bbd16"
+   },
+   {
+    "name": "raw/rom/res_200.mid",
+    "from": "rom",
+    "get": {
+     "path": "200"
+    },
+    "sha256": "7fe82099ad7a8af586b354fd105e3d80be9225a168b1cec9e700a7e0fe48a305"
+   },
+   {
+    "name": "raw/rom/res_201.mid",
+    "from": "rom",
+    "get": {
+     "path": "201"
+    },
+    "sha256": "35b0d0389213b191b887ee4a3e286f55a489947d190a5f23dd26a4aba6ef4c4f"
+   },
+   {
+    "name": "raw/rom/res_202.mid",
+    "from": "rom",
+    "get": {
+     "path": "202"
+    },
+    "sha256": "cfd7ef5a237105f6acbca069b274cb1fd97ca31fac5e9f8067fad11b109356c7"
+   },
+   {
+    "name": "raw/rom/res_203.mid",
+    "from": "rom",
+    "get": {
+     "path": "203"
+    },
+    "sha256": "bd9d4f258299c3b02721ff1849c59bcf6dfcd5496d95e3ff642f246cd3ebe84e"
+   },
+   {
+    "name": "raw/rom/res_204.mid",
+    "from": "rom",
+    "get": {
+     "path": "204"
+    },
+    "sha256": "b12203e7275decfb57c31da0c089aff781b1afd135e3752a04ed9c888e2c8d55"
+   },
+   {
+    "name": "raw/rom/res_205.mid",
+    "from": "rom",
+    "get": {
+     "path": "205"
+    },
+    "sha256": "612f010cb9438880e45b1884f2b884667c8b02654973473b8d3e1296c4941750"
+   },
+   {
+    "name": "raw/rom/res_206.mid",
+    "from": "rom",
+    "get": {
+     "path": "206"
+    },
+    "sha256": "02a01f96e12b9e3ede0f54eb70cd25885c530cba0aebf6c9411a03bb19fc82c9"
+   },
+   {
+    "name": "raw/rom/res_207.mid",
+    "from": "rom",
+    "get": {
+     "path": "207"
+    },
+    "sha256": "bee0b823981d3e2b5ca683ae8218bebede6df7f50d0831d6a1b8510b80510b13"
+   },
+   {
+    "name": "raw/rom/res_208.mid",
+    "from": "rom",
+    "get": {
+     "path": "208"
+    },
+    "sha256": "16e16e455cbf10cc995051572fc681fb26f2c6adf3ec0f07ffccee504cc3d8ce"
+   },
+   {
+    "name": "raw/rom/res_209.mid",
+    "from": "rom",
+    "get": {
+     "path": "209"
+    },
+    "sha256": "841dd8ee98f7417574a580f675a0b8c2695df506ce59dbdf87afc7783d82d4fc"
+   },
+   {
+    "name": "raw/rom/res_210.mid",
+    "from": "rom",
+    "get": {
+     "path": "210"
+    },
+    "sha256": "78b75def7f43baa1930395086a9a34b89d13ded76f1613672454b502b32d2e2d"
+   },
+   {
+    "name": "raw/rom/res_211.mid",
+    "from": "rom",
+    "get": {
+     "path": "211"
+    },
+    "sha256": "09d734d4eb24cd308bca5162064708c4310886fb65c613c27f84cedc9488604a"
+   },
+   {
+    "name": "raw/rom/res_212.mid",
+    "from": "rom",
+    "get": {
+     "path": "212"
+    },
+    "sha256": "d5511b66ddd75ec8b7226a06ceff511293336839065822846b125a6bcee2dc29"
+   },
+   {
+    "name": "raw/rom/res_213.mid",
+    "from": "rom",
+    "get": {
+     "path": "213"
+    },
+    "sha256": "9785b21402f60fd8f16fa4122ae143a6dade7b228201088d38ce4d583186a97f"
+   },
+   {
+    "name": "raw/rom/res_214.mid",
+    "from": "rom",
+    "get": {
+     "path": "214"
+    },
+    "sha256": "aa8bc4c5f3814ddc059f9408cd3a9cc45e94300550d28eec7ea6de06673c5e5d"
+   },
+   {
+    "name": "raw/rom/res_215.mid",
+    "from": "rom",
+    "get": {
+     "path": "215"
+    },
+    "sha256": "a484b5be4420314055cb092ec1718ed0f7e3be2dc26a0c717be26a3d8301f4a1"
+   },
+   {
+    "name": "raw/rom/res_216.mid",
+    "from": "rom",
+    "get": {
+     "path": "216"
+    },
+    "sha256": "98365b2ee39f6d7eeb5618a98d23bbb15aa8dce632c11ca4f53faeb39c781aaa"
+   },
+   {
+    "name": "raw/rom/res_217.mid",
+    "from": "rom",
+    "get": {
+     "path": "217"
+    },
+    "sha256": "5fd211caceb07753f4d4fe9a91b929c98f2334756ba5387d44d22e8091f56f03"
+   },
+   {
+    "name": "raw/rom/res_218.mid",
+    "from": "rom",
+    "get": {
+     "path": "218"
+    },
+    "sha256": "42642e25da078d2e6c285761c6e972790d374f8ba2caa97a812ddab5d09539a3"
+   },
+   {
+    "name": "raw/rom/res_219.mid",
+    "from": "rom",
+    "get": {
+     "path": "219"
+    },
+    "sha256": "822299dfbfac27ff95a5e90fd33b77899a3eee25f89eec34005fa593d7293789"
+   },
+   {
+    "name": "raw/rom/res_220.mid",
+    "from": "rom",
+    "get": {
+     "path": "220"
+    },
+    "sha256": "949103549342a907ff36e154c24f85b3f699879d4b881ba9f75c07aa73068f9a"
+   },
+   {
+    "name": "raw/rom/res_221.mid",
+    "from": "rom",
+    "get": {
+     "path": "221"
+    },
+    "sha256": "c4a75fd1f78401d2f09e3ac48cb3327fce105bc7c72049bf318ccf6a6c6a4656"
+   },
+   {
+    "name": "raw/rom/res_222.mid",
+    "from": "rom",
+    "get": {
+     "path": "222"
+    },
+    "sha256": "370e9040255be6a27802ed7f5b37c661895caacce5fd68d44f6819802e076b64"
+   },
+   {
+    "name": "raw/rom/res_223.mid",
+    "from": "rom",
+    "get": {
+     "path": "223"
+    },
+    "sha256": "ce071170fa0fd8e8dc08a96f127082b227e710215d4d9c11a816b957e1e1e5cd"
+   },
+   {
+    "name": "raw/rom/res_224.mid",
+    "from": "rom",
+    "get": {
+     "path": "224"
+    },
+    "sha256": "4b110bf754df8331e399ae5a446cdbc33a4081de10f56e7fba21432f3a195d76"
+   },
+   {
+    "name": "raw/rom/res_225.mid",
+    "from": "rom",
+    "get": {
+     "path": "225"
+    },
+    "sha256": "fd2d3542f508fcfec7dd7da19cda1bb8d5fc3d7e91c7a23591f0891621ac30df"
+   },
+   {
+    "name": "raw/rom/res_226.mid",
+    "from": "rom",
+    "get": {
+     "path": "226"
+    },
+    "sha256": "18a39e45b38911ab4fbcd64bc347d701d9ce4fd9865615dcacb8aed1d76aa26e"
+   },
+   {
+    "name": "raw/rom/res_227.mid",
+    "from": "rom",
+    "get": {
+     "path": "227"
+    },
+    "sha256": "c73c6da46b71e5baac07f601537a4319783c51aac9a218b9de0fd3e937d8a549"
+   }
+  ]
+ },
+ "enemies": [
+  {
+   "id": "skeleton",
+   "name": "Skeleton",
+   "note": "Resource 5; name from the game's enemy list (line 0); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_5.png",
+     "from": "rom",
+     "get": {
+      "path": "5"
+     },
+     "sha256": "b4be5634438e8051aa0353a832c301322e77d0accf37b85b2d5aa7fa15eb5f5c"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "5"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "medusa_head",
+   "name": "Medusa Head",
+   "note": "Resource 6; name from the game's enemy list (line 3); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_6.png",
+     "from": "rom",
+     "get": {
+      "path": "6"
+     },
+     "sha256": "2ce8fc2a7dff8d5db6ddbb2c4a824c44f60c505c3025c9505337291469ce40bf"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "6"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "watcher",
+   "name": "Watcher",
+   "note": "Resource 7; name from the game's enemy list (line 8); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_7.png",
+     "from": "rom",
+     "get": {
+      "path": "7"
+     },
+     "sha256": "f135a9ada665f2fe599cbfe66bca1c105129f50e6ecf799cd568c814bf7b5779"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "7"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "zombie",
+   "name": "Zombie",
+   "note": "Resource 8; name from the game's enemy list (line 5); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_8.png",
+     "from": "rom",
+     "get": {
+      "path": "8"
+     },
+     "sha256": "9f417d747f0814773d43a0fd82b1e19d4d7d8272a9cde3d8edec87326f7aaddc"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "8"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "giant_armor",
+   "name": "Giant Armor",
+   "note": "Resource 9; name from the game's enemy list (line 9); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_9.png",
+     "from": "rom",
+     "get": {
+      "path": "9"
+     },
+     "sha256": "5daaebc5fa8d6608bf133c8ef9c36f30d7ee33de82520cfd0337fdf6d0fdfd2a"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "9"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "fleaman",
+   "name": "Fleaman",
+   "note": "Resource 10; name from the game's enemy list (line 11); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_10.png",
+     "from": "rom",
+     "get": {
+      "path": "10"
+     },
+     "sha256": "933c17bd55f389aef04eb4acdeda3a8cb74bc12108d4d7b04947d02ebc124288"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "10"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "harpy",
+   "name": "Harpy",
+   "note": "Resource 11; name from the game's enemy list (line 15); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_11.png",
+     "from": "rom",
+     "get": {
+      "path": "11"
+     },
+     "sha256": "4b4a4e46ce4edb7af84a5238c9a3211328a9beb773b78d5098415e87e0de2ce3"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "11"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "witch",
+   "name": "Witch",
+   "note": "Resource 12; name from the game's enemy list (line 18); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_12.png",
+     "from": "rom",
+     "get": {
+      "path": "12"
+     },
+     "sha256": "44edf59210a6691bc915206c3f0363b3956e4e192a3431f9439fc65d93f81aa6"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "12"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "bat",
+   "name": "Bat",
+   "note": "Resource 13; name from the game's enemy list (line 19); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_13.png",
+     "from": "rom",
+     "get": {
+      "path": "13"
+     },
+     "sha256": "6befe383fbe9d2081bda36c3833c714e2d26721011ddf7865412c81e7d8a069f"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "13"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "skeleton_archer",
+   "name": "Skeleton Archer",
+   "note": "Resource 14; name from the game's enemy list (line 22); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_14.png",
+     "from": "rom",
+     "get": {
+      "path": "14"
+     },
+     "sha256": "2a25f90966ccf9a5dcca609090dd1edabc3426225660366472134de8aafbf149"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "14"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "axe_armor",
+   "name": "Axe Armor",
+   "note": "Resource 15; name from the game's enemy list (line 25); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_15.png",
+     "from": "rom",
+     "get": {
+      "path": "15"
+     },
+     "sha256": "5b809cf10010bddeef49a2ea0492cc304ccda64b8c72d3cc7cf101b3ca11b275"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "15"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "minotaur",
+   "name": "Minotaur",
+   "note": "Resource 16; name from the game's enemy list (line 27); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_16.png",
+     "from": "rom",
+     "get": {
+      "path": "16"
+     },
+     "sha256": "937aced3d5d18f20f6705def6e296ef8b0fd60510ffdcb2b7c33cbc6f8a7e961"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "16"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  },
+  {
+   "id": "giant_ghost",
+   "name": "Giant Ghost",
+   "note": "Resource 17; name from the game's enemy list (line 13); the game animates it in code: make its animations in the Anims tab",
+   "files": [
+    {
+     "name": "raw/rom/res_17.png",
+     "from": "rom",
+     "get": {
+      "path": "17"
+     },
+     "sha256": "b907f200f5fadd1e423f26cbe5ca1a52ff5c1e0ffa6d496acbaa296333bb5462"
+    },
+    {
+     "name": "raw/rom/metainfo.bin",
+     "from": "rom",
+     "get": {
+      "path": "metainfo.bin"
+     },
+     "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "j2me-frames",
+     "file": "17"
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    }
+   ],
+   "palette": 0,
+   "anims": []
+  }
+ ]
+}

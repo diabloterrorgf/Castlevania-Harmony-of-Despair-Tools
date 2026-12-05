@@ -222,6 +222,26 @@ def test_engine_scan():
     rom2 = bytearray(rom)
     rom2[0x101:0x101 + 28] = M.SONGNUMSTART_SIG
     check(M.find_engine(bytes(rom2)).signature_offset == SIG_AT, "a copy at an odd offset is skipped")
+    # the Advance Collection's ROMs: no signature, the cartridge's tables by game code (KNOWN_TABLES), checked
+    gone = bytearray(rom)
+    gone[SIG_AT:SIG_AT + len(M.SONGNUMSTART_SIG)] = bytes(len(M.SONGNUMSTART_SIG))
+    gone[0xAC:0xB0] = b"ZZTE"
+    raises(lambda: M.find_engine(bytes(gone)), M.M4AError, "no signature, a code not in KNOWN_TABLES -> M4AError")
+    M.KNOWN_TABLES["ZZTE"] = (B + 0x400, B + 0x300, MODE, 2)
+    try:
+        k = M.find_engine(bytes(gone))
+        check(k.signature_offset is None and (k.song_table, k.player_table, k.songs, k.mode) ==
+              (B + 0x400, B + 0x300, 2, MODE) and len(k.players) == 2, "no signature: the known tables, checked")
+        check(M.render_song(bytes(gone), 0, 1.0)[0] == M.render_song(rom, 0, 1.0)[0],
+              "a song renders the same from the known tables")
+        M.KNOWN_TABLES["ZZTE"] = (B + 0x400, B + 0x300, MODE, 3)
+        raises(lambda: M.find_engine(bytes(gone)), M.M4AError, "a song count the ROM does not have -> M4AError")
+        M.KNOWN_TABLES["ZZTE"] = (B + 0x400, B + 0x300, MODE, 1)
+        raises(lambda: M.find_engine(bytes(gone)), M.M4AError, "more songs than the known count -> M4AError")
+        M.KNOWN_TABLES["ZZTE"] = (B + 0x404, B + 0x300, MODE, 2)
+        raises(lambda: M.find_engine(bytes(gone)), M.M4AError, "a song table where the ROM has none -> M4AError")
+    finally:
+        del M.KNOWN_TABLES["ZZTE"]
     raises(lambda: M.find_engine(bytes(4096)), M.M4AError, "no signature -> M4AError")
     raises(lambda: M.find_engine(bytes(os.urandom(0)) + b"\0" * 64), M.M4AError, "tiny ROM -> M4AError")
     bad = bytearray(rom)

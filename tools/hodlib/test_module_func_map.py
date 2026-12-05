@@ -6,7 +6,8 @@ setup build, when it is here): skipped otherwise. The libraries are only read. F
 its library is found, its function map starts at the module's code start and stays inside its code, the first
 function resolves, and every mapped function gets bounds (about a third are leaf functions with no .pdata entry:
 before 2026-12-02 the loader called them "not found", Dana's dllShanoa report). Then Dana's five Shanoa weapon-glyph
-writes and the built-in Charlotte triple jump go through resolve_host as the Mod Loader does.
+writes go through resolve_host as the Mod Loader does (the built-in Charlotte triple jump, checked here until
+2026-12-05, is a behaviour script now: no code writes).
 """
 import os
 import sys
@@ -99,18 +100,6 @@ def shanoa(exe):
             guest, "%X" % b[0] if b else "-", want, "%X" % got if isinstance(got, int) else got))
 
 
-def charlotte(exe):
-    import make_hodmods
-    _name, e = hodmod.module_library(exe, "dllcharlotte.dll")
-    for wid, guest, aob, off, expect, _write, _what in make_hodmods.TRIPLE_WRITES:
-        try:
-            got = resolve(e, wid, "dllCharlotte.dll", guest, aob, off, bytes.fromhex(expect))
-            ok = True
-        except hodmod.PatchError as err:
-            got, ok = str(err), False
-        check(ok, "Charlotte triple jump %s (%08X) -> %s" % (wid, guest, "%X" % got if ok else got))
-
-
 def main():
     found = games()
     if not found:
@@ -120,7 +109,6 @@ def main():
         print("== %s" % exe)
         modules(exe)
         shanoa(exe)
-        charlotte(exe)
     print("\n%d failed" % len(FAILS) if FAILS else "\nall passed")
     return 1 if FAILS else 0
 

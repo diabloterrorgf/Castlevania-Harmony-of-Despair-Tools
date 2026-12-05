@@ -5,7 +5,8 @@
 //     read now: "hp", "hp_max", "mp" (numbers), "is_local", "alive" (booleans), "index" (the player number),
 //     "x", "y" (the world position the game draws it at: its box's centre), "feet_x", "feet_y" (the middle of its
 //     box's bottom edge, the point it stands on, the Level Editor's frame; y is above it by about half its
-//     height), "facing" (1 right, -1 left), "scale_x", "scale_y" (its body sprite's scale: the cast art draws at
+//     height), "box_left", "box_top", "box_right", "box_bottom" (that body box in world pixels, the same frame:
+//     box_bottom = feet_y, x / y its middle), "facing" (1 right, -1 left), "scale_x", "scale_y" (its body sprite's scale: the cast art draws at
 //     it, bh_draw_api.h),
 //     "equip.0".."equip.14" (hod.get only: the item id in that equipment slot, 0 = empty), "guard" (the hand
 //     guarding: 0, 1, or -1), "held" (this machine's player: its held game buttons, the input event's bits; 0 for
@@ -60,7 +61,9 @@ static const PlayerFieldName kPlayerFields[] = {{"hp", PF_HP, 0},       {"hp_max
                                                 {"atk", kFieldAtk, 0},   {"weapon_atk", kFieldWeaponAtk, 0},
                                                 {"character", PF_CHARACTER, 2},
                                                 {"body.frame", PF_BODY_FRAME, 2}, {"playtime", PF_PLAYTIME, 2},
-                                                {"feet_x", PF_FEET_X, 0}, {"feet_y", PF_FEET_Y, 0}};
+                                                {"feet_x", PF_FEET_X, 0}, {"feet_y", PF_FEET_Y, 0},
+                                                {"box_left", PF_BOX_LEFT, 0}, {"box_top", PF_BOX_TOP, 0},
+                                                {"box_right", PF_BOX_RIGHT, 0}, {"box_bottom", PF_BOX_BOTTOM, 0}};
 
 // The field id of name (n bytes), or -1. equip: "equip.<0-14>" accepted
 static int player_field_of(const char* name, size_t n, bool equip, uint8_t* type) {
@@ -917,11 +920,13 @@ static int api_get(lua_State* L) {
   if (field < 0) {   // (a host character's fields: bh_character.h)
     lm_charge(L, kGetCost);
     int r = char_get_field(L, h, name, n);
-    if (r >= 0) return r;
+    if (r >= 0) return rec_read_top(L, h, name, n), r;   // (hod.debug.record: the read, bh_record.h)
     return luaL_error(L, "hod.get: unknown player field '%s'", name);
   }
   lm_charge(L, kGetCost);
-  return push_player_field(L, h, field, type);
+  int r = push_player_field(L, h, field, type);
+  rec_read_top(L, h, name, n);
+  return r;
 }
 
 // p.<field>: the handles' shared resolver (nil for anything it doesn't know: other kinds, other names)
@@ -960,7 +965,9 @@ static int handle_field_get(lua_State* L, uint64_t h, const char* key, size_t n,
     return 1;
   }
   lm_charge(L, kGetCost);
-  return push_player_field(L, h, field, type);
+  int r = push_player_field(L, h, field, type);
+  rec_read_top(L, h, key, n);
+  return r;
 }
 
 // --- the deferred character actions (run at the player's drain, no mod lock held) -----------------------------------
@@ -1390,6 +1397,7 @@ m3ApiRawFunction(wapi_get_num) {
     double hv = 0;
     int hty = 0, r = char_field_get(*((WasmMod*)m3_GetUserData(runtime))->mod, h, name, (size_t)len, &hv, &hty);
     if (r < 0) m3ApiTrap("hod.get_num: unknown player field");
+    rec_read(*((WasmMod*)m3_GetUserData(runtime))->mod, h, name, (size_t)len, r ? hty : -1, hv);   // (hod.debug.record)
     m3ApiReturn(r ? hv : std::nan(""));
   }
   if (field < 0) m3ApiTrap(kind == K_PLAYER ? "hod.get_num: unknown player field"
@@ -1409,7 +1417,9 @@ m3ApiRawFunction(wapi_get_num) {
     m3ApiReturn(v);
   }
   uint32_t g = player_guest(h);
-  if (!g || !player_field_read(g, field, &v)) m3ApiReturn(std::nan(""));
+  bool got = g && player_field_read(g, field, &v);
+  rec_read(*((WasmMod*)m3_GetUserData(runtime))->mod, h, name, (size_t)len, got ? type : -1, v);   // (hod.debug.record)
+  if (!got) m3ApiReturn(std::nan(""));
   if (type == 1) v = v != 0 ? 1 : 0;
   m3ApiReturn(v);
 }

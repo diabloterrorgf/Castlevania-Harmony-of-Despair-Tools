@@ -28,6 +28,7 @@ from hodlib import kinds   # (engine kinds: spec v0.28)
 from hodlib import modstores, version   # (mod save data: the stores next to the game save)
 from hodlib import shippedmods   # (the tools' own mods by identity; updates of them: Dana's request 1)
 from hodlib import luacheck   # (a behaviour mod's Lua scripts checked at Add: Dana's request 6)
+from hodlib import luanames   # (and the hod.* names they use, against this engine's: a warning, never a refusal)
 
 
 
@@ -42,10 +43,12 @@ class Mods:
         self._packages = packages_dir                            # cfg -> the folder of installed DLC packages
         self._saves = saves                                      # cfg -> [(profile/save name, save folder)]
         self.session = None                                      # the running game's (hodmod.Session)
+        self.instance_sessions = {}                              # {n: hodmod.Session} for Start Instance 2-6's games
         self.jobs = resources.Jobs(os.path.join(data_dir, "work", "jobs"))                             # files being taken out of the player's dumps
         self.built = os.path.join(data_dir, "built")             # the files mods make, served by the HoD proxy
         self.start_redirects = None                              # (the table for the start being made, or None)
         self.start_seats = None                                  # (this start's charseats.Seats, before_start)
+        self.bh_start = None                                     # (this start's behaviour mods, for Reload)
         self.slots_path = os.path.join(data_dir, itemslots.REGISTRY_FILE)   # the item slots' registry (§6)
         self._swept = False
         self.identity_path = os.path.join(data_dir, "identity.json")   # (the catalog: hodlib/identity.py)
@@ -341,6 +344,7 @@ class Mods:
         clashes = itemslots.table_clashes([(it[0].uuid, it[0].m["title"], it[0].m) for _, broken, it in found
                                            if not broken and saved.get(it[0].id, {}).get("enabled")])
         on_ids = set()   # (the UUIDs of the mods that are on)
+        icon_cells = {}   # ({mod uuid: {icon id: cell}}: where this start put the icons its item rows name)
         kit_claims = {}   # (an enemy kit's module names (lower case) and slots of the mods that are on: who has them)
         out = []
         for _, broken, item in found:
@@ -449,7 +453,8 @@ class Mods:
             # one left out of this pass's seats with its preferred ones, so its own reason, such as a missing DLC, is
             # the one shown)
             hosted = bool(hosts) and hasattr(playerhost, "hosts_of_mod") and bool(s.get("enabled"))
-            host_seats = {c["uuid"]: seats.at.get(c["uuid"]) or c.get("seat") or charseats.SEATS[1]
+            host_seats = {c["uuid"]: None if c["uuid"] in seats.bench else   # (benched: no host build of its own)
+                          seats.at.get(c["uuid"]) or c.get("seat") or charseats.SEATS[1]
                           for c in p.m.get("characters") or []} if hosted else None
             if res["status"] != "incompatible" and (own_module or hosted):
                 try:
@@ -501,6 +506,7 @@ class Mods:
             if enabled and res["status"] in ("compatible", "potential") and res.get("plan"):
                 stack.commit(p.id, res, p.m["title"])
                 on_ids.add(p.uuid)
+                icon_cells[p.uuid] = res["plan"].get("icon_cells") or {}
             out.append({"id": p.id, "title": p.m["title"], "summary": p.m["summary"], "author": p.m["author"],
                         "version": p.m["version"], "made_with": p.m.get("made_with"), "online": p.m["online"], "needs": p.m["needs"], "file": path,
                         "builtin": builtin, "enabled": enabled, "options": p.m["options"], "chosen": chosen,
@@ -541,24 +547,30 @@ class Mods:
             return self.scan(cfg, saved, preparing, frozenset(_no_items | gone), frozenset(_no_chars | seated))
         for u in [u for u, m in seats.owner.items() if m not in on_ids]:   # (only if the passes ran out)
             seats.at.pop(u, None)
+            seats.bench.pop(u, None)
             seats.characters.pop(u, None)
             del seats.owner[u]
-        self.item_step(stack, slots, on_ids)
+        self.item_step(stack, slots, on_ids, icon_cells)
         return out, stack
 
     @staticmethod
     def characters_for_page(p, res, seats, enabled):
-        """[{"uuid", "short", "name", "seat", "preferred", "pin", "no_seat"}] for a mod's details (CHARACTER_SLOTS §8 S7):
-        seat this start's id (None: off, or none on this start), no_seat the reason it has none while on (the "all
-        character seats are in use" refusal, or why the mod can't be on) or None. [] for a mod without characters."""
+        """[{"uuid", "short", "name", "seat", "bench", "swap", "preferred", "pin", "no_seat"}] for a mod's details
+        (CHARACTER_SLOTS §8 S7): seat this start's id (None: off, benched or none on this start), bench its parking id
+        when it waits on the roster's bench (CHARACTER_ROSTER_DESIGN §2; swap: the seats it can be swapped onto),
+        no_seat the reason it has none while on (the "all character seats are in use" refusal, or why the mod can't
+        be on) or None. [] for a mod without characters."""
         chars = p.m.get("characters") or []
         if not chars:
             return []
-        at = ((res or {}).get("plan") or {}).get("seats") or {}
+        plan = (res or {}).get("plan") or {}
+        at, bench = plan.get("seats") or {}, plan.get("bench") or {}
         why = None
-        if enabled and not all(c["uuid"] in at for c in chars):
+        if enabled and not all(c["uuid"] in at or c["uuid"] in bench for c in chars):
             why = seats.errors.get(p.uuid) or (res or {}).get("reason") or "it gets no seat on this start"
         return [{"uuid": c["uuid"], "short": identity.short(c["uuid"]), "name": c["name"], "seat": at.get(c["uuid"]),
+                 "bench": bench.get(c["uuid"]),
+                 "swap": seats.bench_seats(c["uuid"]) if c["uuid"] in bench and c["uuid"] in seats.bench else [],
                  "preferred": c.get("seat"), "pin": c.get("pin"), "no_seat": why} for c in chars]
 
     @staticmethod
@@ -617,7 +629,7 @@ class Mods:
         charseats.assign over their "characters" blocks; seats.errors[mod uuid] (it is then incompatible). A pin, or a
         built-in character's UUID, on a mod that doesn't come with the tools makes that mod incompatible and keeps it
         out (so a copy never takes the built-in character's seat). no_chars: mods left out (scan's later passes)."""
-        wanted, refused = [], {}
+        wanted, refused, templates = [], {}, {}
         for _, broken, item in found:
             if broken:
                 continue
@@ -639,8 +651,9 @@ class Mods:
                                    "of the tools" % (bare[0]["name"] or identity.short(bare[0]["uuid"])))
                 continue
             wanted.append((p.uuid, p.m["title"], chars))
-        try:
-            seats = charseats.assign(wanted, known=self.catalog())
+            templates.update((h["uuid"], h["host"]) for h in hodmod.host_characters(p.m))
+        try:   # (the roster: a mod with no seat waits on the bench when the placed proxy swaps characters in game)
+            seats = charseats.assign(wanted, known=self.catalog(), roster=self.roster_ready(), templates=templates)
         except charseats.SeatError as e:   # (a mod given twice: scan lists each UUID once, so never)
             seats = charseats.Seats()
             for u, _t, _c in wanted:
@@ -708,11 +721,25 @@ class Mods:
         return fn
 
     @staticmethod
-    def item_step(stack, slots, on_ids):
+    def item_step(stack, slots, on_ids, icon_cells=None):
         """The loader's own step "Item slots" after the last mod: the tables and text of the items of the mods that are
         on (on_ids: their UUIDs; the slots of the others are placeholders), committed to the stack. A problem is kept
-        in stack.item_error (the start stops on it: before_start)."""
+        in stack.item_error (the start stops on it: before_start). icon_cells: {mod uuid: {icon id: cell}}, this
+        start's cells of the icons an item's "set" names ({"icon": id}, hodmod item "icon_sets")."""
         stack.item_error = None
+        for key, it in list(slots.items.items()):
+            if not it.get("icon_sets") or slots.owner.get(key) not in on_ids:
+                continue
+            cells = (icon_cells or {}).get(slots.owner[key]) or {}
+            missing = [iid for _n, iid in it["icon_sets"] if iid not in cells]
+            if missing:
+                stack.item_error = "the item %s names the icon %s, which its mod doesn't put on a sheet with these " \
+                                   "options" % (it["id"], missing[0])
+                return
+            sets = [list(f) for f in it["set"]]
+            for n, iid in it["icon_sets"]:
+                sets[n][2] = cells[iid]
+            slots.items[key] = dict(it, set=sets)   # (a copy: the manifest keeps the tested cells)
         for key in [k for k in slots.at if slots.owner.get(k) not in on_ids]:
             del slots.at[key]
             del slots.items[key]
@@ -776,7 +803,8 @@ class Mods:
             if hodmod.FEATURES.get(f) == hodmod.HUB_VAR:
                 out.append({"nathan-dss": "Nathan's Dual Set-up System (his card pairs' attacks, summons and menus)",
                             "card-icon": "the card icon on the equipment screen's Enchanted row",
-                            "hidden-warp": "warp mirrors that work but are not drawn, in the levels that hide them"
+                            "hidden-warp": "warp mirrors that work but are not drawn, in the levels that hide them",
+                            "pad-message-box": "the gamepad answering the game's message boxes (A Yes, B No)"
                             }.get(f, f) +
                            " (run by the HoD proxy next to the game, from the next start)")
         if "kinds" in (feats or []) and (p.m.get("behaviour") or {}).get("kinds"):   # (engine kinds, hodlib/kinds.py)
@@ -793,6 +821,8 @@ class Mods:
                     str(c) if not isinstance(c, dict) else c.get("name") or "of its own"
                     for i in ((plan or {}).get("behaviour") or {}).get("menu_icons") or k["menu_icons"]
                     for c in i["characters"]))
+            if k.get("menu_labels"):
+                what.append("equipment list headers %s" % ", ".join('"%s"' % i["text"] for i in k["menu_labels"]))
             out.append("; ".join(what) + " (run by the HoD proxy next to the game, from the next start)")
         if "behaviour" in (feats or []) and p.m.get("behaviour"):
             out.append("runs its scripts (%s) in the HoD proxy's behaviour engine, where they can use only its API "
@@ -820,10 +850,34 @@ class Mods:
                     if gen else " (when you give it)"))
             if "pc98-convert" in caps:
                 srcs.append("your own Rusty (PC-98) hard-disk image")
+            if "rks-convert" in caps:
+                srcs.append("your own installed Rosenkreuzstilette (Steam)")
+            if "oos-convert" in caps:
+                srcs.append("your own Castlevania: Order of Shadows (J2ME) .jar")
+            if "pcgame-convert" in caps:
+                srcs.append("your own installed Touhou Luna Nights or Gestalt (Steam)")
+            if "csplus-convert" in caps:
+                srcs.append("your own installed Cave Story+ (Steam)")
+            if "lamulana-convert" in caps:
+                srcs.append("your own installed La-Mulana (Steam)")
+            if "inti-convert" in caps:
+                srcs.append("your own installed Bloodstained: Curse of the Moon, Curse of the Moon 2, Grim Guardians: "
+                            "Demon Purge or Gal Guardians: Servants of the Dark (Steam; the Mod Loader offers "
+                            "Steamless, an optional download, to find its file keys)")
             if "dos-convert" in caps:
                 srcs.append("your own Dawn of Sorrow ROM")
             if "por-convert" in caps:
                 srcs.append("your own Portrait of Ruin ROM")
+            for cap, game in (("cv1-convert", "Castlevania"), ("cv2-convert", "Castlevania II"),
+                              ("cv3-convert", "Castlevania III")):
+                if cap in caps:
+                    srcs.append("your own %s (NES) ROM" % game)
+            if "cotm-convert" in caps:
+                srcs.append("your own Circle of the Moon ROM")
+            if "hodis-convert" in caps:
+                srcs.append("your own Harmony of Dissonance ROM")
+            if "aos-convert" in caps:
+                srcs.append("your own Aria of Sorrow ROM")
             if plan and gen:   # (the optional ROM was not given: the converter's own art)
                 # (sprites made only from the ROM, with no stand-in without it: Glyphs' Arma Custos, p_acx00.opd. The
                 # HoD proxy then draws nothing for them, "no art (... is not there)": PLAYER_LOG_2026-12-02.md)
@@ -1010,7 +1064,9 @@ class Mods:
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, dst)
-        return {"id": p.id, "title": p.m["title"], "update": bool(rec and p.id in rec)}
+        # (hod.* names this engine doesn't have: a warning only, luanames.py; the page shows the first ones)
+        return {"id": p.id, "title": p.m["title"], "update": bool(rec and p.id in rec),
+                "name_warnings": luanames.check(luacheck.lua_scripts(p))}
 
     def remove_update(self, cfg, mod_id, running=False):
         """Delete the added update of a mod that comes with the tools: the shipped version is used again (its saved
@@ -1146,6 +1202,9 @@ class Mods:
     # such as data/item in a DLC package without item tables; proxy builds from 2026-11-23 on. Without it,
     # such a mod stays off)
     NEW_FOLDERS_MARK = b"hodredirects new-folders"
+    # (in a HoD proxy build that reads roster.txt and swaps benched characters in on the character-select screen:
+    # docs/research/CHARACTER_ROSTER_DESIGN.md §7. Without it, a character mod with no seat is incompatible)
+    ROSTER_MARK = b"hodroster 1"
 
     @classmethod
     def _proxy_marks(cls):
@@ -1163,7 +1222,8 @@ class Mods:
             except OSError:
                 return set()
             cls._ready_val = {m for m in (cls.REDIRECT_MARK, cls.NEW_FOLDERS_MARK, modstores.PROXY_MARK,
-                                          modstores.PROXY_MARK2) if m in b}
+                                          modstores.PROXY_MARK2, modstores.PROXY_MARK3,
+                                          cls.ROSTER_MARK) if m in b}
             cls._ready_key = key
         return cls._ready_val
 
@@ -1172,6 +1232,11 @@ class Mods:
         """Whether the tools' HoD proxy serves the files mods make at run time (HOD_REDIRECTS): then no game file is
         ever changed on disk; the game's own stay as they are and the proxy hands the game the mods' versions."""
         return cls.REDIRECT_MARK in cls._proxy_marks()
+
+    @classmethod
+    def roster_ready(cls):
+        """Whether the tools' HoD proxy has the character roster (ROSTER_MARK): benched characters, roster.txt."""
+        return cls.ROSTER_MARK in cls._proxy_marks()
 
     @classmethod
     def redirects_new_folders(cls):
@@ -1264,6 +1329,43 @@ class Mods:
                 shutil.rmtree(os.path.join(self.built, other), ignore_errors=True)
         return table
 
+    def add_redirects(self, extra, game_data, dlc_root):
+        """The character roster's files (hodlib/roster.py prepare's "extra": {game path: (absolute file, size to pad to
+        or None)}) added to this start's redirect table, copies in its folder's roster/ (a table made for them when no
+        mod makes a file) -> the table's path. Raises PatchError for a path the table names already."""
+        table = self.start_redirects
+        if table:
+            folder = os.path.dirname(table)
+            with open(table, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        else:
+            h = hashlib.sha256()
+            for k in sorted(extra):
+                h.update(k.encode() + b"\0" + str(extra[k]).encode() + b"\0")
+            folder = os.path.join(self.built, h.hexdigest()[:16])
+            table = os.path.join(folder, "redirects.txt")
+            lines = ["hodredirects 1"] + (["root game %s" % os.path.abspath(game_data)] if game_data else [])
+        have = {ln.split("\t", 1)[0].lower() for ln in lines if "\t" in ln}
+        if not any(ln.startswith("root content ") for ln in lines):
+            lines.insert(1, "root content %s" % os.path.abspath(dlc_root))
+        lines.append("# the character roster (roster.txt): the seats' per-seat files and the benched characters' pages")
+        from hodlib import roster
+        for game, (src, size) in sorted(extra.items()):
+            if game.lower() in have:
+                raise hodmod.PatchError("the character roster serves %s, which a game mod's file is already" % game)
+            dst = os.path.join(folder, "roster", *game.replace("content:", "", 1).split("/"))
+            roster._copy(src, dst, size)
+            lines.append("%s\t%s" % (game, os.path.abspath(dst)))
+        os.makedirs(folder, exist_ok=True)
+        with open(table + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(table + ".tmp", table)
+        for other in os.listdir(self.built):   # (only the set of this start is kept)
+            if other != os.path.basename(folder) and re.fullmatch(r"[0-9a-f]{16}", other):
+                shutil.rmtree(os.path.join(self.built, other), ignore_errors=True)
+        self.start_redirects = table
+        return table
+
     def restore_files(self, cfg):
         """The game's own files back where an older Mod Loader (0.4.1 up to 0.5.5) wrote a mod's version into the game:
         the loader never writes a game file now (the HoD proxy hands the game the mods' versions, write_redirects).
@@ -1335,6 +1437,7 @@ class Mods:
                 raise hodmod.PatchError("close the game first: %s must be in place before the game starts" % ", ".join(first))
         self.restore_files(cfg)   # (the game's own files back where an older loader wrote a mod's; one it can't
         # put back never stops the start: the page's banner names it)
+        self.add_debug_art(act, stack)   # (hod.debug's draws: the debug-font art while a script mod's Debug is on)
         # (the proxy's redirect table whenever a mod that is on makes a file: the game's own files are never changed,
         # so the HoD proxy hands the game every mod's version; start_setup then puts the proxy next to the game, or
         # refuses the start)
@@ -1349,6 +1452,42 @@ class Mods:
             self.start_redirects = None
             self.write_redirects(hodmod.Stack(stack.game_data, stack.files, stack.dlc_root))   # (removes old sets)
         return act
+
+    DEBUG_ART_FILES = ("data/opd/skill/dbg/p_dbg00.opd", "data/opd/skill/dbg/f_dbg00.csr",
+                       "data/opd/skill/dbg/c_dbg00.col")   # (debug_font_art.py's outputs in its folder)
+
+    def add_debug_art(self, act, stack):
+        """The debug-font art (hodlib/debug_font_art.py) among the start's files when a script mod that is on has its
+        Debug switch on: the engine draws hod.debug.box / line / point / text / watch with it (bh_debugdraw.h). Not
+        when a mod makes it already (the Hitbox overlay's recipe), nor when the tools' HoD proxy can't add a file in a
+        new folder; a game file the art needs that can't be read only leaves it out (the calls then return false).
+        -> whether the art is there."""
+        debug = [m for m in act if (m["patch"].m.get("behaviour") or {}).get("scripts") and
+                 (m.get("chosen") or {}).get(behaviourmod.DEBUG_OPTION) in ("on", behaviourmod.DEBUG_STORE)]
+        if not debug:
+            return False
+        if all(t in stack.data for t in self.DEBUG_ART_FILES):
+            return True
+        if not (self.redirects_ready() and self.redirects_new_folders()):
+            return False
+        from hodlib import debug_font_art as dfa
+
+        def read(rel):
+            b = stack.get("data/" + rel)
+            if b is None:
+                raise dfa.DebugFontError("the game's data/%s can't be read" % rel)
+            return b
+        try:
+            out = dfa.files(read)
+        except Exception:  # noqa: BLE001  (a game copy the art can't be made from: no debug draws, never no start)
+            return False
+        for name, data in out.items():
+            t = dfa.FOLDER + name
+            if t not in stack.data:
+                stack.data[t] = data
+                stack.names[t] = t
+                stack.by.setdefault(t, []).append(debug[0]["id"])
+        return True
 
     # The HoD proxy's lines about a feature at the game's start (hub.h): hooked on a game build it was not made for
     # (a warning: on all the same), or left off (only what can't be hooked at all, or an older proxy's check)
@@ -1542,7 +1681,10 @@ class Mods:
             ({"kinds3"} if kinds.PROXY_MARK3 in b else set()) | \
             ({"kinds4"} if kinds.PROXY_MARK4 in b else set()) | \
             ({"gates"} if kinds.GATES_MARK in b else set()) | \
-            ({"fields"} if behaviourmod.FIELDS_MARK in b else set())   # (engine kinds: it reads HOD_FEATURE_DATA\kinds\;
+            ({"labels"} if kinds.LABELS_MARK in b else set()) | \
+            ({"fields"} if behaviourmod.FIELDS_MARK in b else set()) | \
+            ({"motions"} if behaviourmod.MOTIONS_MARK in b else set())   # (engine kinds: it reads HOD_FEATURE_DATA\kinds\;
+        #   motions: it reads behaviour.txt's "motion" lines, bh_basemotions.h;
         #   field lines: it reads behaviour.txt's "field" lines, spec v0.30)
         cls._hub_key = key
         return fid in cls._hub_val
@@ -1629,8 +1771,9 @@ class Mods:
         root = self.feature_root()
         ids = set(settings) | set(data)
         for d in os.listdir(root):
-            if d not in ids and d not in ("behaviour", kinds.FOLDER) and hodmod.ID_RE.match(d):   # (behaviour/:
-                # write_behaviour's; kinds/: the start's kind files, kinds.write_files)
+            if d not in ids and d not in ("behaviour", kinds.FOLDER, "roster") and hodmod.ID_RE.match(d):   # (behaviour/:
+                # write_behaviour's; kinds/: the start's kind files, kinds.write_files; roster/: the character roster's
+                # copies, hodlib/roster.py, made again only when changed)
                 shutil.rmtree(os.path.join(root, d), ignore_errors=True)
         for fid in sorted(ids):
             folder = os.path.join(root, fid)
@@ -1701,9 +1844,11 @@ class Mods:
             plan = (m.get("check") or {}).get("plan") or {}
             b, got = dict(m["patch"].m["behaviour"], built=built(m, plan)), plan.get("behaviour")
             return dict(b, rows=got["rows"], items_data=got["items"], characters_data=got.get("characters"),
-                        item_rows=got.get("item_rows") or []) if got else b   # (item_rows: spec v0.27 "item" lines)
+                        item_rows=got.get("item_rows") or [],   # (item_rows: spec v0.27 "item" lines)
+                        motion_lines=got.get("motions") or []) if got else b   # (base-module motions)
         clash = behaviourmod.row_clashes([(m["id"], block(m)["rows"]) for m in mods])
         clash.update(behaviourmod.enemy_clashes([(m["id"], block(m).get("enemies") or []) for m in mods], clash))
+        clash.update(behaviourmod.motion_clashes([(m["id"], block(m).get("motion_lines") or []) for m in mods], clash))
         clash = {m["id"]: clash[m["id"]] for m in mods if m["id"] in clash}   # (in load order)
         if clash:
             title = {m["id"]: m["title"] for m in mods}
@@ -1725,11 +1870,18 @@ class Mods:
         """Whether the tools' HoD proxy also guards the store version (modstores.PROXY_MARK2: reads mod_version)."""
         return modstores.PROXY_MARK2 in cls._proxy_marks()
 
+    @classmethod
+    def stores_big(cls):
+        """Whether the tools' HoD proxy takes 1 MB / 16,384-key stores (modstores.PROXY_MARK3); without it Import refuses a
+        store past 64 KB."""
+        return modstores.PROXY_MARK3 in cls._proxy_marks()
+
     def write_behaviour(self, act, content_root=None, game_dir=None, installed=None):
         """The behaviour mods' files for this start (behaviour_mods; installed: hub_computed's) into
         <feature_root>/behaviour/ (other mods' folders go), with stores.txt and the store lines when the proxy keeps
         stores and the content root can hold them (modstores.start_stores; why not: self.store_note) -> the
         HOD_BEHAVIOUR value ("" with none). Raises PatchError, OSError."""
+        self.bh_start = None
         mods = self.behaviour_mods(act, installed)
         by_id = {m["id"]: m for m in act}
         try:
@@ -1744,6 +1896,11 @@ class Mods:
                 self.store_newer = modstores.newer_notes(content_root or "", [
                     (l["uuid"], by_id[mid]["title"], l["mod_version"], l["debug_store"])
                     for mid, l in lines.items() if "mod_version" in l])
+            old = [mid for mid, block, _f, _d in mods if block.get("motion_lines")]
+            if old and not self.hub_ready("motions"):   # (an older proxy refuses unknown behaviour.txt lines)
+                raise behaviourmod.BehaviourError(
+                    "%s changes a character's motions, which this HoD proxy can't do: update the tools" %
+                    ", ".join(by_id[mid]["title"] for mid in old))
             fields = self.hub_ready("fields")
             if fields:   # (spec v0.30 F: the old options go as field lines, for one release; K8 drops it)
                 for mid, block, _f, _d in mods:
@@ -1751,9 +1908,50 @@ class Mods:
                         for name in e.get("translated") or []:
                             sys.stderr.write("behaviour: %s enemy %s: option %s is now field lines (spec v0.30)\n" % (
                                 mid, e["id"], name))
-            return behaviourmod.write_mods(self.feature_root(), mods, lines, fields=fields)
+            behaviourmod.clear_reload(self.feature_root())   # (the last start's Reload requests: never this start's)
+            value = behaviourmod.write_mods(self.feature_root(), mods, lines, fields=fields)
+            self.bh_start = {"act": [m for m in act if m["id"] in {mid for mid, _b, _f, _d in mods}],
+                             "installed": installed, "fields": fields}   # (what Reload writes again: reload_behaviour)
+            return value
         except (behaviourmod.BehaviourError, modstores.StoreError) as e:
             raise hodmod.PatchError("the game was not started: %s" % e) from None
+
+    def reloadable(self):
+        """This start's behaviour mods a Reload takes (Debug on: v0.20 F is a debug tool) -> [{id, title, when}] in load
+        order (when: "stage" or "now", the block's "reload"); [] when the last start had none."""
+        st = getattr(self, "bh_start", None) or {}
+        return [{"id": m["id"], "title": m["title"], "when": m["patch"].m["behaviour"].get("reload", "stage")}
+                for m in st.get("act") or []
+                if (m.get("chosen") or {}).get(behaviourmod.DEBUG_OPTION) in ("on", behaviourmod.DEBUG_STORE)]
+
+    def reload_behaviour(self, mod_id):
+        """Reload (spec v0.20 F): mod_id's scripts and data written again from its .hodmod as it is now (the start's
+        options, rows, seats and recipe outputs kept), then a request for the HoD proxy, which answers in its log ->
+        {seq, when, changed: [file names]}. Raises PatchError: not a Debug mod of this start, a changed id or uuid, or
+        a block whose manifest changed (a new start)."""
+        mods = {m["id"]: m for m in (getattr(self, "bh_start", None) or {}).get("act") or []}
+        if mod_id not in {m["id"] for m in self.reloadable()}:
+            raise hodmod.PatchError("Reload is for this start's script mods with Debug on%s" % (
+                "" if mod_id not in mods else ": turn Debug on for %s and start the game again" % mods[mod_id]["title"]))
+        m = mods[mod_id]
+        now = self.patch_of(mod_id)
+        if now is None or not now.m.get("behaviour"):
+            raise hodmod.PatchError("%s: its mod file is gone or has no scripts now" % m["title"])
+        if now.uuid != m["patch"].uuid:
+            raise hodmod.PatchError("%s: its mod file now has another uuid (its save data's key): that needs a new "
+                                    "start" % m["title"])
+        st = self.bh_start
+        try:
+            got = self.behaviour_mods([dict(m, patch=now)], st["installed"])
+            if len(got) != 1:
+                raise behaviourmod.BehaviourError("its scripts are not in this start's plan")
+            mid, block, files, debug = got[0]
+            changed = behaviourmod.reload_files(self.feature_root(), mid, block, files, debug, st["fields"])
+            when = now.m["behaviour"].get("reload", "stage")
+            seq = behaviourmod.reload_request(self.feature_root(), mid, when)
+        except (behaviourmod.BehaviourError, KeyError) as e:
+            raise hodmod.PatchError("%s was not reloaded: %s" % (m["title"], e)) from None
+        return {"seq": seq, "when": when, "changed": changed}
 
     def after_start(self, cfg, act, find_pid):
         """Find the game process (the configured exe) and keep the mods applied in it, on a thread of its own."""
@@ -1763,9 +1961,60 @@ class Mods:
         if not act:
             return
         exe = gamepaths.game_exe(cfg.get("exe"))
+        sess = self.session = self._new_session(cfg, act)   # (shows "waiting for the game" until it is found)
+        entries = sess.entries
+
+        def run():
+            end = time.time() + 180   # (a first start can run a setup step before the game itself)
+            pid = None
+            while time.time() < end and pid is None and not sess.stop.is_set():
+                try:
+                    pid = find_pid(exe)   # (by full path: another install's game, same exe name, is not it)
+                except (Exception, SystemExit):   # noqa: BLE001  (not there yet)
+                    pid = None
+                if pid is None:
+                    time.sleep(0.05)
+            if pid is None:
+                for mid, _ in entries:
+                    sess._set(mid, state="failed", msg="the game did not start")
+                return
+            self._attach(sess, pid, exe)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def after_instance(self, n, cfg, act, pid):
+        """Start Instance n (2-6) started its game (process pid): the same game mods as Play's start (act), kept
+        applied in that game by a session of its own (its own memory: the Survival arena, stage times, module
+        writes...). A session of an earlier instance n stops first."""
+        old = self.instance_sessions.pop(int(n), None)
+        if old is not None:
+            old.stop.set()
+        if not act:
+            return
+        sess = self.instance_sessions[int(n)] = self._new_session(cfg, act)
+        exe = gamepaths.game_exe(cfg.get("exe"))
+        threading.Thread(target=self._attach, args=(sess, pid, exe), daemon=True).start()
+
+    def _attach(self, sess, pid, exe):
+        """The session's game is process pid (it must be the exe): run it there until the game closes."""
+        try:
+            proc = hodmod.Proc(pid)
+        except OSError as e:
+            for mid, _ in sess.entries:
+                sess._set(mid, state="failed", msg=str(e))
+            return
+        img = proc.image_path() or ""
+        if not gamepaths.same_file(img, exe):   # (by the file: the two may be spelled differently)
+            for mid, _ in sess.entries:
+                sess._set(mid, state="failed", msg="the running game is not the one in Settings (%s)" % img)
+            return
+        sess.proc = proc
+        sess.run()
+
+    def _new_session(self, cfg, act):
+        """A session for one game started with these game mods (act), not attached to a game yet."""
         entries = [(m["id"], m["check"]["plan"]) for m in act]
-        self.session = hodmod.Session(None, entries)   # (shows "waiting for the game" until it is found)
-        sess = self.session
+        sess = hodmod.Session(None, entries)
         for m in act:   # (the settings this game was started with: the page tells them from settings saved since; and
             # whether the mod needs the loader running once in: module and library writes go in again at each load)
             plan = m["check"]["plan"]
@@ -1785,36 +2034,11 @@ class Mods:
                 sess.stage_limits = stagetime.limits_from_content(self._packages(cfg) if self._packages else None)
             except Exception:  # noqa: BLE001  (no content folder: no chapter asks for one)
                 sess.stage_limits = {}
-
-        def run():
-            end = time.time() + 180   # (a first start can run a setup step before the game itself)
-            pid = None
-            while time.time() < end and pid is None and not sess.stop.is_set():
-                try:
-                    pid = find_pid(exe)   # (by full path: another install's game, same exe name, is not it)
-                except (Exception, SystemExit):   # noqa: BLE001  (not there yet)
-                    pid = None
-                if pid is None:
-                    time.sleep(0.05)
-            if pid is None:
-                for mid, _ in entries:
-                    sess._set(mid, state="failed", msg="the game did not start")
-                return
-            try:
-                proc = hodmod.Proc(pid)
-            except OSError as e:
-                for mid, _ in entries:
-                    sess._set(mid, state="failed", msg=str(e))
-                return
-            img = proc.image_path() or ""
-            if not gamepaths.same_file(img, exe):   # (by the file: the two may be spelled differently)
-                for mid, _ in entries:
-                    sess._set(mid, state="failed", msg="the running game is not the one in Settings (%s)" % img)
-                return
-            sess.proc = proc
-            sess.run()
-
-        threading.Thread(target=run, daemon=True).start()
+        return sess
 
     def status(self):
         return self.session.status() if self.session else {}
+
+    def instance_status(self):
+        """{"n": {patch id: status}} for Start Instance 2-6's games (the ones that closed say "ended")."""
+        return {str(n): s.status() for n, s in sorted(self.instance_sessions.items())}

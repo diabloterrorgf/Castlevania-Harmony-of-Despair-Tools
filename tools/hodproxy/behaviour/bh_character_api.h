@@ -28,6 +28,7 @@ static bool char_line_init(HostChar& c, char* why, size_t whyn) {
   c.fallen.store(false);
   c.nmotions = 0;
   c.nheld = 0;
+  c.nborrow = 0;
   c.mute_voice.store(false);
   for (auto& e : c.mmap) e.store(0);
   if (c.tmpl_index < 0) {
@@ -202,6 +203,144 @@ static bool char_held_parse(const DataSet* ds, uint32_t hd, HostChar& c, const c
   return true;
 }
 
+// The entry's "borrow" moves (spec v0.31): [{"from": a template name or its character id, "state": the donor's native
+// state, "name": a script-state id, optional "fields": {"<ctrl offset>": n}, optional "remap": {"<donor state>": a host
+// state number or a script-state / borrowed name}, optional "attack": 0 or 1, the game's weapon-attack kind its enter
+// starts] (at most 4). Borrow k takes the host template's slot nslots-1-k (the script states keep theirs from the first
+// one up). Remap names are resolved once the scripts have declared their states (char_borrow_resolve).
+static bool char_borrow_ctrl_off_ok(double v, uint32_t ctrl_size) {   // (a word of the host's ctrl that the engine and
+  if (v != std::floor(v) || v < 8 || v + 4 > ctrl_size || ((int)v & 3)) return false;   //  the state machine don't own)
+  int o = (int)v;
+  return !(o >= (int)charhost::kStatesAt && o < (int)charhost::kStatesAt + 4 * 54) && !(o >= 556 && o < 596);
+}
+static bool char_borrow_parse(const DataSet* ds, uint32_t bw, HostChar& c, const charhost::Template& t, char* why,
+                              size_t whyn) {
+  int cap = kMaxCharBorrows < t.nslots ? kMaxCharBorrows : t.nslots;
+  const charhost::BorrowModule* hm = charhost::borrow_module(t.name);
+  uint32_t ctrl_size = hm ? hm->ctrl_size : 840;   // (the host's ctrl: fields stay inside it)
+  if (dn_type(ds->nodes[bw]) != DT_ARR || ds->nodes[bw].u.b > (uint32_t)cap) {
+    snprintf(why, whyn, "character %s: \"borrow\" must be a list of at most %d moves", c.name, cap);
+    return false;
+  }
+  for (uint32_t k = 0; k < ds->nodes[bw].u.b; k++) {
+    uint32_t r = ds_arr_get(ds, bw, k);
+    CharBorrow& bo = c.borrow[c.nborrow];
+    bo = CharBorrow{};
+    const char *fs = nullptr, *ns = nullptr;
+    uint32_t fn = 0, nn = 0;
+    double fid = -1, st = 0;
+    bool ok = r != kNoNode && dn_type(ds->nodes[r]) == DT_OBJ;
+    uint32_t xf = ok ? ds_obj_get(ds, r, "from", 4) : kNoNode;
+    int d = -1;
+    if (ds_string_of(ds, xf, &fs, &fn)) {
+      char nm[17] = {};
+      if (fn < sizeof nm) memcpy(nm, fs, fn), d = charhost::template_index(nm);
+    } else if (ds_number_of(ds, xf, &fid) && fid == std::floor(fid)) {
+      for (int i = 0; i < charhost::kNumTemplates && d < 0; i++)
+        if (charhost::kTemplates[i].base_id == (int)fid) d = i;
+    }
+    ok = ok && d >= 0 && ds_number_of(ds, ds_obj_get(ds, r, "state", 5), &st) && st == std::floor(st) && st >= 1 &&
+         st < charhost::kTemplates[d].count && ds_string_of(ds, ds_obj_get(ds, r, "name", 4), &ns, &nn) && char_id_ok(ns, nn);
+    if (!ok) {
+      snprintf(why, whyn, "character %s: borrow %u: {\"from\": a host template's name or character id, \"state\": one of "
+               "its states (1 up), \"name\": a script-state id}", c.name, (unsigned)k + 1);
+      return false;
+    }
+    memcpy(bo.name, ns, nn);
+    bo.name[nn] = 0;
+    for (int j = 0; j < c.nborrow; j++)
+      if (!strcmp(c.borrow[j].name, bo.name)) return snprintf(why, whyn, "character %s: borrow '%s' is named twice", c.name, bo.name), false;
+    for (int j = 0; j < c.norder; j++)
+      if (!strcmp(c.order[j], bo.name))
+        return snprintf(why, whyn, "character %s: borrow '%s' is also in \"states\" (a borrowed move is not a script state)",
+                        c.name, bo.name), false;
+    bo.donor = (int8_t)d, bo.state = (int16_t)st, bo.slot = (int8_t)(t.nslots - 1 - c.nborrow), bo.attack = -1;
+    uint32_t xa = ds_obj_get(ds, r, "attack", 6);
+    if (xa != kNoNode) {   // (the exe's attack record, as its own attack input starts it: CHARACTER_PARTS §9.5)
+      double av = -1;
+      if (!ds_number_of(ds, xa, &av) || (av != 0 && av != 1))
+        return snprintf(why, whyn,
+                        "character %s: borrow '%s': \"attack\" must be 0 or 1 (the game's weapon-attack kind)",
+                        c.name, bo.name), false;
+      bo.attack = (int8_t)av;
+    }
+    uint32_t xd = ds_obj_get(ds, r, "fields", 6);
+    if (xd != kNoNode) {
+      if (dn_type(ds->nodes[xd]) != DT_OBJ || ds->nodes[xd].u.b > (uint32_t)kMaxBorrowFields)
+        return snprintf(why, whyn, "character %s: borrow '%s': \"fields\" must be {\"<ctrl offset>\": n} (at most %d)", c.name,
+                        bo.name, kMaxBorrowFields), false;
+      uint32_t n = ds->nodes[xd].u.b, kids[kMaxBorrowFields];
+      for (uint32_t i = 0; i < n; i++) kids[i] = ds->kids[ds->nodes[xd].u.a + i];
+      std::sort(kids, kids + n);   // (the file's order)
+      for (uint32_t i = 0; i < n; i++) {
+        const DNode& e = ds->nodes[kids[i]];
+        uint32_t kn;
+        const char* key = ds_str(ds, e.key, &kn);
+        char kb[16] = {};
+        char* end = nullptr;
+        double off = -1, v = 0;
+        if (kn && kn < sizeof kb) {
+          memcpy(kb, key, kn);
+          bool hex = kb[0] == '0' && (kb[1] == 'x' || kb[1] == 'X');
+          unsigned long x = strtoul(hex ? kb + 2 : kb, &end, hex ? 16 : 10);   // ("0x260" or "608")
+          if (end == (hex ? kb + 2 : kb)) end = nullptr;
+          if (end && !*end) off = (double)x;
+        }
+        if (!char_borrow_ctrl_off_ok(off, ctrl_size) || !ds_number_of(ds, kids[i], &v) || v != std::floor(v) ||
+            v < -2147483648.0 || v > 4294967295.0)
+          return snprintf(why, whyn, "character %s: borrow '%s': field '%.*s': a ctrl offset (8-0x%X, a multiple of 4, not "
+                          "the state slots 0x5C-0x133 or the state words 556-595) and a whole number", c.name, bo.name,
+                          (int)(kn < 15 ? kn : 15), key, (unsigned)ctrl_size - 4), false;
+        for (int j = 0; j < bo.nfields; j++)
+          if (bo.field_at[j] == (uint16_t)off)
+            return snprintf(why, whyn, "character %s: borrow '%s': field %s given twice", c.name, bo.name, kb), false;
+        bo.field_at[bo.nfields] = (uint16_t)off;
+        bo.field_val[bo.nfields++] = (uint32_t)(int64_t)v;
+      }
+    }
+    uint32_t xr = ds_obj_get(ds, r, "remap", 5);
+    if (xr != kNoNode) {
+      if (dn_type(ds->nodes[xr]) != DT_OBJ || ds->nodes[xr].u.b > (uint32_t)kMaxBorrowRemaps)
+        return snprintf(why, whyn, "character %s: borrow '%s': \"remap\" must be {\"<donor state>\": a host state} (at most "
+                        "%d)", c.name, bo.name, kMaxBorrowRemaps), false;
+      uint32_t n = ds->nodes[xr].u.b, kids[kMaxBorrowRemaps];
+      for (uint32_t i = 0; i < n; i++) kids[i] = ds->kids[ds->nodes[xr].u.a + i];
+      std::sort(kids, kids + n);
+      for (uint32_t i = 0; i < n; i++) {
+        const DNode& e = ds->nodes[kids[i]];
+        uint32_t kn, vn = 0;
+        const char* key = ds_str(ds, e.key, &kn);
+        const char* vs = nullptr;
+        char kb[8] = {};
+        char* end = nullptr;
+        long from = -1;
+        double v = 0;
+        if (kn && kn < sizeof kb) {
+          memcpy(kb, key, kn);
+          from = strtol(kb, &end, 10);
+          if (!end || *end) from = -1;
+        }
+        bool vok = ds_string_of(ds, kids[i], &vs, &vn) ? char_id_ok(vs, vn)
+                   : ds_number_of(ds, kids[i], &v) && v == std::floor(v) && v >= 1 && v < t.count &&
+                       charhost::slot_index(t, (int)v) < 0;   // (a script slot by name only)
+        if (from < 1 || from >= charhost::kTemplates[d].count || !vok)
+          return snprintf(why, whyn, "character %s: borrow '%s': remap '%.*s': a donor state (1 up) to a host native state "
+                          "(1-%d, not a script slot) or a script-state / borrowed name", c.name, bo.name,
+                          (int)(kn < 7 ? kn : 7), key, t.count - 1), false;
+        for (int j = 0; j < bo.nremap; j++)
+          if (bo.remap_from[j] == (int16_t)from)
+            return snprintf(why, whyn, "character %s: borrow '%s': remap %ld given twice", c.name, bo.name, from), false;
+        bo.remap_from[bo.nremap] = (int16_t)from;
+        bo.remap_to[bo.nremap] = vs ? (int16_t)0 : (int16_t)v;
+        if (vs) memcpy(bo.remap_name[bo.nremap], vs, vn), bo.remap_name[bo.nremap][vn] = 0;
+        bo.nremap++;
+      }
+    }
+    c.nborrow++;
+  }
+  return true;
+}
+
 // The entry's "select_voice" {"bank": an id of the mod's "assets" sounds, "cue", optional "cue_ja"} (the Mod Loader
 // writes it from the host entry, hodlib/behaviourmod.py): the bank joins the sound banks (bh_sound.h, queued with
 // every stage and on Character Select; not one of the mod's 4 hod.sound_bank calls) and the cues go to
@@ -322,6 +461,8 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
       }
       uint32_t hd = ds_obj_get(ds, e, "held", 4);
       if (hd != kNoNode && !char_held_parse(ds, hd, c, t, why, whyn)) return false;
+      uint32_t bw = ds_obj_get(ds, e, "borrow", 6);
+      if (bw != kNoNode && !char_borrow_parse(ds, bw, c, t, why, whyn)) return false;
       uint32_t mf = ds_obj_get(ds, e, "motions", 7);
       if (mf != kNoNode) {
         if (!ds_string_of(ds, mf, &s, &n) || n >= sizeof mo_name) {
@@ -402,7 +543,31 @@ static uint16_t char_layout_tag(const HostChar& c) {
     mix(c.motions[i].name, strlen(c.motions[i].name) + 1);
     mix(&c.motions[i].id, sizeof c.motions[i].id);
   }
+  for (int i = 0; i < c.nborrow; i++) {   // (v0.31: a borrowed move's slot means the same donor state on both machines;
+    const CharBorrow& bo = c.borrow[i];   //  no borrows: the tag is the one before v0.31)
+    mix(bo.name, strlen(bo.name) + 1);
+    mix(&bo.donor, sizeof bo.donor);
+    mix(&bo.state, sizeof bo.state);
+  }
   return (uint16_t)((h ^ (h >> 12) ^ (h >> 24)) & 0xFFF);
+}
+
+// The borrowed moves' remap targets given by name: a script state's or a borrowed move's base state (after the scripts
+// declared their states). False and *why: a name the character doesn't have
+static int char_target(const HostChar& c, const char* s, size_t n, bool is_id, bool isint, int64_t v);
+static bool char_borrow_resolve(HostChar& c, char* why, size_t whyn) {
+  for (int i = 0; i < c.nborrow; i++) {
+    CharBorrow& bo = c.borrow[i];
+    for (int k = 0; k < bo.nremap; k++) {
+      if (!bo.remap_name[k][0]) continue;
+      int to = char_target(c, bo.remap_name[k], strlen(bo.remap_name[k]), true, false, 0);
+      if (!to)
+        return snprintf(why, whyn, "character %s: borrow '%s': remap %d -> '%s' is not one of its script states or "
+                        "borrowed moves", c.name, bo.name, (int)bo.remap_from[k], bo.remap_name[k]), false;
+      bo.remap_to[k] = (int16_t)to;
+    }
+  }
+  return true;
 }
 
 // After the scripts loaded: every state the data lists was declared (false and *why: the load is refused); the
@@ -414,6 +579,17 @@ static bool char_check_declared(Mod& m, char* why, size_t whyn) {
       snprintf(why, whyn, "character %s: \"states\" lists %d script states, the scripts declare %d with hod.state",
                c.name, c.norder, c.nstates);
       return false;
+    }
+    if (!char_borrow_resolve(c, why, whyn)) return false;
+    if (c.nborrow && m.sink) {   // (the parse result at boot: the proxy's set-up line follows at each stage)
+      char line[240];
+      int at = snprintf(line, sizeof line, "behaviour: character %s: %d borrowed move(s) (", c.name, c.nborrow);
+      for (int k = 0; k < c.nborrow && at > 0 && at < (int)sizeof line; k++)
+        at += snprintf(line + at, sizeof line - (size_t)at, "%s'%s' = %s state %d in slot %d", k ? ", " : "", c.borrow[k].name,
+                       charhost::kTemplates[c.borrow[k].donor].name, (int)c.borrow[k].state,
+                       char_template(c)->slots[c.borrow[k].slot]);
+      if (at > 0 && at < (int)sizeof line) snprintf(line + at, sizeof line - (size_t)at, ")");
+      m.sink(line);
     }
     c.layout = char_layout_tag(c);
     memset(c.rec_times, 0, sizeof c.rec_times);
@@ -485,8 +661,12 @@ static int char_state_slot(const HostChar& c, const char* id, size_t n, char* wh
   if (!id || !char_id_ok(id, n)) return snprintf(why, whyn, "id must be a script-state id (a-z, 0-9, -; up to 40)"), -1;
   for (int i = 0; i < c.nstates; i++)
     if (!strcmp(c.states[i].id, id)) return snprintf(why, whyn, "'%s' is declared twice", id), -1;
-  if (c.nstates >= t.nslots)
-    return snprintf(why, whyn, "character %s has all %d of host %s's script-state slots", c.name, t.nslots, t.name), -1;
+  for (int i = 0; i < c.nborrow; i++)   // (v0.31: a borrowed move's name is taken)
+    if (strlen(c.borrow[i].name) == n && !memcmp(c.borrow[i].name, id, n))
+      return snprintf(why, whyn, "'%s' is the name of a borrowed move", c.borrow[i].name), -1;
+  if (c.nstates >= t.nslots - c.nborrow)
+    return snprintf(why, whyn, "character %s has all %d of host %s's script-state slots%s", c.name, t.nslots - c.nborrow,
+                    t.name, c.nborrow ? " (the rest hold its borrowed moves)" : ""), -1;
   int slot = c.nstates;
   if (c.norder && (slot >= c.norder || strcmp(c.order[slot], id)))
     return snprintf(why, whyn, "'%s' is declared out of the order of the character's \"states\" (slot %d is '%s')", id,
@@ -576,13 +756,16 @@ static int char_target(const HostChar& c, const char* s, size_t n, bool is_id, b
   if (is_id) {
     for (int i = 0; i < c.nstates; i++)
       if (strlen(c.states[i].id) == n && !memcmp(c.states[i].id, s, n)) return t.slots[c.states[i].slot];
+    for (int i = 0; i < c.nborrow; i++)   // (v0.31: a borrowed move by its name)
+      if (strlen(c.borrow[i].name) == n && !memcmp(c.borrow[i].name, s, n)) return t.slots[c.borrow[i].slot];
     return 0;
   }
   if (!isint || v < 1 || v >= t.count) return 0;
   int slot = charhost::slot_index(t, (int)v);
-  if (slot >= 0) {   // (a slot number names a script state only when one is declared there)
+  if (slot >= 0) {   // (a slot number names a script state only when one is declared there, or a borrowed move)
     bool declared = false;
     for (int i = 0; i < c.nstates; i++) declared = declared || c.states[i].slot == slot;
+    for (int i = 0; i < c.nborrow; i++) declared = declared || c.borrow[i].slot == slot;
     if (!declared) return 0;
   }
   return (int)v;

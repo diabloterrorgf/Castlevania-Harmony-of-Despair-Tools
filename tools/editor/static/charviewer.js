@@ -3,7 +3,12 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const CV = window.CV = {list: [], key: '', D: null, img: null, clip: null, item: null, playing: true, seconds: 0,
-  last: 0, lastKey: -1, lastPass: -1, audio: {}, played: []};
+  last: 0, lastKey: -1, lastPass: -1, audio: {}, played: [], W: {list: [], cur: null, D: null, img: null}};
+// Weapon classes (the weapon table's record +4; docs/research/CHARACTER_VIEWER_DESIGN.md 9.1)
+const WCLASS = {2: 'short sword', 4: 'sword', 5: 'sword', 6: 'rapier', 8: 'katana', 9: 'axe', 10: 'knuckles', 11: 'club',
+  12: 'throwing', 14: 'shield', 15: 'staff', 16: 'book', 17: 'whip', 18: 'spear'};
+function wclass(c) { return (WCLASS[c] || 'class') + ' ' + c; }
+const SWING_STATES = [23, 24, 25];   // the weapon attack states (stand, crouch, air) the exe's attack request enters
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
 async function getJSON(u) {
@@ -45,10 +50,70 @@ async function load(key) {
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('the sprite sheet did not load')); img.src = '/api/charview/sheet?key=' + encodeURIComponent(key); });
     if (CV.key !== key) return;
     CV.D = D; CV.img = img;
+    await loadWeapons(key);
+    if (CV.key !== key) return;
     renderNotes(); renderBoards(); renderList();
     const first = $('cv-list').querySelector('.row');
     if (first) first.click();
   } catch (e) { if (CV.key === key) { msg(e.message); $('cv-list').innerHTML = ''; } }
+}
+
+// ---------------------------------------------------------------- weapons (design 9.1)
+async function loadWeapons(key) {
+  const W = CV.W;
+  W.list = []; W.cur = null; W.D = null; W.img = null;
+  $('cv-wbar').classList.toggle('hidden', CV.D.character.kind !== 'base');
+  $('cv-wsprite').classList.add('hidden');
+  if (CV.D.character.kind !== 'base') return;
+  let list = [];
+  try { list = (await getJSON('/api/charview/weapons?key=' + encodeURIComponent(key))).weapons; } catch (e) { list = []; }
+  if (CV.key !== key) return;   // (another character was picked meanwhile)
+  W.list = list;
+  $('cv-weapon').innerHTML = '<option value="">(none)</option>' + W.list.map((w, i) => '<option value="' + i + '"' +
+    (w.art.some(a => a.ok) ? '' : ' disabled') + '>' + esc(w.name) + ' · ' + esc(wclass(w.class)) +
+    (w.package ? ' · DLC ' + w.package : '') + (w.art.some(a => a.ok) ? '' : ' — no art') + '</option>').join('');
+  $('cv-wnote').textContent = W.list.length ? '' : 'No weapon row lists this character.';
+}
+
+async function pickWeapon() {
+  const W = CV.W, i = $('cv-weapon').value, key = CV.key;
+  W.cur = i === '' ? null : W.list[+i]; W.D = null; W.img = null;
+  const sp = $('cv-wsprite');
+  if (!W.cur) { sp.classList.add('hidden'); weaponNote(); renderStateSounds(); renderInfo(); draw(); return; }
+  const arts = W.cur.art.map((a, n) => ({a, n})).filter(x => x.a.ok);
+  sp.innerHTML = arts.map(x => '<option value="' + x.n + '">sprite ' + x.a.sprite + '</option>').join('');
+  sp.classList.toggle('hidden', arts.length < 2);
+  await loadWeaponSprite(key, W.cur, arts.length ? arts[0].n : 0);
+}
+
+async function loadWeaponSprite(key, w, n) {
+  const W = CV.W;
+  try {
+    const q = 'key=' + encodeURIComponent(key) + '&index=' + w.index + '&n=' + n;
+    const d = await getJSON('/api/charview/weapon?' + q);
+    const img = new Image();
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('the weapon sheet did not load')); img.src = '/api/charview/weaponsheet?' + q; });
+    if (CV.key !== key || W.cur !== w) return;
+    W.D = d; W.img = img;
+  } catch (e) { if (W.cur === w) msg('Weapon: ' + e.message); }
+  weaponNote(); renderStateSounds(); renderInfo(); draw();
+}
+
+// The weapon's swing animation (its animation 0) for the current clip, or null: drawn on the attack states only.
+function weaponClip() {
+  const W = CV.W, c = CV.clip;
+  if (!W.D || !c || !c.state || c.state.kind !== 'native' || !SWING_STATES.includes(c.state.id)) return null;
+  const a = W.D.anims.find(x => x.index === 0 && x.keys.length) || W.D.anims.find(x => x.keys.length);
+  return a ? {anim: a, ticks: a.keys.map(k => k[1])} : null;
+}
+
+function weaponNote() {
+  const W = CV.W, w = W.cur;
+  if (!w) { $('cv-wnote').textContent = W.list.length ? 'Pick a weapon to see it on the attack states 23-25.' : $('cv-wnote').textContent; return; }
+  const a = W.D && W.D.sprite;
+  $('cv-wnote').textContent = (a ? a.path + ' · ' : '') + 'swing sound ' + (w.se.cue || 'none') +
+    (w.se.cue && !w.se.plays ? ' (muted for this weapon by the character\'s code)' : '') +
+    ' · drawn from the swing\'s first key at the character\'s pivot (inferred: what starts the weapon\'s animation is not read)';
 }
 
 // ---------------------------------------------------------------- the list (states / motions / animations)
@@ -157,6 +222,12 @@ function clipBounds(c) {
     x0 = Math.min(x0, f.ox); y0 = Math.min(y0, f.oy); x1 = Math.max(x1, f.ox + f.w); y1 = Math.max(y1, f.oy + f.h);
     for (const b of f.boxes) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
   }
+  const wc = weaponClip();
+  if (wc) for (const k of wc.anim.keys) {
+    const f = CV.W.D.frames[k[0]];
+    x0 = Math.min(x0, f.ox); y0 = Math.min(y0, f.oy); x1 = Math.max(x1, f.ox + f.w); y1 = Math.max(y1, f.oy + f.h);
+    for (const b of f.boxes) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+  }
   return {x0, y0, x1, y1};
 }
 
@@ -174,9 +245,25 @@ function draw() {
   const key = c.anim.keys[s.key], f = CV.D.frames[key[0]];
   g.drawImage(CV.img, f.x, f.y, f.w, f.h, px + f.ox * z, py + f.oy * z, f.w * z, f.h * z);
   const css = getComputedStyle(document.documentElement);
-  const on = {hurt: $('cv-b-hurt').checked, attack: $('cv-b-attack').checked, other: $('cv-b-other').checked};
+  const on = {hurt: $('cv-b-hurt').checked, attack: $('cv-b-attack').checked, other: $('cv-b-other').checked,
+    weapon: $('cv-b-weapon').checked};
+  // the weapon: its own clock from the clip's start, at the player's position and facing (exe 824699B8 draws it there)
+  const wc = weaponClip();
+  let wf = null, ws = null;
+  if (wc) {
+    ws = animSampleAt(wc.ticks, CV.seconds, fps(), $('cv-loop').checked, 1);
+    wf = CV.W.D.frames[wc.anim.keys[ws.key][0]];
+    g.drawImage(CV.W.img, wf.x, wf.y, wf.w, wf.h, px + wf.ox * z, py + wf.oy * z, wf.w * z, wf.h * z);
+  }
   g.lineWidth = 1;
   for (const b of f.boxes) {
+    if (!on[b.role]) continue;
+    g.strokeStyle = css.getPropertyValue('--' + b.role).trim();
+    g.fillStyle = g.strokeStyle + '22';
+    g.fillRect(px + b.x * z, py + b.y * z, b.w * z, b.h * z);
+    g.strokeRect(px + b.x * z + .5, py + b.y * z + .5, b.w * z - 1, b.h * z - 1);
+  }
+  if (wf) for (const b of wf.boxes) {
     if (!on[b.role]) continue;
     g.strokeStyle = css.getPropertyValue('--' + b.role).trim();
     g.fillStyle = g.strokeStyle + '22';
@@ -208,7 +295,9 @@ function draw() {
     (f.boxes.map(b => b.role + ' ' + b.x + ',' + b.y + ' ' + b.w + 'x' + b.h).concat(hasHurt ? [] : [dflt ?
       'hurt (default, ' + dflt.posture + (dflt.assumed ? ' assumed' : '') + ') ' + dflt.box.x + ',' + dflt.box.y + ' ' +
       dflt.box.w + 'x' + dflt.box.h + ': default body box (exe entity+0x980, ctrl entry 164)' :
-      'no hurt box in the art; the default body box is unknown for this character']).join('; '));
+      'no hurt box in the art; the default body box is unknown for this character']).join('; ') +
+    (wf ? ' · weapon key ' + (ws.key + 1) + '/' + wc.anim.keys.length + ', art frame ' + wf.opd +
+      (wf.boxes.length ? ', hit clip ' + wf.boxes.filter(b => b.role === 'weapon').map(b => b.x + ',' + b.y + ' ' + b.w + 'x' + b.h).join(' ') : ', no hit clip') : ''));
   document.querySelectorAll('#cv-keys span').forEach((e, i) => e.classList.toggle('cur', i === s.key));
   sounds(s);
   CV.lastKey = s.key; CV.lastPass = s.pass;
@@ -261,9 +350,14 @@ function renderInfo() {
     bits.push((s.kind === 'script' ? 'Script state "' + esc(s.id) + '"' + (s.slot ? ' (base state ' + s.slot + ')' : '') : 'State ' + s.id) +
       (s.name && s.kind !== 'script' ? ' — ' + esc(s.name) : '') + (s.host ? ' (the host\'s)' : ''));
     if (s.note) bits.push(esc(s.note));
-    if (s.scanned && s.scanned.length) bits.push('Motions ' + s.scanned.join(', ') + ' read from the state\'s enter code.');
+    if (s.scanned && s.scanned.length) bits.push('Motions ' + s.scanned.join(', ') + ' read from the state\'s code.');
     if (s.motion_names && s.motion_names.length) bits.push('Motions named in the script: ' + s.motion_names.map(esc).join(', '));
     if (s.computed_boxes) bits.push(s.computed_boxes + ' strike box(es) computed in the script (not drawn).');
+    if (s.class_motions) {
+      const w = CV.W.cur;
+      bits.push('Motions by weapon class (the state\'s switch on the equipped weapon): ' + Object.keys(s.class_motions).map(k =>
+        (w && +k === w.class ? '<b>' : '') + esc(wclass(+k)) + ' → ' + s.class_motions[k].join(', ') + (w && +k === w.class ? '</b>' : '')).join('; ') + '.');
+    }
   }
   if (c) bits.push('Animation ' + c.anim.index + (c.anim.name ? ' "' + esc(c.anim.name) + '"' : '') + ': ' + c.anim.keys.length +
     ' keys, ' + c.anim.ticks + ' ticks (' + (c.anim.ticks / 60).toFixed(2) + ' s)' + (c.motion ? ', motion ' + c.motion.id +
@@ -278,7 +372,8 @@ function renderNotes() {
   const lines = ['<b>' + esc(D.character.name) + '</b> · art: ' + esc(D.character.art || '')];
   if (D.character.kind === 'custom') lines.push('Custom character on host ' + esc(D.character.host) + ' (mod ' + esc(D.character.mod.id || D.character.mod.src) + ')');
   for (const n of D.notes || []) lines.push(esc(n));
-  lines.push('Box 0 = hurt box, box 1 = attack box (the game\'s rule for player art). Weapon swings also use the weapon\'s own art, not shown here.');
+  lines.push('Box 0 = hurt box, box 1 = attack box (the game\'s rule for player art).' + (D.character.kind === 'base' ?
+    ' Weapon swings draw the weapon\'s own art: pick a weapon above the stage.' : ' Weapon swings draw the weapon\'s own art (shown for the 12 game characters).'));
   $('cv-notes').innerHTML = lines.join('<br>');
 }
 
@@ -298,32 +393,58 @@ function playSound(bank, cue) {
   if (p && p.catch) p.catch(() => {});
 }
 
+// A state's sounds: [{bank, cue, when, what, group?, auto}]. Entries of one group are the choices of one sound the
+// code picks at random (or by the attack's soul / spell id: "by", or with a chance); playback plays one choice.
 function stateSounds() {
   const s = CV.clip && CV.clip.state;
   if (!s) return [];
-  const out = [];
-  for (const v of s.voices || []) if (v.cue) out.push({bank: '@voice', cue: v.cue, when: 'enter', what: 'voice ' + v.id});
-  for (const x of s.sounds || []) out.push({bank: x.bank, cue: String(x.cue), when: x.when, what: 'hod.sound'});
+  const out = [], seen = new Set();
+  for (const v of s.voices || []) if (v.cue) { out.push({bank: '@voice', cue: v.cue, when: 'enter', what: 'voice ' + v.id, auto: true}); seen.add('@voice:' + v.cue); }
+  for (const x of s.sounds || []) out.push({bank: x.bank, cue: String(x.cue), when: x.when, what: 'hod.sound', auto: true});
+  (s.code_sounds || []).forEach((x, gi) => {
+    const many = x.choices.length > 1;
+    const how = [x.kind === 'se' ? 'sound effect' : 'voice', 'from the code'];
+    if (x.pick) how.push('1 of ' + x.choices.length + ' at random');
+    else if (x.by) how.push('by ' + x.by);
+    if (x.chance) how.push(x.chance + '% chance');
+    if (x.computed) { out.push({bank: x.bank, cue: '', when: x.when, what: x.kind + ' picked by ' + x.computed, group: gi, auto: false, none: true}); return; }
+    for (const c of x.choices) {
+      if (!c.cue || (!many && seen.has(x.bank + ':' + c.cue))) continue;
+      out.push({bank: x.bank, cue: c.cue, when: x.when, what: how.join(', ') + (c.params ? ' (' + c.params.join(', ') + ')' : ''),
+        group: many ? gi : undefined, auto: !x.by, chance: x.chance || 100});
+    }
+  });
+  const w = CV.W.cur;
+  if (w && w.se.cue && w.se.plays && weaponClip()) out.push({bank: '@se', cue: w.se.cue, when: 'enter', what: 'weapon swing (' + w.name + ')', auto: true});
   return out;
 }
 
-// Plays a state's sounds as the game would start them: "enter" at the start of each pass, a number on that key.
+// Plays a state's sounds as the game would start them: "enter" at the start of each pass, a number on that key; one
+// choice of a group, at random; "during" sounds (the state's update plays them on conditions not read) are listed only.
 function sounds(s) {
-  const list = stateSounds();
+  const list = stateSounds().filter(x => x.auto && x.cue);
   if (!list.length || !CV.playing) return;
   const newPass = s.pass !== CV.lastPass, newKey = s.key !== CV.lastKey || newPass;
+  const groups = {};
   for (const x of list) {
-    if (x.when === 'enter' && newPass && s.key === 0) playSound(x.bank, x.cue);
+    if (x.group !== undefined) { (groups[x.group] = groups[x.group] || []).push(x); continue; }
+    if (x.when === 'enter' && newPass && s.key === 0) { if (!x.chance || x.chance >= 100 || Math.random() * 100 < x.chance) playSound(x.bank, x.cue); }
     else if (typeof x.when === 'number' && newKey && s.key === x.when) playSound(x.bank, x.cue);
+  }
+  for (const g of Object.values(groups)) {
+    const x = g[Math.floor(Math.random() * g.length)];
+    if (x.when === 'enter' && newPass && s.key === 0 && (x.chance >= 100 || Math.random() * 100 < x.chance)) playSound(x.bank, x.cue);
   }
 }
 
 function renderStateSounds() {
   const list = stateSounds(), box = $('cv-state-sounds');
   if (!CV.clip || !CV.clip.state) { box.innerHTML = '<span class="muted">Pick a state to hear its sounds.</span>'; return; }
-  box.innerHTML = list.length ? list.map((x, i) => '<button class="snd" data-i="' + i + '">▶ ' + esc(x.cue) + ' <span class="muted">(' +
-    esc(x.what) + ', ' + (typeof x.when === 'number' ? 'key ' + (x.when + 1) : x.when === 'enter' ? 'on enter' : 'during the state') + ')</span></button>').join('')
-    : '<span class="muted">No sound known for this state' + (CV.D.character.kind === 'base' ? ' (sound effects are played by the game\'s code; their timing isn\'t read: use the boards below).' : '.') + '</span>';
+  const when = x => typeof x.when === 'number' ? 'key ' + (x.when + 1) : x.when === 'enter' ? 'on enter' : 'during the state';
+  box.innerHTML = list.length ? list.map((x, i) => x.none ? '<div class="snd-group muted">' + esc(x.what) + ', ' + when(x) + ' (not read)</div>' :
+    '<button class="snd" data-i="' + i + '">▶ ' + esc(x.cue) + ' <span class="muted">(' + esc(x.what) + ', ' + when(x) + ')</span></button>').join('') +
+    (CV.D.character.kind === 'base' ? '<div class="snd-group muted">The game characters\' code starts sounds when a state starts or while it runs, never on an art frame.</div>' : '')
+    : '<span class="muted">No sound known for this state.</span>';
   box.querySelectorAll('.snd').forEach(b => { b.onclick = () => { const x = list[+b.dataset.i]; playSound(x.bank, x.cue); }; });
 }
 
@@ -352,7 +473,9 @@ $('cv-back').onclick = () => step(-1);
 $('cv-fwd').onclick = () => step(1);
 $('cv-restart').onclick = restart;
 $('cv-fps').onchange = () => { renderKeys(); draw(); };
-['cv-zoom', 'cv-b-hurt', 'cv-b-attack', 'cv-b-other', 'cv-b-script', 'cv-pivot', 'cv-loop'].forEach(id => { $(id).onchange = draw; });
+['cv-zoom', 'cv-b-hurt', 'cv-b-attack', 'cv-b-other', 'cv-b-script', 'cv-b-weapon', 'cv-pivot', 'cv-loop'].forEach(id => { $(id).onchange = draw; });
+$('cv-weapon').onchange = pickWeapon;
+$('cv-wsprite').onchange = () => { if (CV.W.cur) loadWeaponSprite(CV.key, CV.W.cur, +$('cv-wsprite').value); };
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key === ' ') { e.preventDefault(); $('cv-play').click(); } else if (e.key === ',') step(-1); else if (e.key === '.') step(1);

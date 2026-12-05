@@ -1,0 +1,16 @@
+{
+ "id": "dodge_roll",
+ "name": "Dodge roll",
+ "summary": "RB on the ground: a quick roll, untouchable at the start (no damage, no knock-back).",
+ "kind": "state",
+ "states": 1,
+ "trigger": "rb",
+ "triggers": ["rb", "down-jump", "tap2-forward"],
+ "motions": {"roll": {"fallback": [42, 20], "label": "Roll pose"}},
+ "params": {
+  "speed": {"default": 3.0, "min": 1.0, "max": 6.0, "label": "Speed (times the walk speed)"},
+  "seconds": {"default": 0.4, "min": 0.15, "max": 1.0, "label": "Length (s)"},
+  "guard": {"default": 0.25, "min": 0.0, "max": 0.6, "label": "Untouchable for (s)"},
+  "back": {"default": false, "kind": "bool", "label": "Roll backwards"}
+ }
+}

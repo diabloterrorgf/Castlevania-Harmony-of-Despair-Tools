@@ -1,5 +1,10 @@
 # Sound memory: start here
 
+Status (2026-12-05): the sound-heap game mod ("Bigger sound and object memory", 32-192 MiB) and the Mod Loader's sound
+memory estimate are done and shipped. Tested in game on both v0.6.0 builds (source build and the release-tagged one),
+mod version 4 in `SOUND_HEAP_TESTED`. Not tried: online voices, a track over 32 MiB, boss fights at 160/192 MiB (section 5).
+History: SOUND_MEMORY_HISTORY.md (state of 2026-11-22/29, pending items).
+
 Handover for the "Music memory limit .hodmod" session (2026-11-22). Everything below points at files in this repo.
 
 ## 1. Purpose, scope, files owned
@@ -29,19 +34,6 @@ Files (owned or with owned sections):
 | `docs/start_here/sound_memory/` | test and probe scripts (section 4) |
 
 Other sessions share most of these files (music packs, DLC names, collision): edit only the sections above.
-
-## 2. Current state
-
-- Commits (local, not pushed): `6eef42c` (estimate, research, mod), `b3dc517` (mod v2, caveats); the shared-file parts
-  went in the main session's `a0f102a`. All of it is in **0.4.0-ALPHA** (being re-committed and rebuilt by the main
-  session; there is no 0.4.1).
-- Reviews: the mod and the estimate each finished their loop (two rounds in a row without majors); the 256 MiB drop
-  had its own clean round.
-- In the game (2026-11-22, our v0.6.0 source build `wrexxial-v0.6.0-2d977c2`): see `SOUND_HEAP.md` section 6.
-  32 MiB loads a 10.6 MB track with Charlotte's voices; 128/192 run chapter 6; 256 crashed chapter 6 and was dropped.
-- Release-tagged build (`recomps\wrexxial\game_v060_tag`, the same exe as every setup install): tested 2026-11-29 on a
-  copy, with the object memory runs (`OBJECT_HEAP.md` section 8): the sound heap set to 32 and 192 MiB and in effect
-  as the game started. Both v0.6.0 builds are in `SOUND_HEAP_TESTED` (mod version 4). Music was not listened to there, and the user decided that check is not needed (2026-11-29).
 
 ## 3. How it works (details in `docs/research/SOUND_HEAP.md`)
 
@@ -84,7 +76,6 @@ Other sessions share most of these files (music packs, DLC names, collision): ed
 
 ## 5. Open items and the user's decisions
 
-- Pending: the release-build test (section 2).
 - Not tried in the game: online play (several players' voices), stage + boss music together, a track needing more
   than 32 MiB, boss fights at 160/192 MiB, v0.5.1. Whether players can pick `BGM_007` as stage music (if so, the
   music reference could be 6.6 MB).

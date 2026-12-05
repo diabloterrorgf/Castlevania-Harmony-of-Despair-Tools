@@ -13,6 +13,15 @@ Serves the editor page, the asset library (library/, built by tools/extract_libr
   GET  /api/tilesets              custom tilesets (tilesets/<name>/)
   GET  /api/tileset?name=N        one custom tileset incl. its import cell map
   POST /api/tileset/import        {name, image: data URL, scale_to?: [w, h], physics?} -> new tileset
+  GET  /api/romtiles              {games: [{game, name, short, kind, have, path}]}: ROM tiles' games and the player's
+                                  ROMs (hodlib/romtiles.py)
+  GET  /api/romtiles/rooms?game=G {rooms: [{sector, room, layers: [{layer, w, h, z, scroll}]}]}
+  GET  /api/romtiles/picture?game=&sector=&room=&layer=&part=tiles|layer&scale=1|2[&thumb=W]   the picture, PNG
+  POST /api/romtiles/pick         {} -> the player picks a ROM (the system's file dialog) -> {game, games}
+  POST /api/romtiles/source       {path} -> remembers that ROM -> {game, games}
+  POST /api/romtiles/recipe       {recipe} -> {recipe} with its picture's sha256 (a ROM far background)
+  POST /api/tileset/import_rom    {name, recipe, physics?, kind?, overwrite?} -> a tileset made from the ROM
+  POST /api/tileset/rebuild       {name} -> a ROM tileset's tiles drawn again from this PC's ROM
   POST /api/tileset/physics       {name, collision: [...]} or {library: key, fg: {tile: v}, bg: {...}}
   GET  /api/library-physics?key=K per-tile physics overrides for a library tileset
   GET  /api/tileset-layout?name=N or ?key=K&layer=fg|bg   the player's palette arrangement ("My layout"): {layout,
@@ -70,6 +79,37 @@ STATIC = os.path.join(HERE, "static")
 LIB = os.path.join(ROOT, "library")
 PROJECTS = os.path.join(ROOT, "projects")
 PYTHON = sys.executable
+EXAMPLE_LEVELS = os.path.join(ROOT, "examples", "levels")   # (shipped example levels: examples/build_*.py)
+EXAMPLES_ADDED = os.path.join(PROJECTS, "examples_added.txt")
+
+
+def add_example_levels():
+    """Copies each example level (examples/levels/*.json) into projects/ once: never over a level of that name, and
+    never again after (examples_added.txt lists them), so the player's edits survive an update unzipped over the old
+    folder and a deleted example stays deleted. Returns the file names copied now."""
+    if not os.path.isdir(EXAMPLE_LEVELS):
+        return []
+    try:
+        done = set(open(EXAMPLES_ADDED, encoding="utf-8").read().split("\n"))
+    except OSError:
+        done = set()
+    added = []
+    for f in sorted(os.listdir(EXAMPLE_LEVELS)):
+        if not f.endswith(".json") or f in done:
+            continue
+        try:
+            os.makedirs(PROJECTS, exist_ok=True)
+            dst = os.path.join(PROJECTS, f)
+            if not os.path.exists(dst):
+                shutil.copy2(os.path.join(EXAMPLE_LEVELS, f), dst)
+                added.append(f)
+            with open(EXAMPLES_ADDED, "a", encoding="utf-8", newline="\n") as fh:
+                fh.write(f + "\n")
+        except OSError as e:   # (tried again at the next start)
+            print("Example level %s not added: %s" % (f, e), flush=True)
+    return added
+
+
 NAME_RE = re.compile(r"^[A-Za-z0-9_\-() ]{1,64}\Z")   # (parentheses: Windows names copies "X - Copy (2)")
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css",
@@ -169,8 +209,7 @@ def play_shape_mods(stage):
     """(ids, notes) for Play: the game mods its built copy's custom collision shapes come from (and Enhanced Level
     Editor Features for hidden mirrors or its blocks) that are off in the Mod Loader, to switch on for this run only;
     notes say so. Other mods' shapes run as engine kinds: without a HoD proxy that runs them, the Mod Loader would refuse
-    a start with such a mod on, so they stay off and a note says the shapes act as other codes (Extended collision's
-    six at their default codes still run through the proxy's older switch). Never raises."""
+    a start with such a mod on, so they stay off and a note says the shapes act as other codes. Never raises."""
     copy = play_copy_project(stage)
     if not copy:
         return [], []
@@ -185,12 +224,20 @@ def play_shape_mods(stage):
             want = {known[u]["id"] for u in {r["mod"] for r in rows} if (known.get(u) or {}).get("id")}
         if build_package.hidden_warps(copy) or any(h in ("collision-shapes", "hidden-warp") for h in copy.get("needs_hodmods") or []):
             want.add(build_package.COLLISION_SHAPES_MOD)
+        try:   # (an installed chapter with its blocks or hidden mirrors, reachable from the game's menus: the proxy holds
+            # no shapes or tags of its own, so the mod goes on for this Play too, as the level's own need would)
+            if any(h in ("collision-shapes", "hidden-warp")
+                   for m in chapterpack.installed_mods(library.CONTENT).values() if isinstance(m, dict)
+                   for h in (m.get("needs_hodmods") if isinstance(m.get("needs_hodmods"), list) else [])):
+                want.add(build_package.COLLISION_SHAPES_MOD)
+        except (OSError, ValueError, TypeError, AttributeError):   # (a damaged mod folder: never a reason not to play)
+            pass
         saved = ml.HODMODS.saved()
         titles = {m["id"]: m.get("title") or m["id"] for m in ml.HODMODS.list(ml.config()) if not m.get("broken")}
         off = sorted(i for i in want if i in titles and not (saved.get(i) or {}).get("enabled"))
         if off:
-            notes.append("Switched on for this Play only (the level's collision shapes or hidden mirrors need %s; the "
-                         "Mod Loader's list is unchanged)" % ", ".join(titles[i] for i in off))
+            notes.append("Switched on for this Play only (the level's or an installed chapter's collision shapes or "
+                         "hidden mirrors need %s; the Mod Loader's list is unchanged)" % ", ".join(titles[i] for i in off))
         from hodlib import musiczones   # (music zones: the Music zones game mod plays them)
         mz = musiczones.MOD_ID
         if musiczones.project_zones(copy) and mz in titles and not (saved.get(mz) or {}).get("enabled") and mz not in off:
@@ -1398,6 +1445,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_file(p, cache=False) if p else self.send_error(404)
             if url.path == "/api/tilesets":
                 return self.send_json({"tilesets": tilesets.list_all(), "physics": tilesets.PHYSICS})
+            if url.path.startswith("/api/romtiles"):   # (tiles and backgrounds from the player's own ROMs)
+                try:
+                    return self.romtiles_get(url, q)
+                except ValueError as e:   # (romtiles.RomTilesError: no ROM, a room it can't read)
+                    return self.send_json({"error": str(e)}, 400)
             if url.path == "/api/tileset":   # (checked fields only: a shared level's tileset is someone else's file)
                 name = q.get("name", [""])[0]
                 if not tilesets.NAME_RE.match(name):
@@ -1560,6 +1612,58 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"error": str(e)}, 500)
         self.send_error(404)
 
+    def romtiles_get(self, url, q):
+        from hodlib import romtiles
+        arg = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
+        if url.path == "/api/romtiles":
+            return self.send_json({"games": romtiles.status()})
+        if url.path == "/api/romtiles/rooms":
+            return self.send_json({"rooms": romtiles.rooms(arg("game"))})
+        if url.path == "/api/romtiles/picture":
+            try:
+                r = {"game": arg("game"), "sector": int(arg("sector", "0")), "room": int(arg("room", "0")),
+                     "layer": int(arg("layer", "0")), "part": arg("part", "layer"), "scale": int(arg("scale", "1"))}
+            except ValueError:
+                return self.send_json({"error": "bad numbers"}, 400)
+            pic = romtiles.render(r, check=False)
+            from PIL import Image
+            im = Image.fromarray(pic, "RGBA")
+            thumb = arg("thumb")
+            if thumb.isdigit() and 16 <= int(thumb) < im.width:
+                im = im.resize((int(thumb), max(1, round(im.height * int(thumb) / im.width))), Image.NEAREST)
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            data = buf.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Picture-Size", "%dx%d" % (pic.shape[1], pic.shape[0]))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        return self.send_error(404)
+
+    def romtiles_post(self, url, req):
+        from hodlib import romtiles
+        if url.path == "/api/romtiles/pick":
+            from hodlib import dialogs
+            p = dialogs.open_file("Choose your own copy of the game (ROM tiles)",
+                                  [("GBA and NDS ROMs, J2ME .jar (or a .zip of one)", "*.gba;*.nds;*.jar;*.zip")])
+            if not p:
+                return self.send_json({"cancelled": True, "games": romtiles.status()})
+            return self.send_json({"game": romtiles.add_source(p), "games": romtiles.status()})
+        if url.path == "/api/romtiles/recipe":   # (the recipe with its picture's sha256: a ROM far background)
+            r = romtiles.check_recipe(req.get("recipe"), need_sha=False)
+            r["sha256"] = romtiles.picture_sha(romtiles.render(r, check=False))
+            return self.send_json({"recipe": r})
+        if url.path == "/api/romtiles/source":
+            p = str(req.get("path", ""))
+            if not os.path.isfile(p):
+                return self.send_json({"error": "no such file"}, 400)
+            return self.send_json({"game": romtiles.add_source(p), "games": romtiles.status()})
+        return self.send_error(404)
+
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(url.query)
@@ -1657,6 +1761,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.send_json({"error": "exists", "message": "a tileset named %s already exists" % req["name"]}, 409)
                     meta = tilesets.import_image(req["name"], decode_data_url(req["image"]), st,
                                                  req.get("physics", "empty"), req.get("kind", "both"))
+                return self.send_json({"ok": True, "tileset": meta})
+            if url.path.startswith("/api/romtiles/"):
+                try:
+                    return self.romtiles_post(url, json.loads(self.body() or b"{}"))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+            if url.path == "/api/tileset/import_rom":
+                req = json.loads(self.body())
+                name = str(req.get("name", ""))
+                if not tilesets.NAME_RE.match(name):
+                    return self.send_json({"error": "tileset names use letters, digits, - and _"}, 400)
+                with IMPORT_LOCK:
+                    if not req.get("overwrite") and os.path.exists(tilesets.path(name, "tileset.json")):
+                        return self.send_json({"error": "exists", "message": "a tileset named %s already exists" % name}, 409)
+                    try:
+                        meta = tilesets.import_rom(name, req.get("recipe"), req.get("physics", "empty"), req.get("kind", "both"))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 400)
+                return self.send_json({"ok": True, "tileset": meta})
+            if url.path == "/api/tileset/rebuild":
+                req = json.loads(self.body())
+                name = str(req.get("name", ""))
+                if not tilesets.NAME_RE.match(name):
+                    return self.send_json({"error": "bad tileset name"}, 400)
+                with IMPORT_LOCK:
+                    try:
+                        meta = tilesets.rebuild_rom(name)
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 400)
                 return self.send_json({"ok": True, "tileset": meta})
             if url.path == "/api/tileset/layout":
                 req = json.loads(self.body())
@@ -2081,6 +2214,8 @@ def main():
         srv = Server(("127.0.0.1", a.port), Handler)
     except OSError:
         raise SystemExit("The editor is already running (or port %d is taken): open http://localhost:%d/" % (a.port, a.port))
+    for name in add_example_levels():
+        print("Example level added to your levels:", name[:-5], flush=True)
     if os.path.isdir(PROJECTS):   # (this editor is the only one running now: the port is its own)
         for old, new in music.personalize_examples(PROJECTS).items():
             print("Example music %s is now %s, a name of this installation's own" % (old, new), flush=True)
