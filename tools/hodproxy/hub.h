@@ -564,9 +564,10 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     std::string id(p, e ? e - p : strlen(p));
     while (!id.empty() && (id.back() == ' ' || id.back() == '\t')) id.pop_back();
     while (!id.empty() && (id[0] == ' ' || id[0] == '\t')) id.erase(0, 1);
-    if (!id.empty()) wanted.push_back(id);
-    p = e ? e + 1 : p + strlen(p);
+    if (!id.empty() && id != "pad-message-box") wanted.push_back(id);   // (host-side, no hook here: padbox.h,
+    p = e ? e + 1 : p + strlen(p);                                       // installed by hodproxy.cpp)
   }
+  if (wanted.empty()) return;   // (only host-side features asked for: the hub has nothing to run, nothing is logged)
   std::vector<wchar_t> data(32768);
   DWORD dn = GetEnvironmentVariableW(L"HOD_FEATURE_DATA", data.data(), (DWORD)data.size());
   if (dn && dn < data.size()) {

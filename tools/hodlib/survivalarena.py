@@ -269,16 +269,18 @@ class Watcher:
     def tick(self, leaving=False):
         """One look at the game: "swapped" or "restored" when it changed the list, else None. leaving: put the game's
         own order back (the Mod Loader is letting go of the game). Raises GameMismatch for another game build."""
+        mgr = self._u32(STAGE_MANAGER)
+        if not mgr:
+            return None   # (the game not up yet: no build check before it, as stagetime's)
         if not self.checked:
             c = self.proc.guest(SET_PATH, len(SET_PATH_TEXT))
-            if c is None:   # (a read that failed, or the game not up yet: tried again next time)
-                return None
+            if c is None or len(c) != len(SET_PATH_TEXT) or not c.strip(b"\0"):   # (a read that failed, or memory not filled yet: tried again next time;
+                return None                        #  GT-2c 2026-12-05: a check this early refused Wrexxial's own game)
             if c != SET_PATH_TEXT:
-                raise GameMismatch("this game's Survival stage loading is not the one this mod was made for: "
-                                   "nothing was changed")
+                raise GameMismatch("this game's Survival stage loading is not the one this mod was made for "
+                                   "(%08X holds %r): nothing was changed" % (SET_PATH, c))
             self.checked = True
-        mgr = self._u32(STAGE_MANAGER)
-        if not mgr or self._u32(mgr + OFF_INDEX) != IDLE:
+        if self._u32(mgr + OFF_INDEX) != IDLE:
             return None   # (not that far yet, or a stage is running: never changed under it)
         got = self._list(mgr)
         if not got:

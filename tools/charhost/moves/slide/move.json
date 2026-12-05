@@ -1,0 +1,15 @@
+{
+ "id": "slide",
+ "name": "Slide",
+ "summary": "Down + Jump on the ground: a low slide that slows to a stop, with an optional kick at the feet. Pick a crouch-height animation so the hurt box is low.",
+ "kind": "state",
+ "states": 1,
+ "trigger": "down-jump",
+ "triggers": ["down-jump", "rb"],
+ "motions": {"slide": {"fallback": [20, 21], "label": "Slide pose"}},
+ "params": {
+  "speed": {"default": 3.0, "min": 1.0, "max": 6.0, "label": "Start speed (times the walk speed)"},
+  "seconds": {"default": 0.45, "min": 0.15, "max": 1.0, "label": "Length (s)"},
+  "power": {"default": 0.0, "min": 0.0, "max": 3.0, "label": "Kick power (times the weapon's attack; 0 = no hit)"}
+ }
+}

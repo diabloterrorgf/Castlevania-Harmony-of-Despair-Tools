@@ -1,5 +1,13 @@
 # Music packs: start here
 
+Status (2026-12-05): the Music tab, `.hodmusic` packs, older-pack conversion, XACT/xma2encode XMA and ffmpeg are done
+and shipped (in 0.7.3-SUPERALPHA). In-game tests passed, including a track edit after import (volume and loop heard
+after the Mod Loader's Update, game-test-results.md). Still unverified: the xma2encode command-line flags (section 5).
+Soundtrack packs (2026-12-05): a game's music (GBA, DS, DxLib) as a recipe-only `.hodmusic` the Mod Loader makes from
+the player's own copy; the Music tab's "From a game" box; spec ROM_ART_RECIPES.md section 21, examples in
+`examples/soundtracks/`.
+History: MUSIC_PACKS_HISTORY.md (status block of 2026-11-22, commit table, old open items).
+
 Handover for a new session picking up the **Music Packs** work (the Music tab, `.hodmusic`, older-pack conversion,
 XMA/XACT, ffmpeg). Written 2026-11-22 by the session that built it. Read this, then `docs/research/MUSIC_PACKS.md`.
 
@@ -41,19 +49,6 @@ Out of scope here: the sound memory game mod (`sound-heap.hodmod`, its own sessi
 | Tests | `tools/hodlib/test_musicpacks.py`, `tools/hodlib/test_xnatools.py`, `tools/hodlib/test_ffmpegtools.py`, `tools/modloader/test_music.py`, `tools/editor/static/tests/musicpacks_api.py`, `tools/editor/static/tests/musictab.js`, `tools/editor/static/tests/musicpacks.js` |
 | Research notes | `docs/research/MUSIC_PACKS.md` |
 | In-game test helpers | `docs/start_here/music_pack_tools/` (see section 4) |
-
-## 2. Current state (2026-11-22)
-
-All committed; nothing of this work is uncommitted. In **0.4.0-ALPHA** (rebuilt with be4d920, zip sha256 e54c7fe9…).
-
-| Commit | What |
-|---|---|
-| 016aa53 / e64e1e0 | first music packs commit (with the sound memory mod), line-ending fix |
-| 1e2fb25 | music packs in-game tested (slot 2) + hardened against damaged/hostile packs (review rounds 8-17) |
-| a0f102a | main session: shared files incl. the music parts |
-| 7b1f14e | Get ffmpeg, loop editor with preview, import gain, master volume, Chapter 1 reference player |
-| be4d920 | Loop & volume of each track after import; progress bar while converting |
-| 753dfb0, acbe6ad | main session: changelog lines (in `## 0.4.0-ALPHA`) |
 
 ## 3. How it works (pointers)
 
@@ -114,14 +109,6 @@ and `.../musicpacks.js` on `/` (9).
 
 ## 5. Open items, known issues, decisions
 
-- **Not heard in the game yet**: track edits after import (moved XMA loop points; volume via cue bytes). The 2026-11-22
-  slot-2 test covered converted packs, XACT XMA and PCM tracks, pack tracks in levels, and the missing-pack warning.
-  2026-11-30 offline trace: the edit is saved, built into the exported banks and installed byte for byte
-  (`test_musicpacks.edited_export_bytes` reads the raw bank fields). The real gap was the Mod Loader: an installed pack
-  showed only Take out, so a re-export never reached the game; it now shows "changed since it was installed" +
-  **Update** (`music_state` `installed.changed` via `_pack_replaced`; a dropped same-uuid version replaces the loader's
-  copy, `_music_same_pack`; `test_music.made_again`). Still open for the game: whether the runtime honours a moved XMA
-  loop region and the sound/clip volume bytes (the game-test runner got the steps).
 - **xma2encode** hookup untested (no Xbox 360 SDK here); XACT path is the tested one. 2026-11-30 code read: its RIFF
   reader round-trips shipped XMA exactly (same mini-format: align 4, seek per 64 KiB). Unverified: the CLI flags
   (`/TargetFile`, `/Quality`) and whether its default block size is 64 KiB (if not, imports are refused with a clear

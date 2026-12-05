@@ -1,0 +1,113 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-cotm2-art",
+ "uuid": "0f4b6a52-2c7e-4d1a-9b3e-6a1d2c7e4f03",
+ "version": 1,
+ "title": "Example: art from Bloodstained: Curse of the Moon 2 (Steam)",
+ "summary": "Example for mod makers: the resources block that reads files from the player's own installed Bloodstained: Curse of the Moon 2 (Steam) (the player picks game.exe; the game is told by its sha256; its sprite banks are named Win/<name>.osb), a rom-sprite recipe that turns Dominique's frames 1-4 (Win/PlDominique.osb) into a HoD sprite in a package (inti-osb, one palette from those frames). The first time, the Mod Loader asks to use Steamless (an optional download) on a copy of the program to find the game's file keys. Nothing is shipped: the install is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "inti-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "cotm2",
+    "kind": "inti-game",
+    "label": "Bloodstained: Curse of the Moon 2 (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "COTM2-STEAM",
+      "files": {
+       "game.exe": "e276ac35a3e092204db1d56f743ec9898f6546ba8a87f126a8b0c43836b76881"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/cotm2/PlDominique.osb",
+    "from": "cotm2",
+    "get": {
+     "path": "Win/PlDominique.osb"
+    },
+    "sha256": "74ad57eda017ba974eabb6f58a5532c6953f5f64a4784155692c97b9e5ebbbe8"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-cotm2-art",
+   "uuid": "0f4b6a52-2c7e-4d1a-9b3e-6a1d2c7e4f04",
+   "title": "art from Bloodstained: Curse of the Moon 2 (Steam)",
+   "built_package": 17,
+   "make": {
+    "data/cotm2/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "COTM2-STEAM",
+      "sources": {
+       "s": {
+        "format": "inti-osb",
+        "file": "Win/PlDominique.osb",
+        "palette": "sheet",
+        "palette_from": [
+         1,
+         2,
+         3,
+         4
+        ]
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_dominique.opd",
+        "pages": "f_dominique",
+        "col": "c_domi.col",
+        "to": "package:data/cotm2/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 1
+         },
+         {
+          "src": "s",
+          "frame": 2
+         },
+         {
+          "src": "s",
+          "frame": 3
+         },
+         {
+          "src": "s",
+          "frame": 4
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

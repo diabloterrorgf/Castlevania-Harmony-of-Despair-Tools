@@ -45,6 +45,9 @@ __pycache__/
 
 # the browser suites' test level, made from the game's Chapter 1 on each PC (tests/testlevel.js)
 /projects/suite_ch1*
+# the example levels the editor copies in once (examples/levels) and its list of them
+/projects/Group Switch Example.json
+/projects/examples_added.txt
 # Your own palette arrangements and tile physics changes of the game's tilesets (tools/hodlib/tilesets.py)
 /tilesets/_layouts/
 /tilesets/_physics/
@@ -57,3 +60,8 @@ __pycache__/
 *.gba
 /*.zip
 /*.rar
+*.nes
+/Castlevania*/
+/tools/steamless/
+/tools/steamless.new/
+/projects/game_keys/

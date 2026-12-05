@@ -50,7 +50,25 @@
         <tbody id="mp-tracks"></tbody>
       </table>
       <div id="mp-warn" class="mp-warn small"></div>
-      <div class="mp-box">
+      <div class="mp-box" id="mg-box">
+        <div class="mp-h">From a game <span class="muted small">(your own copy: a GBA or DS Castlevania, a .zip of one, a Steam collection's game.exe, a DxLib game)</span></div>
+        <div class="mp-row"><select id="mg-known" title="Copies of games you chose before"></select>
+          <input id="mg-path" placeholder="Path of your copy of the game" size="44">
+          <button id="mg-browse">Browse…</button><button id="mg-open">Open</button></div>
+        <div class="mp-row hidden" id="mg-pick">
+          <b id="mg-game"></b>
+          <select id="mg-item" title="The game's music: m4a songs (GBA), sequences and streams (DS)"></select>
+          <button id="mg-listen" title="Listen to its first 30 seconds">▶ 30 s</button>
+          <input id="mg-title" placeholder="Title in the game" maxlength="60" size="22">
+          <select id="mg-q" title="Sound quality: uncompressed (PCM), so higher quality needs more of the game's sound memory">
+            <option value="22050,2">22 kHz stereo</option><option value="22050,1">22 kHz mono (half the memory)</option>
+            <option value="32000,2">32 kHz stereo (DS games play at 32 kHz)</option><option value="44100,2">44 kHz stereo</option>
+            <option value="16000,1">16 kHz mono (smallest)</option></select>
+          <select id="mg-loop" title="Loop: the song's own loop as the game plays it, or play once"><option value="auto">its own loop</option><option value="none">plays once</option></select>
+          <button id="mg-add">Add to pack</button></div>
+        <div class="small muted" id="mg-msg">A pack of a game's tracks carries no audio, only what to take from the game: each player's Mod Loader makes the music from their own copy (the loops as the game plays them). It holds that one game's tracks only. Loop &amp; volume of each track can be changed after it is added.</div>
+      </div>
+      <div class="mp-box" id="mp-own-box">
         <div class="mp-h">Add tracks</div>
         <div class="mp-row"><select id="mp-lib" title="Tracks in your music library (the level editor's Import music…)"></select>
           <button id="mp-lib-add">Add from library</button></div>

@@ -6,7 +6,7 @@ from https://github.com/wasm3/wasm3/archive/28ecb9af6d2040e474a70f7cb7f436667401
 `M3_THREAD_LOCAL` switch and `d_m3GuardedMemory` exist on main only (the v0.9.0 tag has none of them).
 Made by work/behaviour_dev/wasm3_patch/apply.py; left out: the WASI, libc, tracer and uvwasi bindings.
 
-Build flags (every compile of these sources): `-Dd_m3GuardedMemory=0 -DM3_THREAD_LOCAL= -DM3_HAS_THREAD_LOCAL=0 -Dd_m3HasRefTypes=0 -Dd_m3HasExtendedConst=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasCompactImports=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasStackSwitching=0 -Dd_m3HasSnapshots=0 -Dd_m3HasGasMetering=1 -Dd_m3VerboseErrorMessages=0 -Dd_m3RecordBacktraces=0 -Dd_m3MaxFunctionStackHeight=2048` (the last: the compile's stack scans cost up to this height per
+Build flags (every compile of these sources): `-Dd_m3GuardedMemory=0 -DM3_THREAD_LOCAL= -DM3_HAS_THREAD_LOCAL=0 -Dd_m3HasRefTypes=0 -Dd_m3HasExtendedConst=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasCompactImports=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasStackSwitching=0 -Dd_m3HasSnapshots=0 -Dd_m3HasGasMetering=1 -Dd_m3VerboseErrorMessages=0 -Dd_m3RecordBacktraces=1 -Dd_m3EntryKeepsFrame=0 -Dd_m3MaxFunctionStackHeight=2048` (the last: the compile's stack scans cost up to this height per
 step; 2048 slots is locals + operands per function, far above compiled C)
 
 | File | Patch |
@@ -19,3 +19,6 @@ step; 2048 slots is locals + operands per function, far above compiled C)
 | wasm3.h | host functions pay for their own work from the gas budget (v0.21 C) |
 | m3_env.c | (the gas spend's definition) |
 | m3_compile.c | a divide or remainder costs 900 units, 20 adds (upstream's ewasm table: 36,000, 800 adds, ~2,500 per handler) |
+| wasm3.h | a backtrace frame's function from its module offset (tracebacks, follow-up B) |
+| m3_env.c | (its definition) |
+| m3_env.c | a freed runtime frees its last trap's backtrace frames (tracebacks, follow-up B) |

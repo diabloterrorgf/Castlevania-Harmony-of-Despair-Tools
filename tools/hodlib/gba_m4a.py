@@ -25,6 +25,10 @@ How the song table is found (the standard m4a signature scan, as Sappy and GBAMu
   word of `m4aSoundInit`, which sits just before `m4aSongNumStart`: the 32-bit word in the 256 bytes before the
   signature, nearest to it, whose fields are all in range (DAC 8..11, rate 1..12, channels 1..12, top byte 0). If none
   is found the defaults below are used and the report says so.
+  Konami's Castlevania Advance Collection (Steam) replaces m4aSongNumStart and the code around it in its ROMs (it plays
+  the music on the PC) but keeps the song table, the player table and every song where the cartridge has them: when the
+  signature is missing, a ROM whose game code is in KNOWN_TABLES is tried at its cartridge's addresses, with the same
+  checks (players, song headers) and the cartridge's song count required (docs/research/ROM_ART_RECIPES.md section 19).
 
 Mixing (documented choices):
   - DirectSound channels are mixed at the engine's own rate (pcmSamplesPerVBlank per 59.7275 Hz frame: 10512 Hz for
@@ -93,7 +97,7 @@ int32 DirectSound, float32 PSG at 44.1 kHz, the PCM16 result and its bytes), so 
 render length: about 50 MB per minute of render at CotM's 10512 Hz, about 65 MB at the highest engine rate (42048 Hz);
 the 5-minute cap is about 250-320 MB.
 
-  find_engine(rom)                    the song table, player table and sound mode (EngineInfo)
+  find_engine(rom, start=0)           the song table, player table and sound mode (EngineInfo)
   list_songs(rom)                     every valid song row: tracks, priority, reverb, voice group, player
   render_song(rom, id, max_seconds)   -> (pcm16 stereo little-endian bytes at 44.1 kHz, report dict)
   wav_bytes(pcm)                      a WAV file for listening
@@ -137,6 +141,15 @@ WAVE_VOLUME = (0.0, 0.0, 0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.5, 0.75, 0.75,
 DUTY_PATTERNS = ((0, 0, 0, 0, 0, 0, 0, 1), (1, 0, 0, 0, 0, 0, 0, 1), (1, 0, 0, 0, 0, 1, 1, 1), (0, 1, 1, 1, 1, 1, 1, 0))
 
 DEFAULT_MODE = 0x0094F800                    # 13379 Hz, 8 channels, master 15, DAC 8 bits, no reverb (fallback only)
+# The Advance Collection's ROMs (no m4aSongNumStart): game code -> the cartridge's (song table, player table, sound
+# mode, song count), as find_engine reads them from the cartridge dumps (the collection's copies render the same).
+KNOWN_TABLES = {
+    "AAME": (0x8106E38, 0x8106DCC, 0x0083FC00, 455), "AAMP": (0x8106E38, 0x8106DCC, 0x0083FC00, 455),
+    "ACHE": (0x81A6B5C, 0x81A6B2C, 0x0084E500, 413), "ACHP": (0x81A6B5C, 0x81A6B2C, 0x0084E500, 413),
+    "ACHJ": (0x819E1DC, 0x819E1AC, 0x0084E500, 413),
+    "A2CE": (0x827CD38, 0x827CCD8, 0x0093F800, 495), "A2CP": (0x827CD4C, 0x827CCEC, 0x0093F800, 495),
+    "A2CJ": (0x8248C9C, 0x8248C3C, 0x0093F800, 495),
+}
 
 ATTACK, DECAY, SUSTAIN, RELEASE = 3, 2, 1, 0
 
@@ -271,13 +284,40 @@ def _song_row(rom, table, i):
     return struct.unpack_from("<IHH", rom, ptr - ROM_BASE)
 
 
-def find_engine(rom):
-    """Find m4aSongNumStart by its signature, read its two literal pointers and the sound mode (see the module text)."""
+def _known_engine(rom):
+    """The cartridge's tables for a ROM whose m4aSongNumStart was replaced (KNOWN_TABLES), or None."""
+    if len(rom) < 0xB0:
+        return None
+    known = KNOWN_TABLES.get(rom[0xAC:0xB0].decode("latin-1"))
+    if known is None:
+        return None
+    songs_ptr, players_ptr, mode, count = known
+    if not (_in_rom(rom, players_ptr, 12) and _in_rom(rom, songs_ptr, 8 * count)):
+        return None
+    players = _read_players(rom, players_ptr)
+    if not players:
+        return None
+    for i in range(count):
+        row = _song_row(rom, songs_ptr, i)
+        if row is None or row[1] >= len(players) or not _header_ok(rom, row[0], players):
+            return None
+    row = _song_row(rom, songs_ptr, count)   # (the row after the last is not a song, as on the cartridge)
+    if row is not None and row[1] < len(players) and _header_ok(rom, row[0], players):
+        return None
+    return EngineInfo(None, songs_ptr, players_ptr, players, count, mode, True)
+
+
+def find_engine(rom, start=0):
+    """Find m4aSongNumStart by its signature, read its two literal pointers and the sound mode (see the module text);
+    a ROM without it whose game code is in KNOWN_TABLES: its cartridge's tables, checked (signature_offset None).
+    start: the ROM offset the search begins at (the Castlevania Double Pack holds two games, each with its engine)."""
     rom = _rom(rom)
-    start = 0
     while True:
         sig = rom.find(SONGNUMSTART_SIG, start)
         if sig < 0:
+            known = _known_engine(rom)
+            if known is not None:
+                return known
             raise M4AError("the m4a song table signature (m4aSongNumStart) is not in this ROM: not an m4a/MP2K game, "
                            "or a non-standard sound engine")
         start = sig + 1
@@ -673,6 +713,8 @@ class _Player:
         self.frame = 0
         self.commands = 0
         self.c15 = 14                        # CgbSound's 15-frame counter (MPlayExtender starts it at 14)
+        self.marks = None                    # (loop marks, render_song's loop_tail: hodlib/rommusic.py)
+        self.stop_at = None
 
     # --- helpers
     def warn(self, text):
@@ -695,6 +737,15 @@ class _Player:
         o = _off(self.rom, tr.ptr, 4, "song %d track %d pointer" % (self.song_id, tr.index))
         tr.ptr += 4
         return struct.unpack_from("<I", self.rom, o)[0]
+
+    def mark_goto(self, tr, target):
+        """A GOTO's loop mark: (frame of the GOTO, track, frame the track first ran its target); once every track
+        has looped or ended, the run stops loop_tail frames later."""
+        m = self.marks
+        m["gotos"].append((self.frame, tr.index, m["first"][tr.index].get(target)))
+        looped = {t for _f, t, _s in m["gotos"]}
+        if self.stop_at is None and all(t.index in looped or not t.enabled for t in self.tracks):
+            self.stop_at = self.frame + m["tail"]
 
     def jump(self, tr, target, what):
         _off(self.rom, target, 1, "song %d track %d %s target" % (self.song_id, tr.index, what))
@@ -758,6 +809,8 @@ class _Player:
                                 tr.flag_vol = True
 
     def command(self, tr):
+        if self.marks is not None:           # (the frame each command address of the track first ran)
+            self.marks["first"][tr.index].setdefault(tr.ptr, self.frame)
         b = self.peek(tr)
         if b < 0x80:
             cmd = tr.running
@@ -779,6 +832,8 @@ class _Player:
             target = self.word(tr)
             self.loops += 1
             self.event("goto", tr.index, target)
+            if self.marks is not None:
+                self.mark_goto(tr, target)
             self.jump(tr, target, "GOTO")
         elif cmd == 0xB3:
             target = self.word(tr)
@@ -1274,7 +1329,7 @@ class _Player:
         ring = []                            # the reverb ring: (left, right, loud) of the last reverb_frames frames
         zring = array("i", bytes(4 * spf))   # a frame the ring does not hold yet (the engine's zeroed buffer)
         ended = False
-        while self.frame < max_frames:
+        while self.frame < max_frames and (self.stop_at is None or self.frame < self.stop_at):
             self.seq_frame()
             base = len(left)
             P = e.reverb_frames
@@ -1365,8 +1420,12 @@ def _resample_mix(left, right, outl, outr, engine_rate):
     return pcm, peak, clipped
 
 
-def render_song(rom, song_id, max_seconds=30.0, engine=None, trace=False, dac_8bit=False):
-    """Render song song_id to 44.1 kHz stereo PCM16 (little-endian bytes). Returns (pcm, report)."""
+def render_song(rom, song_id, max_seconds=30.0, engine=None, trace=False, dac_8bit=False, loop_tail=None):
+    """Render song song_id to 44.1 kHz stereo PCM16 (little-endian bytes). Returns (pcm, report).
+
+    loop_tail (frames): note loop marks (report "loop_marks": [(GOTO frame, track, frame its target first ran)],
+    "frame_samples": the output sample where each frame starts is ceil(frame * frame_samples)) and stop loop_tail
+    frames after every track has looped or ended (or at max_seconds)."""
     t0 = time.perf_counter()
     rom = _rom(rom)
     song_id = _int(song_id, "song id")
@@ -1381,6 +1440,8 @@ def render_song(rom, song_id, max_seconds=30.0, engine=None, trace=False, dac_8b
         raise M4AError("song %d is not in the song table (0..%d)" % (song_id, engine.songs - 1))
     header, player = _row(rom, engine, song_id)
     p = _Player(rom, engine, header, song_id, trace, dac_8bit)
+    if loop_tail is not None:
+        p.marks = {"first": {tr.index: {} for tr in p.tracks}, "gotos": [], "tail": max(0, int(loop_tail))}
     maxtracks = engine.players[player][2] if player < len(engine.players) else MAX_TRACKS
     if len(p.tracks) > maxtracks:
         p.warn("song has %d tracks, its player %d plays %d" % (len(p.tracks), player, maxtracks))
@@ -1405,6 +1466,9 @@ def render_song(rom, song_id, max_seconds=30.0, engine=None, trace=False, dac_8b
     }
     if trace:
         report["trace"] = p.trace
+    if p.marks is not None:
+        report["loop_marks"] = list(p.marks["gotos"])
+        report["frame_samples"] = engine.samples_per_frame * OUT_RATE / engine.engine_rate
     return pcm.tobytes() if _little_endian() else _swapped(pcm), report
 
 

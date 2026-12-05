@@ -15,12 +15,21 @@ The rule (per start, deterministic from the set of characters that are on, the s
      joins only when steps 1-2 over the mods taken so far plus it give every character a seat; a mod that doesn't
      fit is incompatible for this start (never silently dropped), and a later mod that fits still joins. The seats
      are steps 1-2 over the mods that joined, so they depend only on the set that is on.
+  4. the roster (docs/research/CHARACTER_ROSTER_DESIGN.md §2 R-a, §7; only when the placed HoD proxy carries the mark
+     `hodroster 1`, assign(roster=True)): a mod step 3 leaves out is **benched** instead of incompatible when each of
+     its characters is on a character host whose template a seated character has (the seats' templates: the seated
+     characters' hosts) and the bench has room (at most 15 characters). Bench characters get the parking ids 17, 18,
+     ... in UUID order (17-31: the id mask's limit); the proxy swaps them onto a seat of their template on the
+     character-select screen. With an older proxy the step-3 refusal stands.
 
 A mod refers to a character wherever it writes a number (recipe params, feature settings, behaviour rows):
 {"character": "<uuid>", "as": "id" | "bit" | "index" | "base"} (+ "plus": n with "base"; "name" for messages; a
 reference to another mod's character gives "tested": the seat it was made with). "id" is the seat (12-15), "bit" the
 equipment-permission bit 1 << (id - 1), "index" id - 1 (save rows, menu art NN), "base" the seat's player-module
-image base (+ "plus": a vtable's offset in the module). Seats.resolve gives this start's numbers (hodmod check(slots=));
+image base (+ "plus": a vtable's offset in the module). For a benched character (rule step 4): "id" its parking id
+(17-31), "index" parking id - 1 (its menu art NN), "base" the base of the first seat holding its template (the
+module it plays on after a swap), "bit" the bits of every seat holding its template (the seats it can be swapped
+onto). Seats.resolve gives this start's numbers (hodmod check(slots=));
 probe gives the numbers the mod was made with.
 
 identity.json "numbers"."character" = {uuid: seat} of this start (record(), at before_start with Catalog.update): for
@@ -42,6 +51,8 @@ AS = ("id", "bit", "index", "base")
 REF_KEYS = {"character", "as", "plus", "name", "tested"}
 ENTRY_KEYS = {"uuid", "name", "seat", "pin"}   # (what this module reads of a "characters" entry; the rest is S2's)
 MAX_PER_MOD = len(SEATS)
+PARKING = tuple(range(17, 32))     # (bench parking ids, CHARACTER_ROSTER_DESIGN §7: 17.. in UUID order, the id mask's
+#                                    limit 31; 16 stays Axe Armor's)
 MAX_NAME = 80
 
 NATHAN = "6e55c659-a89a-5382-a312-6a40a141cc7b"   # (the compiled Nathan's character, retired: v5(his mod bdfa65ec-...,
@@ -132,11 +143,41 @@ def _label(c):
 class Seats:
     """One start's seats: at {character uuid: seat}, characters {uuid: entry}, owner {uuid: mod uuid}, mod_ids
     {mod uuid: mod id or title} (messages), errors {mod uuid: why it can't be on this start}, notes {mod uuid: [text]}
-    (a preferred seat it didn't get)."""
+    (a preferred seat it didn't get). The roster (rule step 4): bench {character uuid: parking id 17-31}, templates
+    {character uuid: its host template, for seated and benched characters on a host}."""
 
     def __init__(self):
         self.at, self.characters, self.owner, self.mod_ids = {}, {}, {}, {}
         self.errors, self.notes = {}, {}
+        self.bench, self.templates = {}, {}
+
+    def seat_templates(self):
+        """{seat: template} of the seated characters on a host."""
+        return {s: self.templates[u] for u, s in self.at.items() if self.templates.get(u)}
+
+    def bench_seats(self, u):
+        """The seats a benched character can be swapped onto (holding its template), lowest first."""
+        t = self.templates.get(identity.parse(u))
+        return sorted(s for s, x in self.seat_templates().items() if t and x == t)
+
+    def bench_value(self, u, as_="id", plus=0):
+        """A benched character's number (the module docstring's bench rule)."""
+        u = identity.parse(u)
+        pid, seats = self.bench[u], self.bench_seats(u)
+        if as_ not in AS:
+            raise SeatError("as is %s" % ", ".join(AS))
+        if not seats:
+            raise SeatError("the benched character %s has no seat of its template this start" % identity.short(u))
+        if as_ == "id":
+            return pid
+        if as_ == "index":
+            return pid - 1
+        if as_ == "base":
+            return BASES[seats[0]] + plus
+        bits = 0
+        for s in seats:
+            bits |= 1 << (s - 1)
+        return bits
 
     def numbers(self):
         """{uuid: seat}, ordered by seat: identity.json "numbers"."character" for this start."""
@@ -146,7 +187,11 @@ class Seats:
         return next((u for u, s in self.at.items() if s == seat), None)
 
     def info(self, u):
-        s = self.at[identity.parse(u)]
+        u = identity.parse(u)
+        if u in self.bench:
+            return dict({"uuid": u, "seat": None, "bench": self.bench[u]},
+                        **{a: self.bench_value(u, a) for a in AS})
+        s = self.at[u]
         return {"uuid": identity.parse(u), "seat": s, "id": s, "bit": 1 << (s - 1), "index": s - 1,
                 "base": BASES[s]}
 
@@ -158,6 +203,8 @@ class Seats:
 
         def fn(ref):
             u, as_, plus, _t = _ref_parts(ref, characters, what)
+            if u in self.bench:
+                return self.bench_value(u, as_, plus)
             if u not in self.at:
                 raise SeatError("%s: the character %s has no seat on this start (%s)" % (
                     what, _ref_name(ref, u), "this mod can't be on" if u in own else "its mod is off or not added"))
@@ -165,11 +212,13 @@ class Seats:
         return walk(v, fn)
 
 
-def assign(wanted, known=None):
+def assign(wanted, known=None, roster=False, templates=None):
     """wanted: [(mod uuid, mod id or title, [character])] of the mods that are on and otherwise compatible (characters
     as parse_block gives them; the order does not matter). known: the catalog (identity.Catalog) or None: a character
-    UUID it knows as another kind is refused. -> Seats."""
+    UUID it knows as another kind is refused. roster: the placed proxy has the roster (rule step 4: a mod with no seat
+    is benched); templates: {character uuid: host template} of the characters on a character host. -> Seats."""
     s = Seats()
+    templates = {identity.parse(u): t for u, t in (templates or {}).items() if t}
     mods = {}
     for mod_uuid, mod_id, chars in wanted:
         mod_uuid = identity.parse(mod_uuid, "mod uuid")
@@ -204,6 +253,30 @@ def assign(wanted, known=None):
         else:
             full.append(m)
     at = _place(ok)[0]
+    s.templates = {u: templates[u] for cs in mods.values() for u in (c["uuid"] for c in cs) if u in templates}
+    if roster and full:   # (rule step 4: the bench)
+        have = {templates[u] for u in at if templates.get(u)}
+        benched, count = [], 0
+        for m in full:
+            cs = mods[m]
+            bare = [c for c in cs if not templates.get(c["uuid"])]
+            other = [c for c in cs if templates.get(c["uuid"]) and templates[c["uuid"]] not in have]
+            if bare:
+                s.errors[m] = ("all character seats (%s) are in use by %s, and its character %s can't wait on the bench "
+                               "(only a character on a character host can be swapped in)" % (
+                                   _seat_range(free_seats()), ", ".join(_holders(mods, at)), _label(bare[0])))
+            elif other:
+                s.errors[m] = ("all character seats (%s) are in use, and none holds a character of %s's template (%s) "
+                               "this start, so it can't be swapped in: turn a seated one off" % (
+                                   _seat_range(free_seats()), _label(other[0]), templates[other[0]["uuid"]]))
+            elif count + len(cs) > len(PARKING):
+                s.errors[m] = "the bench is full (%d characters wait there): turn one off" % len(PARKING)
+            else:
+                benched.append(m)
+                count += len(cs)
+        order = sorted((c["uuid"] for m in benched for c in mods[m]), key=lambda u: uuid.UUID(u).int)
+        s.bench = {u: PARKING[i] for i, u in enumerate(order)}
+        full = [m for m in full if m not in benched and m not in s.errors]
     holders = ", ".join(_holders(mods, at))
     for m in full:   # (the message names this start's final holders)
         s.errors[m] = "all character seats (%s) are in use by %s: turn one off" % (_seat_range(free_seats()), holders)
@@ -213,6 +286,12 @@ def assign(wanted, known=None):
             continue
         for c in cs:
             s.characters[c["uuid"]], s.owner[c["uuid"]] = c, m
+            if c["uuid"] in s.bench:
+                s.notes.setdefault(m, []).append("%s waits on the bench (id %d): swap it in on seat %s on the "
+                                                 "character-select screen" % (
+                                                     _label(c), s.bench[c["uuid"]],
+                                                     " or ".join(map(str, s.bench_seats(c["uuid"])))))
+                continue
             if c.get("seat") is not None and at[c["uuid"]] != c["seat"] and c["uuid"] not in PINS:
                 other = next((x for x, n in at.items() if n == c["seat"]), None)
                 s.notes.setdefault(m, []).append("%s is on seat %d: its preferred seat %d is %s" % (
@@ -280,7 +359,7 @@ def record(path, seats):
     def fn(c):
         n = c.other.get("numbers") if isinstance(c.other.get("numbers"), dict) else {}
         c.other["numbers"] = dict(n, **{KIND: nums})
-        for u in nums:
+        for u in list(nums) + sorted(seats.bench):   # (benched characters are seen too; their ids are not numbers)
             c.see(u, KIND, seats.characters.get(u, {}).get("name", ""), owner=seats.owner.get(u))
     return identity.Catalog.update(path, fn)
 

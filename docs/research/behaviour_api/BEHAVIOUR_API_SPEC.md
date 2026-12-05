@@ -406,7 +406,9 @@ enum entry and Nathan's slot names are removed (a character is identified by its
 - **Max MP** = stats+20 + stats+32 (confirmed); **enemy clone +0x229 = the gravity flag**.
 - **Online hits:** only the attacker's machine takes HP off an enemy (8224E700 inside 82246DF0, confirmed), so an
   enemy's `hurt` handler runs on the attacker's machine; §3/§9 amended: enemy `hurt`/`death` decisions run where the
-  hit is applied; whether enemy AI (`think`) runs on every machine is still open (needs a game run).
+  hit is applied; whether enemy AI (`think`) runs on every machine is still open (needs a game run). **Answered
+  2026-12-05 (`ONLINE_SYNC_AND_DESYNC.md` §1.6): it runs on every machine; only 12 exe classes (type 15) and the
+  bosses (type 10) take the host's decisions.**
 - **Still open:** (1) which thread each hook runs on: needs a thread census in the hub (a dev-proxy change) and one game
   run; (2) where enemy AI runs online: one game run with two machines or careful tracing; (5) budgets: need the
   prototype.
@@ -1178,6 +1180,10 @@ players or changes another player's game.
 ## I. Input words and a combo window (from the dive-kick finding, CHARLOTTE_MODS_LUA_DRAFT.md §5.4)
 - The `input` event and `hod.input.history` give both words the game reads: **held** (buttons down) and **pressed**
   (went down this read); an injected press (`hod.input.inject`) counts as pressed on the tick it's injected.
+- An `input` handler may call the game, as `before_update` may (it runs in the player's own think, 82446AD8, after
+  the input builder and before the think acts on the buttons): `hod.net.send`, `hod.sound`, the stage and item
+  lookups. Heal, cure, equip, mastery and hearts only queue for the update's drain, as from any handler. (Before
+  2026-12-05 the hook opened no game scope and every such call failed: two-player check C2.)
 - `hod.input.combo{player=p, first="jump", with="down", window=n}` (n ≤ 3 reads; owner-only): when `first` is pressed
   without `with` held, the engine holds that press back for up to n reads; if `with` arrives, the game sees both on the
   same read, else it sees `first` alone, n reads late. The game's own code still chooses the move. Generic (any two
@@ -1494,10 +1500,77 @@ Everything else in v0.18-v0.20 stands. Measurements still open: budgets with Nat
 engine-wide caps, stack headroom on the workers, the hazard kill-byte lock, enemy AI online, call overlap, the node and
 byte charges of C.
 
+## J. Build check (2026-12-05, coordinator 14's brief; decided on Opus; code read at HEAD 822d85d)
+
+v0.21 was written and reviewed on 2026-11-29 (A-I above). Since then the engine grew to v0.30 and many feature
+sections. This part checks every v0.18-v0.21 point against the code: **built** (as written), **built differently**
+(the spec follows the code; the real names and limits are given), **superseded** (a later design does the job; not
+to be built unless a mod needs it), or **to build** (still wanted; in the follow-up list). Where this part and A-I
+differ, this part wins.
+
+**Hook catalogue and answers (v0.18 A-C, v0.19, v0.21 A, B, D)**
+| Point | Status |
+|---|---|
+| Hook catalogue as a data file read at start | **Built differently.** The catalogue is per host character: `tools/charhost/templates/<host>.json` (`fields`, `hooks`, `events`, `states`), compiled by `gen_charhost.py` into `charhost_templates.h` with fingerprints baked in (masked AOB form, `hubmasks.h`). Mods still can't add entries (v0.19's rule holds: they ship with HoD Tools). Hook kinds in use: `state`, `state_replace`, `table`, `command`, `slot` (`voice_cue`). A missing entry fails the host character closed (v0.23 F), not "only the mods that use it". |
+| `hod.check` (declared forms `all` / `native`, function answers, `miss=`, JSON `"checks"`); `condition` and `pure` entries; `double_jump_allowed`, `jump_kick_allowed`; `slot` answers on base modules | **Superseded** by the modifiers "Equipment moves" 1-3: `air_jumps` (base-game players' air jumps 0-3, counted by the proxy per landing) answers the triple jump's "may I air jump again", and `can_kick` (a per-player answer on ctrl vtable entry 150, plus Down + Jump ordering with air jumps left) answers the kick's. They are per player, not module-wide (v0.21 D's `slot` caveat goes away), and they patch nothing inside an optimised host function (v0.21 B's hazard never arises). Not planned; reopen only for a game yes/no check that no modifier covers, with A, B and D above as the design. |
+| `hod.state_rule` / JSON `"state_rules"` | **Superseded** (same reason: the `air_jumps` count is the proxy's). |
+| State hooks `hod.on("state_enter"/"state_exit", {base, state, after_native})` | **Built differently** for host characters: plain events `state_enter(p, state)` / `state_exit` (character mods only). For base-game characters: **to build** only if a mod asks (no current mod needs it; `p.state` polling in `after_update` covers the known uses). |
+| JSON `"motions"` per base module (action -> animation, per-player copy, `expect`, remote copies) | **Built differently** for host characters (`"motions"` names a file of named motions, at most 128; `hod.motion_map`, `hod.play_motion`). `hod.motion_map` is refused for a mod without a host character, so a base-game character's action table (Charlotte's kick actions 45/46 still hold Jonathan's 30/29) has no call: **to build** (follow-up 1). |
+| Controller fields (`air_jumps_used`, `in_water`, `state`, `next_state`, `attack`, `local`) | **Built differently**: catalogue fields of the host templates, read with `hod.get` / written with `hod.set` (WASM `get_num` / `set`); `attack` is `attack_request`, `attack_kind`, `attack_phase`. Base-game players get the modifiers instead of raw controller writes. |
+| v0.21 B (what a condition / state-hook handler may do; `context_current`) | **Superseded** with the condition hooks. `hod.deferred()` is built and answers for the existing deferral (v0.6-v0.8). |
+| Charlotte's two built-in mods re-created on the API, code patches retired | **To build** (follow-up 1). Both still ship as patches (`charlotte-triple-jump` v5: `code-patch`; `charlotte-jump-kick` v4: `memory-patch`, `file-overlay`, `sprite-edit`). The way is now: `air_jumps` for the triple jump, `can_kick` plus her kick frames and the action remap for the kick, then side-by-side checks before the patches go. Her kick sprite recipe stays a loader recipe (data, not code). |
+
+**Input (v0.19, v0.20 I, v0.21 E)**
+| Point | Status |
+|---|---|
+| The `input` event's words | **Built differently**: a handler may return `{consume = true}` or `{buttons = held [, pressed =, released =]}`; a `pressed` or `released` left out is the edge against the last update's held (v0.21 E). `hod.input.suppress` (WASM `input_suppress`) is built. |
+| `hod.input.history`, `hod.trace`, `hod.input.hold_for` / `hod.input.release` | **To build** (follow-up 2). The §5.4 kick-order fix (Down arriving a read after Jump) still needs `hold_for` or `inject`; the "Down + Jump with air jumps left" fix of Equipment moves 3 does not cover it. `hod.input.inject` and `hod.input.claim` (v0.2 / v0.7 A, not v0.18-v0.20) are not built either. |
+
+**Debug (v0.20 A-G, v0.21 C, F)**
+| Point | Status |
+|---|---|
+| Per-mod debug switch, `hod.debug.on()`, log cap 1 MB in debug mode (64 KB otherwise) | **Built** (the `behaviour-debug` option: on / on with the test store). Keeping the last 5 starts' logs: **to build** (follow-up 3). |
+| `hod.log(level, ...)`, `print`, debug lines only in debug mode | **Built differently** in the line format: `[level] secs event script: text` (WASM `[level] secs - wasm: text`); no tick or owner column yet. Each call is capped at 4 KB and charged (v0.21 C). |
+| Lua tracebacks (16 frames, a 4 KB engine buffer, the event and its arguments first) | **Built.** WASM tracebacks (name section, `.wasm.map`): **to build** (follow-up 3; wasm3 is built without backtraces). |
+| `hod.debug.dump` caps (256 nodes, 4 KB, charged) | **Built**; handles print as `<kind #i gen=N>` without alive/stale yet. |
+| `hod.debug.assert` | **Built.** |
+| Budget warnings at 75% | **Built differently**: one per-frame budget warning at 75% (`budget warning` lines, also shown by the Mod Loader's budget meter) and the pure-function gas warning; the memory-cap 75% warning and the soft-limit / dropped-item warnings are **to build** (follow-up 3). |
+| Built-in visualisers / `hod.debug.show` | **Built differently**: the debug-view calls `hod.key`, `hod.collision_boxes`, `hod.cells`, `hod.cell_runs`, `hod.cell_mask` and the built-in Hitbox overlay mod that draws with them. |
+| `hod.debug.text` / `box` / `line` / `point`, `hod.debug.watch`, `hod.debug.fields`, `hod.debug.hooks`, `hod.debug.stats`, `mark` / `measure`, `hod.debug.record`, `hod.debug.net` | **To build** (follow-up 3); `hod.debug.hooks` only once there is a base-module catalogue (it can list the host templates' entries meanwhile). |
+| Mod Loader live log view; reload without restarting (`reload: "now"`) | **To build** (follow-up 4). |
+| Build-time checks | **Built** for Lua syntax (`luacheck.py`, `hodluac`), the WASM validator and its import table (`wasmcheck.py`), the `behaviour` block checks and the host character's catalogue names; static checks of `hod.*` call names in Lua: **to build** (follow-up 4). |
+| Offline runner `hodmod test <mod>` with `tests/*.json` | **To build** (follow-up 4; also needed by G's acceptance test 1). |
+
+**Item icon sheets (v0.21 G)**
+| Point | Status |
+|---|---|
+| `"icons"` declarations, the loader's merge into a loader-owned `hod-icons` package, `behaviour/icons.json`, `hod.icon` / `hod.icon_info`, WASM `icon` / `icon_fallback`, `{"icon": ...}` resolved in rows, the `sotn-card-icon` kind fed into the merge and retired | **To build** (follow-up 5), with G's three acceptance tests. Today a mod's icon comes from the `rom-icon` recipe or the old `sotn-card-icon` kind. |
+
+**Engine step 1 facts (v0.21 H)**: **built** as written (wasm3 pinned to 28ecb9af, the 1e8-unit handler budget, the
+`<close>` guard in `OP_TBC`, the `__gc` refusal, no `thread_local`: a dynamic TLS slot is used instead).
+
+**Follow-ups (to build; not built by this check)**
+1. Charlotte's mods on the API: `charlotte-triple-jump` on `air_jumps`; `charlotte-jump-kick` on `can_kick` plus her
+   kick frames and the action 45/46 remap, which needs the base-module `"motions"` write of v0.19 / v0.21 D (per
+   player copy after creation, remote copies too; `hod.motion_map` serves host characters only). Then side-by-side game checks and retire
+   the code and memory patches (Charlotte mods session with the HoD proxy session).
+2. Input: `hod.input.history` (16 reads, held and pressed), `hod.trace`, `hod.input.hold_for` / `release` (v0.21 E),
+   and `hod.input.inject`; this also gives the fix for the kick's input order (draft §5.4).
+3. Debug calls: `hod.debug.text` / `box` / `line` / `point`, `watch`, `fields`, `hooks`, `stats`, `mark` / `measure`,
+   `record`, `net`; WASM tracebacks; the memory and soft-limit warnings; keeping the last 5 starts' logs; the tick and
+   owner columns in log lines.
+4. Mod Loader: the live log view, reload without restarting, static `hod.*` name checks, and the offline runner
+   `hodmod test`.
+5. The item icon merge of G, end to end, with its three acceptance tests.
+
 # STATUS (2026-11-29): v0.2-v0.21 settled
 v0.21 had its one Sonnet review (the 2026-11-28 rule for specs): 3 majors (the condition's false branch and the water
 test; `hod.icon`'s return shape; the merged sheets' package), all fixed in the text above; its minors applied. Build
 from v0.2 + v0.3-v0.21. Next: the engine's step 2 (the "Next" list above; HOD_PROXY_START_HERE.md §8.3).
+**2026-12-05:** v0.21 J checks every v0.18-v0.21 point against the code (built, built differently, superseded, to
+build): the check / condition / state-rule route is superseded by the `air_jumps` and `can_kick` modifiers; the
+Charlotte conversion, base-module `motions`, the input and most debug calls, the Mod Loader tools and the icon merge
+are still to build (J's follow-ups 1-5).
 
 # v0.22 amendments: mod save data (2026-11-30; design `MOD_SAVE_DATA_DESIGN.md`; overrides earlier text)
 
@@ -1559,9 +1632,9 @@ lock itself (1 s wait; sharing violation, lock violation and access denied mean 
   lower-case hex digits. Test vector: data `{"rod_level":4,"seen_intro":true,"kills":{"bone_pillar":12}}` (60 bytes),
   format 1, data_version 2 -> `fe0e7dbb`. (The design's §3.1 example value is illustrative only.) Checks are over these
   bytes, never over a re-serialization; the Mod Loader moves files byte for byte; nothing but the proxy rewrites line 2.
-- **Values and caps** (per mod, per save): keys `^[a-z0-9_.-]{1,64}$`, ≤1,024 keys; values as `hod.shared` (§5.10):
+- **Values and caps** (per mod, per save): keys `^[a-z0-9_.-]{1,64}$`, ≤16,384 keys (1,024 before `hodstores 3`, 2026-12-05); values as `hod.shared` (§5.10):
   finite numbers (integers exact to 2^53), booleans, strings ≤4 KB, flat tables (one level, ≤256 entries, string keys
-  or a 1..n array, never mixed; WASM: a JSON object or array). Serialized data ≤64 KB (65,536 bytes): a `set` past it
+  or a 1..n array, never mixed; WASM: a JSON object or array). Serialized data ≤1 MB (1,048,576 bytes; 64 KB before `hodstores 3`): a `set` past it
   returns `false, "store full"` and the store is unchanged. Non-ASCII is written as UTF-8; `\u` escapes are accepted
   on read.
 - **Load:** `store.json` good -> `ok`; else a good `.bak` -> `backup` (logged); else no files -> `new`; else the bad
@@ -1785,11 +1858,11 @@ the brief's §7 are owed. What the build settles:
 6. `mod_version` is written as 0 (no `behaviour.txt` line carries the `.hodmod` version; C allows 0).
 7. `store_from` reads the other mod's real store (never its test store). `debug_store 1` without `debug 1` is ignored
    (logged). A new game save also sets a debug store's own folder aside.
-8. A store's memory (≤64 KB, and one copy of its entries per transaction that changes it) is outside the mod's 16 MB.
+8. A store's memory (≤1 MB, and one copy of its entries per transaction that changes it) is outside the mod's 16 MB.
 9. Not built, because the engine has no such case yet: the read-only `hod.is_replay()` copies and the offline
    runner's test store (H). They come with those features.
 10. A loaded file is also checked against C's value rules (keys, flat tables, strings ≤4 KB, integers within 2^53,
-    ≤1,024 keys, ≤64 KB); one that breaks them is bad, as a damaged one (the `.bak`, then `lost`).
+    ≤16,384 keys, ≤1 MB; 1,024 and 64 KB before `hodstores 3`); one that breaks them is bad, as a damaged one (the `.bak`, then `lost`).
 # Mod Loader side, 2026-11-30: validator, derived rows, assets, characters, shots (decisions; the user was away)
 
 Built in `tools/hodlib/wasmcheck.py`, `behaviourmod.py`, `hodmod.py` (tests `test_wasmcheck.py`, `test_behaviourmod.py`).
@@ -3010,6 +3083,34 @@ Checked against the generated code (`recomps/wrexxial/HarmonyRecomp/generated/de
   axes: x to its column, and y on landing (`y = floor((y + 9) / 16) * 16 - 8`: the probe at y + 9 stops the block
   1 px high, or at a fraction, otherwise its box spans two cells); then `hod.solid_box(owner, x - 8, y - 8, x + 8,
   y + 8, ticks)`.
+- **`shape`** (7th argument, Dana's request 2026-12-04: a Cubus block on a half ledge): `"full"` (default, 0x03) or
+  `"bottom"`, the stock bottom half block 0x33 (rows 8-15 solid: `COLLISION_SHAPES_SCOPE.md` §1, game-tested; every
+  walker's floor, wall and ceiling probe already knows it). The half ledges 0x21 / 0x31 have their top 8 px into the
+  cell, so a block resting on one has its top 8 px into the cell above: a `"bottom"` cell there is flush with the
+  block's drawn top. The overlay byte holds the code (0x03 or 0x33), and clear / held test for that same byte; a cell
+  this owner holds in the other shape is changed (dropped and filled afresh). An older proxy ignores the argument and
+  makes a full cell, which a script sees with `hod.cell`. WASM: `solid_box_shape(owner, x0, y0, x1, y1, ticks, shape)`
+  ("i(iFFFFii)", shape 0 full, 1 bottom, another value traps).
+- **Walking on a `"bottom"` row** (GT-1a D3, 2026-12-05: a player standing on a 3-cell bottom row could not walk
+  either way until the cells expired). Cause, the game's own: a body standing on a bottom half has its lowest rows
+  inside that cell (the surface is row 8), and the player's walk check 82455AD0 samples the cell read at the body's
+  rows from its top to its bottom (`y + box_top` .. `y + box_bottom`, 16 px apart, the last row the one above the
+  surface) and returns "blocked" (82455F74 -> 82455FB8 -> 82455E38) for any plain cell with 0x01 and 0x02, whatever
+  its half bits; the wall and ceiling probes would have let it pass. So a stock 0x33 can be stood on but not walked
+  on. Fix: the behaviour row `behaviour_cell_read` on the cell read 823C31D8 answers 0x00 in rows 0-7 of a cell whose
+  overlay byte is 0x33 (only script cells write 0x33 there; a level's own 0x33 in the grid stays stock) to every caller
+  except the four probes (lr in [823C2468, 823C3150): 2468, 2720, 29C8, 2D80), which keep the real byte. That is
+  Extended collision's stand-in for a bottom quarter (`COLLISION_SHAPES.md` §5 3: 0x00 above row 8, 0x33 from row 8;
+  game-tested), so the floor probe still lands bodies on row 8, walls still stop at rows 9-15 and the head still bumps.
+  The walk check itself (lr 82455F74) gets the air only while the body stands on that cell: its Ybot (r28 at the call)
+  is row 7 of the same cell. A body passing the cell's side with a mid-body sample in rows 0-7 keeps the stock block,
+  which is all that stops it there (the wall probes free rows 0-8 of a bottom half; review round 2). The ground class
+  82454AA8 reads at the feet row (row 8) and still sees 0x33. Shots and other direct readers see air in rows 0-7 of a
+  script bottom cell. Cost: one relaxed load per cell read while no script cell exists (plus the hub's entry, on every
+  start with behaviour mods). With Extended collision on, its probe ports read the real byte themselves and the row
+  sits in front of its cell-read port. Game-tested (GT-1c, 6d6ed863): on a bottom row the player walks along and off
+  the end, and from the floor or a jump its side stops him like a full row (within 1 px; the proxy before it left him
+  stuck); the head bump was not tried.
 - **`hod.solid_clear(owner [, x0, y0, x1, y1]) -> n`**: this mod's cells of that owner (nil: the mod's own), all or
   those in the box, emptied; n cleared.
 - **`hod.cell(x, y) -> code, script` or nil**: what the cell read answers at (x, y) (0x03 off the grid) and whether a
@@ -3177,6 +3278,20 @@ first user.
   starts with zones in the level (game-checked); walking into another zone during the fight switches it away.
   Tests: test_bh_game `test_music_zones_script` (a thin floor zone holds the feet, one at the centre's height does
   not), `test_music_zones_old_proxy`.
+- **2026-12-05 (the user's request, from the 0.7.3 notes' known limit; reserve session, Opus):** a zone tested
+  only the feet, so one at head or chest height, or reached by a jump, never switched. New player fields
+  **`box_left`, `box_top`, `box_right`, `box_bottom`** (`hod.get`, `p.<field>`, WASM `get_num`): the body box
+  in world pixels, the Level Editor's frame, the game's own sums (`sub_82448730`'s): the position +0x8D4 / +0x8D8
+  plus the box +2432 left, +2436 top, +2440 right, +2444 bottom (`box_bottom` = `feet_y`; `x` / `y` are its
+  middle). The Music zones script (version 3) counts a player as in a zone when any part of that box is
+  (`box_right >= x`, `box_left < x + w`, the same for y: the box's edges are its last pixels), the last listed
+  zone winning as before, so every zone that held the feet still switches. Falls back to the feet on a proxy
+  without the box (2026-12-04's), and to `p.x` / `p.y` on an older one. Tests: test_bh_game
+  `test_music_zones_script` (zones at the feet, the middle and the head switch; one ending just above the head
+  doesn't; one beside the body once the box's edge reaches it), `test_music_zones_old_proxy` (both fallbacks).
+  Game-checked 2026-12-05 (Soma, body box x -4..4, y -40..-1): a zone above the head switched on a jump while the
+  feet stayed below it, one at chest height on walking in, none while standing under the high one
+  (game-test-results.md).
 
 # Dana's request 9: sub-weapons as Lua actors, `cast_fire` (HoD proxy session, 2026-12-02; `DANA_REQUESTS_START_HERE.md` item 9, third bullet; Opus; built)
 
@@ -3430,9 +3545,9 @@ cells, the bottom rows cut; rect i32[4] = cx, cy, w, h; the count, -1 for nil);
 4 hazard-platform) | 0x100 for water; rows i32[16], the top row first). `ceiling_push(x, y) -> f64` (NaN for nil, as
 `floor_push`) joins them, the last Lua-only terrain call.
 
-- **`hod.key(name) -> bool`**: held now (a key: or tapped since the last read, so a tap shorter than a frame counts once; best effort, as GetAsyncKeyState's low bit is shared by every reader in the process) and the game window in front (the foreground window's process is the game's).
+- **`hod.key(name) -> bool`**: held now (a key: or tapped since the last read, so a tap shorter than a frame counts once; best effort, as GetAsyncKeyState's low bit is shared by every reader in the process) and, for a key, the game window in front (the foreground window's process is the game's). A pad button needs no window focus (2026-12-05): it reads the pads this copy reads (`padmap::reads`): with the pad option `HOD_PAD=<n>` only pad n (with `<n>f` only while the window is in front or the launcher's owner block names this copy), without it any XInput pad 0-3, as the game itself reads pads in the background.
   Keys by name (F1-F24, letters, digits, NUM0-9, SHIFT, CTRL, ALT, SPACE, TAB, ENTER, ESC, BACKSPACE, INSERT, DELETE,
-  HOME, END, PAGEUP, PAGEDOWN, arrows) and XInput pad buttons (PAD_A ... PAD_RS, any of pads 0-3). User32 and XInput
+  HOME, END, PAGEUP, PAGEDOWN, arrows) and XInput pad buttons (PAD_A ... PAD_RS, the pads this copy reads, as above). User32 and XInput
   are found at the first call (no link change, no hook). The script does its own edge detection.
 - **`hod.collision_boxes() -> array`**: the last complete frame's registrations and queries (≤1024; one shape seen
   twice in a frame keeps its last place): kind, bounds, centre, `r` (circle), `quad` (8 numbers), the raw `flags`,
@@ -3826,7 +3941,11 @@ t 12.04-14.84 and false from t 15.09 on, the player not moving and no pad presse
 - **WASM:** `enemy_path(e i32, speed f64, flying i32, dst i32) -> i32` (`i(iFi*)`): 1 walk, 0 wait, 2 end, -1 none;
   always writes vx, vy as two f64 at dst (0 unless walking). A bad speed traps.
 - **Semantics:** one call = one frame of the path (`enemypaths.h path_step`: the same step the HoD proxy's integrate
-  hook and the Enemy Maker's `move path` use; pauses count calls). The script moves the enemy itself with
+  hook and the Enemy Maker's `move path` use). Since 2026-12-05 pauses are timed by the game's own frame time (the
+  dt the game's integrate last moved the enemy by), not by counting calls, so machines at different frame rates
+  pause alike. **The picture is the script's:** the path gives only the velocity; set the walk / stand animation
+  with `hod.enemy_sprite` when the state changes, or the enemy slides in the picture it had
+  (docs/research/ENEMY_PATROL_PATHS.md §8.1). The script moves the enemy itself with
   `hod.enemy_move`. The record comes from the level's kind file: a game mod's enemy is the row `*` (any name at its
   placement's spot), recorded AI-only, so the proxy never steers it (docs/research/ENEMY_PATROL_PATHS.md §8).
 - **Build:** bh_game_api.h `api_enemy_path` / `wapi_enemy_path` ask `bh_path_step`, which hodproxy.cpp points at
@@ -3871,3 +3990,528 @@ queued only from a player's update (in a stage), never on Character Select; the 
   and 13. In the stage after (stage00_00) `hod.sound` of a VX_DEATH cue answered true twice: queueing on Character
   Select keeps the banks for the stage. Note: the confirm is the colour picker's A, not the list's. Not tried:
   `cue_ja` with the Japanese voice setting; online (each machine plays its own confirm).
+
+# Voice language per character: `hod.voice_language` and the Voice language mod (voice-language session, 2026-12-05; the user's request; Opus; built)
+
+The user asked for English or Japanese voices chosen per character (bosses too) instead of the game's one switch.
+The game's switch is the word [0x8291CB84] (0 English, 1 Japanese), set from the profile at the Character Select
+confirm 82411E2C (from [0x82931B84] and profile setting 10), the title 8247B908 and boot 822217F8; the menus have no
+option for it. Setting it outright also changes the menu font (through [0x82931B84]), so the switch is never set for
+long. Its readers (every `lwz -13436` of the exe, Wrexxial v0.6.0):
+
+| Reader | What it chooses |
+|---|---|
+| 825912B8 (bank queue by path) | a file name beginning `VX_` / `VXJ_` becomes the switch's twin (`SEL` banks excepted), as ENEMY_SOUNDS_RUNTIME.md |
+| 825910F0 (bank queue by id) | the id table 0x828F5190 (64 rows {id, group, xsb index, xwb index}): group 2 rows are ids 10-29 in pairs, even English, odd Japanese (ALUCARD, SOMA, JONATHAN, CHARLOTTE, SHANOA, DRA, DEATH, BRONEL, ASH, PAPPET); the loader names xsb index k from 0x82105BE0 + k x 0x80 (8258FED8) |
+| 825919B0 (play by name) | swaps the cue's `VX_` / `VXJ_` to the switch's, then 82591818(name, 0); 825993B0 and 82599468 (the positional and voice plays by name) go through it |
+| 823DC320 (select voice) | the id pair of the character's `VX_<c>_SELECT` / `VXJ_<c>_SELECT` (both in SE_Presets, always loaded); 82591790 then plays it by name with 82591818 |
+| 824537B8 (a player's bank) | passed to its module's bank path (entry 274), which 825912B8 then swaps anyway |
+| 82477D00 / 82478148 | the online profile (copied out / restored) |
+
+Voice names carry a tag: banks `VX_SOMA`, cues `VX_SOM_ATK1` and `VX_SOM4_ATK1` (the colour variants), the select
+voice `VX_SOM_SELECT`; DLC `VX_JULIUS`/`JUL`, `VX_YOKO`/`YOK`, `VX_RICHTER`/`RIC`, `VX_MARIA`/`MAR`, `VX_CIMON`/`CIM`;
+host seats `VX_CH<seat>` / `VX_C<seat>_`; bosses `VX_DRA`, `VX_DEATH`, `VX_ASH`, `VX_BRONEL`/`BRN`, `VX_PAPPET`/`PAPET`;
+other enemies' voices in SE_Presets (`VX_MAJO_`, `VX_SUCB_`, ...). Getsu Fuma and Axe Armor have none.
+
+- **`hod.voice_language(tag, lang)`** (bh_sound.h; load only; 64 tags; `"*"` every tag not set; lang `"en"`, `"ja"`,
+  `"game"`; a later call replaces). A tag not set is tried without its trailing digits (`SOM4` -> `SOM`), then `"*"`.
+  A tag matches whole, so a character's bank tag and cue tag are two tags: Soma's bank `VX_SOMA` is `SOMA`, her cues
+  `VX_SOM_*` are `SOM`; set both (the Voice language mod does). With only `SOM` set, no Japanese bank is queued and the
+  swapped cues play nothing (the SB run B finding, 2026-12-05: not a fast-start bug; fast start with both: bank queued).
+  WASM `voice_language(tag, n, lang 0/1/-1)`.
+- **Hooks** (features.h, feature `behaviour`, only when a mod made a call): 825912B8 and 825910F0 run with the switch
+  set to the bank's language for that call only (one call at a time under a lock, nested calls on that thread allowed);
+  82591818 plays the name with its prefix swapped to the cue's language (82591818 only claims a cue slot and queues
+  the play, 825CE970 / 825CEA80, so a twin that isn't there is silent, as with the game's own setting). The host select voice (`select_voice`) takes `cue` / `cue_ja` by the seat's tag `C<seat>`.
+- **Risks, accepted:** another thread reading the switch while a bank call has it set (824537B8's path is swapped again
+  by 825912B8; 82477D00 could copy it into the online profile); a Japanese choice for a bank without a Japanese file
+  (a host mod without `VXJ_CH`) loads nothing, as the game's own Japanese setting does.
+- **The mod** (`tools/make_hodmods.py` `voice_language`, `tools/modloader/builtin/voice-language`): 21 options (the
+  format's limit is 24 from today, 8 before), one per row: Soma, Alucard, Jonathan, Charlotte, Shanoa, Julius, Yoko,
+  Richter, Maria, Simon, host seats 12-15, Dracula, Death, Astarte, Brauner, Puppet Master, other enemies and bosses
+  (`"*"`); each "The game's setting" (default), English or Japanese. Every character row is set ("game" too) so `"*"`
+  never reaches a character.
+- **Tests:** test_bh_events `test_voice_language` (the lookup, the refusals, the name parser),
+  test_voice_language.py (the mod, its rows and options, 24 / 25 options), test_hubmasks (88 functions),
+  test_hubfeatures. Game: see game-test-results.md.
+
+# Item icon merge, as built (follow-up 5 of v0.21 J; reserve session, 2026-12-05; Opus; built, offline tests)
+**What v0.21 G still added beyond 262d20d (item-icon-art + rom-icon chaining):** chaining already lets several icon
+recipes of one mod, and of every mod, add icons to the one base sheet (each run on the sheet as the mods before left
+it; the same icon in its cell is kept; a loader note when a package ships its own sheets). What it could not do was
+let two mods that picked the same cell both be on: the second was refused ("cell N is taken"), and its rows named the
+cell as a fixed number. That is the gap built here; the rest of G is left out or replaced:
+- **Built:** an icon with an id (`rom-icon` icon `"id"`, `item-icon-art` `"id"` ... `"id8"`; at most 64 per mod)
+  moves to the next free cell after its own when that holds another drawing (G's `prefer` = the icon's `cell`; G's
+  "lowest free cell" became "next free after it", so icons stay in the area the mod chose, above the game's cells).
+  `{"icon": "<id>"}` in table-edit params and `item_slots` `set` values is the cell this start gave it (the tested
+  number is the declared cell, so pins hold). Load order decides, so the same enabled set gives the same cells.
+  Code: `item_icons.place_icons`, the runs' `icon00_<sheet>.cells.json` output, `hodmod._overlays` (`icells`,
+  `plan["icon_cells"]`), `hodmods.item_step`. Test: `tools/hodlib/test_icon_merge.py` (G's acceptance 1, as built:
+  two mods on one cell over a sheet another mod changed, both icons in distinct cells, the other kept, the rows on the
+  moved cell, the same numbers on a second build).
+- **Not built (no consumer yet):** `behaviour/icons.json`, `hod.icon` / `hod.icon_info` and the WASM imports. No script
+  call writes an item or soul row at run time, so a script has nowhere to put a cell; rows get theirs at the start
+  build. When a row-writing call exists, give it the start's cells through a generated `hod.data` file (no new
+  native call needed) and add `hod.icon` then. G's acceptance 2 waits for that call.
+- **Left out:** the loader-owned `hod-icons` package (no official package ships sheets; the Mod Loader's note covers a
+  mod package that does); per-icon `fallback` cells (out of free cells is a clear refusal, as before); retiring
+  `sotn-card-icon` and G's acceptance 3 (Dana's Familiars port is no longer shipped, 2026-12-02); the run-time refusal
+  of literal cells (nothing writes rows at run time).
+- **Game check (owed, optional):** the row word and sheet pixels are checked offline; the game reads them as it
+  already does for the Jump Boots (cell 120). One run with two such mods would confirm both icons in the menu.
+
+# Base-module motions, and Charlotte's two mods on the API (v0.21 J follow-up 1; Behaviour API follow-up A, 2026-12-05; decided on Opus; game-checked CM1-CM5, 2026-12-05)
+
+v0.21 J left Charlotte's two built-in mods on code and memory patches and named what they still needed: `air_jumps`
+for the triple jump, `can_kick` plus her kick frames and a remap of her actions 45/46 for the jump kick. The remap
+had no call: `hod.motion_map` serves only a mod's own host character. This section adds the generic base-module
+motion write (v0.18 C / v0.21 D's JSON `"motions"`, built differently) and ports both mods.
+
+**The block's `"motions"`** (`.hodmod` `behaviour`; `hodlib/behaviourmod.py` `parse_motions`):
+`[{"base": "<template>", "action": n, "anim": value}]`, 0-16 entries.
+- `base`: a character host template's name (`tools/charhost/templates/<name>.json`), standing for the base game's own
+  character of that module ("charlotte", "soma", ...). Not a host character: a host seat has its own motions.
+- `action`: a motion id of that template's table (0 to its count - 1; 268 for Charlotte). Each (base, action) once.
+- `anim`: the `.opd` animation number (0-65535), or `{"overlay": <one of the mod's opd-append recipes>, "new_anim": k}`
+  (the number that recipe's k-th new animation gets in this start's file, as group writes take it), or an option map
+  `{"<option>=<value>": either of those}` (1-8 entries; an entry with no value for the chosen options is left out).
+- `hodlib/hodmod.py` checks the recipes and conditions when the mod is read and resolves the values at each start
+  (`plan["behaviour"]["motions"]`); the Mod Loader writes one behaviour.txt line per entry.
+
+**behaviour.txt `motion <template> <action> <anim>`** (`bh_loader.h`; decimal, action 0-1023, anim 0-65535, at most
+16 per mod, each (template, action) once). At load the template must be one this proxy has, the action inside its
+motion table, and no other mod may name the same (template, action): otherwise the mod is refused ("motion charlotte
+46 is also another mod's"). The Mod Loader refuses the later mod first (`motion_clashes`). The proxy carries the mark
+`hodmotions 1` (logged with the count: `<mod>: 2 base-module motion(s) (hodmotions 1)`); without it in the placed
+proxy the Mod Loader refuses a start with motion lines ("update the tools"), since an older proxy refuses unknown lines.
+
+**What the engine writes** (`bh_basemotions.h`, `features.h` `behaviour_base_motions`):
+- Every player object holds its own copy of its module's motion table, inline at entity+0x74, 8 bytes per motion
+  (word 0 the animation, word 1 flags), copied from the module image when the player is made (Charlotte's
+  `sub_831C1290` copies 268 entries from 0x831B2390) [code]. The game reads that copy when a state starts a motion.
+  So the copy is written, never the image (the old mod wrote the image before any player existed).
+- Each player update, right after `before_update` (where `hod.motion_map` writes a host seat's table), for every copy
+  (local and remote: a remote Charlotte's kick shows the same poses here): the player's module is matched with
+  `charhost.h base_template` (ctrl vtable at a template's rva plus its fingerprints; host seats 12-15 return none and
+  are left alone); the live entries for that template (mods not off) are written to word 0 when they differ.
+- One record per player object (8): what each changed word held before the engine's first write. An entry whose mod
+  went off gets its old word back, only while the word still holds the engine's value. A new object, or another
+  module behind the same address, starts a fresh record (its table is a fresh copy).
+- Word 1 is never touched. Nothing names a character.
+
+**The two mods** (`tools/make_hodmods.py`, scripts in `tools/modloader/builtin/charlotte-*`; ids and UUIDs kept, so
+players' toggles carry over; the shipped files are rebuilt with the tools):
+- **`charlotte-triple-jump` v6** (needs `behaviour`; no code writes): in `before_update`, each player whose
+  `p.character` is 7 (her module's id) gets `hod.modifier{player = p, stat = "air_jumps", add = 1}`, made again in
+  each stage (a modifier made after load is a stage rule). Landing, a new jump and the bounce give the jumps back
+  (the game's byte rules plus the engine's count reset on the ground); in water the count starts again on every
+  update (`move_air_jumps_ground`), so leaving water mid-swim leaves both air jumps, as v5 did.
+- **`charlotte-jump-kick` v5** (needs `behaviour`, `file-overlay`, `sprite-edit`; no memory writes): the same pattern
+  with `stat = "can_kick", add = 1` (her answer 0 + 1), and `"motions"` 45 and 46 = the recipe's new animations 0
+  and 1 (53 and 54 on the game's own sprite) with "Her own kick frames", her slide (16) with the test choice. The
+  sprite recipe and its option are unchanged.
+- Together: Down + Jump after the first air jump kicks and Jump alone takes the second air jump. The game check
+  showed the patched v5 + v4 do the same (state for state), so nothing changes for players here.
+- Versions 7 (triple jump) and 6 (kick) are the same scripts with Wrexxial v0.6.0 marked tested (2026-12-05).
+- **Differences from the patches, accepted:** the triple jump's count lives in the engine, not her code, so a host
+  character built on her template is not changed (v5's code rewrite reached every clone of her library); a full modifier
+  table (a soft limit) leaves that player without the change until the next stage. Builds: Wrexxial v0.6.0 only
+  (the behaviour engine's), not Dojutsu or v0.5.1, which the old versions listed.
+- **Tests (offline):** test_bh_loader `test_motions` (the line, the three load refusals, an off mod, the merge and
+  the records); `tools/modloader/test_charlotte_mods.py` (the shipped files are the builder's, the old UUIDs, the
+  start's motion lines for both choices, the block checks, clashes, an older proxy refused).
+- **Game check 2026-12-05 (CM1-CM5 PASS, CM6 owed):** side by side with the patched v5 / v4 (HEAD~1's tools), both
+  runs on the same dev proxy, in Chapter 1 and the water test level (`projects/zz_test_triple_water.json`), Charlotte,
+  one ViGEm pad, her controller's state read from memory every 2 ms. Details: game-test-results.md.
+  - CM1: the proxy boots; `charlotte-jump-kick: 2 base-module motion(s) (hodmotions 1)`, both mods loaded,
+    `base motions: 2 word(s) of player 0's motion table (template charlotte) written`.
+  - Motion words: new = her copy 45/46 = 53/54, the module image left at 30/29; patched v4 = image and copy 53/54.
+    Slide choice: 16/16 in both.
+  - CM2: two air jumps, the third refused, in both; landing gives them back. Water: every stroke allowed; swimming
+    out, the stroke that leaves the water and then two air jumps, the next presses refused, in both.
+  - CM3: straight and diagonal kicks enter the dive state (22) with the same frames as v4; the hit does the same
+    damage (6) and the same after-hit states. CM4: Down + Jump after one air jump, and after both, kicks, in both.
+  - CM5: the slide choice shows her slide pose at the kick, as v4's.
+  - CM6 (a remote Charlotte's kick frames on a second machine) needs two machines: owed. The proxy writes every
+    copy, remote ones too.
+- The patch code is gone from the builder (git has v5 / v4); `make_hodmods.py` keeps `TRIPLE_BUILDS`, which other
+  patches use.
+
+# Package sound banks and an honest `hod.sound` (proxy session, 2026-12-05; coordinator 14's task; Opus; built, game-checked 2026-12-05)
+
+Found in the Castlevania rom-sound game check (c94f64b): `hod.sound_bank` queued every bank as
+`D:\data\sound\<name>.xsb`, which the game opens only for its own files and the Mod Loader's redirects, so a bank in
+a mod's package (`package:`) never loaded, and `hod.sound` still answered true (the game plays a cue by name with no
+lookup: 82591818 only claims a cue slot; the audio thread looks the name up later, 825CDB84..825CDBB0).
+
+- **Where a bank comes from** (features.h `behaviour_bank_where`, behaviour/bh_soundfind.h): a game file or a file a
+  redirect serves (both `.xsb` and `.xwb`): `D:` as before. Else the HoD package folders (`HoDGameMod_NN`,
+  `HoDMod_NN`, `HoDEditor_NN`, `HoDMusic_NN`) under every `<user data root>\<profile>\58410a7a\00000002` (the game's
+  `--user_data_root`, else `<exe folder>\user`) that hold both files: exactly one package: queued on its mount,
+  `DLCnn:\data\sound\<name>.xsb` (the game's 8259B9C0(*0x8291D9D4, NN), as a DLC boss's voices are). None, or two
+  packages: logged, not loaded. A package the game didn't mount: logged once, not loaded. Decided once per bank.
+- **A bank that never loads:** 10 s of stage time after it was queued, a bank still not in the game's list is logged
+  once ("did not load").
+- **`hod.sound`:** before playing, the proxy takes the bank loader's mutex ([0x82930B10], 4 ms at most; banks are
+  added and freed only under it) and makes the audio thread's own lookup (every loaded sound bank's method 0 with the
+  cue name the game will look up, after the language swaps: `bhsnd::cue_as_played`). Found: played, true. In no loaded
+  bank: not played, false, logged (8 times at most). Not known (the mutex busy, memory unreadable): played as before,
+  but false. The game code it calls is checked once by its words (8259B9C0, 82657AA8, 82657AB0, 825CDB84); on a
+  mismatch it logs once, banks are queued on `D:` only (as before) and `hod.sound` plays as before but answers false.
+- **Tests (offline):** work\behaviour_dev\test_bh_soundfind.cpp (build_soundfind.cmd): the swaps, the lookup on a
+  fake guest (found, absent, unreadable, no call), bank names, package numbers, `--user_data_root` parsing, and the
+  package scan on a temp folder.
+- **Game checks (2026-12-05, all PASS; game-test-results.md):** SB1 boot check; SB2 a behaviour mod's `package:` bank loads (the log's "from package NN")
+  and its cue is heard, `hod.sound` true; SB3 a cue in no loaded bank: false and the log line, nothing played;
+  SB4 a `file:` bank and a game bank still play (true); SB5 a voice cue under each voice language answers true.
+  SB5 as run: Soma's voice true and heard in English; under `hod.voice_language("SOM", "ja")` set at load,
+  false, and nothing played: her Japanese bank was never queued in that fast-start chapter (a voice-language
+  matter; `hod.sound` answers what plays). The package bank was mounted as DLC14: for package 63 (the game's name).
+
+## A mod's sprites in its own package (2026-12-05, built; not tried in the game yet)
+
+Found in the Order of Shadows game check GT-1b (a470f627): `example-oos-art`'s package (HoDGameMod_63) held
+`data/oos/p_desmd.opd`, but the boot logged `behaviour-art: no art (data/oos/p_desmd.opd is not there)`: the art check
+asked only for a game file or a redirect (redirects.h `game_file`), and the load asked for the bare `data/...` path,
+which reaches only `D:`. Sprites now follow the banks' rule:
+
+- **Where a sprite comes from** (bh_art.h `art_check`, features.h `behaviour_art_package`, bh_soundfind.h
+  `file_packages`): a game file or a file a redirect serves: as before. Else the one HoD package folder (the same
+  folders as the banks) that holds the file: its frames are read from that file at boot and the log says
+  `art <path> (<n> frames, from package NN)`. In two or more packages: logged, not drawn (the game keys a sprite by
+  its bare file name, so only one of them could load).
+- **Loading it:** at the first request of a stage the package's mount name is asked for (the game's 8259B9C0, after
+  the same code check as the banks) and the preload gets `DLCnn:data/<path>`, the form the game's own resource paths
+  use (`"%s:data/enemy/dictionary/enemy_%03d.dds"`; Dana's Glyphs found `DLCnn:\data\...` crashes the loader). The log
+  line `art requested (attempt n) as DLCnn:data/...` shows it. A package the game didn't mount: logged once, not
+  loaded. The lookup by the sprite's names is unchanged.
+- **Tests (offline):** tools/hodproxy/test_artfind.cpp: the package scan on a temp folder (one package, two,
+  the same package under two profiles, official and misnamed folders, a folder named like the file) and
+  `--user_data_root` parsing.
+
+# Modder tools, as built (v0.21 J follow-ups 2-4; Behaviour API follow-up B, 2026-12-05; decided on Opus; built, not tried in game)
+
+v0.21 J listed v0.20 B-G, v0.20 I, v0.21 E and F as "to build" (follow-ups 2-4). Follow-up B built them in seven
+commits: 9115a9b (part 1: log columns, warnings, last 5 logs, live log, static name checks), 6720c3a (part 2: debug
+draws), c8bceb2 (part 3: WASM tracebacks), 4d465fd (part 4: input tools and `hod.trace`), 5c31cee (part 5: reload),
+12fdac4 (part 6: `hod.debug.record` and `hodtools test`), b23640c (part 7: `fields`, `hooks`, `stats`, `mark` /
+`measure`, `net`). Each call exists for Lua and WebAssembly (imports in `bh_api.h` `kImps`, mirrored in
+`tools/hodlib/wasmcheck.py` `HOD_IMPORTS`; Lua names dumped to `tools/hodlib/hod_names.json`). The engine headers
+(`tools/hodproxy/behaviour/bh_*.h`, named below) hold the full rules. Where this part and v0.20 / v0.21 F differ, this
+part wins. The modder-facing reference: `docs/HODMOD_REFERENCE_FOR_AI.md` 10.3, "Debug and modder tools".
+
+**Logs and warnings (v0.20 A, B; part 1; `bh_mod.h`, `hodproxy.cpp`, `tools/modloader/proxylog.py`).**
+- Built: each engine log line now has the tick and the owner after the time (`t=<frame> p<n>`, `-` for none), the
+  columns v0.21 J found missing. One `memory warning` line when a mod passes 75% of its memory cap (once per start);
+  one line per soft limit hit per start (the draw list's 512 draws, the draw buffer, 768 strikes).
+- Built: the HoD proxy keeps the last 5 starts' logs (`hodproxy.log`, `hodproxy.1.log` .. `hodproxy.4.log`); the
+  editor's Play start rotates them the same way (`enemyproxy.rotate_proxy_logs`; `hodproxy.prev.log` is gone).
+- Built: the Mod Loader's **Mod log...** tails the log live (`GET /api/proxylog`), filtered by mod, level and text,
+  with the older four logs to look back at.
+- Differs: no on-screen copy of a warning (v0.20 B's 3 s on screen); warnings are log lines only. Per-handler budget
+  warnings stay as v0.21 J found them (the per-frame 75% `budget warning`).
+
+**Static `hod.*` name checks (v0.20 F "Build-time checks"; part 1; `tools/hodlib/luanames.py`).** Every
+`hod.<name>` and `hod.<table>.<name>` a mod's Lua spells out is checked against `hod_names.json` (the engine's own
+tables, dumped by test_bh_api and written by `gen_hod_names.py`). Warnings, not errors: at Add in the Mod Loader and in
+`hodtools check`. Option names inside a call's table are not checked statically; the engine still raises on an
+unknown key at run time.
+
+**Debug draws (v0.20 C; part 2; `bh_debugdraw.h`).** `hod.debug.box` / `line` / `point` / `text` / `watch`, WASM
+`debug_box` / `debug_line` / `debug_point` / `debug_text` / `debug_watch`. As v0.20 C, with these facts:
+- Debug mode only (off: false / 0 before any argument check, so a shipped mod may keep them; `record`, `mark`
+  and `measure` check their arguments first). Only from a player's
+  own update (elsewhere false). This frame only.
+- Cap: 256 debug draws a frame **per player** (each text one), inside the draw list's 512 draws and 2048 quad
+  corners; past it false and one limit line. `watch`: 32 names a mod, values cut at 48 characters, a column per mod.
+- `opts.space`: "world" (stage pixels) or "screen" (a 1280x720 view of this machine's camera).
+- The art is the `debug-font-art` sprite (`p_dbg00.opd`: an 8x8 white block and a 5x7 font, glyphs 32-126), which the
+  Mod Loader serves whenever a script mod that is on has Debug on (`hodmods.py add_debug_art`); a debug-mode mod
+  takes it as one of its 16 sprites at load. Until the stage has it loaded the calls return false. Text: printable
+  ASCII, at most 128 characters, lower case drawn as upper case.
+- Not built: v0.20 C's built-in visualisers and `hod.debug.show` (v0.21 J: replaced by `hod.key`,
+  `hod.collision_boxes`, `hod.cells` and the Hitbox overlay mod).
+
+**WASM tracebacks (v0.20 B; part 3; `bh_wasmtrace.h`, wasm3 patches in `vendor/apply_wasm3.py`).** Up to 16 frames
+after a trap, innermost first, `at <name> [func n] @0x<file offset> <file>:<line>`, then the rest's count. Names from
+the name section (else `func[<index>]`); `file:line` from `files/behaviour/<id>.wasm.map` (at most 1 MB, the single-line
+form wasm tools write; a malformed map is logged and ignored, never a reason to refuse the mod; the Mod Loader carries
+it into the engine's folder). Differs: the compiled (AOT) tier records no frames, so a debug-mode mod always runs on
+wasm3, and a trap on the compiled tier says to turn Debug on. wasm3 is built with `d_m3RecordBacktraces=1`,
+`d_m3EntryKeepsFrame=0` (native stack per call level unchanged).
+
+**Input tools (v0.19, v0.20 I, v0.21 E; part 4; `bh_inputsup.h`, `features.h behaviour_input`).** This machine's
+players only (a remote copy: nil / false); not debug-only.
+- `hod.input.history(p [, n])` (WASM `input_history(p, out, n)`): the last 1-16 reads, newest first, held and pressed
+  as the native update saw them (after the handlers, suppress, holds and inject).
+- `hod.input.inject(p, buttons, reads)` (WASM `input_inject`): bits added to held for 1-3600 reads; pressed on the
+  first read where the previous one didn't hold them (v0.20 I said "on the tick it's injected"), released on the read
+  after the last. The latest call wins (any mod); 0 buttons or 0 reads ends it.
+- v0.20 I's `hod.input.combo` is built as `hod.input.hold_for{player, first, with, window, when}` (v0.21 E's name),
+  plus `hod.input.release(handle)` (WASM `input_hold_for`, `input_release`). `window` 1-3 reads; `when` is required
+  (`{airborne = true}` or `{states = {...}}`, 1-8 states), so a ground press is never delayed; `first` / `with` are
+  "jump" (0x10), "down" (0x8) or masks with no bit in common. 16 holds at once. A released handle or a mod going off
+  delivers a held-back press at the next read (never lost, never doubled). This is the kick's input-order fix
+  (CHARLOTTE_MODS draft §5.4); `examples/script_features/input_tools` shows it. Not moved into Charlotte's jump-kick
+  mod yet (that is the Charlotte area's choice).
+- Order in a read: the `input` handlers, suppress, holds, inject, then the read is recorded for history.
+- Not built: `hod.input.claim` (v0.2 / v0.7 A).
+
+**`hod.trace` (v0.19, v0.20 D, v0.21 F; part 4; `bh_trace.h`).** `hod.trace{player, fields, state, next_state,
+ticks}` (WASM `trace(p, names, len, ticks)`, names comma-separated): one log line per update of p for 1-600 updates
+(default 60; 0 ends it), at most 16 fields (`state` / `next_state` count). Differs from v0.20 D: players only (any
+player, remote copies too), not any handle; fields are hod.get's player reads (not the game-call ones `int`, `atk`,
+`weapon_atk`), the mod's host character's fields, and the character module's template fields (`state`,
+`air_mode`, `grounded`...), for native players too (their module found by fingerprint). `anim`, `frame`, `velocity`
+are not separate names. One trace per mod and player; 16 at once. Not debug-only.
+
+**Reload without restarting (v0.20 F, v0.21 F; part 5; `bh_reload.h`, `behaviourmod.py`, the Mod Loader).**
+- Built: the Mod log dialog's **Reload** (no hotkey) for this start's script mods with Debug on. It takes the mod's
+  `.hodmod` as it is now in the Mod Loader (not only unpacked mods: v0.20 F's "working folder" rule is dropped),
+  writes its scripts and data again into `HOD_FEATURE_DATA\behaviour\<id>\` (behaviour.txt kept) and a request line
+  `<id> <n> <stage|now>` into `behaviour\reload.txt`. The engine reads it at each stage start and, while a stage runs,
+  every 30 global frames when a mod is in debug mode. The behaviour block's `"reload"`: `"stage"` (default) or
+  `"now"`.
+- Under the mod's lock: off, the fail-closed undo plus its menu rows, clips, anchors, input masks and solid cells; the
+  Lua state and WASM runtimes closed in place and data freed; `hod_init` and the scripts' top level run again; on
+  again, `store("loaded")` delivered again. The record, rows, seats, enemies, motions, sprites and store stay.
+- Refused (the old scripts run on; one `<mod>: reload <n>: ...` line, shown in the dialog): online, not debug mode, a
+  changed manifest (the Mod Loader names what: scripts, data files, rows, items, enemies, characters, motions, pure
+  functions, Debug switch...), host characters, pure functions, motion lines that failed at the start. `"now"` is
+  refused for base-module `motions` or host state hooks and reloads at the next stage start (v0.21 F also named
+  `slot` and `condition` checks: those are not in this engine). Failed (off until a new start): new scripts that need
+  a game hook the start didn't install (the word search, the WASM imports, a new `hod.sprite` path).
+- v0.21 F holds: scripts and data only.
+
+**`hod.debug.record` and the offline runner (v0.20 F, v0.21 F, v0.22 H; part 6; `bh_record.h`,
+`tools/hodlib/modtest.py`, `tools/hodmodtest/runner.cpp`).**
+- `hod.debug.record{player, events, ticks}` (WASM `debug_record(p, events, len, ticks)`): debug only. One player's
+  events (those holding p's handle or no player), their arguments, the fields of p the handlers read (at most 32 a
+  step) and the answers to `input` and `hurt`, as JSON lines `record <n>: {...}` in the mod's log (begin, steps
+  `{"u", "ev", "args", "reads", "answer"}`, end). Caps as v0.21 F: 600 updates, 256 KB a recording; 8 recordings at
+  once, one per mod. Ends: ticks, bytes, replaced, ended, stage, player, off. Differs: it goes into the mod's log
+  (the 1 MB debug cap applies), not a file of its own in the logs folder.
+- `hodmod test` is built as **`hodtools test <mod folder | .hodmod>`** (`--tests`, `--test`, `-v`), and
+  `hodtools test <mod> --from-log <log> [--record N] [--out FILE] [--no-log]` turns a recording into a test (the
+  lines the handler that started the recording logs after the call, at the begin's tick, are no step's). The
+  runner is the real engine (the proxy's headers, Lua and wasm3) with a mock game and one local player
+  (`hodmod_test.exe`, built by `tools/hodmodtest/build.cmd`, a dev tool never shipped in a `.hodmod`); each test is a
+  fresh load in debug mode. Steps: `update`, `input`, `hurt`, `stage_start`, `stage_end`, `spawn`, `state`;
+  expectations on answers, fields, calls, log lines and the mod going off. Events it can't drive (hit, attack, cast,
+  an enemy's) are listed as `skipped` in a converted recording. Net messages loop back as received.
+- Differs from v0.22 H: no `"store"` in a test (an unknown key is refused); the mod gets no test store offline.
+  Stats: `-v` prints each handler's stats ("end stats").
+
+**`hod.debug.fields`, `hooks`, `stats`, `mark` / `measure`, `net` (v0.20 D, E, G, v0.21 C; part 7; `bh_debugx.h`,
+`bh_dbgstats.h`).**
+- `fields(h)` (any mode; WASM `debug_fields`, JSON, 4 KB with a cut list ending "..."): every catalogue field of h's
+  kind that hod.get reads, value now and whether hod.set may write it for this mod; 128 fields at most.
+- `hooks(base)` (any mode; WASM `debug_hooks`, length 0 lists the bases, -1 an unknown base): the template's
+  fingerprinted functions (constructor, try_hurt, no_floor, martial_query, voice_silent, start_motion, slot_accept)
+  ok / missing / unchecked, checked in a host seat's clone, else a base-game player module this start met (met by an
+  air_jumps / can_kick / air_backdash modifier, a template field read: `hod.trace`, `hod.input.hold_for`'s `when`, or
+  base-module `motions` on a player of it). On a title-update base module (Soma, Charlotte, Shanoa, Jonathan, Alucard,
+  Axe Armor) only constructor and try_hurt have fingerprints; the others read unchecked (game check 2026-12-05). Differs:
+  v0.20 D's "catalogue entries for a base module" are the host templates' fingerprints (no base-module catalogue).
+- `stats()` (any mode; WASM `debug_stats`, JSON, 16 KB, `"cut": true` when cut): per handler (80 rows, the last
+  "other") calls, instructions last / max / total, CPU ms last / max; memory, limits used, queue, overruns, limits hit.
+  Counted for every outermost entry in any mode. Differs: no Mod Loader debug panel; in debug mode each stage end logs
+  one `stats:` line (the three costliest handlers, memory), which the live log shows.
+- `mark(name)` / `measure(name)` (debug; WASM `debug_mark`, `debug_measure` -> f64 instructions, NaN none): a span in
+  one handler entry, 16 names a mod (1-23 characters); min / avg / max logged at **each stage end** (v0.20 E said "the
+  end of the start"), then reset. WASM's measure gives instructions only (Lua also CPU ms).
+- `net([on])` (debug; WASM `debug_net`): every net message the mod sends (sent or not, and why) or receives on this
+  machine goes into the log. What is sent does not change.
+
+**Owed in game (none tried yet):** a boot check of the dev proxy with parts 1-7 (HOD_PROXY_START_HERE §8.5); then
+`examples/script_features/debug_tools` (draws in world and screen space, watch), `input_tools` (the hold in the air,
+history and trace lines), a WASM trap with a `.wasm.map`, Reload of a Lua and a WASM debug mod ("stage" and "now"),
+a debug-mode recording replayed with `--from-log`, `debug_inspect` on a real Charlotte seat / player module (hooks
+"ok"), and `hod.debug.net` between two machines.
+
+# v0.31: borrowed moves, the characters entry's `"borrow"` (Build a character v2, 2026-12-05; coordinator 14's task; `CHARACTER_PARTS_DESIGN.md` §9; Opus; built, not game-checked)
+
+A host character can run another player module's own native state (a "donor" state: Simon's whip, Charlotte's
+attack) in one of its script slots. The proxy loads the donor's module through the game's own loader, builds the
+donor's state object for the host's ctrl the way the donor's init does, and puts it in the slot. Nothing per character
+is compiled in: which module, which state, the ctrl fields and the remap come from the mod's data; how each module
+builds each state object is read from the 12 modules' code by a generator.
+
+- **Key** (`characters.json` entry, optional): `"borrow": [{"name": id, "from": a template name or its character id,
+  "state": n, "fields": {"<ctrl offset>": n}, "remap": {"<donor state>": a host state number or a name},
+  "attack": 0}]`.
+  - `name`: a script-state id (a-z, 0-9, -; up to 40), not also in `"states"` and not declared by `hod.state`. It is
+    what `hod.set_state` / WASM `set_state` and remap targets take; the slot's number works too.
+  - `from`: `"simon"` or `10`, etc. (the 12 templates). `state`: the donor's native state, 1-53.
+  - `fields` (at most 8): ctrl words (big-endian 32-bit) written at each enter of the borrowed state, the host's own
+    values put back once the player leaves it. Offset in hex (`"0x260"`) or decimal; 8 up to the host's ctrl size - 4,
+    a multiple of 4; not the state slots (0x5C-0x133) nor the state words 556-595. Values: whole numbers (negative
+    ones as two's complement).
+  - `remap` (at most 8): while the player is in this borrowed state, a setState the donor's code asks for with that
+    id becomes the target: a host native state number (1-53, not a script slot), or a script-state / borrowed name
+    (resolved once the scripts declared their states; an unknown name refuses the load). Use it for the donor's own
+    follow-up ids (Jonathan 23-25 -> 43, Julius -> 39/40, Richter -> 42, Shanoa -> 37, Maria 38/39), which mean other
+    things in the host.
+  - `attack` (optional, 0 or 1; added 2026-12-05 after GT-1b): the donor state is one of the game's weapon attacks
+    (the base attack code, state 23 with ctrl+0x260 = kind), and its enter starts the exe's attack record for that
+    weapon kind (below). Without it a borrowed weapon attack is cut after a few frames and does no damage
+    (`CHARACTER_PARTS_DESIGN.md` §9.5). Anything else (2, 0.5, a string, true) refuses the load.
+- **Limits:** at most 4 borrows per character (fewer on a host with fewer slots). Borrow k takes the host template's
+  slot `nslots - 1 - k` (the last ones, from the top down); script states keep theirs from the first one up, so
+  borrows and script states together are at most the template's slot count. A parse error refuses the mod's load with
+  the reason. The layout tag of the state record mixes the borrows in (both machines must have the same moves).
+- **At each set-up of the host player** (its first update in a stage; charhost.h `borrow_setup`, before the engine's
+  own slots), per borrow, logged as `behaviour: borrow: seat N: <donor> state S in slot K (fields n, remaps m)`:
+  1. **The donor's module:** loaded once per game session (charhost.h `donor_load`): its record in the character
+     table ([0x8291D968], 808-byte records, +0 the id, +5 the path), XexLoadImage's wrapper 826565F0(path, 0), its
+     image checked at the template's base (the constructor's and TryHurt's fingerprints), and, when its allocator word
+     is still 0 (no player of it yet), its factory: 82656568(handle, 1) then factory(82441500, 8245BE70), as the stage
+     start does. The handle is kept per template: later stages, seats and borrows reuse it; no second load.
+  2. **The object:** from `charhost_borrow.h` (generated by `tools/hodproxy/gen_charhost_borrow.py` from the module
+     images: the init's allocator call's size, the constructor it calls, the init's own stores into the object after
+     it, its vtable, and the highest ctrl offset at or past 0x348 the state's code uses). Allocated through the donor's
+     allocator word (it must equal the host clone's: the host's teardown frees all 54 slots through its own free word),
+     zeroed, the constructor (obj, host ctrl), the init's stores, then a per-seat copy of the donor's vtable whose
+     enter and exit words are the engine's thunks (`char_borrow_enter` / `char_borrow_exit`: the fields, then the
+     donor's own function); the update word and the rest are the donor's.
+  3. **Again on the same ctrl:** a slot that already holds this borrow's object is kept (no second object). Each new
+     player object gets one object per borrow, freed by the game's teardown with the engine's own slot objects.
+- **Refused** (one log line `behaviour: borrow: seat N: '<name>' (<donor> state S in slot K) refused: <why>`; the slot
+  gets the engine's empty script state, whose enter goes to idle; the mod and its other borrows go on): the donor's
+  DLC not installed or the loader failing, its image not the template's at its base, no factory allocator, a state the
+  generator could not read, a donor state that uses the ctrl tail (≥ 0x348: Jonathan, Julius and Richter's 23-25,
+  Richter's 1 and 37-39) on a host of another template (past an 840-byte ctrl, or the 844/848-byte host's own private
+  field), a field past the host's ctrl, an allocator unlike the host's, the slot holding another object.
+- **Fields:** written by the enter thunk (every copy: the remote copies run the donor's code too), the host's values
+  saved once per stay; put back by the exit thunk once that left the state, else before the next update or after this
+  one (charhost_before / charhost_after) as soon as ctrl+572 is another state or ctrl+580 asks for one.
+- **Attack record** (`"attack"`; charhost.h `borrow_attack_start`): the enter thunk, on this machine's player only
+  (ctrl+556 = 1), before the donor's enter and after the fields, does what the exe's own attack input (TryAttack
+  82450860) does once the ctrl took an attack: player+2476 = kind, the attack direction 82451610(player), +2736 = kind,
+  +2728 = 1, +2496 = 0 (not a combo). The game's own code then runs the attack: the weapon swing (82450FA8, per frame
+  while +2476 < 2) renews the swing's hit record (+2480-2492) at the state's phase 1 and builds the weapon object from
+  the host's equipment (+2504), the player update (824470B8) keeps the ctrl's cancel lock (entry 113) set while +2476 is
+  not 6, and the donor's own reset (phase 3) ends it (+2476 = 6). A hurt and the return to idle (82447D40) put it back
+  too, as for the game's attacks. Remote copies get +2476 from the owner's PAMA record (824626F0). The exit thunk
+  doesn't touch it (a native attack chained from the borrowed one has already set its own record when the borrowed
+  state's exit runs). The swing's weapon and its damage are the host's equipped weapon's (kind 0 the main hand, 1 the
+  sub), as for any attack of the host's.
+- **Remap:** in the clone's setState thunk (installed when a borrow has remaps, with or without `held` rules), and
+  before each update for a next state the donor's code wrote through its own setState (a `bl`, not the clone's vtable
+  word). Logged once per seat.
+- **Unload:** not at stage end. XexUnloadImage's wrapper is 82656530 (r3 the handle), but stage_end fires before the
+  game's own leave while the players may still update with the donor's objects in their slots, so the module stays
+  loaded for the session (one reference, one load per module; the wrapper only drops a reference this code just took
+  when the image then fails its checks). Memory: the module's image and one factory ctrl per donor module.
+- **What is borrowed:** the donor state's enter / update / exit code and the code it calls in the donor's module, its
+  motion ids (read from the host's motion table: the host's `motions` / charbuild must map them), its native hit and
+  damage. **What isn't:** the ctrl vtable calls the donor's code makes go to the host clone's entries: the voice
+  picker (entry 279), the character-id calls (143/144/287) and the private input entries (36/37) run the host's code,
+  so id-dependent branches take the host's path and voices are the host's. The donor's weapon art and resources (a
+  weapon object's sprite, entry 152) are not loaded for the host. The donor init's stores after the object went into
+  the slot, if any, are not repeated.
+- **Online:** the donor module must be on both PCs (the same DLC); both machines build the object and remap the same
+  way; the state record's layout tag differs when the moves differ (refused, as before).
+- **Tests (offline):** work\behaviour_dev\test_bh_char.cpp `test_borrow` (the parse, both "from" forms, field order and
+  values, remap by name / number / script state, no remap outside the state or with the mod off, set_state targets,
+  16 refusals at load, the generated Simon 23 and Jonathan 23 rows; `"attack"` kept, none -1, three refusals);
+  work\behaviour_dev\test_charhost.cpp `test_borrow` (the enter thunk: with `"attack": 0` the record's four words
+  and the direction call before the donor's enter; a remote copy writes none); tools\charhost\test_nativemoves.py
+  (check_borrow takes 0 / 1, refuses 2, 0.5, true); `gen_charhost_borrow.py --check`.
+- **Game checks owed:** B1 boot check; B2 Soma host with Simon's 23 (`"fields": {"0x260": 0}`) entered by
+  `hod.set_state(p, "<name>")` from an input claim: the loaded and set-up lines, the swing plays (motion 0xBB),
+  it hits and does damage, back to idle; B3 a second stage: no second "loaded" line, the set-up line again, no crash at
+  stage end; B4 a remap target taken; B5 a refused borrow (Jonathan 23 on Soma) logs and the slot goes to idle;
+  B6 a real Simon player in the party with the borrow across two stages; B7 online, two PCs;
+  B8 (`"attack": 0`, 2026-12-05) Simon, Charlotte and Axe Armor 23 borrowed by a Soma host: each swing lasts its full
+  motion (about 0.33 s, not 4-6 frames), hits a penned enemy every time it connects (not only once after a plain X),
+  the attack can't be cancelled by moving; note what the weapon object draws.
+
+# Strike repeat keys 0-127 (strike-keys session, 2026-12-05; coordinator 14's task, the user's question about key 4; Opus; game-checked 2026-12-05)
+
+- **`hod.strike{..., key = k}` takes k = 0-127** (was 0-3); `strike` and `strike_target` (WASM) too. Strikes with one
+  key share a target's repeat immunity, as before. A key out of range, or not whole, still raises in Lua ("key must be
+  a number from 0 to 127" / "key must be a whole number from 0 to 127") and traps in WASM; no key (nil, -1) leaves the
+  collider's byte at the init's 0, as before.
+- **The collider byte** (+0x9F): keys 0-3 stay 0xFC-0xFF (unchanged: same immunity sharing as older proxies); keys
+  4-127 run down from 0xFB to 0x80 (`bh_strike.h` `strike_key_byte`, `kStrikeKeyMax`). 128 keys, 128 distinct bytes.
+- **What the game does with the byte** [code, the v0.6.0 recomp]: 82484180 (the collider submit) reads +0x9F
+  (`lbz` + `clrlwi 24`) and passes it to the shape registration 823C4C40, which keeps it as a word at request +40. On
+  a hit, 8224E4E8 picks the target's history table: one per attacking owner (+0xA4 of a collider, the object itself
+  when its flags +8 have 2) only online with two or more players (8243F6D0) and an owner whose +2352 isn't 1;
+  otherwise one shared table (and a seventh for an attack with no owner). The entry key is
+  `(key & 0xFFFF) | team`, team from the request flags (flags & 1 -> 0x80000000, & 2 -> 0x40000000, & 4 ->
+  0x20000000); a match whose byte +4 is set refuses the hit, else 8224AEA0 adds or refreshes `{key, 1, repeat}`.
+  **0 is not special**: it is the key most of the game's attacks use. "Type" isn't part of the key.
+- **The game's own keys** [code]: 262 calls of 823C4C40 pass 0 (143), a collider's +0x9F (118) or, in the player attack
+  8244A450, the player's character module (+2340) method +976 (else 0). The +0x9F writers give the constants 0, 1 (822236B0),
+  16 (82487EF8's type dispatch: `0 | 16`) and 32 (7 sites), or copy another collider's byte; the shot wrapper's byte
+  is pushed into the shot module (+0x209) and back (no shot module calls its own setter); the whip setup 8246F5C0
+  copies its weapon object's +0x68. No constant above 32. **Not read:** the values behind the module method +976
+  and the weapon object's +0x68 (data); the old compiled Familiars used 0xFB and 0x80-0xBF in the game without a
+  clash reported. So 0x80-0xFF is the free range as far as the code shows; a clash would only share a repeat window.
+- **Online and replays:** the key never leaves the machine. A strike resolves on its caster's machine; a mod's net
+  message carries whatever the mod sends (Uranus' ally heal is made again on each machine with the mod's own key).
+  An older proxy refuses keys above 3 (the mod's error), so a mod that uses them needs this proxy on every machine.
+- Code: `bh_strike.h` (`kStrikeKeyMax`, `strike_key_byte`, the Lua check, `wapi_strike` / `wapi_strike_target`),
+  `features.h` `behaviour_strike_one`. Tests: test_bh_game (step 10: keys 4, 127, 0 reach the game; -1 / 128 / 1.5
+  raise; the 128 bytes distinct and >= 0x80, 0-3 unchanged; WASM boxes: keys 127 and 4), the Nathan host proofs'
+  checks. Offline runner: Dana's Nathan (v11) with Uranus + Salamander: the summon's view strike (key 4) and its
+  particles strike; before, `key must be a number from 0 to 3` turned the mod off.
+- **Game check PASS** (2026-12-05, lock slot 27): Dana's Nathan v11 through the Mod Loader, Uranus + Salamander, RB:
+  the summon ran about 7 s, two penned enemies lost HP (5000 -> 4772 each), no error, the mod stayed on.
+
+# Saved equipment and the save's items with no player: `hod.saved_equip`, `hod.owned(nil, ...)` (Dana's request, 2026-12-04; built, compiled, not tried in the game)
+
+- **Why:** the host Nathan's Attribute cards show their pair with the equipped Action card through `hod.item_text` /
+  `hod.menu_footer` (DSS gap 6 part 2). In a stage his script reads `equip.12` and the card counts off his player. On
+  the menus before a stage no player exists: the `menu` event for that equipment screen (screen 3) names none (his
+  v11 logs `menu screen 3 hands over nil nil`), so the rows kept whatever the last stage set, or the cards' own text
+  in a fresh start, and a change of Action card there never showed. The compiled nathan-dss feature (nathan.h E7/E8,
+  now `HOD_RETIRED_NATHAN`) read the save model at each query instead: the loadout at save + 0x28 + (character - 1) x
+  60 and the inventory bytes at + 0x3E8.
+- **`hod.saved_equip(character, slot) -> item or nil`** (WASM `saved_equip(character, slot) -> i32`, -1 nil):
+  character 1-16's slot 0-14 in this machine's save model (82224948's word; the equipment screens' commit 823EBCC8
+  and the setter 8245A400 both write it), a plain read as G5's (`gc::game_object`, no call), any time; 0 an empty
+  slot; nil (-1) before the game object is made. A bad character or slot raises (WASM traps). `GameBridge::saved_equip`
+  (features.h `behaviour_game_saved_equip`).
+- **`hod.owned(nil, item)` / `hod.owned(nil, kind, index)`**: this machine's save inventory with no player (the
+  inventory is one for every character); a player still has to be this machine's. WASM `owned(0, kind, index)` now
+  answers for the save instead of trapping.
+- **Use (the host Nathan's menus):** on each `menu` event with no player of his, `hod.saved_equip(id, 12)` (the Action
+  card) and `(id, 8)` (the B sub-weapon for Item Crash's cost), `id` = `hod.data("characters").nathan.id`, and
+  `hod.owned(nil, card)` for the pair level; the rows are set before the description and footer are drawn (the `menu`
+  event fires before the footer).
+- **Checks:** clang `-fsyntax-only` of hodproxy.cpp with the release build's flags (build.cmd) is clean; no test run
+  here (the tests weren't run on this machine). wasmcheck.py knows `saved_equip` `i(ii)`.
+
+# `hod.cast_skill`'s direction: the game's facing word (Dana's report, 2026-12-04; built, compiled, not tried in the game)
+
+- **Symptom:** Nathan v11's Pluto + Serpent makes its second sub-weapon with `hod.cast_skill{kind = "subweapon", index,
+  level, dir}`. Facing left it flew left; facing right it also flew left, with `dir` 1 and with 0 (0 is turned into
+  the player's facing, 1, by `cast_skill_now`).
+- **Cause:** the skill factory 82487EF8's r7 is the game's facing word, not a sign. The native cast 8244CA98 stores the
+  character's vt+648 answer at launcher +88 and 8246FB18 passes it as r7 (0 right, 1 left). The sub-weapon spawners
+  (82488250 by index) read it as non-zero = left: 8248B820 (axe) sets flag 2 only when it is 0 and picks its art by
+  `== 1`; 82529F28 stores (dir != 0) at +380, 8250E3B0 (Bible) at +388. `behaviour_game_cast_skill` passed the API's
+  1 / -1 unchanged, so every object faced left.
+- **Fix:** `behaviour_game_cast_skill` passes `r.dir < 0 ? 1 : 0`. The API is unchanged (1 right, -1 left, default the
+  player's facing). `hod.spawn_shot` (`behaviour_game_spawn_shot`) still passes its `dir` as it was: its users are
+  enemy kits' shot modules, which were not checked here and work as they are.
+
+# The `death` event and the "first" log lines (Catacombs online leftovers, 2026-12-05; coordinator 14's task; Opus; built, not game-checked)
+
+GT-2c2 found that `behaviour: first death (thread n)` printed for a player's death, so it could not show Cerberus's.
+**The API is as designed:** `death` (and `dying`, `hurt`, `hit`, ...) fires for every death of every object it covers,
+every time, in every stage. Only the proxy's log line is once: `ev_note` (`bh_events.h`) prints
+`behaviour: first <event> (thread n)` the first time each event fires in the process, for any kind of object and any mod.
+It is a boot diagnostic (the hook runs, on which thread), never evidence that one object died.
+
+- **For tests, a per-enemy line:** a declared enemy that starts dying logs
+  `behaviour: enemy <id> dying (<n> this stage run; x <x>, y <y>)` the first time in each stage run (stage start to
+  stage end, `g_stage_gen`), then at each power of two of its count in that run (2, 4, 8, ...). So "Cerberus died, once"
+  is `enemy cerbs dying (1 this stage run ...)` and no `(2 this stage run` line. `features.h`
+  `behaviour_enemy_death_note`, called where the thunk asks the mod's `dying` answer (once per object's death). Logged on
+  every machine that runs the enemy (host and guests).
+- A mod that wants its own evidence logs from its filtered `dying` / `death` handler (`hod.log`).

@@ -88,7 +88,7 @@ The parser is `parse_manifest` (`hodmod.py:836-1162`). Unknown top-level keys ar
 | `requires` | no | list of up to 32 mod ids | "needs the patch X on too". |
 | `conflicts` | no | list of up to 32 mod ids | "can't be on together with X". |
 | `loader` | no | `{"max_stages": 32-99, "max_packages": 31-99, "shared_chapters": bool}` | Parsed and checked, but unused: the Mod Loader applies none of these limits, and it never gives two chapters one number, whatever `shared_chapters` says. Leave it out. |
-| `options` | no | up to 8 (below) | Choices the player makes with the gear button. |
+| `options` | no | up to 24 (below) | Choices the player makes with the gear button. |
 | `builds` | no | up to 16 (section 5) | Game builds the mod was made and tested for. |
 | `overlays` | no | up to 64 (`MAX_OVERLAYS`; section 7) | Game files the mod changes or adds. Needs `file-overlay`. |
 | `resources` | when `needs` has `resources` | object (section 9) | Files to take from the player's own disc or ROM. |

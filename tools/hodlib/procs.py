@@ -74,10 +74,17 @@ def _linux_processes(proc="/proc", readlink=os.readlink):
 
 def start_detached(cmd, cwd=None, **kw):
     """Start a program that must outlive the tools (the game): detached, and out of the job object HoD Tools.exe
-    runs the tools in (closing that window ends the tools, not the game). Where the job forbids that, without."""
+    runs the tools in (closing that window ends the tools, not the game). Where the job forbids that, without.
+    HOD_START_NOACTIVATE=1 in this process's environment (test harnesses: work/mi_harness.py): the program's first
+    window shows without taking the focus (STARTUPINFO SW_SHOWNOACTIVATE), so tests run while the user types."""
     import subprocess
     if os.name != "nt":
         return subprocess.Popen(cmd, cwd=cwd, start_new_session=True, **kw)
+    if os.environ.get("HOD_START_NOACTIVATE") == "1" and "startupinfo" not in kw:
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 4   # SW_SHOWNOACTIVATE
+        kw["startupinfo"] = si
     flags = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     try:
         return subprocess.Popen(cmd, cwd=cwd, creationflags=flags | 0x01000000, close_fds=True, **kw)   # CREATE_BREAKAWAY_FROM_JOB

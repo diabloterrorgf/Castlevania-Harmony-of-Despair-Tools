@@ -2102,11 +2102,20 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
     // engine leaves them alone)
     if (g_program.mode == MODE_REPLACE) {
       // its own think would have shown it (a zombie rises from the floor, showing part 0 and turning its touch box
-      // on): part 0 only, since other parts are effects its own code shows when needed (the zombie's death burst)
-      uint32_t p = part_addr(base, obj, 0);
-      if (p) {
-        lib.visible(0, true);   // s187
-        lib.scale(0, 1.0f);     // s192 (x and y)
+      // on): part 0 only, since other parts are effects its own code shows when needed (the zombie's death burst).
+      // Dracula: the parts of his form now, the ones his turn function flips (forms 0 / 1: parts 1 and 2, his body
+      // there; 2: part 0; 4: all three), as his own think shows in the game (mode 1 read 2026-12-05: forms 0 and 1
+      // show parts 1 and 2, part 0 stays hidden). Part 0 alone showed another body, which his turns never flip.
+      uint32_t show = 1u;
+#ifdef HODAI_TURN
+      if (HODAI_TURN_KIND == 2 && dracula_parts(base, obj)) show = dracula_parts(base, obj);   // (a form his turn
+#endif                                                                                         // knows; else part 0)
+      for (int i = 0; i < 3; i++) {
+        if (!(show & (1u << i))) continue;
+        uint32_t p = part_addr(base, obj, i);
+        if (!p) continue;
+        lib.visible(i, true);   // s187
+        lib.scale(i, 1.0f);     // s192 (x and y)
         st_f32(base, p + 16, 1.0f);   // (0 -> 1 at the end of rising: maybe alpha; no library setter, the zombie stores it)
       }
       REX_STORE_U8(obj + 17480, 0);   // (the touch box on: no library setter, see attack)

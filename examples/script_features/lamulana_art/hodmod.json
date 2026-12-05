@@ -1,0 +1,132 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-lamulana-art",
+ "uuid": "5b7e2c90-3d4f-4a81-9c6e-2f8a1d4b8c01",
+ "version": 1,
+ "title": "Example: art from La-Mulana (Steam)",
+ "summary": "Example for mod makers: the resources block that reads files from the player's own installed La-Mulana (Steam) (the player picks LaMulanaWin.exe; the game is told by the page's sha256, files are read by path), a rom-sprite recipe that turns Lemeza's first four body frames into a HoD sprite in a package (png-sheet: the rects of player_body.mdd on 00prof.png, one palette a frame). Item icons: ../csplus_lamulana_icons. Nothing is shipped: the player takes the files from their own install, which is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "lamulana-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "lamulana",
+    "kind": "png-game",
+    "label": "La-Mulana (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "LAMULANA-STEAM",
+      "files": {
+       "data/graphics/00/00prof.png": "c9bf06bcf11d7aeec6c0b60688c04bc7a74e7ce4207f2c0a6d2bd4bd4b4567b1"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/lamulana/00prof.png",
+    "from": "lamulana",
+    "get": {
+     "path": "data/graphics/00/00prof.png"
+    },
+    "sha256": "c9bf06bcf11d7aeec6c0b60688c04bc7a74e7ce4207f2c0a6d2bd4bd4b4567b1"
+   },
+   {
+    "name": "raw/lamulana/player_body.mdd",
+    "from": "lamulana",
+    "get": {
+     "path": "data/anime/player_body.mdd"
+    },
+    "sha256": "cc82e0a653f5f8f43cc4ee70b90b6089a6e1a675c57b67b8bc3a01e0737eab28"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-lamulana-art",
+   "uuid": "5b7e2c90-3d4f-4a81-9c6e-2f8a1d4b8c02",
+   "title": "Example Lemeza art",
+   "built_package": 17,
+   "make": {
+    "data/lamulana/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "LAMULANA-STEAM",
+      "sources": {
+       "s": {
+        "format": "png-sheet",
+        "file": "data/graphics/00/00prof.png",
+        "mdd": "data/anime/player_body.mdd",
+        "palette": "cell"
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_lemeza.opd",
+        "pages": "f_lemeza",
+        "col": "c_leme.col",
+        "to": "package:data/lamulana/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         },
+         {
+          "src": "s",
+          "index": 1
+         },
+         {
+          "src": "s",
+          "index": 2
+         },
+         {
+          "src": "s",
+          "index": 3
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 0,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 1,
+          "palette": 1
+         },
+         {
+          "src": "s",
+          "frame": 2,
+          "palette": 2
+         },
+         {
+          "src": "s",
+          "frame": 3,
+          "palette": 3
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

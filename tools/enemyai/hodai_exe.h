@@ -369,6 +369,10 @@ struct Services {
   // ended, -1 no path; path_has 1 when the placement has a path (`move path` and has_path, format 2's EXT 44 / 9)
   int (*path_step)(uint8_t* base, uint32_t obj, double speed, bool fly, double* vx, double* vy) = nullptr;
   int (*path_has)(uint8_t* base, uint32_t obj) = nullptr;
+  // the picture for path_step's answer k (null, or -1: none to play): its class's walk when it moves and its sprite shows
+  // its stand, its stand when it waits and the sprite shows its walk (the proxy's own path walk plays the same two);
+  // any other animation (an attack, the AI's own `anim`) is left alone
+  int (*path_anim)(uint8_t* base, uint32_t obj, int k) = nullptr;
 };
 // how a class's own check (Services::own_check) reads its side and answers: fm68's from vx's sign (> 0.0 right),
 // answering 1 for a wall or a ledge (it turns); the axe knight's from +0xF3C0's (< 0.0 left), answering 1 when it can
@@ -2238,6 +2242,11 @@ struct ExeHost : hodai::Host, hodgame::Query {
         double pvx = 0, pvy = 0;
         int k = sv.path_step ? sv.path_step(base, obj, e.speed > 0 ? s : 0, fly, &pvx, &pvy) : -1;
         if (k != 1 || !std::isfinite(pvx) || !std::isfinite(pvy)) pvx = pvy = 0;
+        // (its walk while it moves, not the stand its own idle shows: the slide game test 303 found)
+        if (k >= 0 && sv.path_anim) {
+          int a = sv.path_anim(base, obj, k);
+          if (a >= 0) anim(a);
+        }
         double m = std::hypot(pvx, fly ? pvy : 0), lim = cap * 60;
         if (m > lim) pvx *= lim / m, pvy *= lim / m;
         vx = pvx;

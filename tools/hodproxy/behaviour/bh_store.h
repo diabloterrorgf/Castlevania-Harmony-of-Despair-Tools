@@ -3,8 +3,9 @@
 //   <root>\hodmods\<uuid32>-SAVES\<XUID>\store.json (debug: ...-SAVES\debug\<XUID>\), keyed by the mod's UUID.
 // Inputs (the start, v0.22 A): <HOD_FEATURE_DATA>\behaviour\stores.txt ("format 1", "root <path>", "tools <version>",
 // UTF-8) and each mod's behaviour.txt lines uuid / store_from / debug_store / mod_version (bh_loader.h). The
-// NUL-terminated marks kStoreMark ("hodstores 1") and kStoreMark2 ("hodstores 2": the version guard below) tell the
-// Mod Loader that this build reads them (it writes them only then).
+// NUL-terminated marks kStoreMark ("hodstores 1"), kStoreMark2 ("hodstores 2": the version guard below) and kStoreMark3
+// ("hodstores 3": the 1 MB / 16,384-key caps, CHARACTER_ROSTER_DESIGN §4) tell the Mod Loader that this build reads them
+// (it writes them only then).
 //
 // The version guard (spec v0.24, MOD_SAVE_DATA_DESIGN §3.4): every write stamps the header's mod_version with the
 // mod's own (R, the mod_version line; 0 without one). At load, a store whose stamp S (store.json's or the .bak's,
@@ -54,18 +55,19 @@ namespace bh {
 
 static const char kStoreMark[] = "hodstores 1";   // (the Mod Loader looks for these bytes: modstores.PROXY_MARK)
 static const char kStoreMark2[] = "hodstores 2";  // (... and these: modstores.PROXY_MARK2, the mod_version lines)
+static const char kStoreMark3[] = "hodstores 3";  // (... and these: modstores.PROXY_MARK3, the 1 MB / 16,384-key caps)
 static const int32_t kStoreModVersionMax = 1000000;
 
 enum StoreStatus : uint8_t { SS_OK = 0, SS_NEW, SS_BACKUP, SS_LOST, SS_NEWER, SS_DEBUG, SS_OFF, SS_IN_USE, SS_NEWER_MOD };
 static const char* const kStoreStatusNames[] = {"ok",    "new", "backup", "lost",     "newer",
                                                 "debug", "off", "in_use", "newer_mod"};
 
-static const uint32_t kStoreMaxBytes = 65536;   // serialized data (v0.22 C)
-static const int kStoreMaxKeys = 1024;
+static const uint32_t kStoreMaxBytes = 1048576;   // serialized data (v0.22 C: 64 KB; 1 MB from hodstores 3)
+static const int kStoreMaxKeys = 16384;            // (v0.22 C: 1,024; 16,384 from hodstores 3)
 static const size_t kStoreKeyMax = 64;
 static const size_t kStoreStrMax = 4096;
 static const int kStoreTableMax = 256;
-static const size_t kStoreFileMax = 65536 + 4096;   // a whole store.json (modstores.FILE_MAX)
+static const size_t kStoreFileMax = 1048576 + 4096;   // a whole store.json (modstores.FILE_MAX)
 static const int kStoreMaxFrom = 4;
 static const uint64_t kStoreFlushMs = 10000;
 static const size_t kStoresTxtLineMax = 1024;
@@ -531,7 +533,7 @@ static bool store_map_from(const DataSet* ds, uint32_t root, StoreMap& m, const 
     return false;
   }
   if (r.u.b > (uint32_t)kStoreMaxKeys) {
-    *why = "more than 1,024 keys";
+    *why = "more than 16,384 keys";
     return false;
   }
   m.bytes = 2;
@@ -558,7 +560,7 @@ static bool store_map_from(const DataSet* ds, uint32_t root, StoreMap& m, const 
     }
   }
   if (m.bytes > kStoreMaxBytes) {
-    *why = "over 64 KB";
+    *why = "over 1 MB";
     return false;
   }
   return true;
@@ -998,7 +1000,7 @@ static void store_boot(const wchar_t* feature_data, void (*sink)(const char*)) {
   }
   CloseHandle(t);
   g_store.on = true;
-  store_log("store: on (%s, %s; root %s, tools %s)", kStoreMark, kStoreMark2, g_store.root8, g_store.tools);
+  store_log("store: on (%s, %s, %s; root %s, tools %s)", kStoreMark, kStoreMark2, kStoreMark3, g_store.root8, g_store.tools);
 }
 
 // Whether the store hooks are wanted (features.h's Spec::when): stores.txt was good

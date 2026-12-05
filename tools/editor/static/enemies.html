@@ -110,6 +110,7 @@
           <ul id="f-snd-list" class="em-snd-list"></ul>
           <div class="em-row">
             <label class="btn-like">Import sound…<input type="file" id="f-snd-file" accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,.wma,.opus,.aif,.aiff,audio/*" hidden></label>
+            <button type="button" id="f-snd-rom" class="ghost small hidden" title="A sound of the ROM its art comes from (drawn from each player's own copy, never shared)">From the ROM…</button>
             <span class="muted small" id="f-snd-size"></span>
           </div>
           <p class="muted small">Use <code>sound "NAME"</code> in its script to play one (an enemy made from scratch can also play them on a hit, its death and its shots: its Behaviour and Shots tabs). Each is cut to 10 seconds; importing needs ffmpeg (the Music page downloads it once).</p>
@@ -222,6 +223,7 @@
         <label class="btn-like" title="One PNG per frame (with transparency); pick several at once">Add PNG frames…<input type="file" id="own-files" accept=".png,image/png" multiple hidden></label>
         <label class="btn-like" title="One PNG holding every frame on a grid">Use a sheet…<input type="file" id="own-sheet-file" accept=".png,image/png" hidden></label>
         <button type="button" id="own-regrid" class="ghost small hidden" title="Change the sheet's cell size, count, margin, spacing or columns">Edit grid…</button>
+        <button type="button" id="own-rom-open" class="ghost small" title="An enemy of a GBA or DS Castlevania: its frames and animations drawn from your own copy of the game (never shared)">From a ROM…</button>
       </div>
       <div id="own-pics" class="own-pics"></div>
       <div class="em-h">Packed for the game <span class="muted small" id="own-pack-note"></span></div>
@@ -378,6 +380,31 @@
   </menu>
 </dialog>
 <footer class="em-status" id="status"></footer>
+<dialog id="own-rom-dlg" class="em-kitdlg own-romdlg">
+  <h3>From a ROM</h3>
+  <p class="small muted">An enemy of a GBA or DS game: its frames and animations are drawn from your own copy of the game.
+    They are never shared: a level, chapter or share pack records the need, and each player who builds or installs it
+    chooses their own copy (in the Mod Loader).</p>
+  <div class="em-row">
+    <label class="small">Game <select id="rom-table"></select></label>
+    <span class="small" id="rom-state"></span>
+    <button type="button" id="rom-take" class="ghost small" title="Your ROM (.gba, .nds, or a .zip holding one): the files these enemies use are read from it once and kept on this PC">Choose your copy…</button>
+  </div>
+  <div id="rom-enemies" class="own-romgrid"></div>
+  <div id="rom-snd" class="hidden">
+    <div class="em-h">Sounds of this ROM <span class="muted small">(added to its Sounds list; which one the game's enemy plays isn't recorded, so listen first)</span></div>
+    <div class="em-row">
+      <select id="rom-snd-strm" class="hidden"></select>
+      <label class="small hidden" id="rom-snd-song-l">Song № <input type="number" id="rom-snd-song" min="0" step="1" style="width:6em"></label>
+      <button type="button" id="rom-snd-listen" class="ghost small">&#9654; Listen</button>
+      <label class="small">Name <input type="text" id="rom-snd-name" maxlength="24" style="width:10em"></label>
+      <button type="button" id="rom-snd-add" class="ghost small">Add to its sounds</button>
+    </div>
+    <p class="small muted" id="rom-snd-note"></p>
+    <audio id="rom-snd-audio" preload="none"></audio>
+  </div>
+  <menu><span class="grow"></span><button type="button" id="rom-close">Close</button></menu>
+</dialog>
 <dialog id="kit-dlg" class="em-kitdlg">
   <h3>Clone building for <span id="kit-game"></span></h3>
   <p class="muted small">A cloned enemy's module is compiled with the same tools as the game. Wrexxial's setup removes

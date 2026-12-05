@@ -31,12 +31,32 @@ The block (format 1):
                      hodlib/resrecipes.py that read these files through Reader)
   }
 
-accept: volume_id (ps1-disc) or game_code (nds-rom, gba-rom) must equal the dump's, then every listed file's sha256;
-a ROM may give "sha256" of the whole file instead. A PC-98 hard-disk image (pc98-hdi) has no game code: its accept
+accept: volume_id (ps1-disc) or game_code (nds-rom, gba-rom, nes-rom) must equal the dump's, then every listed file's
+sha256; a ROM may give "sha256" of the whole file instead. An NES ROM (nes-rom) is checked by its sha256 alone: that
+of its body (PRG and CHR, the iNES header not counted, dumps.NesRom), and its game code is the name hodlib/dumps
+gives a known release by that body (NES-CV1-USA ...); its files are taken by {offset, size} in the body. A PC-98 hard-disk image (pc98-hdi) has no game code: its accept
 entries are told apart by their files' sha256 alone; their game_code is the name the recipes use for the game
 (romart/romsound "PC98-RUSTY"), and "folder" (optional) is where that release keeps the game on the disk: every path
 of the variant, its checks' and the files' "get", is under it (Rusty's Japanese disk has RUSTY\, the English one the
-root). A file whose sha256 is a map is only for the variants it names.
+root). A DxLib game's folder (dxlib-game: the player picks its .exe) has no game code either: its accept entries are
+told apart by their files' sha256 (the program, say), their game_code is the recipes' name for the game
+(romart "RKS-STEAM"), and a path goes on into the game's archives ("data/graphic/player.dat/player00.bmp",
+hodlib/dxlib.py). A PC game's folder whose art is plain files (png-game: Cave Story+, La-Mulana,
+hodlib/cavestory_lamulana.py) is read the same way, without archives (game_code "CSPLUS-STEAM", "LAMULANA-STEAM").
+A GameMaker or Unity game's folder (pc-game, hodlib/pcgames.py) is the same, its paths going on into data.win or a
+Unity .assets file ("data.win/sprites/player_stop": the art as frames; ".../sounds/<name>": a sound as a WAVE, or
+an Ogg file for a Vorbis one).
+An Inti Creates game's folder (inti-game: the player picks its .exe) is read the same way, its paths the
+names the game asks for ("PlZangetsu.osb", "Win/PlDominique.osb", "CgAssets/OBJ/Pl/Pl1_01/Pl1_01.osb",
+hodlib/inti.py; game_code "COTM-STEAM", "COTM2-STEAM", "GGDP-STEAM", "GGSD-STEAM"). A file whose sha256 is a map is
+only for the variants it names.
+A J2ME phone game's .jar (j2me-jar: Castlevania: Order of Shadows, the player picks the .jar or a .zip holding it,
+hodlib/j2me.py) has a game code as a ROM does ("OOS-J2ME"); its files are its resources by number ("35",
+"metainfo.bin"), and a whole-file "sha256" is the .jar's (also when it came out of a .zip).
+A Steam Castlevania collection's game.exe may be picked for a gba-rom, nes-rom or nds-rom source (dumps._Collection,
+hodlib/m2collection.py): each game it holds of that kind is tried in turn, as if it were the dump, and the first one an
+accept entry takes is the source's (a mod accepts a collection's GBA or NES ROM by that ROM's own sha256, an entry of
+its own beside the cartridge's; a Dominus game by its files' sha256, which most share with the USA cartridge).
 What a player's setup holds (an optional source present or not, which variant) is summed up by values(); those
 values are not part of the set code (the user's rule: no online restriction depends on files taken from a player's
 own games).
@@ -128,11 +148,15 @@ def parse(block):
             vids.add(vid)
             key = "volume_id" if kind == "ps1-disc" else "game_code"
             known = {"id", "label", key, "files", "sha256", "folder"}
-            if kind == "pc98-hdi" and set(a) - known:
+            if kind in dumps.FOLDER_KINDS:   # (a game's folder: its paths are under the folder the player chose)
+                known.discard("folder")
+            if kind in ("pc98-hdi",) + dumps.FOLDER_KINDS and set(a) - known:
                 raise ResourceError("resources source %s accept %s: unknown keys %s" % (
                     sid, vid, ", ".join(sorted(set(a) - known))))
             ent = {"id": vid, "label": _text(a.get("label", vid), "accept label", 80),
                    key: _text(a.get(key, ""), "accept " + key, 32), "files": {}, "sha256": None}
+            # (dxlib-game, png-game: no game code either, as a PC-98 disk: game_code is the recipes' name for the
+            # game, told by its files' sha256 alone)
             if kind == "pc98-hdi":   # (no game code on a PC-98 disk: game_code is the recipes' name for the game, and
                 # folder the release's game folder on the disk; the variant is told by its files' sha256 alone)
                 # ("*": anywhere on the disk; each path is searched for in every folder: read_in)
@@ -142,12 +166,13 @@ def parse(block):
             if not isinstance(fl, dict) or len(fl) > MAX_CHECKS:
                 raise ResourceError("resources source %s accept %s: files is {path: sha256}, up to %d" % (sid, vid, MAX_CHECKS))
             for p, h in fl.items():
-                if kind == "gba-rom":
-                    raise ResourceError("resources source %s: a GBA ROM is checked by its whole-file sha256" % sid)
+                if kind in ("gba-rom", "nes-rom"):
+                    raise ResourceError("resources source %s: a GBA or NES ROM is checked by its whole sha256" % sid)
                 ent["files"][_dump_path(p, "accept file")] = _sha(h, "accept file sha256")
             if a.get("sha256") is not None:
-                if kind in ("ps1-disc", "pc98-hdi"):
-                    raise ResourceError("resources source %s: a disc is checked by its files (disc images differ)" % sid)
+                if kind in ("ps1-disc", "pc98-hdi") + dumps.FOLDER_KINDS:
+                    raise ResourceError("resources source %s: a disc or a game's folder is checked by its files (disc "
+                                        "images differ)" % sid)
                 ent["sha256"] = _sha(a["sha256"], "accept sha256")
             if not ent["files"] and not ent["sha256"]:
                 raise ResourceError("resources source %s accept %s: name files to check (or a ROM's sha256)" % (sid, vid))
@@ -177,8 +202,8 @@ def parse(block):
         get = f.get("get")
         if not isinstance(get, dict):
             raise ResourceError("resources file %s: get is {path} or {offset, size}" % name)
-        if src["kind"] == "gba-rom" or "offset" in get:
-            if src["kind"] in ("ps1-disc", "pc98-hdi") or set(get) != {"offset", "size"}:
+        if src["kind"] in ("gba-rom", "nes-rom") or "offset" in get:
+            if src["kind"] in ("ps1-disc", "pc98-hdi") + dumps.FOLDER_KINDS or set(get) != {"offset", "size"}:
                 raise ResourceError("resources file %s: get is {offset, size} (ROMs only)" % name)
             g = {"offset": _num(get["offset"], name + " offset", 0, 0x7FFFFFFF),
                  "size": _num(get["size"], name + " size", 1, dumps.MAX_FILE)}
@@ -217,6 +242,40 @@ def in_folder(accept, path):
     """A file's path on the dump: under the variant's game folder (a pc98-hdi accept's "folder"), else as given."""
     folder = accept.get("folder") or ""
     return folder + "/" + path if folder else path
+
+
+def _variant(src, d, dump_path, cancel=None):
+    """The id of the first accept entry of the source that the opened dump d is, or None (resources.identify)."""
+    key = "volume_id" if src["kind"] == "ps1-disc" else "game_code"
+    have = d.ident.get(key, "")
+    codeless = getattr(d, "codeless", False)   # (a PC-98 disk: the variant is told by its files alone)
+    whole, read = None, 0
+    for a in src["accept"]:
+        if cancel and cancel():
+            raise ResourceError("stopped")
+        if a[key] and a[key] != have and not codeless:
+            continue
+        ok = True
+        if a["sha256"]:
+            whole = whole or dumps.dump_sha256(d, dump_path)
+            ok = whole == a["sha256"]
+        for p, sha in a["files"].items():
+            if not ok or (cancel and cancel()):
+                break
+            try:
+                data = read_in(d, a, p, sha)
+            except dumps.DumpError:
+                ok = False
+                continue
+            read += len(data)
+            if read > MAX_TOTAL:
+                raise ResourceError("this mod checks more than %d MB of the dump: refused" % (MAX_TOTAL >> 20))
+            ok = _sha_bytes(data) == sha
+        if cancel and cancel():
+            raise ResourceError("stopped")
+        if ok:
+            return a["id"]
+    return None
 
 
 def read_in(d, accept, path, sha=None):
@@ -388,34 +447,27 @@ class Resources:
             raise ResourceError("%s: %s" % (os.path.basename(dump_path), e)) from None
         try:
             key = "volume_id" if src["kind"] == "ps1-disc" else "game_code"
+            if getattr(d, "collection", False):   # (a Steam collection: the first game it holds that is accepted)
+                codes = None if any(not a[key] for a in src["accept"]) else {a[key] for a in src["accept"]}
+                for g in d.candidates(codes):
+                    try:
+                        v = _variant(src, g, dump_path, cancel)
+                    except BaseException:
+                        g.close()
+                        raise
+                    if v:
+                        d.close()
+                        return g, v
+                    g.close()
+                raise ResourceError("%s is %s, which holds %s; none of them is one this mod accepts: it needs %s%s" % (
+                    os.path.basename(dump_path), d.label, ", ".join(d.games),
+                    " or ".join(a["label"] for a in src["accept"]),
+                    "".join("; unreadable: " + s for s in d.skipped)))
             have = d.ident.get(key, "")
             codeless = getattr(d, "codeless", False)   # (a PC-98 disk: the variant is told by its files alone)
-            whole, read = None, 0
-            for a in src["accept"]:
-                if cancel and cancel():
-                    raise ResourceError("stopped")
-                if a[key] and a[key] != have and not codeless:
-                    continue
-                ok = True
-                if a["sha256"]:
-                    whole = whole or dumps.dump_sha256(d, dump_path)
-                    ok = whole == a["sha256"]
-                for p, sha in a["files"].items():
-                    if not ok or (cancel and cancel()):
-                        break
-                    try:
-                        data = read_in(d, a, p, sha)
-                    except dumps.DumpError:
-                        ok = False
-                        continue
-                    read += len(data)
-                    if read > MAX_TOTAL:
-                        raise ResourceError("this mod checks more than %d MB of the dump: refused" % (MAX_TOTAL >> 20))
-                    ok = _sha_bytes(data) == sha
-                if cancel and cancel():
-                    raise ResourceError("stopped")
-                if ok:
-                    return d, a["id"]
+            v = _variant(src, d, dump_path, cancel)
+            if v:
+                return d, v
             if codeless:
                 raise ResourceError("%s is %s, but its files are not those of %s (another game, or a modified or "
                                     "damaged copy?)" % (os.path.basename(dump_path), d.label,
@@ -464,7 +516,8 @@ class Resources:
                 progress(done, len(files), "Taking %s (%d of %d)" % (what, done + 1, len(files)))
                 try:
                     data = read_in(d, acc, f["get"]["path"], sha) if "path" in f["get"] else \
-                        d.read_range(f["get"]["offset"], f["get"]["size"])
+                        d.read_range(f["get"]["offset"], f["get"]["size"], sha) if getattr(
+                            d, "ranges_by_content", False) else d.read_range(f["get"]["offset"], f["get"]["size"])
                 except (dumps.DumpError, OSError, OverflowError, MemoryError) as e:
                     raise ResourceError("%s: %s" % (what, e)) from None
                 total += len(data)

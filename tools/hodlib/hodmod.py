@@ -61,7 +61,10 @@ Manifest, format 1:
                (needs "item-slots": items the Mod Loader numbers at each start, hodlib/itemslots.py; anywhere below a
                 number may be {"item": "<item uuid>"} (the mod's own) or {"item": "<item uuid>", "name", "kind": ...,
                 "tested": n} (another mod's), "as": "index" | "id" | "ref": resolved by check(slots=); a mod without
-                a uuid may name them {"item": "<id>"} or {"item": "<mod id>/<id>", ...}; docs/research/ITEM_SLOTS_SPEC.md)
+                a uuid may name them {"item": "<id>"} or {"item": "<mod id>/<id>", ...}; docs/research/ITEM_SLOTS_SPEC.md.
+                In a package's make, only def-clone and table-row params may hold them (a character's starting items: tools after
+                0.7.3, which an older Mod Loader refuses): check(slots=) gives plan["make_params"], start_package
+                puts them in before the package is made, and its content hash makes it again when they change)
    "characters": [{"uuid": "...", "name": "Nathan Graves", "seat": 13, "pin": 12, "package": "nathan",
                    "def": "data/player/player_test12.def"}],
                (needs "packages": the new player characters of the mod's packages, which the Mod Loader seats at the
@@ -161,8 +164,8 @@ import time
 import uuid
 import zipfile
 
-from . import aotcache, behaviourmod, charseats, gamepaths, identity, itemslots, kinds, modpackage, nathan_dss_data, opd, recipes, \
-    resources, resrecipes, version
+from . import aotcache, behaviourmod, charseats, gamepaths, identity, item_icons, itemslots, kinds, modpackage, nathan_dss_data, \
+    opd, recipes, resources, resrecipes, version
 
 FORMAT, FORMAT_VERSION = "hodmod", 1
 EXT = ".hodmod"
@@ -231,14 +234,45 @@ CAPABILITIES = {
                    "game files, on your machine (the mod holds none of them)",
     "por-convert": "makes the mod's sprites and sounds from files taken from your own Portrait of Ruin ROM and your "
                    "own game files, on your machine (the mod holds none of them)",
+    "hodis-convert": "makes the mod's sprites, icons and sounds from your own Harmony of Dissonance ROM and your own "
+                     "game files, on your machine (the mod holds none of them)",
+    "aos-convert": "makes the mod's sprites, icons and sounds from your own Aria of Sorrow ROM and your own game "
+                   "files, on your machine (the mod holds none of them)",
     "pc98-convert": "makes the mod's sprites and sounds from files taken from your own Rusty (PC-98) hard-disk image "
                     "and your own game files, on your machine (the mod holds none of them)",
+    "rks-convert": "makes the mod's sprites, icons and sounds from files taken from your own installed "
+                   "Rosenkreuzstilette or Rosenkreuzstilette Freudenstachel (Steam) and your own game files, on your "
+                   "machine (the mod holds none of them; nothing in that game's folder is changed)",
+    "csplus-convert": "makes the mod's sprites, icons and sounds from files taken from your own installed Cave Story+ "
+                      "(Steam) and your own game files, on your machine (the mod holds none of them; nothing in that "
+                      "game's folder is changed)",
+    "lamulana-convert": "makes the mod's sprites, icons and sounds from files taken from your own installed La-Mulana "
+                        "(Steam) and your own game files, on your machine (the mod holds none of them; nothing in "
+                        "that game's folder is changed)",
+    "inti-convert": "makes the mod's sprites and icons from files taken from your own installed Bloodstained: Curse "
+                    "of the Moon or Curse of the Moon 2, Grim Guardians: Demon Purge or Gal Guardians: Servants of "
+                    "the Dark (Steam) and your own game files, on your machine (the mod holds "
+                    "none of them; nothing in that game's folder is changed)",
+    "oos-convert": "makes the mod's sprites, icons and sounds from files taken from your own Castlevania: Order of "
+                   "Shadows (J2ME phone game) .jar and your own game files, on your machine (the mod holds none of "
+                   "them; the .jar is only read)",
+    "pcgame-convert": "makes the mod's sprites, icons and sounds from files taken from your own installed Touhou Luna "
+                      "Nights or Gestalt: Steam & Cinder (Steam) and your own game files, on your machine (the mod "
+                      "holds none of them; nothing in that game's folder is changed)",
+    "cv1-convert": "makes the mod's sprites and icons from your own Castlevania (NES) ROM and your own game files, on "
+                   "your machine (the mod holds none of them)",
+    "cv2-convert": "makes the mod's sprites and icons from your own Castlevania II: Simon's Quest (NES) ROM and your "
+                   "own game files, on your machine (the mod holds none of them)",
+    "cv3-convert": "makes the mod's sprites and icons from your own Castlevania III: Dracula's Curse (NES) ROM and your "
+                   "own game files, on your machine (the mod holds none of them)",
     "nathan-dss": "Nathan's Dual Set-up System (his cards' attacks, summons and menus), run by the HoD proxy next to "
                   "the game (built-in mods only)",
     "card-icon": "the card icon on the equipment screen's Enchanted row for characters whose Enchanted slot holds "
                  "cards, run by the HoD proxy next to the game (built-in mods only)",
     "hidden-warp": "warp mirrors that work but are not drawn, in the levels that hide them, run by the HoD proxy next "
                    "to the game (built-in mods only)",
+    "pad-message-box": "the gamepad answers the runtime's message boxes (A the first button, B the last), run by the "
+                       "HoD proxy next to the game (built-in mods only)",
     "file-overlay": "swaps a game-data file while the mod is on (the original is kept and put back)",
     "sprite-edit": "makes the mod's version of a game sprite file from your own copy (adds frames, hitboxes and "
                    "animations)",
@@ -259,7 +293,7 @@ CAPABILITIES = {
 FEATURES = {"collision-shapes": "HOD_COLLSHAPES", "nathan-dss": "HOD_FEATURES",
             "card-icon": "HOD_FEATURES", "hidden-warp": "HOD_FEATURES", "behaviour": "HOD_BEHAVIOUR",
             "kinds": "HOD_KINDS", "gimmick-tags": "HOD_FEATURES", "menu-icons": "HOD_FEATURES",
-            "boss-rules": "HOD_FEATURES", "enemy-paths": "HOD_FEATURES"}
+            "boss-rules": "HOD_FEATURES", "enemy-paths": "HOD_FEATURES", "pad-message-box": "HOD_FEATURES"}
 # (boss-rules: the engine kind boss_rules, hodlib/bossrules.py: named by the loader when an installed chapter has boss
 # tags or required enemies; its rows come from the chapters, not from a mod; enemy-paths the same for the engine kind
 # enemy_paths, hodlib/enemypaths.py: patrol paths of placed enemies)
@@ -801,7 +835,7 @@ def _disc_source(block, kind, params=None):
             continue
         if rom is None and s.get("required", True) is False:
             continue
-        if rom is not None and (not any(str(a.get(resrecipes._code_key(s["kind"]), "")) == rom["game_code"]
+        if rom is not None and (not any(str(a.get(resrecipes._code_key(s["kind"]), "")) in resrecipes.rom_codes(rom)
                                         for a in s.get("accept", [])) or   # (a disc's: its volume id)
                                 (s.get("required", True) is False and not resrecipes.fallback(kind, params))):
             continue
@@ -1095,6 +1129,66 @@ def _has_refs(v):
     return itemslots.has_refs(v) or charseats.has_refs(v)
 
 
+# Icon references (the item icon merge, spec v0.21 G as built: docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md
+# "Item icon merge, as built"): {"icon": "<id>"} in a table-edit recipe's params or an item_slots item's "set" value
+# is the cell where this start put the mod's icon with that id (item-icon-art "id"/"id2"..., rom-icon icons' "id";
+# item_icons.place_icons: its own cell, or the next free one after it when that is taken). Checked and tested with the
+# cell the icon names (the tested number), served with the one it got.
+def _is_icon_ref(v):
+    return isinstance(v, dict) and set(v) == {"icon"}
+
+
+def _has_icon_refs(v):
+    if _is_icon_ref(v):
+        return True
+    if isinstance(v, dict):
+        return any(_has_icon_refs(x) for x in v.values())
+    if isinstance(v, list):
+        return any(_has_icon_refs(x) for x in v)
+    return False
+
+
+def _sub_icons(v, cells, what):
+    """v with each {"icon": id} replaced by cells[id] (PatchError for an id not in cells)."""
+    if _is_icon_ref(v):
+        if not isinstance(v["icon"], str):
+            raise PatchError("%s: {\"icon\": ...} names one of the mod's icon ids, as text" % what)
+        if v["icon"] not in cells:
+            raise PatchError("%s: the icon %r is not one of this mod's icons with an id (item-icon-art id, rom-icon "
+                             "icons' id)%s" % (what, v["icon"], "" if not cells else ": %s" % ", ".join(sorted(cells))))
+        return cells[v["icon"]]
+    if isinstance(v, dict):
+        return {k: _sub_icons(x, cells, what) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_sub_icons(x, cells, what) for x in v]
+    return v
+
+
+def declared_icons(overlays):
+    """{icon id: (sheet, cell)} of the icons with an id that a manifest's overlays declare (item-icon-art and rom-icon
+    params as written); PatchError for an id given twice or more than item_icons.MAX_MOD_ICONS of them."""
+    out = {}
+    for o in overlays if isinstance(overlays, list) else []:
+        b = o.get("build") if isinstance(o, dict) else None
+        p = b.get("params") if isinstance(b, dict) else None
+        if not isinstance(p, dict):
+            continue
+        pairs = []
+        if b.get("kind") == "item-icon-art":
+            pairs = [(p[k], p.get(c)) for k, c in zip(resrecipes.ITEM_IDS, resrecipes.ITEM_CELLS) if k in p]
+        elif b.get("kind") == "rom-icon" and isinstance(p.get("icons"), list):
+            pairs = [(ic["id"], ic.get("cell")) for ic in p["icons"] if isinstance(ic, dict) and "id" in ic]
+        for iid, cell in pairs:
+            if not isinstance(iid, str):
+                continue   # (the recipe's own check says what is wrong)
+            if iid in out:
+                raise PatchError("icon id %s is given twice (one id names one icon of the mod)" % iid)
+            out[iid] = (p.get("sheet"), cell)
+    if len(out) > item_icons.MAX_MOD_ICONS:
+        raise PatchError("at most %d icons with an id per mod" % item_icons.MAX_MOD_ICONS)
+    return out
+
+
 CHARACTER_KEYS = charseats.ENTRY_KEYS | {"package", "def"}   # (a "characters" entry; charseats reads ENTRY_KEYS)
 
 
@@ -1178,6 +1272,57 @@ def _def_recipe(p, c):
     return pkg["make"][c["def"]]["params"]
 
 
+REF_MAKE_KINDS = ("def-clone", "table-row")   # (package make kinds whose params may hold item references: tools
+#                                               after 0.7.3)
+TABLE_ROW_REF_KEYS = ("rows", "set", "sprites")   # (a table-row's only: its index and row count, "first", "utility" and
+#                                                   the rest, are claimed before items are numbered, declared_tables)
+
+
+def _package_refs(pk, probe):
+    """(the packages block with each REF_MAKE_KINDS make entry's item and character references made the numbers the
+    mod was made with (probe), [{make path: its params as written}] per package): check(slots=) resolves those for
+    each start (plan["make_params"]), and start_package puts them in. A reference in another kind's params, or in a
+    table-row's other than TABLE_ROW_REF_KEYS, is refused (an older Mod Loader refuses them all: "a number from 0 to 4294967295")."""
+    if not isinstance(pk, list):
+        return pk, []
+    out, raws = [], []
+    for x in pk:
+        raw = {}
+        mk = x.get("make") if isinstance(x, dict) else None
+        if isinstance(mk, dict) and any(isinstance(r, dict) and _has_refs(r.get("params")) for r in mk.values()):
+            made = {}
+            for rel, r in mk.items():
+                if isinstance(r, dict) and _has_refs(r.get("params")):
+                    w = "package %s make %s" % (x.get("id"), rel)
+                    if r.get("kind") not in REF_MAKE_KINDS:
+                        raise PatchError("%s: item and character references go in %s params only" % (
+                            w, " and ".join(REF_MAKE_KINDS)))
+                    bad = [k for k, v in r["params"].items() if k not in TABLE_ROW_REF_KEYS and _has_refs(v)] \
+                        if r["kind"] == "table-row" and isinstance(r["params"], dict) else []
+                    if bad:
+                        raise PatchError("%s: %s is a number, never a reference (a table-row takes them in %s only: "
+                                         "its index and row count are claimed before items are numbered)" % (
+                                             w, bad[0], ", ".join(TABLE_ROW_REF_KEYS)))
+                    raw[rel] = r["params"]
+                    r = dict(r, params=probe(r["params"], w, True))
+                made[rel] = r
+            x = dict(x, make=made)
+        out.append(x)
+        raws.append(raw)
+    return out, raws
+
+
+def start_package(spec, plan):
+    """A parsed package (the manifest's "packages" entry) with this start's numbers in the make entries whose params
+    hold item references (check(slots=)'s plan["make_params"]), before modpackage.reseat or bench; the same spec
+    without any. The def it makes then changes when the numbers do, so the installed package (its content hash) is
+    made again: never one built for another start's numbers."""
+    mp = ((plan or {}).get("make_params") or {}).get(spec["id"])
+    if not mp:
+        return spec
+    return dict(spec, make={rel: dict(r, params=mp[rel]) if rel in mp else r for rel, r in spec["make"].items()})
+
+
 def host_characters(m):
     """A parsed manifest's host characters (spec v0.23 B), in its behaviour block's order: [{"name" (the local name),
     "uuid" (the character's), "character" (its display name), "host" (the template), "package", "def"}]; [] with
@@ -1205,8 +1350,9 @@ def _item_uuid_refs(v, own, has_uuid, mod_id, what):
         if isinstance(it, str) and identity.is_uuid(it):
             u = identity.parse(it)
             if u not in own.values() and ref.get("kind") not in itemslots.KINDS:
-                raise PatchError("%s: a reference to another mod's item names its kind (%s)" % (
-                    what, ", ".join(itemslots.KINDS)))
+                raise PatchError("%s: the item %s is not one of this mod's items (a reference to another mod's item "
+                                 "names its kind (%s) and the index it was made with, tested)" % (
+                                     what, u, ", ".join(itemslots.KINDS)))
             if "name" in ref:
                 _str(ref["name"], what + " name", 80)
             return dict(ref, item=u)
@@ -1243,6 +1389,12 @@ def _translate_refs(m, own, has_uuid, mod_id):
                     o["build"]["params"], own, has_uuid, mod_id, "overlay %s" % o.get("id"))))
             ovs.append(o)
         m["overlays"] = ovs
+    if isinstance(m.get("packages"), list):   # (a def-clone's params: _package_refs)
+        m["packages"] = [dict(s, make={rel: dict(r, params=_item_uuid_refs(r["params"], own, has_uuid, mod_id,
+                                                                           "package %s make %s" % (s.get("id"), rel)))
+                                       if isinstance(r, dict) and "params" in r and r.get("kind") in REF_MAKE_KINDS
+                                       else r for rel, r in s["make"].items()})
+                         if isinstance(s, dict) and isinstance(s.get("make"), dict) else s for s in m["packages"]]
     if isinstance(m.get("features"), list):
         m["features"] = [dict(f, settings=_item_uuid_refs(f["settings"], own, has_uuid, mod_id,
                                                           "feature %s settings" % f.get("id")))
@@ -1464,8 +1616,8 @@ def parse_manifest(m, names=(), frozen=None):
             raise PatchError("loader.shared_chapters: true or false")
         p["loader"]["shared_chapters"] = lim["shared_chapters"]
     opts = m.get("options", [])
-    if not isinstance(opts, list) or len(opts) > 8:
-        raise PatchError("options: a list of up to 8")
+    if not isinstance(opts, list) or len(opts) > 24:   # (8 up to 2026-12-05: an older Mod Loader refuses more)
+        raise PatchError("options: a list of up to 24")
     p["options"] = []
     for o in opts:
         if not isinstance(o, dict) or not OPT_RE.match(str(o.get("id", ""))):
@@ -1492,8 +1644,20 @@ def parse_manifest(m, names=(), frozen=None):
             raise PatchError("builds: sha256 is 64 hex digits")
         p["builds"].append({"name": _str(b.get("name"), "build name", 60), "family": b["family"], "sha256": sha,
                             "tested": bool(b.get("tested"))})
+    icons = declared_icons(m.get("overlays"))   # ({"icon": id} references: the tested cells)
+    p["icons"] = {k: {"sheet": sh, "cell": c} for k, (sh, c) in icons.items()}
+    tested_cells = {k: c for k, (_sh, c) in icons.items()}
     it = m.get("item_slots")
     p["item_slots"] = None
+    icon_sets = []   # (per item: [(index in its "set", icon id)])
+    if isinstance(it, list):
+        for x in it:
+            sets = x.get("set") if isinstance(x, dict) else None
+            refs = [(n, f[2]["icon"]) for n, f in enumerate(sets) if isinstance(f, list) and len(f) == 3 and
+                    _is_icon_ref(f[2])] if isinstance(sets, list) else []
+            icon_sets.append(refs)
+        it = [dict(x, set=_sub_icons(x["set"], tested_cells, "item %s set" % x.get("id")))
+              if isinstance(x, dict) and isinstance(x.get("set"), list) and _has_icon_refs(x["set"]) else x for x in it]
     if it is not None:   # (hodlib/itemslots.py: items numbered by the Mod Loader at each start)
         if itemslots.CAPABILITY not in p["needs"]:
             raise PatchError("item_slots: uses %s without naming it in needs" % itemslots.CAPABILITY)
@@ -1503,6 +1667,9 @@ def parse_manifest(m, names=(), frozen=None):
                                                     if isinstance(it, list) else it, "item_slots")
         except itemslots.ItemError as e:
             raise PatchError(str(e)) from None
+        for item, refs in zip(p["item_slots"], icon_sets):
+            if refs:   # (this start's cells go in at the loader's item step: hodmods.item_step)
+                item["icon_sets"] = refs
         for x, item in zip(it, p["item_slots"]):
             item["uuid"], item["uuid_from"] = _entry_uuid(
                 x, "item/%s/%s" % (item["kind"], item["id"]), has_uuid,
@@ -1553,11 +1720,13 @@ def parse_manifest(m, names=(), frozen=None):
         if f is not None and (not isinstance(f, str) or not f.startswith("files/") or ".." in f or f not in names):
             raise PatchError("overlay %s: its file must be in the patch under files/" % oid)
         raw = None
-        if isinstance(build, dict) and _has_refs(build.get("params")):
+        if isinstance(build, dict) and (_has_refs(build.get("params")) or _has_icon_refs(build.get("params"))):
             if build.get("kind") not in RECIPE_TARGETS:
-                raise PatchError("overlay %s: item and character references go in table-edit recipes' params only" % oid)
+                raise PatchError("overlay %s: item, character and icon references go in table-edit recipes' params "
+                                 "only" % oid)
             raw = build["params"]
-            build = dict(build, params=probe(raw, "overlay %s" % oid, True))
+            build = dict(build, params=probe(_sub_icons(raw, tested_cells, "overlay %s" % oid), "overlay %s" % oid,
+                                             True))
         if build is not None:
             build = _recipe(build, "overlay %s build" % oid, tgt)
             if recipe_capability(build["kind"], build.get("params")) not in p["needs"]:
@@ -1607,11 +1776,16 @@ def parse_manifest(m, names=(), frozen=None):
     if pk is not None:   # (hodlib/modpackage.py: the mod's own DLC packages, installed like chapters)
         if "packages" not in p["needs"]:
             raise PatchError("packages: uses packages without naming it in needs")
+        pk, raw_make = _package_refs(pk, probe)   # (a def-clone's item references: the numbers the mod was made with
+        #                                            here, this start's in check(slots=): plan["make_params"])
         try:   # ("uuid" is this module's: modpackage reads the rest)
             p["packages"] = modpackage.parse([{k: v for k, v in x.items() if k != "uuid"} if isinstance(x, dict) else x
                                               for x in pk] if isinstance(pk, list) else pk, names)
         except modpackage.ModPackageError as e:
             raise PatchError(str(e)) from None
+        for s, raws in zip(p["packages"], raw_make):
+            for rel, raw in raws.items():
+                s["make"][rel]["raw_params"] = raw
         for x, s in zip(pk, p["packages"]):
             s["uuid"], s["uuid_from"] = _entry_uuid(x, "package/%s" % s["id"], has_uuid,
                                                     lambda: identity.migrate_package(p["uuid"], s["id"]), frozen,
@@ -1696,16 +1870,32 @@ def parse_manifest(m, names=(), frozen=None):
                 behaviourmod.fits(p["behaviour"], items=True)
         except behaviourmod.BehaviourError as e:
             raise PatchError(str(e)) from None
+        for i, mo in enumerate(p["behaviour"].get("motions") or []):   # (spec "Base-module motions": its values as a
+            w = "behaviour.motions[%d].anim" % i                         # group write's, resolved at each start)
+
+            def value(v, w=w):
+                if isinstance(v, dict):   # {"overlay": id, "new_anim": k}: the number its recipe gave that animation
+                    o = next((o for o in p["overlays"] if o["id"] == v["overlay"] and o["build"]
+                              and o["build"]["kind"] == "opd-append"), None)
+                    if not o:
+                        raise PatchError("%s: %s is not one of this mod's opd-append recipes" % (w, v["overlay"]))
+                    return {"overlay": o["id"], "new_anim": _num(v["new_anim"], w + " new_anim", 0,
+                                                                 len(o["build"]["anims"]) - 1)}
+                return v
+            raw = mo["anim"]
+            mo["values"] = [(_write_conds(c, w + " condition", p["resources"]), value(v)) for c, v in raw.items()] \
+                if isinstance(raw, dict) and "new_anim" not in raw else [([], value(raw))]
         _host_records(p)   # (first: a host entry names one of the mod's own characters)
         for name, ref in (p["behaviour"]["characters"] or {}).items():   # (a character reference each, whole: the
             w = "behaviour.characters.%s" % name                         # data file gives every form of its seat)
             if set(ref) & {"as", "plus"}:
                 raise PatchError("%s: {character, name, tested} (the data file has its id, bit, index and base)" % w)
             probe(_ref_only(ref, "id"), w)
-        for i, ic in enumerate((p["behaviour"].get("kinds") or {}).get("menu_icons") or []):   # (a character named by
-            for c in ic["characters"]:                                         # reference: one of the mod's own, its id)
-                if isinstance(c, dict):
-                    probe(c, "behaviour.menu_icons[%d].characters" % i)
+        for key in ("menu_icons", "menu_labels"):   # (a character named by reference: one of the mod's own, its id)
+            for i, ic in enumerate((p["behaviour"].get("kinds") or {}).get(key) or []):
+                for c in ic["characters"]:
+                    if isinstance(c, dict):
+                        probe(c, "behaviour.%s[%d].characters" % (key, i))
         if bh_items is not None:
             p["behaviour"]["items"] = bh_items
         if raw_rows is not None:
@@ -2682,7 +2872,8 @@ def _resource_run(patch, build, stack, res, runs, values=None, base=None):
             # (and a "feature" output the mod names no feature for: cotm-nathan-art's nathan-dss.dat for the host-only
             # Nathan, whose package makes the run and whose compiled feature is retired)
             if (dst[0] in ("package", "headers", "data", "feature") and made_by_package) or \
-                    (dst[0] == "values" and dst[1] in named):
+                    (dst[0] == "values" and dst[1] in named) or dst[0] == "cells":   # (where its icons with an id
+                # went: _overlays reads it, never served)
                 claimed.add(name)
         extra = sorted(set(outputs) - claimed)
         if extra:   # (files the sprites name that the mod would not serve: another version of a game file)
@@ -2692,8 +2883,28 @@ def _resource_run(patch, build, stack, res, runs, values=None, base=None):
     return runs[rkey]
 
 
+def _icon_ids(v):
+    """The icon ids v's {"icon": id} references name."""
+    if _is_icon_ref(v):
+        return [v["icon"]]
+    if isinstance(v, dict):
+        return [i for x in v.values() for i in _icon_ids(x)]
+    if isinstance(v, list):
+        return [i for x in v for i in _icon_ids(x)]
+    return []
+
+
+def _probe_tested(patch, v, what):
+    """v's item and character references with the numbers the mod was made with (no start's numbers given)."""
+    try:
+        v = charseats.probe(v, patch.m.get("characters"), what)
+        return itemslots.probe(v, patch.id, patch.m.get("item_slots"), what, True)
+    except (charseats.SeatError, itemslots.ItemError) as e:
+        raise PatchError(str(e)) from None
+
+
 def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, runs=None, names=None, fdata=None,
-              feature_ids=(), fvalues=None, resolve=None, bdata=None, record=None):
+              feature_ids=(), fvalues=None, resolve=None, bdata=None, record=None, icells=None):
     """The patch's files, made on what the mods before it left: ({target: bytes}, {overlay id: recipe info}).
     Several overlays of one mod may build one file in turn: each one's expect_sha256 is the file as the one before left
     it, so the chain is as tested while every step is. res: the mod's resources (resources.Reader) for its resource
@@ -2707,16 +2918,28 @@ def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, r
     tested numbers}, ("feature", id, file) / ("behaviour", "data" | "bins", name): {"sha256"}}. resolve(v, what):
     an overlay's item references (raw_params) with this start's numbers; when they differ from the ones the mod was
     made with, the file is made with those first (its sha256 must match: the chain is the tested one), then with these
-    (the file served)."""
+    (the file served). icells: {} that gets {icon id: cell}, where this start put the mod's icons with an id (their
+    runs' cells outputs); a later overlay's {"icon": id} references take these cells."""
     out, infos = {}, {}
     tout = {}   # (target -> the file as this mod's overlays so far make it with the tested numbers: the chain the pins
     #            check; out holds the one served)
 
+    placed = {} if icells is None else icells   # (icon id -> this start's cell)
+
     def params_now(o):
-        if resolve is None or o.get("raw_params") is None:
+        if o.get("raw_params") is None or (resolve is None and not _has_icon_refs(o["raw_params"])):
             return o["build"]["params"]
+        v = o["raw_params"]
+        if _has_icon_refs(v):
+            missing = sorted({r for r in _icon_ids(v) if r not in placed})
+            if missing:
+                raise PatchError("overlay %s names the icon %s, which no overlay before it puts on a sheet with these "
+                                 "options (an icon recipe goes above the rows that name its icons)" % (
+                                     o["id"], missing[0]))
+            v = _sub_icons(v, placed, "overlay %s" % o["id"])
         try:
-            return recipes.parse(o["build"]["kind"], resolve(o["raw_params"], "overlay %s" % o["id"]))
+            return recipes.parse(o["build"]["kind"], resolve(v, "overlay %s" % o["id"]) if resolve is not None else
+                                 _probe_tested(patch, v, "overlay %s" % o["id"]))
         except recipes.RecipeError as e:
             raise PatchError("overlay %s: %s" % (o["id"], e)) from None
     runs = {} if runs is None else runs
@@ -2750,6 +2973,16 @@ def _overlays(patch, values, game_data, stack, packages_root, notes, res=None, r
             if data is None:
                 raise PatchError("%s did not come out of %s (another version of a game file it reads?)" % (
                     o["build"]["output"], o["build"]["kind"]))
+            for name, b in run["outputs"].items():   # (where its icons with an id went: item_icons.place_icons)
+                if o["build"]["kind"] in CHAINING_KINDS and name.endswith(".cells.json") and \
+                        resrecipes.output(o["build"]["kind"], o["build"]["params"], name)[0] == "cells":
+                    try:
+                        got = json.loads(b.decode("utf-8"))
+                    except ValueError:
+                        got = None
+                    if not isinstance(got, dict) or not all(isinstance(c, int) for c in got.values()):
+                        raise PatchError("%s: %s is not {icon id: cell}" % (o["build"]["kind"], name))
+                    placed.update(got)
             if o["new"]:
                 if before:
                     raise PatchError("%s adds %s too: only one mod may add a new file" % (before[-1], t))
@@ -3011,13 +3244,17 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                 itemslots.probe(v, patch.id, items, what)
         except itemslots.ItemError as e:
             raise PatchError(str(e)) from None
-    if chars and seats is not None:   # (its own characters' ids on this start)
-        missing = [c for c in chars if c["uuid"] not in seats.at]
+    if chars and seats is not None:   # (its own characters' ids on this start; benched ones wait on the roster's
+        bench = getattr(seats, "bench", None) or {}   # bench: plan["bench"] {uuid: parking id}, CHARACTER_ROSTER §7)
+        missing = [c for c in chars if c["uuid"] not in seats.at and c["uuid"] not in bench]
         if missing:
             res["reason"] = "its character %s has no seat on this start" % (
                 missing[0]["name"] or identity.short(missing[0]["uuid"]))
             return res
-        plan["seats"] = {c["uuid"]: seats.at[c["uuid"]] for c in chars}
+        plan["seats"] = {c["uuid"]: seats.at[c["uuid"]] for c in chars if c["uuid"] in seats.at}
+        if any(c["uuid"] in bench for c in chars):   # (and "bench_seats": {uuid: [the seats it can be swapped onto]})
+            plan["bench"] = {c["uuid"]: bench[c["uuid"]] for c in chars if c["uuid"] in bench}
+            plan["bench_seats"] = {u: seats.bench_seats(u) for u in plan["bench"]}
     try:
         for it in items or []:   # (its items' characters each need a seat on this start: itemslots.seat_bits ORs the
             if it.get("characters") and seats is not None:   # bits; checked here too, so the reason survives the
@@ -3025,6 +3262,16 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                         "item %s characters" % it["id"])
         plan["settings"] = {f["id"]: hub_settings(f["id"], resolve(f["raw_settings"], "feature %s settings" % f["id"]))
                             for f in feats if f.get("raw_settings") is not None and fam in f["families"]}
+        plan["make_params"] = {}   # ({package id: {make path: parsed params}}: its def-clones' item references with
+        for s in patch.m.get("packages") or []:   # this start's numbers, for start_package)
+            for rel, r in s["make"].items():
+                if r.get("raw_params") is not None:
+                    w = "package %s make %s" % (s["id"], rel)
+                    try:
+                        plan["make_params"].setdefault(s["id"], {})[rel] = recipes.parse(
+                            r["kind"], resolve(r["raw_params"], w))
+                    except recipes.RecipeError as e:
+                        raise PatchError("%s: %s" % (w, e)) from None
         bh = patch.m.get("behaviour")
         if bh:   # (this start's: the rows it lists and the rows its files add, its items' and characters' numbers)
             rows = behaviourmod.parse_rows(_item_rows(bh["raw_rows"], resolve, patch.id, items)) \
@@ -3047,26 +3294,34 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
             if bh.get("characters") is not None:
                 bh_chars = {}
                 for name, ref in bh["characters"].items():
-                    seat = resolve(_ref_only(ref, "id"), "behaviour.characters.%s" % name)
                     bh_chars[name] = dict({"uuid": identity.parse(ref["character"]), "name": ref.get("name")},
-                                       **{a: charseats.value(seat, a) for a in charseats.AS})
+                                       **{a: resolve(_ref_only(ref, a), "behaviour.characters.%s" % name)
+                                          for a in charseats.AS})   # (a benched character's too: its parking id)
                     if "host" in ref:   # (a host character: its keys for the engine, spec v0.23 B)
-                        bh_chars[name].update((k, ref[k]) for k in behaviourmod.HOST_KEYS)
+                        bh_chars[name].update(behaviourmod.host_keys(ref))
             item_rows = []   # (its consumable item_slots rows this start: behaviour.txt "item" lines, spec v0.27)
             for it in patch.m.get("item_slots") or []:
                 if it["kind"] == "consumable":
                     i = resolve({"item": it.get("uuid") or it["id"], "as": "index"}, "item_slots %s" % it["id"])
                     item_rows.append((itemslots.KINDS["consumable"].type, i))
             plan["behaviour"] = {"rows": rows, "items": data, "characters": bh_chars, "item_rows": item_rows}
-            icons = (bh.get("kinds") or {}).get("menu_icons")
-            if icons and any(isinstance(c, dict) for ic in icons for c in ic["characters"]):   # (character references:
-                try:                                                                            # this start's ids)
-                    plan["behaviour"]["menu_icons"] = kinds.resolve_characters(icons, resolve, "behaviour.menu_icons")
-                except kinds.KindsError as e:
-                    raise PatchError(str(e)) from None
+            for key in ("menu_icons", "menu_labels"):
+                icons = (bh.get("kinds") or {}).get(key)
+                if icons and any(isinstance(c, dict) for ic in icons for c in ic["characters"]):   # (character
+                    try:                                                                  # references: this start's ids)
+                        plan["behaviour"][key] = kinds.resolve_characters(icons, resolve, "behaviour." + key)
+                    except kinds.KindsError as e:
+                        raise PatchError(str(e)) from None
+        plan["icon_cells"] = {}   # ({icon id: cell} this start: the loader's item step puts them in item rows)
         plan["files"], infos = _overlays(patch, values, game_data, stack or Stack(game_data), packages_root, notes,
                                          resources, {}, plan["names"], plan["feature_data"], plan["features"],
-                                         plan["feature_values"], resolve, plan["behaviour_data"], record)
+                                         plan["feature_values"], resolve, plan["behaviour_data"], record,
+                                         plan["icon_cells"])
+        for it in patch.m.get("item_slots") or []:   # (its items' {"icon": id}: placed with these options)
+            gone = [iid for _n, iid in it.get("icon_sets") or () if iid not in plan["icon_cells"]]
+            if gone:
+                raise PatchError("its item %s names the icon %s, which no overlay puts on a sheet with these options" %
+                                 (it["id"], gone[0]))
 
         def value(v):
             if not isinstance(v, dict):
@@ -3074,6 +3329,14 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
             if v["overlay"] not in infos:
                 raise PatchError("a value comes from the recipe %s, which is off with these options" % v["overlay"])
             return struct.pack(">I", infos[v["overlay"]]["anims"][v["new_anim"]])
+        if plan.get("behaviour") is not None:   # (base-module motions: behaviour.txt "motion" lines with this start's
+            mlines = []                         #  numbers; an entry with no value for these options is left out)
+            for mo in (patch.m.get("behaviour") or {}).get("motions") or []:
+                val = next((v for c, v in mo["values"] if _holds(c, values)), None)
+                if val is not None:
+                    mlines.append((mo["base"], mo["action"], val if isinstance(val, int) else
+                                   struct.unpack(">I", value(val))[0]))
+            plan["behaviour"]["motions"] = mlines
         for g in groups:
             if g["when"] == "early":
                 if g["late_if_set"]:

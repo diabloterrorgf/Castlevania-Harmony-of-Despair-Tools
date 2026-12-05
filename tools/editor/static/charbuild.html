@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a Character</title>
+<link rel="stylesheet" href="/charviewer.css">
+<style>
+  .cb-main { flex: 1; overflow: auto; padding: 12px 16px 40px; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
+  @media (max-width: 900px) { .cb-main { grid-template-columns: 1fr; } }
+  .cb-part { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
+  .cb-part h3 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
+  .cb-part h3 .tag { font-size: 11px; font-weight: normal; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); color: var(--muted); }
+  .cb-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 4px 0; }
+  .cb-row label { display: flex; gap: 6px; align-items: center; }
+  input[type=text], input[type=number], textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 5px; padding: 3px 8px; font: inherit; }
+  input[type=number] { width: 6em; } textarea { width: 100%; min-height: 3em; }
+  input[type=range] { width: 160px; }
+  .cb-moves { max-height: 340px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+  .cb-moves table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  .cb-moves td, .cb-moves th { padding: 2px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+  .cb-moves tr.sel { background: var(--sel); } .cb-moves select { width: 100%; }
+  .cb-side { position: sticky; top: 0; align-self: start; }
+  .cb-prev { display: flex; gap: 8px; } .cb-prev figure { margin: 0; flex: 1; text-align: center; }
+  .cb-prev canvas { width: 100%; background: var(--stage); border: 1px solid var(--border); image-rendering: pixelated; }
+  .cb-prev figcaption { font-size: 11px; color: var(--muted); }
+  .cb-big { font-size: 15px; padding: 6px 16px; background: var(--acc); color: var(--bg); border-color: var(--acc); }
+  .cb-notes li { margin: 3px 0; } .ok { color: var(--weapon); } .bad { color: var(--attack); }
+</style>
+</head>
+<body class="cv">
+<header class="cv-top">
+  <b class="cv-title">Build a Character</b>
+  <span class="muted small">A custom character made from parts of the 12: one frame for the moves, then looks, voice and stats from anyone</span>
+  <span class="grow"></span>
+  <button id="cb-load" type="button" title="Open a parts file saved earlier (.json)">Open parts…</button>
+  <button id="cb-save" type="button" title="Save these choices as a parts file, to build again later or share">Save parts…</button>
+  <input id="cb-file" type="file" accept=".json,application/json" class="hidden">
+  <a href="/characters" class="small" target="_blank">Characters</a>
+  <a href="/" class="small">Home</a>
+</header>
+<div id="cv-msg" class="cv-msg hidden"></div>
+<main class="cb-main">
+  <div>
+    <section class="cb-part">
+      <h3>Name</h3>
+      <div class="cb-row">
+        <label>Name <input id="cb-name" type="text" maxlength="24" value="New Hunter"></label>
+        <label title="The character seat it is built for (the Mod Loader moves it to a free seat at each start)">Seat
+          <select id="cb-seat"><option>12</option><option selected>13</option><option>14</option><option>15</option></select></label>
+      </div>
+      <textarea id="cb-bio" maxlength="200" placeholder="Biography (shown on Character Select)"></textarea>
+    </section>
+
+    <section class="cb-part">
+      <h3>Frame <span class="tag">moves, attacks, specials</span></h3>
+      <div class="cb-row">
+        <select id="cb-frame"></select>
+        <span id="cb-frame-info" class="muted small"></span>
+      </div>
+      <div class="muted small">The frame is one character's own game code: walking, jumping, the X attack, sub-weapons or
+        spells, getting hurt, and the free slots for scripted moves. It can't be split, so the moves come from one
+        character. Everything below can come from anyone.</div>
+      <div id="cb-off" class="cb-row small"></div>
+    </section>
+
+    <section class="cb-part">
+      <h3>Looks <span class="tag">body art and hurt boxes</span></h3>
+      <div class="cb-row">
+        <label>Body of <select id="cb-body"></select></label>
+        <span id="cb-body-info" class="muted small"></span>
+      </div>
+      <div id="cb-body-moves" class="hidden">
+        <div class="muted small">These moves of the frame have no animation of their own in this body: each shows the
+          closest one until you pick another. Click a row to preview it.</div>
+        <div class="cb-moves"><table><thead><tr><th>Motion</th><th>Frame's own</th><th>Shows</th></tr></thead><tbody id="cb-picks"></tbody></table></div>
+      </div>
+    </section>
+
+    <section class="cb-part">
+      <h3>Voice</h3>
+      <div class="cb-row">
+        <label>Voice of <select id="cb-voice"></select></label>
+        <span id="cb-voice-info" class="muted small"></span>
+      </div>
+    </section>
+
+    <section class="cb-part">
+      <h3>Stats</h3>
+      <div class="cb-row">
+        <label>Start from <select id="cb-stats-from"></select></label>
+        <button id="cb-stats-copy" type="button">Copy</button>
+      </div>
+      <div id="cb-stats" class="cb-row"></div>
+      <div class="muted small">stat 0-4 are the def's five stat bytes (their meaning is not traced yet).</div>
+    </section>
+
+    <section class="cb-part">
+      <h3>Movement</h3>
+      <div id="cb-move"></div>
+      <div class="muted small">All 12 characters walk, jump and fall at the same base speed; these scale it.</div>
+    </section>
+
+    <section class="cb-part" id="cb-weapon-part">
+      <h3>Weapon <span class="tag">the frame's own</span></h3>
+      <div class="cb-row">
+        <label>Name <input id="cb-wname" type="text" maxlength="40" placeholder="(name)'s Weapon"></label>
+        <label title="The weapon's global index (145-499; 145-146 and 147-163 belong to other mods). Two mods that are on together need different ones">Index <input id="cb-windex" type="number" min="164" max="499"></label>
+      </div>
+      <input id="cb-wdesc" type="text" maxlength="120" placeholder="Description" style="width:100%">
+    </section>
+
+    <section class="cb-part">
+      <h3>Moves <span class="tag">scripted, from the library, or another character's own</span></h3>
+      <div id="cb-moves-lib"></div>
+    </section>
+
+    <section class="cb-part">
+      <h3>Portrait</h3>
+      <div class="cb-row">
+        <input id="cb-portrait" type="file" accept="image/png">
+        <button id="cb-portrait-clear" type="button">Placeholder</button>
+        <span id="cb-portrait-info" class="muted small">A placeholder figure is drawn when none is given (400 x 600 PNG works best).</span>
+      </div>
+    </section>
+  </div>
+
+  <aside class="cb-side">
+    <section class="cb-part">
+      <h3>Preview</h3>
+      <div class="cb-prev">
+        <figure><canvas id="cb-pv-frame" width="200" height="200"></canvas><figcaption id="cb-pv-frame-cap">the frame's own</figcaption></figure>
+        <figure><canvas id="cb-pv-body" width="200" height="200"></canvas><figcaption id="cb-pv-body-cap">your character</figcaption></figure>
+      </div>
+      <div class="cb-row small"><label>Motion <select id="cb-pv-motion"></select></label></div>
+    </section>
+    <section class="cb-part">
+      <h3>Build</h3>
+      <p class="small muted">Builds a game mod and adds it to the Mod Loader. Turn it on there and start: the art and
+        voices are copied from your own game files then, so the mod itself holds none of the game and can be shared.</p>
+      <button id="cb-build" class="cb-big" type="button">Build and add</button>
+      <ul id="cb-notes" class="cb-notes small"></ul>
+    </section>
+  </aside>
+</main>
+<script src="/spriteanim.js"></script>
+<script src="/charbuild_moves.js"></script>
+<script src="/charbuild.js"></script>
+</body>
+</html>

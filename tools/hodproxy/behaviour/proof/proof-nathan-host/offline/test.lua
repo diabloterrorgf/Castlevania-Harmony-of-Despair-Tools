@@ -125,7 +125,7 @@ local function mock(dir, character)
     assert(t.power > 0 and t.power <= 1e6, "hod.strike: power")
     assert(t.life == nil or (t.life >= 0.01 and t.life <= 0.5), "hod.strike: life")
     assert(t["repeat"] == nil or (t["repeat"] >= 0 and t["repeat"] <= 2), "hod.strike: repeat")
-    assert(t.key == nil or (t.key >= 0 and t.key <= 3), "hod.strike: key")
+    assert(t.key == nil or (t.key >= 0 and t.key <= 127 and t.key == math.floor(t.key)), "hod.strike: key")
     M.strikes[#M.strikes + 1] = t
     return {}
   end

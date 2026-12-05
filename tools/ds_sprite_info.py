@@ -1,5 +1,6 @@
-"""A mod maker's helper for rom-sprite's ds-sprite source: reads YOUR OWN Dawn of Sorrow (ACVE), Portrait of Ruin
-(ACBE) or Order of Ecclesia (YR9E) USA ROM and prints what a recipe needs (docs/research/ROM_ART_RECIPES.md section
+"""A mod maker's helper for rom-sprite's ds-sprite source: reads YOUR OWN Dawn of Sorrow (ACVE; Japan Rev 1 ACVJ),
+Portrait of Ruin (ACBE; Japan Rev 0 or Rev 1 ACBJ) or Order of Ecclesia (YR9E; Japan YR9J, Korea YR9K) ROM and prints
+what a recipe needs (docs/research/ROM_ART_RECIPES.md section
 12): the ds-sprite source (sprite, pages, palettes, code), the resources block's files (paths and sha256) and the
 sprite's animations, and can draw an animation's frames to a PNG so you can pick them. Nothing from the ROM is kept
 or sent anywhere; the PNG is for you.
@@ -25,30 +26,54 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hodlib import dumps, resrecipes, romart  # noqa: E402
 
-# (DSVEdit's constants for the USA releases: the asset list (start, end, entry size), the overlays always loaded,
-# the player table entries. Checked on Order of Ecclesia's ROM; Dawn of Sorrow's and Portrait of Ruin's are not)
-GAMES = {
-    "ACVE": {"assets": (0x0208CC6C, 0x0209A0C3, 0x28), "overlays": (0, 1, 2, 3, 4, 5),
-             "players": {"soma": 0x0222E474, "julius": 0x0222E4CC, "yoko": 0x0222E524, "alucard": 0x0222E57C}},
-    "ACBE": {"assets": (0x020CDAFC, 0x020DF15B, 0x20), "overlays": (0, 5, 6, 7, 8),
-             "players": {"jonathan": 0x0221E7F4, "charlotte": 0x0221E84C, "stella": 0x0221E8A4,
-                         "loretta": 0x0221E8FC, "richter": 0x0221E950, "maria": 0x0221E9AC,
-                         "old-axe-armor": 0x0221EA04}},
-    "YR9E": {"assets": (0x020D8CEC, 0x020ECA0B, 0x20), "overlays": (22,),
-             "players": {"shanoa": 0x020EED5C, "arma-felix": 0x020EEDB8, "arma-chiroptera": 0x020EEE14,
-                         "arma-machina": 0x020EEE70, "albus": 0x020EEECC}},
+# Per release: the asset list (start, end, entry size), the overlays always loaded, the player table entries (in
+# the table's order, one entry every `stride` bytes). The USA ones are DSVEdit's constants (Portrait of Ruin's
+# Richter fixed: 0x0221E954, his entry at the table's stride, not DSVEdit's 0x0221E950), checked on all three USA ROMs
+# 2026-12-04. The Japanese and Korean releases (the same so/, sc/, sc2/ and .sdat files; only the code moves) were
+# found from the USA ones: each player's palette list's bytes in that release's code, the entry that points at it,
+# the asset list by its first name (ROM_ART_RECIPES.md section 12). `revision`: the header's ROM version (0x1E), when
+# a game code's releases differ (Portrait of Ruin Japan: Rev 0 and Rev 1); None takes any.
+PLAYERS = {"ACV": ("soma", "julius", "yoko", "alucard"),
+           "ACB": ("jonathan", "charlotte", "stella", "loretta", "richter", "maria", "old-axe-armor"),
+           "YR9": ("shanoa", "arma-felix", "arma-chiroptera", "arma-machina", "albus")}
+RELEASES = {   # game code -> [(revision, asset list, overlays, first player entry, stride)]
+    "ACVE": [(None, (0x0208CC6C, 0x0209A0C3, 0x28), (0, 1, 2, 3, 4, 5), 0x0222E474, 0x58)],
+    "ACVJ": [(1, (0x0208CC6C, 0x02099FD4, 0x28), (0, 1, 2, 3, 4, 5), 0x0222D524, 0x58)],
+    "ACBE": [(None, (0x020CDAFC, 0x020DF15B, 0x20), (0, 5, 6, 7, 8), 0x0221E7F4, 0x58)],
+    "ACBJ": [(0, (0x020CDB7C, 0x020DF19C, 0x20), (0, 5, 6, 7, 8), 0x0221E834, 0x58),
+             (1, (0x020C237C, 0x020D399C, 0x20), (0, 5, 6, 7, 8), 0x02217F1C, 0x58)],
+    "YR9E": [(None, (0x020D8CEC, 0x020ECA0B, 0x20), (22,), 0x020EED5C, 0x5C)],
+    "YR9J": [(None, (0x020DA694, 0x020EE3B4, 0x20), (21,), 0x020D939C, 0x5C)],   # (its overlay 21 is the USA's 22)
+    "YR9K": [(None, (0x020DA8D4, 0x020EE5F4, 0x20), (21,), 0x020D95DC, 0x5C)],
 }
+SUPPORTED = ("Dawn of Sorrow USA (ACVE) or Japan Rev 1 (ACVJ), Portrait of Ruin USA (ACBE) or Japan Rev 0 / Rev 1 "
+             "(ACBJ), Order of Ecclesia USA (YR9E), Japan (YR9J) or Korea (YR9K)")
+
+
+def game(code, revision):
+    """The release's {"assets", "overlays", "players"}, or None when the code or its revision isn't one we know."""
+    for rev, assets, overlays, first, stride in RELEASES.get(code, ()):
+        if rev is None or rev == revision:
+            return {"assets": assets, "overlays": overlays,
+                    "players": {n: first + stride * k for k, n in enumerate(PLAYERS[code[:3]])}}
+    return None
+
+
+GAMES = {code: game(code, rows[0][0]) for code, rows in RELEASES.items()}   # (each code's first release)
 
 
 class Rom:
     def __init__(self, path):
         self.dump = dumps.open_dump(path, "nds-rom")
         self.code = self.dump.game_code
-        if self.code not in GAMES:
-            raise SystemExit("%s is %s, not Dawn of Sorrow (ACVE), Portrait of Ruin (ACBE) or Order of Ecclesia "
-                             "(YR9E), USA" % (path, self.code))
+        if self.code not in RELEASES:
+            raise SystemExit("%s is %s, not one this helper reads: %s" % (path, self.code, SUPPORTED))
         self.files = resrecipes.RomFiles(self.dump)
-        self.game = GAMES[self.code]
+        self.revision = self.files.read_file(romart.range_key(0, 512))[0x1E]
+        self.game = game(self.code, self.revision)
+        if self.game is None:
+            raise SystemExit("%s is %s Rev %d, a revision this helper has no addresses for: %s" % (
+                path, self.code, self.revision, SUPPORTED))
         self.mem = romart._DsMemory(["arm9"], self.files)
         for o in self.game["overlays"]:   # (one at a time: an overlay that shares RAM with one before it is left out)
             try:
@@ -125,12 +150,15 @@ def write_recipe(path, rom, src, files, frames, palette, name):
     to merge into a hodmod (examples/rom_art/README.md)."""
     if not (1 <= len(name) <= 5 and all(c.isalnum() or c == "_" for c in name)):   # (c_<name>.col: the template's
         raise SystemExit("--name: 1 to 5 letters, digits or _")                     # palette name slot is 11 long)
-    first = next(f for f in files if "path" in f["get"])
+    # (the accept entry pins the code the recipe reads, the arm9 or an overlay: the sprite and page files are the same
+    # in every release, the code tells the release and revision apart)
+    code = [f for f in files if f["get"].get("path", "").startswith(("ftc/arm9.bin", "ftc/overlay9_"))]
+    first = code[0] if code else next(f for f in files if "path" in f["get"])
     frag = {
         "resources": {
             "sources": [{"id": "rom", "kind": "nds-rom", "label": romart.ROMS[rom.code]["name"] + " ROM",
-                         "accept": [{"id": "usa", "label": "USA", "game_code": rom.code,
-                                     "files": {first["get"]["path"]: first["sha256"]}}]}],
+                         "accept": [{"id": rom.code.lower(), "label": romart.ROMS[rom.code]["name"],
+                                     "game_code": rom.code, "files": {first["get"]["path"]: first["sha256"]}}]}],
             "files": files, "make": []},
         "make": {"data/%s/p_%s.opd" % (name, name): {"kind": "rom-sprite", "params": {
             "rom": rom.code, "sources": {"src": src},
@@ -204,7 +232,7 @@ def main(argv=None):
         print("player %s: entry 0x%08X (in %s): GFX list 0x%08X, sprite 0x%08X, palette 0x%08X" % (
             a.player, entry, rom.where(entry), gfx_list, sprite, palette))
         if sprite not in rom.assets and rom.where(sprite) is None:
-            if rom.code == "ACVE":   # (no asset index in Dawn of Sorrow's table: +0x10 is a file name's pointer)
+            if rom.code.startswith("ACV"):   # (no asset index in Dawn of Sorrow's table: +0x10 is a file name's pointer)
                 name = rom.u32(entry + 0x10)
                 text = rom.mem.read(name, 64).split(bytes(1))[0].decode("latin-1") if rom.where(name) else ""
                 raise SystemExit("the sprite 0x%08X is a buffer filled while the game runs; the entry's file name "

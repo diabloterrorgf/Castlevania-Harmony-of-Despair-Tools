@@ -47,7 +47,7 @@
     await save();
     let d = await disk();
     ok('saved: all three on disk', keeps(d.custom_enemies).every(Boolean), keeps(d.custom_enemies));
-    ok('saved as level format 5 (clone, library and base-game enemies)', d.format === 5 && S.index.level_format === 10, [d.format, S.index.level_format]);
+    ok('saved as level format 5 (clone, library and base-game enemies)', d.format === 5 && S.index.level_format === 11, [d.format, S.index.level_format]);
     // reopen from disk (Open)
     await open(LEVEL); await open(NAME);
     ok('reopened: the base-game enemy is kept', keeps(S.project.custom_enemies)[0], S.project.custom_enemies);
@@ -86,12 +86,12 @@
        levelFormatOf({ custom_enemies: [bg], normal: sp }) === 5 && levelFormatOf({}) === 2);
     ok('format 6: a base-game one with its own AI or colours or a gravity (made from scratch: 7)', levelFormatOf({ custom_enemies: [va, Object.assign({}, bg, { ai: cl.ai })] }) === 6 &&
        levelFormatOf({ custom_enemies: [Object.assign({}, bg, { art: cl.art })] }) === 6 && levelFormatOf({ custom_enemies: [Object.assign({}, cl, { gravity: 0.5 })] }) === 6 &&
-       levelFormatOf({ custom_enemies: [{ id: 'o', base: 'own' }] }) === 7 &&   /* (made from scratch: 7, 0.2.0 drops it) */ levelFormatOf({ custom_enemies: [cl] }) === 5 && S.index.level_format === 10);
+       levelFormatOf({ custom_enemies: [{ id: 'o', base: 'own' }] }) === 7 &&   /* (made from scratch: 7, 0.2.0 drops it) */ levelFormatOf({ custom_enemies: [cl] }) === 5 && S.index.level_format === 11);
     ok('format 7: a wall using an own wall picture (pictures no wall uses do not count)', levelFormatOf({ own_walls: { ewall: [{ image: 'a.png' }], bwall: [] } }) === 2 &&
        levelFormatOf({ normal: { gimmicks: [{ name: 'eraseWall', params: wordsHex([0xFFFFFFFF, 0]) }] } }) === 7 &&
        levelFormatOf({ normal: { gimmicks: [{ name: 'eraseWall', params: wordsHex([3, 0]) }] } }) === 2);
-    ok('a level from a newer editor (format 11) keeps its number and gets the newer-editor note', savedFormat({ format: 11, custom_enemies: [va] }) === 11 &&
-       levelCompatNotes({ format: 11, normal: {} }).some((n) => /newer level editor/.test(n.msg)));
+    ok('a level from a newer editor (format 12) keeps its number and gets the newer-editor note', savedFormat({ format: 12, custom_enemies: [va] }) === 12 &&
+       levelCompatNotes({ format: 12, normal: {} }).some((n) => /newer level editor/.test(n.msg)));
     // a variant-only level saves as 3 (no spawners)
     S.project.custom_enemies = [JSON.parse(JSON.stringify(va))];
     for (const m of ['normal', 'hard']) { S.project[m].spawners = []; S.project[m].enemies = S.project[m].enemies.filter((e) => e.name[0] !== '@' || e.name === '@va1'); }

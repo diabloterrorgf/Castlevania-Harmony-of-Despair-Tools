@@ -86,7 +86,8 @@ def synthetic():
         check(romart.parse(json.loads(json.dumps(p))) == p, "%s: parses, and its normalised params parse the same" % n)
     p = romart.parse(minimal())
     check(romart.rom_spec(p) == {"kind": "gba-rom", "game_code": "AAME", "inputs": ("@0x0:8388608",),
-                                 "fallback": False, "capability": "cotm-convert"}, "a CotM recipe reads the whole ROM")
+                                 "fallback": False, "capability": "cotm-convert", "game_codes": ("AAME", "AAMP")},
+          "a CotM recipe reads the whole ROM (of the USA release or the European one, which keeps its offsets)")
     q = romart.parse(load("refectio.json"))
     check(romart.rom_spec(q)["inputs"] == og.REFECTIO_INPUTS and romart.rom_spec(q)["fallback"] and
           romart.rom_spec(q)["capability"] == "ooe-convert", "Refectio's inputs are today's (files, palette range)")

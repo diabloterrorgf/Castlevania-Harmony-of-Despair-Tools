@@ -1,0 +1,127 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-rks-art",
+ "uuid": "8c2d4e61-7a3b-4f19-9e2c-3b5d7a1c9e01",
+ "version": 1,
+ "title": "Example: art from Rosenkreuzstilette (Steam)",
+ "summary": "Example for mod makers: the resources block that reads files from the player's own installed Rosenkreuzstilette (Steam) (the player picks rks.exe; the game is told by its sha256, files are read by path, on into the game's .dat archives), a rom-sprite recipe that turns Spiritia's first four cells into a HoD sprite in a package (dxlib-cells, one palette a cell). Item icons from the same games: ../rks_icons. Nothing is shipped: the player takes the files from their own install, which is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "rks-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "rks",
+    "kind": "dxlib-game",
+    "label": "Rosenkreuzstilette (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "RKS-STEAM",
+      "files": {
+       "rks.exe": "0d52e5070064f97521a8a5fc7049641fdfa93984fda21cece1f2ab952db691a0"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/rks/player00.bmp",
+    "from": "rks",
+    "get": {
+     "path": "data/graphic/player.dat/player00.bmp"
+    },
+    "sha256": "081e799d3619c6f65a210ce72385240e7abc52d18ca46c5b2cee7ca8cea118e2"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-rks-art",
+   "uuid": "8c2d4e61-7a3b-4f19-9e2c-3b5d7a1c9e02",
+   "title": "Example Spiritia art",
+   "built_package": 17,
+   "make": {
+    "data/rks/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "RKS-STEAM",
+      "sources": {
+       "s": {
+        "format": "dxlib-cells",
+        "file": "data/graphic/player.dat/player00.bmp",
+        "cell": [
+         96,
+         96
+        ],
+        "palette": "cell"
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_spiritia.opd",
+        "pages": "f_spiritia",
+        "col": "c_spir.col",
+        "to": "package:data/rks/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         },
+         {
+          "src": "s",
+          "index": 1
+         },
+         {
+          "src": "s",
+          "index": 2
+         },
+         {
+          "src": "s",
+          "index": 3
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 0,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 1,
+          "palette": 1
+         },
+         {
+          "src": "s",
+          "frame": 2,
+          "palette": 2
+         },
+         {
+          "src": "s",
+          "frame": 3,
+          "palette": 3
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

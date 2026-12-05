@@ -266,3 +266,18 @@ dialog menu { display: flex; gap: 8px; justify-content: flex-end; padding: 0; ma
 .sv-item { display: block; font-size: 12px; margin: 2px 0; overflow-wrap: anywhere; }
 .sv-base summary { cursor: pointer; padding: 4px 0; }
 #sv-preview ul { margin: 4px 0; padding-left: 18px; max-height: 20vh; overflow: auto; }
+#dlg-log { width: min(1100px, 96vw); }   /* (the live log: proxylog.py) */
+#dlg-log .log-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.log-out { height: 55vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); padding: 6px; margin: 8px 0 0; white-space: pre-wrap; word-break: break-all; }
+.log-out .l-debug { color: var(--muted); } .log-out .l-warn { color: var(--warn); } .log-out .l-error { color: var(--danger); }
+.log-out .l-engine { color: var(--accent); } .log-out .l-proxy { color: var(--muted); font-style: italic; }
+/* Play as a split button: Play (instance 1) and its arrow's menu, Start Instance 2-6 (instances.js) */
+.split { position: relative; display: inline-flex; }
+.split > #btn-play { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(0,0,0,.25); padding: 0 8px; }
+.split-menu { position: absolute; top: 100%; right: 0; z-index: 20; margin-top: 4px; display: flex; flex-direction: column; min-width: 11em; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.split-menu.hidden { display: none; }
+.split-menu button { text-align: left; background: transparent; border: 0; padding: 6px 10px; }
+.split-menu button:hover, .split-menu button:focus { background: var(--border); }
+.inst-row label { min-width: 9em; }
+.inst-row select { flex: 1; min-width: 0; }

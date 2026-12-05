@@ -1,3 +1,345 @@
+# Game test results 2026-12-05 12:51-13:00 KST Voice language: Soma's bank on a fast start (slot 23, coordinator 14)
+
+Copy recomps\wrexxial\game_vb + kit work\vb_kit (git archive HEAD tools), proxy md5 7115cec9bfa310474d606de8bb4d3776 (tools\bin's), `play_chapter --number 1 --character 0 --no-mnk --keep-proxy --start-env` (fast start, 11.6 s), one ViGEm pad, Mod Loader with voice-language (option soma = ja, which sets the tags SOMA and SOM) and pad-message-box on. Log: `pad-message-box: on`, `Voice language: 1 of 20 choices differ`, `features: on (behaviour: 44 hooks ...; self-check passed)`.
+
+| Check | Result |
+|---|---|
+| Fast start, both tags set: Soma's Japanese bank queued | **PASS**: `voice language: bank game:\data\sound\VX_SOMA queued in Japanese` |
+| Select-screen start | not rerun (passed at 00:48 with the same mod) |
+
+Cause of the earlier miss (SB run B, 06:20): that run set only `SOM`. A tag matches whole, so the bank `VX_SOMA` (tag `SOMA`) never matched. Not a fast-start or timing bug (the mods load at the proxy's first game call, before any bank hook). Doc only: bh_sound.h and the spec now say to set both tags. Game PID 26856 stopped; pad daemon quit; copy and kit removed; lock released.
+
+# Game test results 2026-12-05 06:46-06:50 KST clone-kit re-check: Gaibon walls with room, Dracula's visible turn (coordinator 14 slot 21, Reserve 23)
+
+Copy recomps\wrexxial\game_r23, proxy built from 46df6b5d (pad-message-box: on in hodproxy.log), --no-mnk, one ViGEm
+pad. Library clones "zz r23 gaibon" (DLL_TDEJG) and "zz r23 drac" (DLL_J52QJ) built with the kit at engine a8da42b8867d;
+level lvD3 (stage09_99, chapter 32). The export gave no warnings (the new walls-room note stays quiet with room).
+
+- **Gaibon (item 1), ceiling at row 40 (80 px of room for its 72 px box): PASS.** It got its box at the start, landed at
+  y 696, its push held at the pen wall (x 767), `up` held under the ceiling (y 687); with walls off it rose through the
+  ceiling and landed on top of the block (y 600.5); the second push held at the wall again.
+- **Dracula mode 2, `every 2: turn` (item 69): PASS.** Parts 1 and 2 shown, part 0 hidden; both parts' flips go 0 / 2
+  with +17704 (+1 / -1). The drawn body turns: his caped stand is nearly symmetric, but its collar detail sits right of
+  centre at side +1 and left of centre at side -1 (frames t 6.1 and 7.5).
+
+# Game test results 2026-12-05 06:17-06:20 KST Level Editor: tiles and backgrounds from your own ROMs (coordinator 14 slot 15)
+
+Copy recomps\wrexxial\game_rt + kit work\rt_kit (the tools of c6cd807's tree), started through play_chapter with the
+kit Mod Loader's start env, no mnk, one ViGEm pad, `pad-message-box: on` in hodproxy.log, HEAD proxy (md5 7115cec9).
+The level: Dawn of Sorrow (USA) sector 0 room 16 layer 0 imported at scale 2 as a ROM tileset (776 tiles, 128x48
+cells) and painted into the bg layer (3048 cells); Aria of Sorrow (USA) sector 0 room 15 layer 2 as `far_rom`
+(tiled). The ROMs are the zips in the checkout root, picked in the kit (`romtiles.add_source`).
+
+| Check | Result | Notes |
+|---|---|---|
+| Export strips the art | **PASS** | the .hodchapter (format 12) carries `package/romtiles.json` (bg tileset + far recipe); manifest `needs_roms` lists both games |
+| Install redraws from the ROMs | **PASS** | the kit Mod Loader installed it as chapter 12 (package 21, stage21_00) with no warnings |
+| bg tiles in game | **PASS** | the DoS room (towers, dead trees, the hanging body, stumps, pines) drawn as the editor renders it |
+| Far background in game | **PASS** | the AoS layer drawn behind it, tiled, the same picture as the editor's |
+| Runs | **PASS** | the stage timer ran and both layers stayed drawn while moving |
+
+Launches 06:18 (asked for stage12_00: not a stage name, the game stayed at the menu) and 06:18 (stage21_00), each
+closed by its own PID; pad daemon stopped; copy, kit and test level deleted; lock released. Captures: side-session-notes
+`local_de363c0a-...\rom_tiles_game_check\` (shot1, shot2, ref_dos, ref_aos .png).
+
+# Game test results 2026-12-05 06:07-06:16 KST Character from a ROM: Jonathan from the PoR ROM, chapter 1 (RC-G1, coordinator 14 slot 14)
+
+Copy recomps\wrexxial\game_rc + kit work\rc_kit (the romchar worktree's tools, 7ab7db1 plus the fix below; the
+clone kit junctioned from work\clonekit), started through play_chapter with the kit Mod Loader's start env, no mnk, one
+ViGEm pad, `pad-message-box: on` in hodproxy.log. The mod was made in-process by `romchar_api("build")` (the dialog's
+button): Castlevania - Portrait of Ruin (USA).zip, jonathan-por on the jonathan host (368 frames, 47 pages; 26 files
+taken from the ROM), turned on, the seat-13 clone built, chapter 1 as seat 13.
+
+| Check | Result | Notes |
+|---|---|---|
+| Body draws (first try) | **FAIL** | invisible player: the folder `take` put the body at `chost13/p_body.opd`; the seat's clone loads `chost13/p_ch13.opd` (the stock host test character installs that name and drew in the same copy). Maria on the Jonathan host (7 pages) was invisible too: not the page count |
+| Body draws (fix) | **PASS** | recipe opd `p_rmchr.opd`, a second make entry takes it by name at `chost/p_body.opd` (one run), seat_names -> `chost13/p_ch13.opd`; Jonathan drawn standing in chapter 1 |
+| Walk, jump, crouch | **PASS** | frame sequences (0.08 s): walk cycle, jump rise and fall poses, crouch |
+| Whip attack | **PASS** | the whip swing drawn; it hit a zombie (blood, damage 8) |
+| Hurt | **PASS** | walking into zombies: knockback pose, damage 5 |
+| No voice bank | **PASS** | the mod carries no VX_CH13 bank: no crash on hits taken or given; silent |
+
+Launches 06:08 (Jonathan, before the fix), 06:10 (Maria), 06:11 (Maria, palette copied under the host's name: still
+invisible), 06:12 (stock Jonathan host test character: drawn), 06:15 (Jonathan, fixed), each closed by its own PID;
+copy and kit deleted, lock released. Captures: side-session-notes `local_de363c0a-...\rc_game_check\` (j1, walk, jump,
+crouch, attack, hurt .png).
+
+# Follow-up 2026-12-05 (offline, Reserve 23): the Gaibon FAIL and Dracula's turn in the section below
+
+- **Gaibon (item 1): not an engine bug; the test layout.** Its walls-on box (enemyclone.FLY_BOX -15, -31, 15, 41) is
+  72 px tall; the pen's low ceiling (row 41, bottom y 672) left 64 px above the floor. The engine's box check
+  (hodai_engine.cpp, lift_step) lifted it 4 x 8 px (735 -> 703, as read), the feet's push (-9) was fine, but its top wall
+  points (5 for 72 px, the top at y - 27 + push = 667) fell in the ceiling block with the cell beside them toward the
+  body solid too: "deep in a wall", so no box and a retry every 8 frames, flying on without collision meanwhile, as
+  designed (the game itself would freeze a box that starts inside a solid). That is how it crossed the pen wall; it got
+  its box at x 712, clear of every ceiling. Guide row for `walls on` now says so. Re-check owed with a ceiling at
+  row 40 (room for the box).
+- **Dracula, mode 2 (item 69): engine fix.** The "only my AI" start showed part 0 (anim 5, another body), while in
+  forms 0 and 1 his body is parts 1 and 2 (mode 1 read: part 0 hidden, parts 1 and 2 shown) and his turn function
+  flips only those. The start now shows the parts of his form (dracula_parts, the turn function's own mask; part 0 for
+  a form it does not know). Re-check owed: lvD3 (Gaibon under row 40, Dracula mode 2 `every 2: turn`).
+
+# Game test results 2026-12-05 05:42-05:54 KST owed items 247, 251, item 1 (clone kit), 66-72 and 85 (Reserve 23, coordinator 14 slot 12)
+
+Fresh copy recomps\wrexxial\game_r23 (deleted after); proxy built privately from HEAD 4d465fd tools/hodproxy (md5 e244f31abf94f8435f386dcd965f0bcd: pad-message-box, hodkinds, oneway-walls), passed with Play's `--proxy`; hodproxy.log: `pad-message-box: on`, `oneway-walls: 1 hook`, self-check passed. --no-mnk, one ViGEm pad, Jonathan (character 2, his default Knife). The editor server ran on the copy (PID 49864), 9 launches, each closed by its own PID. The DLC clones were built with the clone kit (`HOD_CLONEKIT=1`, work\clonekit\wrexxial-v0.6.0). Only 6 clone guest addresses were free (the library's 32 are taken), so item 1 ran on a bat and a Gaibon (no Legion) and item 72 on Ryukotsu and a zombie (no Death); the six library entries "zz r23 ..." were deleted after.
+
+Test harness note: a sub-weapon press (B) only fired right after the player turned around. The first B of a launch, and a second B without a turn in between, did nothing. Reruns turned away and back before each throw.
+
+| Item | Result | Notes |
+|---|---|---|
+| 251 item drop on a player-only flight | **PASS** | two armc02 copies (HP 1, Potion at 100%) hanging over a player-only "^" and over a stock filled "^", each killed with the Knife: the Potion from the player-only one fell through the peak and lay on the floor under it (y ~735); the one over the filled peak rested on its top (y ~672). Falling through is what ONE_WAY_COLLISION.md section 5 expects. First try: the bats hang from the ceiling above them (snapped to y 16, then y 608 under a 1-cell ceiling, out of the Knife's line at feet - 37 px); a ceiling at row 36 put them at y 592 |
+| 247 shots through one-way walls | **NOTED** | Knife, room 2 (the room the collision-shapes table covers): **no wall stops it**: thrown right it passed L1 (oneway-wall-left, both from 320), R2 (oneway-wall-right) and the stock solid C2 (from 520, 620 and 320); thrown left it passed L1 (from 520 and 632). Thrown left, every knife stopped with a spark at col 12 (x 192-207, room 1, outside the table so not a one-way wall there): the same with that wall made stock solid (variant run), so walls in room 1 stop it and walls in room 2 do not; why is not known (not a one-way-wall effect). Whip: reaches over L1 as over any wall (no wall check). Player for reference: walked right through L1, held walking right at R2 (x 635) and walking left at L1 (x 468). Enemy shots: not run (no shots aimed at the player; nothing to aim at the walls in this level) |
+| 1 flyer walls box, bat (clone kit) | **PASS** | walls on at floor level (y 735 -> 728), pushed left: held at the pen wall (x 456); up with gravity off: held under the low ceiling (y ~679); walls off: rose through it to y 592; walls and gravity on again: fell and landed on top of the ceiling block (y 648); push 2: held at the wall |
+| 1 flyer walls box, Gaibon (clone kit) | **FAIL** | walls on (y 735 -> 703), but gravity stayed off (+553 = 0) until the push; pushed left it flew through the stock solid pen wall at x 768-783 into the bat's pen (x 808 -> 623; seen in the frames). There, rising with gravity off and walls on, nothing was above it; walls off, then gravity on: it landed on the floor (y 696.6); push 2 was held at the bat pen's ceiling block (x 623). So its box stops it after landing, not on the first push. Owner: Enemy Maker / DLC engine |
+| 1 Dracula standing, mode 1 and 2 | **PASS** | mode 1 (extend, his own AI): walked and turned at y 736 for 40 s; mode 2 (replace, `every 2: turn`): stood at y 736 for 45 s |
+| 66 zombie turns, mode 1 and 2 | **PASS** | mode 1 (extend, `move patrol 2` + `every 2: turn`) and mode 2 (replace, phased script): after each turn +17608 = -1.0 / 1.0, part 0's flip 0 / 2 with it, +568 = -4 / 4, +616 = 1; it walks the new way (vx -120 / 120) |
+| 67 Warg turns, mode 2 | **PARTIAL** | `every 2: turn`: +17608 = -1.0 / 1.0 and part 0's flip 0 / 2 at each turn; part 0's +104 read 6 / 7 at the 2 s samples (not -1: s178's -1 may be overwritten by its next frame, not judged); the script has no walk, so "walks the way it is drawn" was not run |
+| 68 Ryukotsu patrol + anim, mode 2 | **PASS** | `move patrol 2` with `anim` 4..10 every 1.5 s: part 0 played 4, 5, 6, 7, 8, 9, 10; its flip stayed 0; +17640 = 191 walking left / 63 walking right; the patrol turned at both pen walls (x 967 and 1264 in a pen of 944-1295) |
+| 69 Dracula turns, mode 2 | **PASS (report)** | +17704 = -1.0 / 1.0 every 2 s; form +17624 = 0 and parts 1 and 2 flip 0 / 2 with it. Drawn: **the visible body does not turn** (same picture and facing in frames at 21, 23, 25, 27, 29 and 31 s) |
+| 70 speeds through s123 | **PASS** | zombie (mode 2): `move forward 2` = 120 px/s (2 px a frame); `jump 48` rose from y 735 to 687 (48 px); `gravity off` / `on`: +553 0 / 1; `walls off`: dropped through the floor (y 735 -> 5758 by the end). The DLC engine's +689 stayed 0 in the read |
+| 71 anim 3 on a zombie, mode 2 | **PASS** | part 0's animation 3 for 6 s while stopped (the start's full-size check not judged from the zoomed-out frames) |
+| 72 shots through PushEffect | **PASS** | Ryukotsu (mode 2, `every 2: shoot "fireball" speed 2 angle 0`) and the zombie: small fireballs came out at floor height every 2 s and flew right (frames at 22.1 and 23.7 s). Death not run |
+| 85 after the pointer-argument frame change | **PASS** | covered by the same build: Ryukotsu shoots (72), `move forward 2` = 2 px a frame (70), the bat with `walls on` gets its box (item 1 bat) |
+
+Artifacts: scratchpad (deleted after); harness run.py / analyse.py / mk247.py / mk251.py / mkdlc.py in the Reserve 23 session.
+
+# Game test results 2026-12-05 03:49-03:55 KST Enemy Maker: an enemy made from scratch drawn from the player's ROM (ROM enemies part 2, 32242c2)
+
+Fresh copy recomps\wrexxial\game_re + kit work\re_kit (git archive HEAD 0e65d52 tools + the pack_needs fix below), proxy tools/bin md5 7115cec9bfa310474d606de8bb4d3776, pad-message-box on (hodproxy.log `pad-message-box: on`), --no-mnk, one ViGEm pad. The example `examples/rom_enemies/Skeleton__CotM_-zrcsk.hodenemy` (Circle of the Moon's Skeleton, its frames references into the USA ROM) with a ROM sound "Hit" (CotM song 355) on its hurt and hp 400, built for Wrexxial, placed in a penned level, exported as a .hodchapter and installed through the Mod Loader's functions.
+
+| Check | Result | Notes |
+|---|---|---|
+| The .hodchapter carries no ROM art | **PASS** | its enemy files are own.json and the XEX only; the manifest's `needs_rom` names the CotM USA ROM |
+| Mod Loader card and Install without the ROM | **PASS after a fix** | first run: the card listed no need and "Choose your copy…" answered ready without asking (only the install-time check refused). Cause: `ownrom.pack_needs` read the recipe's own section, which in a built chapter holds only the ROM summary; the ROM block is in the build's own.json `rebuild` record. Fixed (pack_needs reads it; selftest rompackage now checks the card and the refusal). After: card `ready: False`, Install refused with "needs your Castlevania: Circle of the Moon (USA) ROM ... choose it with "Choose your copy…" on its card first" |
+| "Choose your copy…" | **PASS** | the dialog asked for `dump:gba-rom` (answered with the ROM zip); the store was taken, the card turned ready |
+| Install draws it on this PC | **PASS** | chapter 12 / package 20: p_zrcsk.opd, f_zrcsk.csr, c_zrcsk.col drawn, VX_/VXJ_ENEMY_O_ZRCSK banks built, the module registered (hodproxy.log `registered dll/enemy/dll_zrcsk.dll`) |
+| In the game: drawn and walking | **PASS** | the grey CotM Skeleton stood in the pen and walked its patrol (x 163 -> 207 over 3 s) |
+| In the game: takes hits | **PASS** | Soma's sword put damage numbers over it (three swings, frames 5-7 of a 0.25 s sequence) |
+| ROM hurt sound heard | NOT JUDGED | no audio capture; the bank holding it was built at install |
+| No crash | **PASS** | about 3 min in the stage; closed by its PID 51492 (a first launch, 55576, given the project's stage name instead of the installed stage20_00, closed by its PID too) |
+
+State: game closed by PID, pad daemon quit, test enemy and project removed, copy and kit removed, lock taken 03:49 and released 03:55.
+
+# Game test results 2026-12-05 02:41-03:05 KST voice language: a real Death fight and host seats 12, 14, 15 (reserve session for coordinator 14)
+
+Fresh copy recomps\wrexxial\game_vb + kit work\vb_kit (git archive HEAD tools, HEAD 78bced3), proxy built from that HEAD (md5 8ebf2ea2364fcb9139534c530bd30eb2; includes the 0f76d80 log wording), the Mod Loader's start (in-process, the repo's .venv). One ViGEm pad for the menus, no keyboard/mouse mode.
+
+Seats: `make_test_character.py` (Simon host) built for seat 12, 14 and 15 (the script's SEAT constant from an environment variable in the kit copy; mod id and UUIDs renamed per seat) with `select_voice` {bank VX_DEATH, cue VX_DEATH_LOSE1, cue_ja VX_DEATH_ATK1}; one seat's mod on at a time, voice-language with that seat's row = Japanese (others "game's setting"), the game in English; Character Select, the host's entry, A, A.
+
+Boss: voice-language with Death = Japanese and Dracula = Japanese, the game in English; `play_chapter.py --stage stage00_07` (Chapter 5, Death's stage; fast start, `--no-mnk`, `--start-env` from the Mod Loader's start, `--proxy` the build above). The player (Soma) was moved into Death's room by writing his position floats (player+2260 / +2264; the memory x is the stage placement's x / 2: Death's placement (4216, 573) -> x about 2108), nothing saved.
+
+| Check | Result | Notes |
+|---|---|---|
+| Seat 12 row (= Japanese, game English) | **PASS** | `behaviour: select voice of character 12: VX_DEATH_ATK1 played (...)`: the `cue_ja` (not `VX_DEATH_LOSE1`) |
+| Seat 14 row | **PASS** | same, `character 14: VX_DEATH_ATK1` |
+| Seat 15 row | **PASS** | same, `character 15: VX_DEATH_ATK1` |
+| Real boss: Death's bank | **PASS** | the stage's own Death queued his bank in the chosen language: `voice language: bank VX_DEATH.xsb queued in Japanese` |
+| Real boss: Death's cue | **PASS** | in the fight (the player was moved into his room, he attacked and killed the player: `first death`): `voice language: cue VX_DEATH_ATK9 played as VXJ_DEATH_ATK9` |
+| Dracula | NOT RUN | the Death fight covers the boss rows' shared code (the tag from the name, the swap in 82591818); Dracula's stage (stage00_08) was not played |
+| Online | NOT RUN | |
+
+Harness notes: a Mod Loader started in-process leaves a host build's `_building` mark behind when the process ends before the build finishes (remove the mark, rerun with the process kept alive); the Mod Loader's sync keeps listing an unrelated "DLL_ZzPtL ... not installed through the editor" note (an old test level in the copy), so a wait loop must test for "being built" only; `build.cmd` needs its own object folder when another session builds (the default `%TEMP%\hodproxy_build` is shared).
+
+State: game closed by its PID, pad daemon quit, copy and kit and build folders removed, lock taken 02:41 and released ~03:05.
+
+# Game test results 2026-12-05 02:39-02:41 KST Character Viewer: Soma's axe starts with the body (CHARACTER_VIEWER_DESIGN.md 9.1)
+
+Fresh copy recomps\wrexxial\game_cvw (deleted after) + kit work\cvw_kit (git archive HEAD tools at 2a63acf), proxy built from HEAD md5 aadfe074f62804cf67a7d8e03d9c705a, pad-message-box on (hodproxy.log: `pad-message-box: on`), --no-mnk, one ViGEm pad. Chapter 1 as Soma (the copy's save has an axe equipped), 8 X presses; each fast grab (about 11 ms apart) logged the player's motion (ent+0x38) and frame id (high half of ent+0x3C) read just before and after it.
+
+| Check | Result | Notes |
+|---|---|---|
+| Axe swing is state 23's axe motion | **PASS** | swings 3-7 played motion 145 (the viewer's axe motion), frame ids 128-140, then back to motion 2. Swings 0-2 did not start (motion stayed 2: the first presses right after the stage start) |
+| Weapon starts on the body's first frame | **PASS** | swings 3, 5 and 7 looked at grab by grab: the first picture change after the body's frame 128 shows the new body pose and the axe (held low behind) together; no grab shows the attack pose without the axe or the axe on the idle pose |
+| Weapon keys follow the body's keys | **PASS** | in swings 3-7 the picture changes once per body frame id (128, 129, 130, ...), with the axe raised, swung and laid down in the same grabs as the body. The screen trails the memory read by 1-2 grabs for both alike |
+| No crash | **PASS** | about 15 s in the stage; closed by its PID 60480 |
+
+Result: the viewer's model (the weapon's clock starts with the body clip of states 23-25) matches the game; no viewer change.
+
+# Game test results 2026-12-05 01:28-02:20 KST Steam Castlevania collections ROM art: one art per game from the Advance, Anniversary and Dominus Collections (collections session, for coordinator 14; user OK via the coordinator)
+
+Copy recomps\wrexxial\game_coll + kit work\coll_kit (git archive of 6affaea's tools), proxy work\vb_out\dxgi.dll (the voice-language check's HEAD build, which has pad-message-box), started through the kit's Mod Loader (`launch_game`, no mnk), one ViGEm pad, pad-message-box on (`pad-message-box: on`, answered the Exit Game box twice). Every file taken by the kit's Mod Loader from the collections' `game.exe` (X:\STEAM\steamapps\common, read only). Five local test mods (not kept): `zz-coll-icon-adv` (a carried `subweaponset.dat` pointing sub-weapon rows 0-3 and 5 at sub-sheet cells 80, 85-88, and `rom-icon` from the Advance Collection's CotM USA (AAME recipe: Nathan's card), HoD USA (ACHE: Fire Book), AoS USA (A2CE: Short Sword)), `zz-coll-icon-ann` (`rom-icon` from the Anniversary Collection's Simon's Quest (Simon's head and shoulders) and Dracula's Curse (items frame 32), on the sheet as the first leaves it; a mod has 4 sources at most), and the DS host-body mods of the DS check made again with the Dominus Collection as their dump: `zz-coll-dos` (Julius host, seat 12, Soma's animation 10, `ds-sprite`, its palette list a ROM range found by content), `zz-coll-por` (Jonathan host, seat 14, animation 1), `zz-coll-ooe` (Shanoa host, seat 13, Arma Custos, `ooe-sprite`). Proxy: `redirects: on (15 files: 15 replaced ...)`, the three hosts placed. Evidence: side-session-notes `local_de363c0a-...\` (coll_icons_compare.png, por_*.png, ooe_*.png, dos_*.png, coll_hodproxy.log).
+
+| Check | Result | Notes |
+|---|---|---|
+| CotM (Advance, AAME copy), cell 80 | **PASS** | Knife shows Nathan's card in the Item Compendium |
+| HoD (Advance, ACHE copy), cell 85 | **PASS** | Axe shows the Fire Book |
+| AoS (Advance, A2CE copy), cell 86 | **PASS** | Holy Water shows the Short Sword |
+| Simon's Quest (Anniversary), cell 87 | **PASS** | Cross shows Simon |
+| Dracula's Curse (Anniversary), cell 88 | **PASS** | Bible (row 5) shows the cross item |
+| Icons equal the built sheet | **PASS** | the five in-game icons look as cells 80, 85-88 of the sheet the loader built (coll_icons_compare.png: sheet above, game below); not compared pixel by pixel |
+| Dawn of Sorrow (Dominus, `ds-sprite`) | **PASS** | Soma's spin frames (white coat) cycling on the seat-12 character in chapter 1, and in its colour picker |
+| Portrait of Ruin (Dominus, `ds-sprite`) | **PASS** | Jonathan's DS walk frames (red coat) cycling on the seat-14 character |
+| Order of Ecclesia (Dominus, `ooe-sprite`) | **PASS** | Arma Custos's crescent and beast-head frames cycling on the seat-13 character |
+| Sounds from the collections (a6b53b7) | NOT RUN | offline only: the banks equal the cartridges' (Advance, DoS, PoR), OoE's re-encoded voices the same lengths |
+
+Notes: the kit's character host build ran in the short "turn mods on" process and stopped when it exited, leaving a fresh `_building` mark that refused every later build (status alternating "being built" / "another build is using"); removing my own kit's mark and syncing from a process that stays up built it in a minute. The launcher logged `not in the game's chapter list: ... (303) (stage09_99)` from the copied user data (not this check's).
+
+State: game closed by its PID (68192), launcher and pad daemon stopped, lock taken 01:28 and released 02:20, copy and kit removed.
+
+# Game test results 2026-12-05 01:26-01:36 KST voice language: a boss's own row and a host seat's row (reserve session for coordinator 14)
+
+Fresh copy recomps\wrexxial\game_vb + kit work\vb_kit (git archive HEAD tools), proxy built from HEAD plus only the comment/log fix of `behaviour_game_sound` / `behaviour_select_voice` (features.h; md5 6ef360fc2f9701e7044db609a115f770), the Mod Loader's start (in-process, the repo's .venv) with two mods on: voice-language with Death = Japanese and Host character seat 13 = Japanese (the rest "game's setting", the game itself in English), and charhost-test13 (Simon host, seat 13) with `select_voice` {bank VX_DEATH, cue VX_DEATH_LOSE1, cue_ja VX_DEATH_ATK1}. `--no-mnk` not needed (the Mod Loader's start, no keyboard mode), one ViGEm pad, the menus walked by hand to Character Select, seat 13 confirmed.
+
+| Check | Result | Notes |
+|---|---|---|
+| Mod loads | **PASS** | `Voice language: 2 of 20 choices differ from the game's setting` |
+| A boss's own row (Death = Japanese, game English) | **PASS (cue path)** | the confirm played the Death cue by name through 82591818: `voice language: cue VX_DEATH_ATK1 played as VXJ_DEATH_ATK1`. The cue came from the host's select voice, not from a Death fight: the boss row's tag (DEATH) and the swap are the same code a boss's own plays go through; a real Death or Dracula fight was NOT RUN |
+| A host seat's row (seat 13 = Japanese, game English) | **PASS** | the select voice of seat 13 took the `cue_ja` (`VX_DEATH_ATK1`, not `VX_DEATH_LOSE1`): `behaviour: select voice of character 13: VX_DEATH_ATK1 played (...)` |
+| New log wording | **PASS** | the select-voice line shows the new text (`played (nothing plays if its bank isn't loaded yet)`): the comment/log fix is in the DLL that booted |
+| Boot | **PASS** | title, Start, Single Player, profile, Character Select, colour picker, confirm: no crash; game closed by its PID 57800 |
+| Seats 12, 14, 15; a real boss fight; online | NOT RUN | seats share the code path of seat 13 (tag `C<seat>`) |
+
+State: game closed by its PID, pad daemon quit, copy and kit removed, lock taken 01:25 and released ~01:37.
+
+# Game test results 2026-12-05 01:04-01:35 KST owed Enemy Maker items 246, 19, 16, 20, 207 and item 1's base-game part (owed-tests triage session for coordinator 14)
+
+Wrexxial game copies `recomps\wrexxial\game_ow246` (246, 19, 16, 20, 1) and `game_em207` (207), dev proxy `tools\bin\hodproxy\dxgi.dll` md5 78138101..., the editor server started on the copy with Play's start forced to no mnk, a ViGEm pad, enemies penned between kerbs, the player and enemies read from memory every few ms. Three launches.
+
+| # | check | evidence | result |
+|---|---|---|---|
+| 246 | enemies against one-way walls (base-game Axe Armor copies walking on their own AI) | walls one cell wide at rows 43-45: walker P (x 960, facing left) stopped at the solid right face of W1 (left-only wall) at x ~920 on every leg; Q passed W2 going left (to 1363.6) and stopped at x ~1368 going right on every later leg; R passed W3 going right (to 1837.8) and stopped at x ~1816 going left on every later leg | **PASS** |
+| 247 | shots through one-way walls | not judged: Simon's default sub-weapon (Bible) circles him and Soma's default bullet soul lands ~30 px away, so no shot reached a wall; the whip has no target; enemy shots are not allowed (user rule). Needs a straight-flying sub-weapon (knife or axe) equipped | NOT JUDGED |
+| 19 | a killed zombie copy with an AI never revives (mode extend `zx`, mode replace `zr`) | zx said its line every 2 s; the HP-1 write was undone by the zombie's own sink-and-rise cycle (states 0-4, HP back to 8 at each rise, +466 stayed 0); a whip kill at 52.5 s gave +466 = 1, HP -1.9, state 5 then 6, its 25 lines all before death and no rise in the next 32 s. zr killed at 15.1 s: +466 = 1, state 5 then 6, 7 lines all before death, no rise in 40 s | **PASS** |
+| 16 / 20 | a second stage start in the same game: settings re-read, no stale AI state | pause, Exit Game, Yes, title, the same chapter again; before it armc02.092's line was taken out of `hodmods\baseclones.txt`: log `bcx: zombi.090: AI beside its own`, `zombi.091: only its AI`, `baseclones: zombi.090/091 -> zombi present`, `armc02.092 -> armc02 now data only`. Both zombies (same object addresses as stage 1, zr had died there) said their lines from the start again (5 each in ~15 s); the bat said nothing | **PASS** |
+| 1 (base-game part) | walls / gravity on a base-game bat copy (armc02, replace script `walls on`, `gravity on`, move) | the bat flew straight through a solid wall at col 116 and on past the map's right edge (x 4022 vs 2816 px), y fixed at 704: as documented, base-game flyers are kNoCollision and `walls` / `gravity` do nothing on them (the AI check warns). Item 1 proper needs DLC clones (the DLC engine's box check): still owed with 66-72 / 85 | as documented; item 1 still owed |
+| 207 | a from-scratch enemy's Monster Compendium entry (`EM207 Snort`, own enemy DLL_EMbos as a boss, bestiary on) | boss killed (HP 1 then whip; +466 = 1), chest RT: Success, results, back to the menu: Kills 1. Monster Compendium, last entry: No. 93 `EM207 Snort` with its own picture, Score 200, Kills 1, Items Potion, description `owed test 207: a from-scratch enemy` | **PASS** |
+
+- Harness note: Play's subprocess (play_chapter) syncs `baseclones.txt` from the content of paths.json's install, not the server's copy, so a server run on a copy must give the play subprocess the copy's paths too (scratchpad `play_copy.py`); the first 246 runs had a stale `ya_skl.090` line and no copy AI (246's walkers are the class's own AI, so 246 stands).
+- Minor seen: a base-game flyer copy can leave the map to the right (no collision at all); documented behaviour.
+- Not run (low priority, see the owed list's triage): 251, 226, 231, 2, 17, 66-72, 85.
+- State: every game closed by its own PID, the pad daemon quit, both copies deleted, the lock taken 01:04 and released ~01:35.
+
+# Game test results 2026-12-05 00:52-01:04 KST owed single-PC checks: worn ring + grant and the chest counter, air_jumps after a room change, the VXJ_ twin with 3 copies and a second start (owed-checks session for coordinator 14)
+
+Proxy: HEAD 6e7c11a built with `tools\hodproxy\build.cmd` from a `git archive` kit, plus ONE test-only log line in `behaviour_ability_count` (`TESTLOG ring counter id N: game G, grant V, answer A`; never committed), md5 cf43b220a80d76b45d154e3d61778078, placed with play_chapter `--proxy`. Fresh copies `recomps\wrexxial\game_ab` / `game_jp` of `game` (deleted after), `--no-mnk`, ViGEm pad, through the lock (taken 00:52, released 01:04). Harnesses in the session scratchpad: `ab\run_ab.py` (+ `abtest.lua`, `ajtest.lua`; level = test_level_bosses emptied to one floor, room 1 cols 0-47, room 2 cols 48+) and `jp\em_boss.py` (runner 26's, plus a thread that keeps the voice flag [0x8291CB84] = 1 from the process start).
+
+`hod.strike_touched` on a penned enemy (also on this session's list): already fixed and game-tested, 759319b (the 2026-12-04 04:39 section, ST2 PASS); not re-run.
+
+| # | check | evidence | result |
+|---|---|---|---|
+| OW1 | worn Thief Ring + `ability.thief_ring` grants (Soma) | the runner gave the save one Thief Ring (item 655, memory only); `hod.equip` put it in slot 6 (slots 2-5 refused). Ability 14 (status [ctrl+0x58] +404 + 4*14): worn 1.0; + grant 1: 2.0; grant changed to 2: 3.0; ring off (`hod.equip(p, 6, 0)`), grant 2: 2.0; grant withdrawn: 0.0. Each value held for its whole phase | **PASS** |
+| OW2 | the chests' ring counter 823AAC68 (one chest opened per phase, RT) | TESTLOG: worn only `game 1, no modifiers, answer 1`; worn + 1 `game 1, grant 1.00, answer 2`; worn + 2 `game 1, grant 2.00, answer 2` (the game's cap); ring off, grant 2 `game 0, grant 2.00, answer 2`. The Soul Eater counter 823AAD18 ran beside it each time: `game 0 ... answer 0` | **PASS** |
+| OW3 | `air_jumps` +1 after a room change (Soma) | state-12 enters per three-press jump: room 1: 2 (the first sequence's later presses were lost to window focus: one jump only); walked to x 1004 (room 2 from x 768): 2 and 2; walked back to x 296 (room 1): 2 and 2. The air-jump byte ctrl+598 went 0 -> 1 at the second air jump each time and 0 on landing. The frame is the whole-stage view, so the room is read from the level's room ids, not the camera | **PASS** |
+| OW4 | own sounds, Japanese voices: 3 copies of the enemy (DLL_EMbos boss3), then a second stage start | bank lists every 2 s: `DLC13:\data\sound\VXJ_ENEMY_O_EMbos.xsb` / `.xwb` listed once from 2 s (3 copies placed), next to `VXJ_CIMON`; player HP 0 at 15 s, back to the menu, the bank left the list at 27 s; Start the Game again: listed again, once, from 59.1 s to the end (85 s) | **PASS** |
+
+- First OW4 try (not counted): also writing the system language word [0x82931B84] = 0 from boot turned the whole menu Japanese and play_chapter's fast start stopped ("the main menu did not come up"); writing only the voice flag kept the menus English and the game loaded the `VXJ_` banks itself. A second try lost its pad daemon (killed with an earlier shell).
+- Not covered: two players (ring counts on another machine), the heart-pickup counters 82382AF8 / 82382BA0.
+- State: every game closed by its own PID, the pad daemon and servers gone, both copies deleted, the lock "none".
+
+# Game test results 2026-12-05 00:48-01:00 KST voice language per character (the voice-language built-in mod; Host character select voice session)
+
+Fresh copy recomps\wrexxial\game_vl + kit work\vl_kit (git archive HEAD tools + this change's hodmod.py options cap and the mod), dev proxy md5 812a7433621e580b6c948f1e5af6eb41 (with the hooks' capped "voice language:" log lines), the Mod Loader's start with only voice-language on: Soma Japanese, Alucard English, other enemies and bosses Japanese, the rest the game's setting (English, profile word 1). --no-mnk, ViGEm pad, the menus walked by hand.
+
+| Check | Result | Notes |
+|---|---|---|
+| Mod loads | **PASS** | `Voice language: 3 of 20 choices differ from the game's setting`; the hub rows bank by path 825912B8, bank by id 825910F0, play by name 82591818 |
+| Soma Japanese, game English | **PASS** | Character Select confirm: `cue VX_SOM_SELECT played as VXJ_SOM_SELECT` |
+| Alucard English, game Japanese | **PASS** | the game held in Japanese for 25 s (a writer every 20 ms: [0x82931B84] = 0, the switch 1; both restored after): the confirm `cue VXJ_ALC_SELECT played as VX_ALC_SELECT`. With the game in English the same confirm logged nothing (nothing to swap) |
+| Player bank | **PASS** | Chapter 1 as Alucard: `bank game:\data\sound\VX_ALUCARD queued in English` |
+| Other enemies Japanese | **PASS** | Chapter 1's zombies: `cue VX_ZONBIE_COME played as VXJ_ZONBIE_COME` (12 plays) |
+| No crash | **PASS** | menus, two confirms, the stage for ~40 s; closed by its PID 42232 |
+| A boss's own row (Death, Dracula, ...), a host seat, online | NOT RUN | the boss rows share the code path of the rows tested |
+
+The menu font turned Japanese after the 25 s writer, as known for [0x82931B84] = 0 (the test's writer, not the mod). State: game closed by its PID, pad daemon quit, copy and kit removed, lock taken 00:48 and released ~01:00.
+
+# Game test results 2026-12-05 00:43-01:05 KST Getsu host wave level (Fix 3, template `base_id_sites`; reserve session for the coordinator)
+
+Proxy built from HEAD plus only the template change (fuma.json + charhost_templates.h), md5 eb5ae51e..., game copy game_sw2 + kit work\sw_kit2 (git archive HEAD tools), the Getsu host test character `charhost-fuma13` (make_test_character.py --template fuma, seat 13, char index 12; the Mod Loader built its host in 31 s), stock Getsu (char 10) for the comparison, ViGEm pad, `--no-mnk`, Ch1 stage00_00, a penned enemy (`sf_bor` at +70). Per run: the owned bytes 0x82934FA8-AA set to 0x10 (stock Getsu's were 0x43), the character's three use counters written (host 0x8293757C/80/84, Getsu 0x829373EC/F0/F4) to 0 / 0 / 0, then 16384 / 16384 / 4096, then 99999 x 3 (level sums 3, 20, 27), one standing X swing after each, ctrl+752 read before and after (the drv log `WAVE`). Nothing saved; all bytes written back; game closed by PID, copy and kit removed, lock released.
+
+| Check | Result | Notes |
+|---|---|---|
+| Proxy log | **PASS** | `seat 13: the id word answers 11 at 2 exe sites (host fuma), 13 elsewhere` |
+| Record reads | **PASS** | host: entity+2348 = 11, +2352 = 1 (local), ctrl+752 = 0 at start (Fix 2's init); Getsu: +2348 = 10, ctrl+752 = -1 at start (the exe's first setter call) |
+| Wave level after the swing, sums 3 / 20 / 27 | **PASS, identical** | host 0 -> 1 -> 2, stock Getsu 0 -> 1 -> 2 (before the first swing Getsu showed -1, the host 0) |
+| Damage on the penned enemy (5000 HP) | **PASS, identical** | host 5000 -> 4995 -> 4982 -> 4966, Getsu 5000 -> 4995 -> 4982 -> 4966: the wave hits harder with each level, the same numbers on both |
+| Visible wave size | not compared | the window captures were too small to judge; ctrl+752 and the damage steps carry the check |
+| Not covered | note | a host whose def has collection count 0 and a non-local copy end at -1 (no wave), as stock Getsu does: the doc states it; the counters rising by use in play (item 2 of the doc) was not run |
+
+# Game test results 2026-12-05 00:24-00:40 KST Order of Ecclesia glyph art: Refectio and Arma Custos from the USA ROM (DS art session, for the coordinator; user: "Test the Order of Ecclesia glyph recipes with Shanoa too", then "dont test the Korean and Japanese recipes in-game, make a good assumption if they work and move on")
+
+Copy recomps\wrexxial\game_gl + kit work\gl_kit (git archive HEAD tools), the game's own dxgi.dll. In the kit's Mod Loader: Dana's glyphs mod as built in `tools/dana_mods/glyphs.hodmod` (v9, not shipped; test only), its optional `ooe` source taken from the USA dump (YR9E), on; the Start env (`HOD_BEHAVIOUR=glyphs`, redirects with the nine `data/opd/skill/rfx/` and `acx/` files). Its art overlays are `rom-sprite` with the canned params of `ooe-refectio-art` / `ooe-arma-custos-art` (`rom_art/refectio.json`, `arma_custos.json`; the mod's build checks they make the named kinds' files byte for byte). `play_chapter` (no mnk) into Chapter 1 as Shanoa, one ViGEm pad; the glyph written into her equipment word 8 by memory (Refectio 0x815 = item 2069, Arma Custos 0x816 = 2070, the loader's numbers), MP refilled, B to cast (runner 9 and 12's way), RS for the close camera. Evidence: side-session-notes `local_de363c0a-...\ooe_glyph_art_game_check\` (captures, hodproxy.log, scripts).
+
+| Check | Result | Notes |
+|---|---|---|
+| Art loaded | **PASS** | hodproxy.log: `behaviour-art: art found as "p_rfx00"` and `"p_acx00"` |
+| Refectio (`ooe-refectio-art`'s recipe, USA ROM) | **PASS** | `refectio: cast at level 1: 64.1 HP over 20 ticks`; blue-green rings and a plume around Shanoa through the heal, green heal numbers |
+| Arma Custos (`ooe-arma-custos-art`'s recipe, USA ROM) | **PASS** | `arma-custos: cast at level 1: STR +12.9 now, 60 s`; Order of Ecclesia's red Cerberus head drawn over her shoulder, see-through, held for the buff |
+| Japanese (YR9J) and Korean (YR9K) dumps | offline only | the two canned recipes with each release's game code and palette offsets (+0x70 Japan, +0x2A4 Korea; the same 68 bytes) make the same 4 + 5 files byte for byte as from the USA dump. The named kinds and Dana's mod accept only YR9E (their palette inputs are fixed USA offsets): taking the other releases needs an accept entry and the offsets per release in the mod (note for a PR to Dana's repo) |
+
+State: game closed by its PID (22596), pad daemon stopped, lock taken 00:24 and released, copy and kit removed.
+
+# Game test results 2026-12-05 00:12-00:21 KST GBA ROM art: Circle of the Moon (Europe), Harmony of Dissonance (Europe), Aria of Sorrow (Japan), Castlevania Double Pack (Europe) (GBA session, for the coordinator; user: "make sure we work with all of them", "Do the Double Pack follow-up too")
+
+Copy recomps\wrexxial\game_gba + kit work\gba_kit (git archive of the tools tree committed as 6d07385, built on 984f732), the game's own dxgi.dll, started through the kit's Mod Loader (`launch_game`, no mnk), ViGEm pad. Test mod `zz-gba-icon-test` (local only, not kept; script in the notes folder gba_rom_art_game_check): a carried `subweaponset.dat` pointing sub-weapon rows 0-3 and 5 at sub-sheet cells 80, 85, 86, 87, 88, and five `rom-icon` overlays on `icon00_sub.dds`, each from the player's own dump taken through the Mod Loader's resources (four gba-rom sources, the Double Pack's a 16 MB file). Hashes filled by `hodtools build-hashes`; the mod showed compatible.
+
+| Check | Result | Notes |
+|---|---|---|
+| CotM European ROM (`AAMP`) running a USA (`AAME`) recipe, cell 80 | **PASS** | Knife shows Nathan's DSS card in the Item Compendium |
+| HoD European ROM (`ACHP`) running a USA (`ACHE`) recipe, cell 85 | **PASS** | Axe shows the Fire Book |
+| AoS Japanese ROM (`A2CJ`), cell 86 | **PASS** | Holy Water shows the Short Sword |
+| Double Pack (Europe, `BXKP`): its Harmony of Dissonance (`BXKP-ACH`), cell 87 | **PASS** | Cross shows the Fire Book |
+| Double Pack (Europe, `BXKP`): its Aria of Sorrow (`BXKP-A2C`), cell 88 | **PASS** | Bible shows the Short Sword |
+| Same pixels as the built sheet | **PASS** | the five in-game icons look as the cells of the sheet the loader built (game_rows.png, sheet_cells.png in the notes folder); a pixel-by-pixel compare was not made |
+
+Note: the copy's save owns Knife, Axe, Holy Water, Cross and Bible only (row 4, Ricochet Rock, shows nowhere), so the last icon went on row 5. The pause menu's Exit Game opens a system dialog the pad and Escape don't answer: the game was closed by its PID there and started again. Equipment is under Single Player > Main Menu.
+
+State: game closed by its PID (three runs), launcher and pad daemon stopped, lock released 00:21, copy and kit removed.
+
+# Game test results 2026-12-04 23:55 - 2026-12-05 00:20 KST DS ROM art: Dawn of Sorrow, Portrait of Ruin, Order of Ecclesia, USA and Japanese (DS art session, for the coordinator; user: "Yes, run them", "Also test Order of Ecclesia", "Also add the Japanese DS")
+
+Copy recomps\wrexxial\game_ds + kit work\ds_kit (git archive HEAD tools, then 1785fbe's four files from HEAD), the game's own dxgi.dll, started through the kit's Mod Loader (`launch_game`, no mnk), ViGEm pad. Three local test mods (not kept), each make_test_character's host character with its body made by `rom-sprite` from the player's own ROM (a package `make` with `take`, `seat_names`), in place of the carried stand-in: `zz-dsart-dos` (Julius host, seat 12): Soma's animation 10 (frames 164-175, the Hippogryph spin), `ds-sprite`; `zz-dsart-por` (Jonathan host, seat 14): Jonathan's animation 1 (frames 11-22, walk), `ds-sprite`; `zz-ooeart` (Shanoa host, seat 13): Arma Custos's 15 frames (`so/p_rbc09.dat`), `ooe-sprite` (the generic route). Every host animation cycles the frames. Run 1 took the files from the USA dumps, run 2 the same mods from the Japanese dumps (ACVJ Rev 1, ACBJ Rev 1, YR9J). Evidence: side-session-notes `local_de363c0a-...\ds_rom_art_game_check\` (captures, scripts).
+
+| Check | Result | Notes |
+|---|---|---|
+| Dawn of Sorrow (`ds-sprite`, ACVE) | **PASS** | Soma's spin frames (white coat) drawn and cycling on the seat-12 character in chapter 1 |
+| Portrait of Ruin (`ds-sprite`, ACBE) | **PASS** | Jonathan's DS walk frames (red coat) on the seat-14 character |
+| Order of Ecclesia (`ooe-sprite`, YR9E) | **PASS** | Arma Custos's crescent and beast-head frames on the seat-13 character, matching the frames drawn offline from the ROM |
+| Japanese dumps (ACVJ, ACBJ Rev 1, YR9J) | **PASS** | the loader took the files from each and made the same files byte for byte as from the USA ones (installed package files hashed); Soma's spin showed the same in the game |
+| Korean OoE, PoR Japan Rev 0 | offline only | the same files byte for byte as the USA ones (not started in the game) |
+| Named OoE kinds (`ooe-refectio-art`, `ooe-arma-custos-art`) | NOT RUN | only in Dana's glyphs mod (not shipped since 12-02); showing them needs Shanoa casting the glyph |
+
+Notes: the test-character select shows the template's name with the placeholder portrait (Julius Belmont, Shanoa, Jonathan Morris at the end of the list). A base-game template path has no `data/` (`opd/player/tpm/P_TPM.OPD`): with it the loader said `data/data/... is missing` (my test mod, fixed). The pause menu's Exit Game box took no pad input; each character was started from a fresh launch instead.
+
+State: game closed by its PID after each run (18136, 10280, 26268, 62268), launchers and pad daemon stopped, lock taken 23:55 and released, copy and kit removed.
+
+# Game test results 2026-12-05 00:04-00:06 KST own enemy sounds with Japanese voices: the VXJ_ twin (owed 236's JP part; Host character select voice session)
+
+Harness: docs/start_here/enemy_maker_scripts/run_snd.py, run as a scratchpad copy (run_snd_jp.py: `--no-mnk`, outputs in the scratchpad, and a thread that every 20 ms writes [0x82931B84] = 0 and the voice flag [0x8291CB84] = 1 in the copy's process only; this build has no voice-language menu, and the game sets the flag itself from that word at boot, title and the Character Select confirm). Fresh copy recomps\wrexxial\game_snd (removed after), dev proxy md5 d96a400485099ba0fb9b1c050c6c1ea7, Play's fast start of zz_test_snd: one Imp copy (`imp.090`, "only my AI") with two own tones (440 / 880 Hz, 0.4 s), `sound "beep"` / `sound "boop"` every second, Soma, 25 s.
+
+| Check | Result | Notes |
+|---|---|---|
+| Japanese voices on | yes | flag 1 from 2.45 s after the harness started and for the whole run (memory dumps at 3 s and 12 s: `jp 1`) |
+| VXJ_ twin loads | **PASS** | the proxy asks for `DLC13:\data\sound\VX_ENEMY_B_imp_090`; the game's swap loaded `DLC13:\data\sound\VXJ_ENEMY_B_imp_090.xsb` / `.xwb` (sound-bank and wave-bank lists at 12 s), next to the player's own `VXJ_SOMA` (the game's own Japanese switch); both language pairs are in the level's data\sound |
+| VXJ_ twin plays | **PASS** | `own sound 0 (VX_B_imp_090_S00) played: 001A0001`, `own sound 1 ... 001B0001`, 8 plays, every handle valid (none -1); peak meter bursts of 0.27-0.33 (121 of 357 samples above 0.2; music on, so probable) |
+| No crash | **PASS** | game ran to the harness's end and was closed by its PID 17352 |
+
+Owed 236 now: bank once with 1 copy (runner 22) and the JP twin PASS; 3 copies and a second stage start still owed. Lock taken 00:04, released 00:06.
+
+# Game test results 2026-12-04 23:25-23:45 KST `cell_height` collision shapes, shipped 0.7.3 proxy, real Mod Loader route (reserve session for the coordinator)
+
+Runner 25 (2026-12-03, C1) had passed this on a dev proxy with kind files written by hand. This run is the route a player uses: the shipped proxy `tools\bin\hodproxy\dxgi.dll` md5 4641eac3 (HEAD, 0.7.3), the test mod `cellheight-test` (work\behaviour_dev\cellheight_test, repacked with a `builds` list because the Mod Loader refuses a behaviour mod without one: "made for only") added and turned on in the kit's Mod Loader, and `projects/zz_test_cellheight.json` (needs_mods) played through the editor's Play (stage31_99). Game copy game_sw2 + kit work\sw_kit2 (git archive HEAD tools), Simon (char 9), ViGEm pad, `--no-mnk`. Everything closed by PID, copy and kit removed, lock released.
+
+| Check | Result | Notes |
+|---|---|---|
+| Proxy log | **PASS** | `cellheight-test loaded (1 WebAssembly)`, `1 of 2 shapes made by cell_height functions built`, one `kinds: warning:` for toolow (column 0 more than 4 rows from the cell's halves), none for step, `kinds: collision_shapes on (stage stage31_99: 3 shapes from cellheight-test)`, hodkinds 1-4 |
+| Walk onto and stand on the `step` shape (cells 28-31, WASM height) | **PASS** | blocked by its left wall at x 445.0 (cell starts 448), jumped on: stands at y 2339.0 on the left half (x 504.6) and y 2346.0 on the right half (x 475-477); floor is y 2352 |
+| Same on `step-mask` (cells 34-37, the plain mask) | **PASS, identical** | wall at x 539.0 (cell 544), stands y 2339.0 left half (x 566) and y 2346.0 right half (x 573): the same two heights and the same wall offset as step |
+| `toolow` (refused body) | **PASS** | acts as a full 16 px block (wall x 669.5, cell 672; stands y 2336.0 on top), no crash, the game read its stock code as in runner 25 |
+| note | info | a behaviour mod without `"builds"` can't be turned on (examples/wasm/pack_hodmod.py adds the list); the dev test mod builder (make_cellheight_test.py) writes none, so a Mod Loader install of its output needs repacking |
+
+# Game test results 2026-12-04 23:20-23:25 KST host select voice, Japanese cue (Host character select voice session, for the coordinator; owed since e33c2ff)
+
+Copy recomps\wrexxial\game_sv + kit work\sv_kit (git archive HEAD tools), dev proxy md5 d96a400485099ba0fb9b1c050c6c1ea7, one mod on: charhost-test13 (Simon host, seat 13) with select_voice {bank VX_DEATH, cue VX_DEATH_LOSE1, cue_ja VX_DEATH_ATK1}. --no-mnk, ViGEm pad, audio peak meter (100 ms). The voice language: this build has no menu for it; the game sets the flag [0x8291CB84] itself at the Character Select confirm (82411E2C) from [0x82931B84] and profile setting 10 (824451B0(10)). Writing 1 to the flag alone is undone by that confirm; writing 0 to [0x82931B84] in the copy's process (memory only, nothing on disk) made the game set the flag to 1 (Japanese) itself. Side effect: the menus switch to another font, still English text.
+
+| Check | Result | Notes |
+|---|---|---|
+| Host Japanese cue (`cue_ja`) | **PASS** | [0x82931B84] = 0: the confirm of seat 13 set the flag to 1 and logged `select voice of character 13: VX_DEATH_ATK1 played` (the cue_ja), peak 0.33 at 1.7 s (a short attack voice) |
+| Host English cue, same run | **PASS** | before the write (flag 0 at the confirm): `VX_DEATH_LOSE1 played`, peak 0.16-0.24 for ~2 s |
+| Stock voices | **PASS** | Soma confirm with Japanese on: peak 0.25 (its own voice from the game's table), `select-confirm 1`; with English: 0.35 |
+| No crash | **PASS** | no FATAL or critical lines in hodproxy.log |
+
+State: game closed by its PID 58400, pad daemon quit, lock released 23:25, copy and kit removed. Note for lock users: my lock script read another holder's "expected end 00:08" as past (no midnight wrap) and cleared it at 23:19; restored within a minute, script fixed.
+
 # Game test results 2026-12-04 22:04-22:15 KST rom-icon CotM / Rusty icons and chained icon overlays (rom-icon session, for the coordinator; Dana's request)
 
 Copy recomps\wrexxial\game_ri + kit work\ri_kit (git archive HEAD 042e978 tools, which has 262d20d), the game's own dxgi.dll, started through the kit's Mod Loader (`launch_game`, no mnk), ViGEm pad. Test mod `zz-rom-icon-test` (local only, not kept): a carried `subweaponset.dat` pointing rows 0-7 at sub-sheet cells 80, 48, 49, 50, 51, 82, 83, 84, and three overlays on `icon00_sub.dds` in a row: rom-icon AAME (Nathan's card, cell 80), rom-icon PC98-RUSTY (PAGE2 frames 9/8/6/7, crop [6, 26], 16x15, cells 48-51), item-icon-art with three drawings (cells 82-84). Files taken in the kit from the CotM USA ROM and Rusty's English-patch .hdi; `hodtools build-hashes` filled the chain's hashes (status compatible, every hash matches). The copy's save got all 12 sub-weapons x1. Proxy: `redirects: on (2 files: 2 replaced ...)`. Evidence: side-session-notes `local_de363c0a-...\rom_icon_game_check\` (compare.png, qsheet.png, ksheet.png, hodproxy.log, scripts).
@@ -3239,3 +3581,1053 @@ HEAD 2415f94 kit (`git archive HEAD tools`), copy `recomps\wrexxial\game_pin12`,
   bodies look light green while swinging: the game's swing effect, the same on stock Julius.) Picture:
   `julius_whip_art_magnes_2026-12-04.png` in the coordinator's notes folder.
 - State: game closed by own PID each run, pad daemon quit, copy and kit removed, lock "none" at 22:59.
+
+## 2026-12-04 23:20 KST - item_slots "characters" key on a sub-weapon, host character (reserve-1204-6, user "Yes, run them" via coordinator 13)
+- Setup: copy `recomps/wrexxial/game_cf` and a kit from HEAD, standard proxy (md5 4641eac3), `--no-mnk`, lock
+  taken 23:18. Mods on: `charhost-test13` (make_test_character, Simon host, made by the kit) and a scratch mod
+  `swchar-test`: one Dagger copy (row 0 of `data/player/subweaponset.dat`) with `set` +34 u32 = 0 and
+  `"characters": [{"character": <Host Test 13's uuid>, "tested": 13, "name": "Host Test 13"}]` (item 0x623 = 1571).
+  One copy was put in the save's inventory by memory; the mod's Lua calls `hod.equip(p, 8, item)`, so the game's own
+  check decides, and logs `equip.8`. No pad input needed.
+- Start: "Host Test 13 plays as id 13 this start".
+- Result: **PASS.** Host Test 13 (character 13): equipped (e8 1571). Stock Simon (character 10, the host's
+  template): refused ("the game refused it", e8 stays 1556). So the loader put seat 13's bit (0x1000) into row +0x22
+  from the `characters` key, and only that bit.
+- State: game closed by own PID, copy and kit removed, lock "none" at 23:20.
+
+## Owed 302: a game mod's scripted enemy on a patrol path (hod.enemy_path, Lua and WASM), 2026-12-05 00:09-00:11 KST (patrol paths session, the user's OK in chat)
+
+Test mod `zz-path-enemy` (DEV ONLY, `patrol_check/make_path302_mod.py` -> `work/test_mods/zz_path_enemy.hodmod`): two
+Bat clones (module-clone of DLL_FCbat, art "template"), `lpath` (DLL_ZzPtL, think instead, `path302/lpath.lua`:
+`hod.enemy_path(e)` -> `hod.enemy_move`) and `wpath` (DLL_ZzPtW, think instead, `path302/wpath.c` as WASM:
+`enemy_path(e, 0, flying 1, dst)` -> `enemy_move`). Added to the checkout's Mod Loader and turned on (its clones built
+on this PC), level `mkpath302.py` played through the editor's Play (`PATROL_LEVEL=p302 patrol_run.py`), dev game,
+no mnk, ViGEm pad, tools/bin proxy (md5 4641eac3...). Three placements: A `@lpath` on path 1 (pingpong 560 <-> 760 at
+y 640, 60 px/s, pause 1.0 s), B `@lpath` with no path, C `@wpath` on path 2 (loop round the box 1300-1460 x 600-680,
+60 px/s, pause 0.5 s). The player stood far left.
+
+| # | check | evidence (hodproxy.log `path302` lines, 5 ms memory samples) | result |
+|---|---|---|---|
+| 302-1 | mod and rows load | `zz-path-enemy: 2 enemies and shots declared`, `behaviour: zz-path-enemy loaded (Lua yes, 1 WebAssembly)`, `kinds: enemy_paths on (2 placements on 2 paths)` (rows `*`) | **PASS** |
+| 302-2 | Lua walks and pauses | A: `walk vx=-60` from 600 to 564, `wait` 1.015 s (61 calls), `walk vx=60` to 756.3, `wait` 1.016 s, back; 5 full legs in 25 s, y 640 throughout | **PASS** |
+| 302-3 | no path: nil | B: `state=nil` every 2 s, x 1000.0 the whole run | **PASS** |
+| 302-4 | WASM, flying | C: corners 1456 x 600 -> 1460 x 676 (vy 59.9) -> 1303 x 680 -> 1300 x 604 (vy -59.9), `k=0` pauses 0.51 s at each, two full loops | **PASS** |
+
+- No `wasm trap`, no `turned off`, no crash. Each leg stops within about 4 px of its point (the step's arrival
+  distance); the next leg's heading then carries a small vy (±1.5 px/s), as designed.
+- State: the game was closed by PID, the Mod Loader (10144) and the editor server (47512) were stopped by PID, the
+  test mod was removed (hodmods.json back as before), and the lock is "none". Data: `%TEMP%\patrol_check\run_p302`
+  (rows.jsonl, hodproxy.log, frames). 303 is still owed.
+
+## 2026-12-05 00:22 KST - Gamepad on message boxes (pad-message-box, 7c38d7c): game check (reserve-1204-3, user OK via coordinator 13)
+- Setup: copy `recomps/wrexxial/game_r24`, the proxy built from 7c38d7c's code (play_chapter `--number 1 --no-mnk
+  --proxy`, start env `HOD_FEATURES=pad-message-box`), one ViGEm X360 pad, lock taken.
+- Log: `pad-message-box: on (A picks the first button, B the last)`; the hub logged nothing false (no `features: off`).
+- Start -> pause menu -> Down x5 -> Exit Game -> A: the runtime's box "Any unsaved data will be lost. Are you sure?"
+  (Yes / No) opened, and the A that picked Exit Game did **not** answer it. B: the box closed, `answered button 1 of 2`,
+  the pause menu stayed open with Exit Game highlighted (the B didn't also back out of the menu). A on Exit Game again,
+  then A on the box: `answered button 0 of 2`, the game went to the title screen. **PASS** (captures s3-s6).
+- Not covered: Wrexxial's setup build (same byte patterns: test_padbox passes on its rexruntime.dll, 57314107); a pad
+  that only SDL sees (XInput only, by design).
+- State: game closed by own PID, pad unplugged, game_r24's proxy (51a8de77) put back, lock "none".
+
+## Music zones on the body box (music-zones version 3, proxy box_* fields), 2026-12-05 00:22-00:30 KST (reserve session for coordinator 13)
+
+Kit from HEAD at 00:22 (`git archive HEAD tools` + this change's script, .hodmod, shipped.json version 3 and the editor's
+index.html), copy `recomps\wrexxial\game_mzbody`, proxy built from the working tree with the box fields (md5
+c31a9448), the kit's editor server Play with the no-mnk launch, ViGEm pad, through the lock (user's test OK for the
+day relayed by the coordinator). Level: test_level_bosses emptied to one floor (feet y 735), Soma (Play's default;
+body box x -4..4, y -40..-1), zones HIGH x 400-560 y 640-656 (BGM_1_B1) and CHEST x 800-960 y 688-704
+(BGM_DLC01_05); manager [0x8291D9D0] +4 / +76 and the player's box (+0x8D4 / +0x8D8 + 2432..2444) read every ~5 ms.
+Scripts: the session's `mzkit.py` (make / level / server / remove) and `mzrun.py`.
+- **Standing under a zone above the head: PASS (no switch).** Box top 696 under HIGH (bottom edge 656): track stays 0
+  (BGM_1_1), state 2.
+- **A zone reached only by a jump: PASS.** Jump under HIGH: the box top crossed 656 at t 19.737 and the switch began
+  at 19.750 (state 3, then track 3 BGM_1_B1); the feet never rose above y 660.9, so the old feet-only test could not
+  have entered it. Again after walking back under it from CHEST: 39 -> 3 within 23 ms of the box top entering.
+- **A zone at chest height: PASS.** Walking right into CHEST switched 3 -> 39 (BGM_DLC01_05) on the first frame the
+  box's right edge (802) passed x 800; the feet stayed at 735, below the zone.
+- **Walking out keeps the music: PASS.** Back under HIGH without jumping: track 39 kept.
+- hodproxy.log: `music-zones loaded`, three "music switched to" lines, no error, crash or exception line.
+- State: the game closed by PID, the editor server stopped by PID, pad released, copy and kit removed, lock "none".
+
+## Glasya Labolas path fixes + owed 303 (2026-12-05 00:14-00:33, dev copy recomps\wrexxial\game)
+
+Patrol paths session, through the lock, no-mnk launch from the editor's Play (server_nomnk.py), ViGEm pad, user's test OK
+for the day relayed by the coordinator. Proxy: built from HEAD's tools/hodproxy plus the new enemypaths.h only (others'
+uncommitted proxy edits left out), md5 78138101143168ceec5bda45a594f88b. Level: test_level_bosses emptied to one floor
+(feet y 735), Soma. Kit: patrol_check/mkgrasha.py, mk303.py, patrol_run.py (steps "grasha", "h303"); memory rows every
+~5 ms (x, velocity, facing, state +0xF3A4, the first sprite's animation).
+
+**Glasya Labolas on a path (650 <-> 1000, pause 0.5 s, Resume on): PASS.**
+- Hops, no slide: it moved only through its own lunge (state 4: animation 13 wind-up, then the hop 14), about 73-75 px
+  a hop, never in its standing pose. Points reached in order 800 -> 725 -> 651 -> 725 -> 800 -> 874 -> 948 -> 1024 and
+  back; about 1.35 s still at the ends (the pause) and 0.65 s between hops.
+- Fight unchanged: woke when the player was about 160 px away, turned (state 3) and fired its beam (state 6).
+- Back to its path: after the player left (x 197 from about 43 s) it made one more lunge and beam, then from about
+  46.6 s hopped the path again, 650 <-> 1022, until the end. hodproxy.log: "a grasha hops along its path (its own
+  hop)", "a grasha left its idle state (1)", "a grasha lost the player for 3 s: back to its path"; no error line.
+
+**Owed 303, an Enemy Maker copy's AI hands back (`extend` AI: calm -> chase within 220 px, chase -> back over 500 px,
+back says `move path`): PASS on position, animation finding.** The copy was penned (walls at x 1136 and 1504) so the
+player could get 500 px away; a stock Skeleton on path 2 was the control.
+- It walked its path 1200 <-> 1450 at 60 px/s with its walk (animation 0) and 0.5 s pauses (animation 2), chased the
+  player to the pen wall (state 2) and attacked (state 3).
+- After the player left (x 257), it went back onto the path at 27 s and walked it on, 1206 <-> 1446 at 60 px/s, to the
+  end (56 s). hodproxy.log: "an Enemy Maker copy's AI moved it", "an enemy's own AI or script walks its path (to point
+  1 of 2)".
+- **Finding:** during the hand-back walk its sprite stayed on animation 2 (the standing picture the pauses use), not the
+  walk 0 it used before the chase, so it slides along the path. Not seen on screen (it was off the view), read from
+  memory. The control Skeleton walked with animation 0 throughout.
+- State: the game closed by PID, the editor server stopped by PID, lock "none".
+
+## 2026-12-05 00:34-01:05 KST - Castlevania NES games as ROM-art sources (632c25f): game check (reserve-1204-6, user OK via coordinator 13)
+- Setup: copy `recomps/wrexxial/game_nes`, kit from HEAD with 632c25f, the install's proxy, one ViGEm X360 pad, lock taken.
+  Test mod `zz-nes-icon-test` (scratchpad, not kept): `rom-icon` overlays drawn from the user's three USA `.nes` dumps
+  into the item sheet: CV1 dagger, holy water, axe (cells 48-50), CV2 heart and thrown dagger (51, 80), CV3 cross, axe,
+  dagger (82-84); sub-weapon rows 0-7 pointed at those cells.
+- Mod Loader (kit, in-process): all three dumps accepted as compatible, the recipe built the sheet (sha e8d48021b821...),
+  the proxy redirected 2 files.
+- In game: Jonathan, sub-weapons given by inventory write; the stage pause menu has no equipment page, so Start ->
+  Exit Game -> Yes (the runtime's in-window box: a posted click, no cursor move) -> title -> Single Player -> Change
+  Characters (Jonathan) -> Main Menu -> Offensive Gear -> B slot list. The five owned rows show the NES icons:
+  CV1 dagger, CV1 holy water bottle, CV1 axe, CV2 heart, CV3 cross; they match the offline preview.
+  **PASS** (art from all three games shows in game). Not seen: the icons on rows 4, 6 and 7 (CV2 thrown dagger, CV3 axe
+  and dagger); the list shows only Jonathan's five sub-weapons. They come from the same recipe and sheet.
+- Evidence: side-session notes `local_de363c0a-.../nes_check/` (subs.png, list.png, preview.png).
+- State: game closed by own PID, pad unplugged, copy and kit removed, lock "none".
+
+## Slide check: path enemies' moving pictures + time-based pauses (2026-12-05 02:20-02:27, dev copy recomps\wrexxial\game)
+
+Patrol paths session, through the lock (slot from coordinator 14; the user's test OK for the day, overnight). No-mnk
+launches from the editor's Play (server_nomnk.py), ViGEm pad, built-in mod "Gamepad on message boxes" on (hodproxy.log
+`pad-message-box: on`; set back to off after). Proxy from HEAD + this change (enemypaths.h, hodproxy.cpp, hodai_exe.h),
+md5 7115cec9bfa310474d606de8bb4d3776. Kit: patrol_check/mkview.py (fly / walk: every class a path moves in view at once,
+the player at x 60), mk303.py, mkpath302.py, patrol_run.py (`PATROL_CROP=0,0,1280,720`: full-size frames every ~60 ms;
+steps vfly, vwalk, h303b), patrol_run_mem.py (rows now carry DLC part 0's animation and its +16 / +84).
+
+- **Boot check: PASS.** `features: on (... enemy-paths: 2 hooks ...; self-check passed)`, behaviour self-check, no error
+  line; four more launches without a problem.
+- **Flyers: PASS (none slides).** R. Vampire Bat and R. Raven fly with part animation 1 (the hook's), hang / perch 0 at
+  the points; R. Phantom Bat, Gaibon and Peepilliary keep their own idle loops; all five change shape frame to frame
+  (part speed +16 1.0 on all). Harpy flaps (slow cycle), Ghost drifts, Ectoplasm pulses, Witch's broom flame moves.
+  Peeping Eye: its own nearly still eyeball, as when it wanders by itself. Imp: faded out, as in its own idle.
+- **Walkers, bosses, copies: PASS.** Skeleton and its data-only copy, Axe Knight and its gravity copy, Yorick and the
+  Minotaur walk (walk animation 0 while moving, legs moving in the frames), stand at the points; the Succubus ("No
+  disguise") floats along with her one animation, wings beating. The `replace`-AI Skeleton copy (`move path`) walks
+  with animation 0 (it slid in its stand, 2, in the 2026-12-04 copies run).
+- **Owed 303 re-run (`extend` copy hands back with `move path`): PASS.** After the player left it walked 1200 <-> 1450
+  with animation 0 and stood (2) only at the ends; the frames at x 900 show it walking. Pauses 0.48-0.53 s for 0.5 s
+  before and after the hand-back (**time-based pauses at normal speed: PASS**).
+- **Scripted enemies (owed-302 test mod zz-path-enemy, Bat template):** with the 302 scripts all three stayed on part
+  animation 0 (the hang) while they moved: **slid**. With one `hod.enemy_sprite` / `enemy_sprite` call when the path
+  state changes (path302/lpath.lua, wpath.c) they fly with animation 1 and flap: **PASS**.
+- State: games closed by PID, editor and loader servers stopped by PID, test mod removed, pad-message-box back off,
+  lock "none" at 02:27.
+
+## 2026-12-05 02:28-02:33 KST - Soundtrack packs from ROMs: a Dawn of Sorrow track as stage music (Music: soundtrack packs from ROMs, user OK via coordinator 14)
+
+- Setup: copy recomps\wrexxial\game_st + kit work/st_kit (the change's tools, HEAD proxy md5 7115cec9), --no-mnk, one
+  ViGEm pad, pad-message-box on (hodproxy.log: `pad-message-box: on`), lock taken.
+- The example pack `examples/soundtracks/Dawn of Sorrow (DS) - soundtrack.hodmusic` (recipe only, 1 KB) added to the
+  kit's Mod Loader, made from `Castlevania - Dawn of Sorrow (USA).zip` (music_render: 4 tracks in 9.0 s, 22 kHz mono
+  PCM: ARR1 60.5 s, ST01 83.5 s, ST02 110.0 s, BOSS1 65.7 s), installed as HoDMusic_63.
+- A flat test level with Stage music BGM_EX_DOS_ST01, exported as Play's copy (stage31_99); the build listed the
+  pack under `music_packs`. Started as Soma.
+- In game: the music manager in state 2 with +76 = 45; the track table (M+12) entry 45 is `BGM_EX_DOS_ST01`, bank
+  `DLC14:\data\sound\BGM_EX_DOS_ST01` (44-47 are the pack's four tracks after BGM_DLC01_09). Audio meter: 20 s
+  peaks 0.016-0.089; then 95 s from about 25 s in, past the loop point (83.5 s -> 6.98 s), 360 samples, none under
+  0.005 (median 0.041), still track 45. **PASS** (a ROM track made from the player's copy plays and keeps playing
+  across its loop as stage music). Not judged by ear: how seamless the loop sounds.
+- Window (coordinator 14 asked, 2026-12-05): both launches were my copy game_st (PIDs 51380, 25216; the track read
+  with dump_guest targeted at game_st's exe, the meter on that PID): launches 02:28:52 and 02:31:05, last meter
+  02:33:20, game closed before the release at 02:33. The lock lines were logged late (not in the queue).
+- State: game closed by own PID, pad unplugged, copy and kit removed, lock "none".
+
+# Game test results 2026-12-05 02:33-02:45 KST Touhou Luna Nights and Gestalt art (pc-game sources, ROM_ART_RECIPES 16; reserve session for coordinator 13/14)
+
+Copy recomps\wrexxial\game_pcg (assets and HoD Editor Files junctioned; the copy's save owns souls 0-7) + kit work\pcg_kit (the change's tools, base 588e89d), proxy built from HEAD 78bced3 tools (`hodproxy.log`: `pad-message-box: on`, `redirects: on (2 files: 2 replaced ...)`), started through the kit's Mod Loader (`launch_game`, no mnk), one ViGEm pad. Test mod `zz-pc-icon-test` (local only, not kept): a carried `subweaponset.dat` pointing sub-weapon rows 0-1 at sub-sheet cells 90-91, plus the two chained rom-icon overlays of `examples/script_features/pc_icons`. The Mod Loader read both games from the player's Steam installs (`touhou_luna_nights.exe`, `Gestalt.exe`; nothing in them written): both sources "ready", the mod "compatible".
+
+| Check | Result | Notes |
+|---|---|---|
+| Touhou Luna Nights icon (rom-icon LUNANIGHTS-STEAM, `item_time_up`, cell 90) | **PASS** | Jonathan > Main Menu > Offensive Gear > B list: the Knife shows Sakuya's pocket watch |
+| Gestalt icon (rom-icon GESTALT-STEAM, `iconset_16x16_gear_weapons` rect 0,0,16,16, cell 91) | **PASS** | the Axe shows Gestalt's sword |
+| Pixels | **PASS** | each in-game icon has the pixels of the cell in the sheet the loader built (scratchpad pcg_compare.png, 4x) |
+| Two chained overlays on one sheet | **PASS** | both cells in one served `icon00_sub.dds` |
+
+State: game closed by its PID 17020, pad daemon quit, lock released, copy and kit removed, title restored.
+
+# Game test results 2026-12-05 03:05-03:30 KST Castlevania rom-sound for every source (fdb729a; reserve session for coordinator 14)
+
+Copy recomps\wrexxial\game_rs (assets and HoD Editor Files junctioned) + kit work\rs_kit (git archive HEAD tools),
+launched with play_chapter --no-mnk --keep-proxy --start-env (Chapter 1, fast start), one ViGEm pad; `hodproxy.log`:
+`pad-message-box: on`, both test mods loaded. Two local test mods (never shipped), banks made in the kit's Mod Loader
+from the user's own dumps (read only): NES CV1/CV2/CV3 (USA) sounds 0x0B/0x15/0x16 (`nes-sound`, 2 s) and the Double
+Pack USA/Europe, HoD song 120 and AoS song 1 of each cart (`m4a-song`, 2 s); rate 22050, category 9, peak 29000. A
+behaviour script plays each source alone: 3 plays 2 s apart (6 s), then 6 s quiet, all 7 sources, twice. Per-process
+audio peak meter every 100 ms, aligned to the `rs-check` log lines by wall time.
+
+| Source (bank) | hod.sound | 6 s with the cue: mean / max / share > 0.2 (two rounds) | 6 s after (quiet) | Result |
+|---|---|---|---|---|
+| NES-CV1-USA (VX_NCV1) | true x6 | 0.366 / 0.584 / 81 %; 0.375 / 0.592 / 80 % | 0.127-0.176, max 0.269 | **PASS** |
+| NES-CV2-USA (VX_NCV2) | true x6 | 0.327 / 0.584 / 55 %; 0.325 / 0.574 / 55 % | 0.143-0.170, max 0.284 | **PASS** |
+| NES-CV3-USA (VX_NCV3) | true x6 | 0.313 / 0.564 / 62 %; 0.299 / 0.538 / 59 % | 0.154-0.167, max 0.260 | **PASS** |
+| BXKE-ACH (VX_DPEH) | true x6 | 0.328 / 0.634 / 46 %; 0.308 / 0.611 / 44 % | 0.158-0.163, max 0.247 | **PASS** |
+| BXKE-A2C (VX_DPEA) | true x6 | 0.352 / 0.515 / 95 %; 0.347 / 0.518 / 98 % | 0.156-0.167, max 0.264 | **PASS** |
+| BXKP-ACH (VX_DPPH) | true x6 | 0.315 / 0.591 / 44 %; 0.330 / 0.689 / 44 % | 0.147-0.173, max 0.271 | **PASS** |
+| BXKP-A2C (VX_DPPA) | true x6 | 0.374 / 0.485 / 98 %; 0.373 / 0.583 / 96 % | 0.153-0.167, max 0.274 | **PASS** |
+
+- **Found on the way (engine fact):** a behaviour script's `hod.sound_bank` opens only `D:\data\sound\<name>` (the
+  game's files and `file:` overlays). The first two runs put the banks in the mod's package (`to:
+  "package:data/sound/"`): the runtime log shows `NtCreateFile FAILED: path='D:\data\sound\VX_NCV1.xsb'` for every
+  bank, `hod.sound` still answered true for all 21 plays, and the meter showed no difference (cue windows 0.116-0.151
+  mean vs quiet 0.132-0.169). With the same recipes as `file:data/sound/` overlays (new files, made from the
+  player's copy) every bank opened and every cue was heard (table above).
+- Window (coordinator 14's overnight OK): launches 03:07 (Mod Loader launch, closed: no stage yet), 03:10 (closed:
+  started with --mnk_mode=true because my launch command asked for menu keys; closed by PID 36740 at once), 03:11,
+  03:14 (package banks, the no-sound runs), 03:23 (overlays, the PASS run), all on game_rs by own PIDs; lock 03:05-03:30.
+- State: game closed by its PID 58648, pad daemon quit, copy and kit removed, nothing written into the game's assets,
+  lock released, title restored.
+
+## Sweep of the untested since 0.7.3: icons from the Steam installs and collections, Group Switch Example (2026-12-05 03:25-03:49 KST, coordinator 14's overnight OK)
+
+Copy `recomps\wrexxial\game_swp` + kit `work\swp_kit` (git archive HEAD tools), the copy's own dxgi.dll, started through the kit's Mod Loader (`launch_game`, no mnk), one ViGEm pad, `pad-message-box` on (`pad-message-box: on` in hodproxy.log; the copy had it off until turned on). Test mod `zz-sweep-icons` (not kept): a carried `subweaponset.dat` pointing sub-weapon rows 0-3 at sub-sheet cells 90-93 and chained `rom-icon` overlays; hashes filled by `hodtools build-hashes` (without them the mod showed "potential"). Files taken in the kit from the Steam installs (read only): `CaveStory+.exe`, `LaMulanaWin.exe`, `rks.exe`, `rksf.exe`, and the Advance and Anniversary Collections' `game.exe`. A mod may name 4 sources at most, so the six games went into two mods. Proxy: `redirects: on (2 files: 2 replaced ...)`. Equipment is under Single Player > Main Menu; icons in Jonathan's Offensive Gear and Soma's Item Compendium (RB for the sub-weapon tab).
+
+| Check | Result | Notes |
+|---|---|---|
+| Cave Story+ (`png-game`, cell 90), Knife | **PASS** | Polar Star |
+| La-Mulana (`png-game`, cell 91), Axe | **PASS** | its axe |
+| Rosenkreuzstilette (`dxlib-game`, cell 92), Holy Water | **PASS** | Spiritia's head |
+| Rosenkreuzstilette Freudenstachel (cell 93), Cross | **PASS** | the Schnee Kristall |
+| Castlevania Advance Collection (`gba-rom`, AAME copy), Knife | **PASS** | Nathan's card, as from the cartridge |
+| Castlevania Anniversary Collection (`nes-rom`, NES-CV3-USA frame 33), Axe | **PASS** | the Dracula's Curse item frame |
+| Dominus Collection (`nds-rom`) | offline only | art byte for byte as from the cartridges; the game-side DS recipes were tried on real ROMs before |
+| Group Switch Example: door shut with one of two zombies down | **PASS** | player stopped at x 699 (door at 704) with one zombie dead, one alive |
+| Door opens when both are down | **PASS** | walked on to x 793-801 after the second died |
+| Mirror off until the third zombie is down | **PASS** | no mirror in the frames before it died, "Enter mirror" prompt after |
+| Mirror warp (RT at x 1041, one way to x 1400) | **PASS** | player at x 1400, past the wall at x 1200 (RT held 1 s; at x 1004 and 0.25 s nothing happened) |
+
+- Not a fail, a trap: the stock Axe and La-Mulana's axe look alike in the Item Compendium, so the first captures looked like "only Knife changed". A probe mod (rows 0-11 on cells 48-51) showed Bible with the axe art, so every row was working.
+- Cave Story+ / La-Mulana icon check of 373a83f (rom-icon, png-game cells 90-91): covered by this sweep (7b89008), **PASS**; its own slot 13 was dropped, no separate launch.
+- Group Switch Example by memory reads (player and enemy list, zombies set to HP 1, penned by the room) and the editor's Play (`server_nomnk.py`, Chapter 32, `__playtest__`). Evidence: side-session-notes `local_de363c0a-...\sweep_since_073\` (shots, gs\ logs and frames, scripts).
+- State: game closed by its PID, editor server stopped by PID, pad daemon quit, copy and kit removed, nothing written into the game's assets, lock released, title restored.
+
+## Rosenkreuzstilette icons (e675267): owed game check covered by the 0.7.3 sweep (2026-12-05)
+
+The game check owed for e675267 (`dxlib-game` sources, `rom-icon` RKS-STEAM / RKSF-STEAM) is covered by the sweep above (7b89008, run 03:25-03:49 KST): its kit was a git archive of a HEAD that contains e675267, and its test mod carried the two chained overlays of `examples/script_features/rks_icons` unchanged except the cell numbers (92, 93 instead of 90, 91; same files, rects and sizes: `item_1up.bmp` [2,27,53,37] to 16x11, `schnee_kristal.bmp` [0,0,32,32] to 16x16), files taken from both Steam installs (read only), with `pad-message-box` on. Both showed in the sub-weapon list: Spiritia's head and the Schnee Kristall, **PASS**. No separate run.
+
+## Item icon merge (d4df6f7, Behaviour API follow-up C): two mods on one icon cell (2026-12-05 03:57-04:01 KST, coordinator 14's queue slot 4)
+
+Copy `recomps\wrexxial\game_im` + kit `work\im_kit` (git archive of HEAD tools, with tools/bin's HoD proxy md5 7115cec9: the
+copy's own dxgi.dll had no pad-message-box, so the kit's Mod Loader refused it), started with play_chapter `--stage stage00_00
+--no-mnk` and the kit's start env, one ViGEm pad, `pad-message-box: on (A picks the first button, B the last)` in hodproxy.log
+(it answered the runtime's "Any unsaved data will be lost" box with A). Two test mods `zz-icon-merge-a` / `-b`: each an
+`item-icon-art` overlay on item-sheet cell 122 with id `mark-a` / `mark-b` (red cross / blue square), and one blank consumable
+(Icon Test A / B) whose icon word (set +0x34) is `{"icon": id}`. The copy's save got one of each (consumable index 64 / 65).
+
+| Check | Result | Notes |
+|---|---|---|
+| Both mods compatible together, cells placed | **PASS** | Mod Loader: A `icon_cells {'mark-a': 122}`, B `{'mark-b': 123}` (B moved to the next free cell) |
+| Icon Test A shows mod A's drawing | **PASS** | lobby, Main Menu > Defensive Gear > item row: red cross |
+| Icon Test B shows mod B's drawing (cell 123, not A's 122) | **PASS** | same list: blue square |
+
+- Wrong first launches: `--stage 0` and `--stage 1` (it takes a stage name) and once without `--no-mnk`; both games were closed by their PIDs (36024, 30052) before the run that counted (33700).
+- In a stage the START menu has no equipment; the item list is in the lobby (Exit Game, then Single Player > Main Menu).
+- Evidence: side-session-notes `local_f03d9725-...\icon_merge_game_check\` (s13.png, s14.png, icons_ab.png, check.py).
+- State: game closed by its PID, pad daemon quit, copy and kit removed, nothing written into the game's assets, lock released, title restored.
+
+## 2026-12-05 04:01-04:12 KST - Build a character: the script move library (L3), the seven moves on a host (L3 session, user OK via coordinator 14)
+
+Copy recomps\wrexxial\game_mv + kit work\mv_kit (HEAD tools), proxy built from 9115a9b tools (`hodproxy.log`: `pad-message-box: on`, `behaviour: charparts-movetest loaded (Lua yes, 0 WebAssembly, 3 data)`), no mnk, one ViGEm pad. Test mod `charparts-movetest` (local only, not kept): Simon frame and body, seat 13, all seven moves, script states in pick order (dash 37, slide 38, roll 39, uppercut 40, pound 41, counter 42). Six launches, stage00_00; hits on a zombie penned at the player's floor (HP 5000).
+
+First launch: only the dash tackle fired. An input log showed why: the game's input gives the D-pad one read after buttons pressed at the same moment (Jump read 940, Down read 941), holding Up is the native state 33 (not counted as ground), and the counter's X came during the knockback (28). Runner fix (this commit): combo triggers take a button from up to two reads (0.05 s) before the direction, ground includes 17-18 and 33, the counter also fires in 26-30 and 19-20.
+
+| Check | Result | Notes |
+|---|---|---|
+| Dash tackle (forward twice) | **PASS** | state 37; zombie 5000 -> 4969 in 37 |
+| Slide (Down + Jump pressed together) | **PASS** | state 38 for 0.45 s on the floor (y 2352), 58 px, through the late path; no hit by default (power 0) |
+| Dodge roll (RB) | **PASS** | state 39 |
+| Uppercut (Up + X together) | **PASS** | state 40 twice; zombie -> 4969 in 40 |
+| Ground pound (Down + X in the air) | **PASS** | state 41 from a jump; zombie -> 4977, then 4935 in 41 |
+| Backdash x3 (LB) | **PASS** | 6 -> 1 -> 6 chained on presses 2 and 3, the 4th press is a plain backdash |
+| Counter (X after a hit) | **PASS** | after a zombie hit, state 42; zombie -> 4956 in 42 |
+| Errors | **PASS** | no Lua error or warning lines in hodproxy.log |
+
+- Seen: right after a hit, Down + X pressed together gives the counter, not the pound: its X read comes before the Down. As designed (X opens the counter); noted for the moves' help text.
+- Not covered: the roll passing through a projectile, the moves online, a Jonathan or Soma frame in the game.
+- State: every game closed by its own PID, pad daemon stopped by PID, copy and kit removed, lock released.
+
+## Leftovers: NES icons not seen yet, Getsu host wave size, voice switch race (2026-12-05 04:17-04:28 KST, reserve-13-12-05, coordinator 14's queue slot 6)
+
+Copy `recomps\wrexxial\game_lo` + kit `work\lo_kit` (git archive of HEAD tools), HoD proxy built from HEAD 0f76d80 tools
+(md5 333e1b63), `--no-mnk`, one ViGEm pad, `pad-message-box: on (A picks the first button, B the last)` in hodproxy.log
+on every launch. Three launches: host Getsu (PID 12444), stock Getsu (55772), NES icons as Jonathan (9996), each
+closed by its own PID.
+
+**Getsu host wave size (e5dcb9f).** `charhost-fuma13` (made with `make_test_character.py --template fuma` from HEAD,
+seat 13) against stock Getsu (10), stage00_00, the same timeline: owned bytes 0x82934FA8-AA = 0x10, then the three
+sub-weapon use counters (host 0x8293757C/80/84, stock 0x829373EC/F0/F4) set to 0/0/0, 16384/16384/4096 and
+99999 x3 before one standing swing each, 24 frames at 0.02 s from the swing. ctrl+752 read 0 / 1 / 2 after the
+swings on both. The wave's orange pixels measured per frame (candles masked):
+
+| Level | Host | Stock Getsu | Result |
+|---|---|---|---|
+| 0 | small wave, 50-52 px tall (42 on the in-between frames), last seen at x 466-488 | same heights, last seen one frame later at x 478-504 | **PASS** (the host's wave last seen about 16 px earlier; capture timing not ruled out) |
+| 1 | grows from 54 to 134 px tall by x 550-576 | 56 to 132 px by x 550-576 | **PASS** |
+| 2 | grows from 58 to 214 px tall by x 550-576 | 58 to 214 px by x 552-578 | **PASS** |
+
+- Start and end heights agree within 2 px and the growth curve is the same; mid-sweep frames differ by up to about
+  16 px, as the 0.02 s frames fall at different moments of the wave's growth in the two captures.
+
+**NES icons not seen before (632c25f, e970954).** Test mod `zz-nes-icon-test2` (local, not kept): `rom-icon` from the
+player's CV2 and CV3 USA ROMs (repo-root dumps, read only), CV2 `simon` frame 173 (thrown dagger) into sub-sheet cell
+80, CV3 `items` frames 36 (axe) and 39 (dagger) into cells 83 and 84; subweaponset rows 0, 1, 2 (Knife, Axe, Holy Water)
+pointed at 80, 83, 84. The Mod Loader took both ROMs ("Choose your copy") and built the sheet; hodproxy.log: `redirects:
+on (2 files ...)`. Jonathan with the three items given by inventory write; Start > Exit Game > Yes > title > Single
+Player > Change Characters (Jonathan) > Main Menu > Offensive Gear > B list.
+
+| Row | Icon in the B list | Result |
+|---|---|---|
+| Knife | CV2 thrown dagger (red and white), matches the built sheet's cell 80 | **PASS** |
+| Axe | CV3 axe (blue), cell 83 | **PASS** |
+| Holy Water | CV3 dagger (blue and pink), cell 84 | **PASS** |
+| Bible, Cross | stock icons | **PASS** |
+
+- With the 00:34 check (rows 0-3 and 5 of that test), all eight icons of the NES icon test have now been seen in the game.
+
+**Voice switch race (95a6a48, offline analysis, no game).** `vl_with_switch` in tools/hodproxy/features.h sets the
+game's voice word [0x8291CB84] for one 825912B8 / 825910F0 call and puts it back. In Wrexxial's generated code every
+reader (823DC320, 824537B8, 82477D00, 82478148, 825910F0, 825912B8, 825919B0, 825AEEE0) and writer (82221030,
+82411980, 82478148, 82478540, 82479998, 82590ED0) is reached only from game-object, boot or menu code: the game
+thread. None of the 11 threads the game starts through its CreateThread wrapper 826581D8 (sound loader 82590930,
+online, XACT / XAudio, net, storage) reaches any of them by direct calls; the sound loader gets the path or id already
+chosen at queue time. So no other thread can see the brief value, and no writer can land inside the window (static call graph;
+a game callback run by a library thread through a function pointer is not excluded, judged unlikely). Not a bug; no
+code change. Notes: side-session-notes `local_f03d9725-...\voice_switch_race_2026-12-05.md`.
+
+- Evidence: scratchpad of reserve-13-12-05 (wv*_h / wv*_s frame sequences, wsize2.py, rows.png, cmp.png; not kept).
+- State: game closed by its PID each time, pad daemon quit, copy and kit removed, nothing written into the game's
+  assets, lock released, title restored.
+
+## Editor music reinstalls and Play's game-mod start: owed checks (2026-12-05 04:28-04:31 KST, coordinator 14's queue slot 7)
+
+Copy `recomps\wrexxial\game_om` + kit `work\om_kit` (git archive of HEAD e4ec5b2 tools; HEAD's `hodlib/romtiles.py`
+added, as the kit's chapterpack imports it), HoD proxy built from those tools (md5 f3a4123c, has pad-message-box),
+`--no-mnk`, one ViGEm pad, `pad-message-box: on (A picks the first button, B the last)` in hodproxy.log. Music read
+from the game's music manager ([0x8291D9D0] +4 state, +76 track index: BGM_1_1 = 0, BGM_1_B1 = 3).
+
+**Save music cleared on a reinstall (66a796e) and the Mod Loader's "to update" (82a0cf8): PASS.** Level
+`zz_test_om_music` (stage music BGM_1_1) exported, tracked and installed by the kit's Mod Loader (chapter 13,
+package 21). Its chapter's saved key was then set to BGM_1_1 (slot 0 key 37c0528d, flag 1: what the music menu
+writes). Stage music changed to BGM_1_B1 and exported again as "name (1).hodchapter": `older_export` found the first
+export, `replace_entry` set `replaced` (the "to update" mark), `apply_plan` said "updated zz_test_om_music as chapter
+13 (package 21)", and the save key and flag for chapter 13 read 0 afterwards (stage def music BGM_1_B1). The game
+started on stage21_00 played track 3 (BGM_1_B1). Control: the stale key BGM_1_1 written back and the game started
+again played track 0 (BGM_1_1), so the game does follow the saved key and the clearing is what made the new music play.
+
+**Play's game-mod start (ec44f1e) and an XMA import as stage music (cf9b348): PASS.** The kit's editor server (Play on
+the no-mnk launch) imported an 8 s 48 kHz tone with preset `xma` through XACT (cue `BGM_U_OM_TONE_35E6D`, codec XMA,
+61,440 bytes, fits). With the Mod Loader's pad-message-box, hitbox-overlay and time-limit on (none plain: all
+`needs_start`), Play of the level with that cue as stage music (stage31_99, Jonathan) started in 10.8 s.
+`start_setup` gave act [hitbox-overlay, pad-message-box, time-limit], feats behaviour + pad-message-box; hodproxy.log
+had pad-message-box on and `behaviour: hitbox-overlay loaded`, and hitbox-overlay's script ran in the stage (time-limit
+has nothing to do on a level without a time limit). The music manager played track 44, past the stock tracks (the
+imported cue). The music was read from memory only, not heard.
+
+**Not run, and why:** Play with Nathan / CotM enemies / glyphs (Dana's ports, no longer shipped: built-in
+`needs_start` mods used instead, above); Cerberus' boss music on waking (CotM enemies no longer shipped: obsolete);
+Character Viewer G2 (already PASS 2026-12-04, "Alucard host (after fix)"), S6 Soma (PASS, "R2 soma13"), C2-C9 (done
+in the 12-04 sweep), C1 (online only); CV-G2 voice per state stays PARTIAL (the game gives no readable voice id).
+
+- Note: my first Play request hit a wrong status URL and the script sent Play a second time; Play's own guard put the
+  save back as it was before the first Play, and only one game was left running (closed by its PID).
+- State: every game closed by its own PID (37036, 7932, 39120), editor server and pad daemon stopped by their PIDs,
+  copy, kit and test level removed, nothing written into the game's assets, lock released, title restored.
+
+## 2026-12-05 04:35-05:09 KST - Charlotte's two mods as behaviour scripts (41a2727): CM1-CM5 side by side with the patched v5 / v4 (lock slot 8, coordinator 14, user OK 2026-12-05)
+- Setup: copy `recomps/wrexxial/game_cm`. Two kits: the new tools (triple jump v6 / kick v5 scripts) and HEAD~1's tools
+  (the patched triple jump v5 / kick v4). Both ran on the same dev proxy (HEAD plus `hodmotions 1`, md5 fed74c12),
+  with pad-message-box on (log: "pad-message-box: on"), one ViGEm pad and `--no-mnk`, as Charlotte (`--character 6`).
+  Runs in Chapter 1 and in the water test level `projects/zz_test_triple_water.json` (stage31_99). Her controller
+  (+598 air-jump byte, +724 water, +576 state) was read every 2 ms. The motion table copies were found by the image's
+  first 64 bytes.
+- **CM1 PASS:** the proxy boots. The log has `charlotte-jump-kick: 2 base-module motion(s) (hodmotions 1)`, both mods
+  loaded, and `base motions: 2 word(s) of player 0's motion table (template charlotte) written`. New: her copy has
+  45/46 = 53/54 and the module image keeps 30/29. Patched v4: the image and the copy both have 53/54.
+- **CM2 PASS:** two air jumps (state 12 twice), and the third press is refused, in both runs and in both stages. In the
+  water every stroke is allowed. Swimming out (holding Left), she gets the stroke that leaves the water, then two air
+  jumps, and the next two presses are refused; the state sequences are the same in both runs.
+- **CM3 PASS:** straight and diagonal Down + Jump after the double jump enter the dive (state 22, then 21 or 28) with
+  the same frames as v4. A kick into a zombie shows the same hit, 6 damage and the same after-hit states (28, 19).
+- **CM4 PASS:** with both mods on, Down + Jump after one air jump, and after both, kicks. The patched v5 + v4 do the
+  same, state for state. The CHANGELOG/spec line that called this new was wrong and is corrected.
+- **CM5 PASS:** the slide choice writes 16/16 in both runs, and the kick shows her slide pose.
+- **CM6 owed:** a remote Charlotte's kick frames on a second machine (needs two machines).
+- Mods marked tested on Wrexxial v0.6.0: triple jump v7, jump kick v6 (the same scripts).
+- State: the game was closed by its own PID, the pad unplugged, the copy and kits removed, and the lock set to "none".
+
+## 2026-12-05 05:09-05:18 KST - Build a character from parts (ada0486): CP-1 mixed character, and the v2 move-borrow probe (lock slot 9, coordinator 14, user OK 2026-12-05)
+- Setup: game copy `recomps\wrexxial\game_cp` and a kit from HEAD (`git archive`), proxy built from HEAD with
+  pad-message-box on (hodproxy.log says so), one ViGEm pad, no mnk.
+- **CP-1 PASS** ("Vlad": Jonathan frame, Alucard's body and voice, HP 320, MP 120, walk 1.2, 2 air jumps; seat 13,
+  stage00_00):
+  - The HUD and memory show HP 320 / MP 120.
+  - The pad timeline ran without a crash: stand, walk, jump, crouch, X (state 23), down + X, air X, the sub-weapon
+    (26) and a hurt (28; HP 320 -> 283 over the run).
+  - The close-up shows Alucard's body on the Jonathan frame.
+  - Not checked: the voices (no sound capture; the voice bank was among the 8 redirected files) and the whip stand-in
+    frame by frame. CP-2 (seat 14) is still owed.
+- **v2 probe** (a scratch proxy build, not committed; `CHARACTER_PARTS_DESIGN.md` §9; probe mod: Soma frame with
+  Simon's body):
+  - Simon's module was loaded mid-stage by the game's own loader (`826565F0`) with export 1 (factory), and Simon's
+    state-23 object was built on Soma's ctrl. All of this worked.
+  - In Soma's slot 29 it went back to idle in the same update. That run still had ctrl+0x260 = 6, so the slot is
+    not really tested.
+  - In engine slot 45 the state is entered. Simon's enter needs ctrl+0x260 (Soma: 6, so it does nothing). With 0
+    written there, the borrowed whip state ran for about 0.33 s and returned to idle, with no crash.
+  - Not seen: the picture (the crop missed the player), the hit box and damage, and online.
+- Found on the way: `play_chapter` copies the kit's `tools\bin\hodproxy\dxgi.dll` over the game copy's, so a test
+  proxy has to go in the kit too.
+- State: the game was closed by its own PID, the pad unplugged, the copy and kit removed, and the lock set to "none"
+  (released 05:18).
+
+## 2026-12-05 05:19-05:42 KST - Character roster joint check (proxy half roster.h + Mod Loader half 7d46bb9/697f1cb) and the 1 MB mod store (lock slot 10, coordinator 14, user OK 2026-12-05)
+
+- Setup: copy `recomps\wrexxial\game_ros` (assets junctioned, its own save backed up first), kit `work\ros_kit` from HEAD
+  68f5b5e9, `--no-mnk`, one ViGEm pad, pad-message-box on (`hodproxy.log`: `pad-message-box: on`).
+- Proxies: a roster dev build with the probe (`HOD_ROSTER_PROBE=1`, work\roster_dev, not committed) for the first run;
+  then the release-equivalent build (`tools\hodproxy\build.cmd` flags from a private snapshot of HEAD plus the roster
+  files), which carries `hodroster 1` and `hodstores 3`.
+- Mods: run 1 had charhost-soma13 (seat 12) and charhost-test13 (Simon host, seat 13). The joint runs had six copies of
+  charhost-soma13 with new uuids (`charhost-ros1..6`, work\roster_dev\make_soma_set.py; one weapon index each) plus
+  the big-store test mod (100 keys of 1,000 characters).
+
+| Check | Result | Notes |
+|---|---|---|
+| Boot with hodstores 3 + roster | **PASS** | `store: on (hodstores 1, hodstores 2, hodstores 3 ...)`, `roster: on (hodroster 1: 4 seated, 2 benched, 60 aliases)`, self-check passed, all 48 hooked functions are v0.6.0's. |
+| Swap button (R2) | **PASS: RB** | The probe logged the select screen's bindings: logical 8 = pad mask 0x800. Of RB, LB, RT, LT, BACK and X, only RB swapped. |
+| Record exchange (R1) | **PASS** | Probe: seat 12 (Soma host) <-> seat 13 (Simon host) records and save rows exchanged; the row names traded places, a stage as the swapped seat 13 ran (Soma stand-in body, walking), no crash. The table is rebuilt at every title visit (the probe saw the second build). |
+| Bench records | **FAIL, fixed by hand** | `roster: ... (bench id 17) has no record in the table`. RE of 8245BFA8: per package the builder reads its first `data\player\*.def` file, then makes a record only for a def entry whose name (def +104, "Test12") is in one of that package's `data\player\*.dll` file names. The bench packages carried the def but no dll. With a 512-byte placeholder `data\player\dllTest12_b17.dll` (and `_b18`) added before launch: `table built: 18 records, 2 benched ones taken out`. Sent to the Mod Loader session (modpackage.bench). |
+| Swap cycle on the select screen | **PASS** | Seat 12: ros1 -> ros5 (17) -> ros6 (18) -> ros1 -> ros5; seat 13 then skipped ros5 (held by seat 12) and took ros6. |
+| Aliased padded body (R3) | **PASS** | As seat 13 holding ros6 (bench 18), the stage loaded the Soma stand-in body from the aliased `p_ch13.opd` (padded to 58,877 bytes) and the character walked. Voice not checked by ear. All six share one portrait, so the art refresh can't be told apart. |
+| characters.json after a save | **PASS** | After a save (forced by a Main Menu option change: the game doesn't save at stage start or on Exit Game): `roster: characters.json written`, format 1, `save_sha256` equals savedata.dat's SHA-256, seats 12 = ros5, 13 = ros6, 14 = ros3, 15 = ros4, bench = ros1 and ros2 with 290-byte rows. |
+| Second Start (Mod Loader filing) | **PASS, one question** | `characters.filed` written; `character_rows.bin` written for ros1, ros2 (their bench rows) and ros5, ros6; roster.txt back to ros1-4 seated, ros5/6 benched. roster.txt had no `rows` lines for ros5/ros6 although their rows were filed (asked the Mod Loader session). |
+| Mod store over 64 KB kept across a restart (09c57e6) | **PASS** | The test mod wrote 100 keys (101,093 bytes; 1,048,576 allowed) and flushed them at stage_end (`flush true`; `store.json` 101,262 bytes). After a restart: `store loaded status ok size 101093/1048576`, `100 keys found, 100 correct`. |
+
+- Found on the way: leaving a single-player stage with Exit Game goes to the title, whose constructor drops a store's
+  unwritten changes. A mod that must keep data from a stage should flush it in `stage_end`.
+- State: the game was closed by its own PID, the pad unplugged, the copy and kit removed, the lock set to "none"
+  (released 05:42). Logs and files in the side-session notes `roster_probe\evidence\`.
+
+## 2026-12-05 05:56-06:06 KST - Inti Creates sources: icons from all four games and Gal Guardians sounds (lock slot 13, coordinator 14, user OK 2026-12-05)
+
+Copy recomps\wrexxial\game_inti (assets and HoD Editor Files junctioned; the copy's save owns souls 0-7) + kit work\inti_kit (git archive HEAD 92fbfbd tools), proxy from tools/bin (md5 7115cec9bfa310474d606de8bb4d3776; `hodproxy.log`: `pad-message-box: on`, `redirects: on (6 files: 2 replaced, 4 new ...)`, `behaviour: zz-gg-sound-test loaded`), `play_chapter --stage stage00_00 --no-mnk`, one ViGEm pad. The kit's Mod Loader took the four Steam installs as a player who says yes to Steamless (downloaded into the kit, run on copies in the kit, keys kept in the kit; the installs only read): all sources ready. Two test mods (local only, not kept): `zz-inti-icon-test` (sub-weapon rows 0-3 drawn from sub-sheet cells 92-95, four chained rom-icon overlays: CotM IconWeapon00 frame 30, CotM2 IconFace00 frame 4 cropped, Demon Purge ItemCmm frame 1, Servants ItemCmm frame 6) and `zz-gg-sound-test` (rom-sound banks VX_GGDP from Demon Purge's `GGAC_VOICE_JP/stream/GGAC_VJ_DM_1ST_OP_000.bigrp` and VX_GGSD from Servants' `GGAC2/stream/GGAC2_AMB_ADD_COMMON_BONFIRE_LP.bigrp`, 3 s each, as `file:data/sound/` overlays, built by the kit with the dct tables found with the keys; a Lua script plays each cue 3 times, then all again).
+
+| Check | Result | Notes |
+|---|---|---|
+| Gal Guardians sound (inti-sound, the .bigrp DCT codec, 92fbfbd) | **PASS** | 12 `gs-check` lines, `hod.sound` true each time; Core Audio peak meter (50 ms) on the game's PID: stage music floor 0.14-0.15, a burst of 0.45-0.60 (mean 0.30-0.42) at every logged play, back to the floor in the 4 s gap between rounds |
+| Curse of the Moon icon (cell 92) | **PASS** | Jonathan > Main Menu > Offensive Gear > B list: the Knife shows the CotM heart |
+| Curse of the Moon 2 icon (cell 93) | **PASS** | the Axe shows Dominique's portrait top |
+| Demon Purge icon (cell 94) | **PASS** | Holy Water shows ItemCmm frame 1 (a ring) |
+| Servants of the Dark icon (cell 95) | **PASS** | the Cross shows ItemCmm frame 6 (a small orb) |
+| Control | **PASS** | the Bible keeps its own icon; four chained overlays on one served `icon00_sub.dds` |
+
+Not checked: Curse of the Moon 1/2 sounds (97f052d) in the game. The icons were compared by shape with the built sheet's cells (PIL reads the sheet's colours wrongly, so no pixel compare). First two starts went to the main menu only (a wrong `--stage` value), closed by their PIDs.
+
+State: game closed by its PID 43936, pad daemon quit, lock released, copy and kit removed (Steamless, unpacked copies and keys with it), title restored.
+
+# Game test results 2026-12-05 06:20-06:27 KST Package sound banks SB1-SB5 (0e65d52; coordinator 14 slot 16)
+
+Copy recomps\wrexxial\game_sb (assets and HoD Editor Files junctioned) + kit work\sb_kit (git archive HEAD tools), dev
+proxy built from 0e65d52's code (md5 45849078378f43be5a9765a8505f9243), play_chapter --no-mnk --keep-proxy --start-env
+--character 0 (Soma, Chapter 1, fast start), one ViGEm pad, `hodproxy.log`: `pad-message-box: on`. Two local test mods
+(never shipped), banks made in the kit's Mod Loader from the user's own NES dumps (read only): zz-sb-pkg, bank VX_NCV1
+(CV1 sound 0x0B) as `to: "package:data/sound/"` plus the script; zz-sb-file, bank VX_NCV2 (CV2 sound 0x15) as
+`file:data/sound/` overlays. The script loads both banks and plays 7 cues in turn (each 3 times 2 s apart, then 6 s
+quiet), twice; per-process audio peak meter every 100 ms, aligned to the `sb-check` log lines. Run A: voice language
+"game" (English). Run B: the same with `hod.voice_language("SOM", "ja")` at load.
+
+| Check | Run A: hod.sound / meter in the cue's 6 s (mean / max), two rounds | Run B | Result |
+|---|---|---|---|
+| SB1 boot (dev proxy) | game started, both mods' scripts ran, no crash | same | **PASS** |
+| SB2 `package:` bank VX_NCV1_S | true x6; 0.369 / 0.596, 0.372 / 0.589 (quiet after: 0.14-0.16) | true x6; 0.366 / 0.584 | **PASS** |
+| SB3 cue in no bank: VX_SB_NOPE, SE_SB_NOPE | false x12; 0.135-0.142 / max 0.224 (as quiet); log `in no loaded sound bank, not played` | false x12, same | **PASS** |
+| SB4 `file:` bank VX_NCV2_S | true x6; 0.333 / 0.601, 0.326 / 0.591 | true x6; 0.338 / 0.602 | **PASS** |
+| SB4 game bank (SE_Presets) VX_SOM_SELECT | true x6; max 0.42 / 0.40 | true x6; played as VXJ_SOM_SELECT (log), max 0.34 / 0.31 | **PASS** |
+| SB5 Soma's voice VX_SOM_ATK1 / VXJ_SOM_ATK1 | true x12; max 0.31-0.37 (short clips) | false x12; max 0.18-0.23 (as quiet): nothing played | **PASS** (answers match what plays) |
+
+- `hodproxy.log`: `sound bank VX_NCV1: from package 63 (not a game file)`, `sound bank DLC14:\data\sound\VX_NCV1.xsb
+  queued` (the game mounted package 63 as DLC14: the mount name is the game's, not the package number),
+  `D:\data\sound\VX_NCV2.xsb queued`; no "did not load", no "not mounted"; no `NtCreateFile FAILED` for the banks.
+- **Found (voice language, not this change):** with `hod.voice_language("SOM", "ja")` called at load, Soma's
+  Japanese bank was never queued in this fast-start chapter (no `voice language: bank ... queued in Japanese` line),
+  so her cues, swapped to `VXJ_SOM_*` by the play hook, are silent: the player's bank seems to load before the mod's
+  scripts make the call. `hod.sound` now says so (false); before 0e65d52 it answered true. The select-screen path
+  (the user's own start) was not tried.
+- Window: user OK via coordinator 14 (queue slot 16, after slot 15's release at 06:19); lock 06:20-06:27; launches
+  06:21 (run A, PID 49116) and 06:25 (run B, PID 61380), each closed by its own PID; pad daemon quit; copy and kit
+  removed; nothing written into the game's install.
+
+## 2026-12-05 05:40-06:37 KST - Modder tools (Behaviour API follow-up B): the dev proxy boot check (slot 11) and the owed game checks (slot 17), coordinator 14, user OK via coordinator 14
+
+- Proxy: the dev build (build_proxy.cmd's flags) from a `git archive` of HEAD a124d237's `tools/hodproxy` + `tools/enemyai`
+  (parts 1-8, with 5c31cee Reload; no uncommitted edits), md5 642f05229fa954715993aeb19c9da778, TLS 8 bytes, 0 unexpected
+  imports. Slot 17: kit `work/fb_kit` (HEAD's tools + examples, `tools/bin` from the checkout, `hodmod_test.exe` rebuilt
+  from HEAD, the checkout's clone kit junctioned), copy `recomps/wrexxial/game_fb`, the kit's Mod Loader in-process
+  (add, Debug option, Start, Reload as the Mod log's Reload does), `--no-mnk`, one ViGEm pad, pad-message-box on (log:
+  "pad-message-box: on"). Test mods (local only, not kept): fb-lua v1-v4 (Lua), fb-wasm v1-v4 (WASM, C), each logging
+  its version; fb-off (Debug off); fb-inspect (debug_inspect's script, hooks of "dllCharlotte.dll" and
+  "host:charlotte"); fb-mod (hooks again ~2 s in).
+
+| Check | Result | Notes |
+|---|---|---|
+| Boot check (slot 11, HOD_PROXY_START_HERE §8.5) | **PASS** | `engine api 1 (Lua 5.4.9, wasm3 28ecb9af)`, `self-check passed (Lua ok, WebAssembly ok)`, the demo's Lua + WASM loaded, event hooks stage enter / leave / update ok; 15 samples, 0 not responding, no early exit |
+| Reload "stage", Lua + WASM | **PASS** | requested after the boot load, before the first stage: `fb-lua: reload <n>: done at the stage start`, the same for fb-wasm; run C v3 -> v4: `fb-lua v4 loaded`, `fb-wasm v4 init`, then `fb-lua v4 stage_start` and v4 frame lines |
+| Reload "now", Lua + WASM | **PASS** | in the stage, the Mod Loader's Reload of v3 (block `"reload": "now"`): `reload <n>: done now` for both, `fb-lua v3 loaded` / `fb-wasm v3 init`, then v3 frame lines, no new stage. Also an engine "now" request (v2 files): `done now (... reload 2 of this start)` |
+| Reload refused | **PASS** | fb-off (Debug off): the Mod Loader refuses ("Reload is for this start's script mods with Debug on: turn Debug on ... and start the game again"); an engine request for it: `refused: only for a mod in debug mode (its Debug option, then a new start) (the running scripts stay)` |
+| `hod.debug.record` | **PASS** | a Jump press (pad A) started it from the input handler: `record 1: {"begin": 1, "player": 1, "character": 7, ...}`, 120 updates (input with the game's answer, frame), `{"end": "ticks", "updates": 120, "bytes": 36972}` |
+| `hodtools test --from-log` | **PASS with `--no-log`** | 239 steps written; with `--no-log` the test passes. Without it the test FAILS: the line the starting handler logs after `begin` (`fb-lua v2 jump, ... record true`) is attached to step 1 as an expected line, and the replay has no Jump there (finding 1) |
+| `debug_inspect` on a Charlotte host seat | **PASS** | test character on the Charlotte host, seat 13 (`--character 12`): all six hooks (constructor, try_hurt, no_floor, martial_query, voice_silent, start_motion) `ok (seat 13)`, from both mods; 39 fields listed (`character = 13`, `hp = 300.0`) |
+| `debug_inspect` on her player module | **PARTIAL** | Charlotte (`--character 6`): with no movement modifier of air_jumps / can_kick / air_backdash and no `hod.trace` template field, every hook reads `unchecked (not in memory)` (a `jump` modifier doesn't count). After a `hod.trace{fields = {"state"}}` (log: `player module (character 7, ...): base template charlotte (TU2 code)`): constructor and try_hurt `ok (player module)`, but no_floor, martial_query, voice_silent and start_motion `missing`: only those two have title-update fingerprints (kBaseTu2), so the other four are checked at the plain module's addresses (finding 2) |
+| Errors | **PASS** | no error, warning or trap lines in the three runs' logs |
+
+- Finding 1 (`hodlib/modtest.py` from-log): log lines between a recording's `begin` and its first step belong partly to
+  the handler that started it; a recording started from a button press (the usual way) makes a test that fails as
+  written. Not fixed here.
+- Finding 2 (`features.h` behaviour_hooks): on a title-update base module (Soma, Charlotte, Shanoa, Jonathan, Alucard,
+  Axe Armor) four hooks read "missing" though only their fingerprints are missing; "unchecked" would be right. The
+  spec's "a base-game player's module met this start" also doesn't say which calls meet it. Not fixed here.
+- Not covered: `hod.debug.net` between two machines (two-player window); a WASM trap with a `.wasm.map` in game;
+  `debug_tools` / `input_tools` examples in game; the stage-end `stats:` / `measure` lines (no stage end reached).
+- State: four launches (boot check PID 35220; runs A 43604, C 63860, B 51512), each closed by its own PID; pad daemon
+  quit; copies `game_bhboot` and `game_fb` and the kit removed (junctions first); nothing written into the install;
+  lock released, title restored.
+
+## 2026-12-05 06:36-06:40 KST - Build a character from parts: CP-2 re-seat check (lock slot 19, coordinator 14, user OK 2026-12-05)
+- Setup: game copy `recomps\wrexxial\game_cp`, kit from HEAD 61fb4187, proxy built from that HEAD (pad-message-box on,
+  as hodproxy.log says), one ViGEm pad, no mnk, one launch.
+- Two built characters that both ask for seat 13 were turned on: "Probe Borrow" (Soma frame) and "Vlad" (Jonathan
+  frame, Alucard's body and voice). The Mod Loader moved Vlad to **seat 12** (not 14: it takes the first free seat),
+  and Probe Borrow kept 13.
+- **PASS (re-seat):** Vlad's package came out with seat-12 names: `p_ch12.opd` with Alucard's `T_ARU_*` textures,
+  `VX_CH12` voice bank, `player_test12.def`, `dllTest12.dll`. The proxy registered `dlltest12`. Played as seat 12 in
+  stage00_00, HP 320 / MP 120 showed, and the pad timeline ran stand, walk, jump, double jump, crouch, X (23), down +
+  X, air X and the sub-weapon (26, MP 120 -> 114) with no crash.
+- Not checked: the body on screen at seat 12 (the zoomed-out view hid the player in the captures), the voices (no
+  sound capture), and seat 14 itself (the same code path as 12 and 13).
+- State: game closed by its PID, pad unplugged, copy and kit removed, lock set to "none".
+
+## 2026-12-05 06:41-06:45 KST - Character roster short check: header-only roster.txt and a refused holder alias (9e16989, lock slot 20, coordinator 14, user OK 2026-12-05)
+
+- Setup as in slot 10: copy `recomps\wrexxial\game_ros` (its save backed up first), kit `work\ros_kit` from HEAD (with
+  a124d23: the Mod Loader now makes the bench packages' stand-in `dllTest12_b17/_b18.dll` itself), the release-equivalent
+  proxy from HEAD 9e16989, the six Soma-host characters (ros1-4 seated, ros5/6 benched), `--no-mnk`, one ViGEm pad,
+  pad-message-box on. One launch per check; roster.txt edited after Start wrote it (test only).
+
+| Check | Result | Notes |
+|---|---|---|
+| Header-only roster.txt ("roster 1": every benched character dropped) | **PASS** | `roster: on (hodroster 1: 0 seated, 0 benched, 0 aliases)`; `a record with bench id 17 (18) that roster.txt doesn't list: left out of the list`; `table built: 18 records`. On Character Select the list wraps from seat 15's row back to the top (ids 17/18 not shown); RB: `no other character of its template is free`. |
+| Refused holder alias (seat 12's holder's 5 alias lines pointed at same-size copies outside roster.txt's folder) | **PASS** | Five `alias of seat 12's holder ... refused (its replacement is not in roster.txt's folder) ...: its template's bench can't swap`; `roster: on (... 55 aliases)` (the 5 dropped). The outside copies were then moved away before the stage: RB on seat 12 `no other character of its template is free`, and a stage as seat 12 loaded and ran (HP 303, timer running, no crash), so the dropped lines were never applied. The body itself was not picked out in the zoomed-out view. |
+
+- State: the game was closed by its own PID, the pad unplugged (its daemon killed by its own PID), the copy and kit
+  removed, the lock set to "none" (released 06:45). Logs in the side-session notes `roster_probe\evidence\slot20_*`.
+
+## 2026-12-05 06:50-06:52 KST - Curse of the Moon 1/2 sounds in the game (97f052d; lock slot 22, coordinator 14, user OK 2026-12-05)
+
+Set up as slot 13's Gal Guardians sound check: copy recomps\wrexxial\game_inti + kit work\inti_kit (git archive HEAD 81df7c2 tools), the kit's Mod Loader took both Steam installs (Steamless on copies in the kit, keys kept in the kit; the installs only read), `play_chapter --stage stage00_00 --no-mnk`, one ViGEm pad (`hodproxy.log`: `pad-message-box: on`, `redirects: on (4 files: 0 replaced, 4 new ...)`, `behaviour: zz-cotm-sound-test loaded`). Test mod `zz-cotm-sound-test` (local only, not kept): rom-sound banks VX_COTM (COTM-STEAM) and VX_COTM2 (COTM2-STEAM), each entry 1 of bank `2431152bdfcd58f25bba2bdac163a08a.snd` (a 1.8 s effect; both games carry that bank) as `file:data/sound/` overlays; a Lua script plays each cue 3 times, then all again.
+
+| Check | Result | Notes |
+|---|---|---|
+| Curse of the Moon 1/2 sound (inti-sound, 97f052d) | **PASS** | 12 `cs-check` lines, `hod.sound` true each time; Core Audio peak meter (50 ms) on the game's PID: a peak of 0.45-0.56 within 1.8 s of every logged play; the 4 s gap between rounds stays at the music floor (median 0.145, max 0.20) |
+
+State: game closed by its PID 32552, pad daemon quit, lock released, copy and kit removed (Steamless, unpacked copies and keys with it).
+
+## 2026-12-05 13:41-14:27 KST - Two-player tests on one PC with Windows Sandbox: C0 proof launch, C1-C3 (lock slot 24, coordinator 14, user OK 2026-12-05)
+- Setup (`work\mp_sandbox`, README.md / CHECKLIST.md): host copy `recomps\wrexxial\game_mp1` (assets and HoD Editor
+  Files junctioned to the install) and the sandbox copy `game_mp2` (a real copy, VC++ runtime app-local) run in Windows
+  Sandbox (`hod_mp.wsb`, started only through WindowsSandbox.exe: `wsb start` + `wsb connect` gave "too many
+  sessions"). Local room server `hrnp_server.py` on UDP 47660 (public rooms); one ViGEm pad per instance (host pad
+  agent, sandbox agent with ViGEmBus installed inside), input_backend xinput, `--no-mnk`, pad-message-box on in both.
+  Kit `work\mp_kit` from HEAD (Mod Loader 8794, editor 8795) installed the mods and a plain test level (chapter 12
+  "Two-player test", made by `mklevel_mp.py`: no background tiles, one zombie in a pen; user, 2026-12-05).
+  The sandbox copy gets the Mod Loader start's variables with paths moved to `C:\hod\mp_data` (`capture_env.py`,
+  `mkbox.py make2`). One launch per check.
+
+| Check | Result | Notes |
+|---|---|---|
+| C0 both copies in one room | **PASS** | Room made by P1, P2 joined by Quick Match; 60 FPS on both (sandbox too, vGPU), no graphics faults; game traffic direct (hrnp "relay 0") |
+| C1 Charlotte CM6: a remote Charlotte's kick seen on the other machine | **PASS** (one way) | P2 (sandbox) Charlotte with `charlotte-jump-kick` + `charlotte-triple-jump`: P1's screen shows her triple jump (broom spin) and the dive-kick pose falling diagonally, then the landing. Both logs: `2 of 2 mods loaded`, the remote Charlotte's `base motions ... written` and `can_kick ... -> thunk`, `online role host` / `guest`, no script errors. Not run: P1 as Charlotte seen on P2 (role swap) |
+| C2 `hod.debug.net` between two machines, `examples/script_features/debug_inspect` as shipped | **FAIL (API bug)** | Debug mode on in both. Every Jump press logs `net send: name=ping ... not sent (the game call can't be made now)` on both machines, so nothing is received. Cause: `features.h` `behaviour_input` (824495E8) runs the `input` event with no `bh::GameScope`, so `game_call` (bh_game.h:288) refuses every game call from an input handler (hod.net.send, and likely hod.sound and the rest). Fix for the proxy owner: open a `bh::GameScope scope(c, b)` there, as the update hook does |
+| C2b the same mod with the send moved to a `frame` handler (scratch copy, flag set in `input`) | **PASS** | Host debug on, sandbox debug off (`behaviour.txt` `debug 0` in game_mp2). Host: `net send ... sent`, `net recv ... from=p9 (local)` and `net recv ... from=p10 (remote)` for each sandbox press, plus the mod's `ping ... from player 33`. Sandbox: receives both ways (`ping 65260 from player 32` / `33`) and logs no `net send` / `net recv` lines: debug.net is per machine and off there |
+| C3 online roster seat swap seen on the other PC | **BLOCKED** | Not built: `roster.h:28` "Online (a swap told to the room) is not built yet: a swap changes only this PC's game". Run again once R-b Online is built |
+
+- Seen while testing: the first Down after START on the title is eaten while the menu fades in, so a fixed input list can
+  land in Single Player. A screenshot after each menu step catches it. In the sandbox a Windows "can't open this
+  'ms-gamebar' link" dialog appeared once (cause not looked at); the game kept reading the pad behind it.
+- State: games, pads, the sandbox and the room server were stopped by their own PIDs, the kit servers by PID, game_mp1/game_mp2 and
+  the kit removed (junctions unlinked first), install untouched, lock released 14:27. Logs and shots:
+  `work\mp_sandbox\results\` (c0, c1, c2a, c2b).
+
+## 2026-12-05 14:30 KST - Build a character v2: borrowed moves (5cffebb), first game check (lock slot 25, coordinator 14, user OK 2026-12-05)
+- Setup: copy `recomps\wrexxial\game_cp`, kit from HEAD 5cffebb, proxy built from that tree (md5 bb9a5dd3...,
+  pad-message-box on), one ViGEm pad, no mnk, one launch. Test character from the builder: Soma frame, Simon's body,
+  Simon's whip (state 23, ctrl+0x260 = 0) on Up + X, seat 13, stage00_00.
+- **PASS (load, enter, motion, hit, no crash):**
+  - The log says `borrow: loaded 'DLC00:\data\player\dllSimon.dll' (simon, handle 3011C000, image 835A0000, its
+    factory ran)` and `borrow: seat 13: simon state 23 in slot 52 (fields 1, remaps 0)`.
+  - Up + X entered state 52 eight times (standing and after a jump), about 0.34 s each, with motion 187 (Simon's
+    whip, mapped to his body's animation 16), then back to idle each time. Soma's own X (state 23, motion 145)
+    still works beside it.
+  - An enemy pinned in front lost 18 HP (5000 -> 4982) while only the borrowed attack was used.
+  - About 12 s of play with no crash and no error lines.
+- Not checked:
+  - the picture (the zoomed-out view hid the player in the captures);
+  - stage end and a second stage (unload is by design never; the module stays loaded for the session);
+  - a remap; a refused borrow;
+  - Charlotte / Yoko / Axe Armor moves;
+  - online (two-player list).
+- State: game closed by its PID, pad unplugged, copy and kit removed, lock set to "none".
+
+## 2026-12-05 14:40-14:43 KST - Strike keys 0-127: Uranus with Dana's Nathan v11 (a6dcaaac; lock slot 27, coordinator 14, user OK 2026-12-05)
+- Setup: copy `recomps\wrexxial\game_sk`, kit from HEAD (git archive) with the proxy built from a6dcaaac's tree
+  (md5 de8fc217..., pad-message-box on), one ViGEm pad, no mnk, one launch. Dana's Nathan v11
+  (`Downloads\nathan.hodmod`, unchanged) added through the kit's Mod Loader, files taken from the CotM USA ROM, host
+  built by clone building; Nathan on seat 13, stage00_00. Uranus (0x6E0) and Salamander (0x6CE) owned and equipped in
+  memory (words 12 / 13), MP topped up, two `sf_bor` penned in front at 5000 HP.
+- **PASS:** RB cast Uranus: Nathan floated in the summon state for about 7 s, MP 100 -> 62, both penned enemies lost
+  HP through the summon (5000 -> 4772 each). The log has `behaviour: nathan loaded`, no error, no "key must be" and
+  no fail-closed line; the mod stayed on. Before this proxy, the same cast stopped the mod with "key must be a number
+  from 0 to 3".
+- Not checked: online; the summon's picture (the cast captures were not taken).
+- State: game, pad and capture helper closed by their own PIDs; copy and kit removed (junctions unlinked first);
+  install and the shared clone kit untouched; lock released.
+
+## 2026-12-05 14:45-15:04 KST - Multi-instance Play G1-G4: own pads, audio devices, Start Instance 2-6, six in one room (5c150d91 + uncommitted pad focus mode; lock slot 28, coordinator 14, user OK via coordinator 14)
+- Setup: copy `recomps\wrexxial\game_mi`, kit `work\mi_kit` (git archive HEAD + junctions; proxy rebuilt with the focus
+  mode, md5 5f7839e7..., TLS 8, no new imports), pad-message-box on, no mnk, ViGEm X360 pads from `work/multi_instance/padd.py`,
+  local room server, driver `work/gameport_check/mictl.py`.
+- **Boot: PASS** (title at 60 FPS; log: pad 1, audio on the A50).
+- **G3 PASS:** Mod Loader "Start Instance 2": own toml, lobby port 47663, game port remapped (bound 51484), pad 2, LG TV
+  output, title " - Instance 2"; a second press refused ("instance 2 is running already").
+- **G2 PASS:** peak meter: instance 1 only on the A50 (0.090), instance 2 only on the LG TV (0.110), nothing on the default device.
+- **G1 PASS:** pad 1 START moved only instance 1; rooms 5J9T2W and J29G2X: instance 2 joined, both lists show both players.
+- **G4 PASS:** six instances in one room: every screen listed all six; Finalize Team / Ready / Start the Game seen by all;
+  all six entered the same chapter 1 stage with the same timer; player 1 walking right seen on instances 2 and 4.
+  59-60 FPS on all six in the stage (`work/gameport_check/run_mi/shots/fps6.png`). Each about 716-749 MB working set
+  (total 4.3 GB), CPU about 26% of 32 threads, GPU 46%, 3.4 GB VRAM (RTX 4090). Tiled shot:
+  `work/gameport_check/run_mi/shots/six_in_one_stage_tiled.png`.
+- Limits found: XInput has 4 pad slots (instances 4-6 share pad 4 with `HOD_PAD=4f`, read only while in front; SDL
+  can't be steered per window); three players joining within 30 ms crashed a member (base game, XSessionJoin thread
+  sub_827A51D0): joins go one at a time; a client given virtual address 10.66.0.10 was rejected by every non-host
+  member (restarted at .13 it joined): room server / online layer, not the proxy.
+- State: six games, pad daemon, kit Mod Loader and room server closed by their own PIDs; copy game_mi and kit kept for
+  the harness; install untouched; lock released.
+
+## 2026-12-05 15:04-15:20 KST - C2 rerun as shipped: hod.net.send from an input handler (74ab5790, lock slot 29, coordinator 14)
+- Setup: the multi-instance harness (copy `recomps\wrexxial\game_mi`, kit `work\mi_kit`), its proxy swapped for a dev
+  build of HEAD 74ab5790 for this check (restored afterwards). Play, then Start Instance 2 from the kit's Mod Loader, each
+  with its own ViGEm pad (`work\multi_instance\padd.py`, 2 pads). The local room server, `--no-mnk`, pad-message-box on.
+  `examples/script_features/debug_inspect` unchanged (its ping is sent from its `input` handler), with Debug on.
+  Chapter 1 (no custom level: the check reads only log lines).
+
+| Check | Result | Notes |
+|---|---|---|
+| C2 as shipped: `hod.net.send` from an `input` handler between two machines, `hod.debug.net` on both | **PASS** | Each Jump: `net send: name=ping value=65260 ... sent` on the presser, `net recv ... (local)` there and `net recv ... from=p9/p10 (remote)` plus `ping 65260 from player 32/33` on the other instance, both ways. No errors or "not sent" lines in either log. Before 74ab5790 every send logged "not sent (the game call can't be made now)" (slot 24) |
+
+- State: both games, the pad daemon, the kit Mod Loader and the room server closed by their own PIDs; the example mod
+  turned off in mi_kit, mi_kit's proxy restored, game_mi kept for the harness; lock released. Logs:
+  `work\mp_sandbox\results\c2_shipped\`.
+
+## 2026-12-05 15:09-15:20 KST - Dana's PRs 1-3 ported (4e25f62f): boot check + menu_labels look (lock slot 29b, coordinator 14)
+- Setup: copy `recomps\wrexxial\game_dk`, kit `work\dk_kit` (git archive of 4e25f62f), the proxy built from a clean
+  export of 4e25f62f (proxyrelease: clean). A test mod with only `menu_labels` (Alucard, character 2: rb "TEST RB
+  HEADER", enchanted "TEST ENCH HEADER"), turned on with the kit's Mod Loader. `--no-mnk`, one ViGEm pad, pad-message-box
+  on. Chapter 1 as Alucard.
+
+| Check | Result | Notes |
+|---|---|---|
+| Boot with the ported proxy | **PASS** | `kinds: menu_labels on (2 labels from test-menu-labels; hodlabels 1)`; `features: on (menu-icons: 1 hook, boss-rules: 5 hooks; ... self-check passed)`; `rows of menu-icons: list header 823EAC40`; `game code: all 6 hooked functions are Wrexxial v0.6.0's`. The stage started and ran |
+| menu_labels header in the equipment list | **not seen (test setup)** | Alucard's equipment lists don't include display slot 2 or 3: LB/RB skip his RB slot (Mist form is fixed), and his B list is "Hunter Skills". The header needs a character with an RB or Enchanted list page (a host character at seats 12-15, such as Nathan). Still owed |
+| Card icon's Enchanted name on Defensive Gear (PR 1) | not run | Needs a `menu_icons` character. Owed |
+
+- State: the game was closed and the pad daemon stopped, each by its own PID; `game_dk` and `dk_kit` were removed; the
+  lock was released. PR 2 (`solid_box` "bottom") and PR 3 (`saved_equip`, `owned(nil)`, `cast_skill` facing) were
+  compiled only, not tried in the game.
+
+## 2026-12-05 15:13-15:21 KST - Build a character v2 leftovers: borrowed moves picture, stage end, remap, refusal, donors (bbd3eac6 proxy; lock slot 30, coordinator 14)
+- Setup: copy `recomps\wrexxial\game_oi`, kit `work\oi_kit` (git archive of HEAD), the proxy built from an export of
+  ce79adb2 (bbd3eac6 tools). Test mods `borrow-four.hodmod` (charparts-borrow-four, seat 13, Soma frame, Simon body:
+  Simon 23 Up+X, Charlotte 23 RB, Yoko 23 Down+Jump, Axe Armor 23 forward twice) and its version 2 (a remap of donor
+  23 to `borrow-simon-23`, the Yoko entry changed to `from: jonathan`). `--no-mnk`, one ViGEm pad, pad-message-box on.
+  Stage 00_00. Kit, logs and screenshots: `work\open_issues_1205\v2\`.
+
+| Check | Result | Notes |
+|---|---|---|
+| Simon's whip (Up+X) | **PASS** | slot 52, motion 187, ~0.34 s, back to idle; the whip pose shows on Simon's body (the earlier "picture" doubt was the zoomed-out view: RS zooms in) |
+| Yoko's staff entered by its state | **PASS** | entered with nothing held (drv14 setst): motions 73/77, 0.31 s, back to idle |
+| Yoko's staff on Down+Jump | **FAIL -> fixed 0de5e3f4** | her attack reads the held Down and turns into her crouch (state 7) after ~12 ms. The builder no longer offers Down+Jump for native moves |
+| Charlotte (RB), Axe Armor (forward twice) | **FAIL -> fixed 0de5e3f4** | always refused: "dllCharlotte.dll loaded, but its code at 831B0000 is not template charlotte's". Both modules run the title update's code at other rvas; the proxy now accepts the TU2 code (re-check owed, Game Testing GT-1a) |
+| Stage end and a second stage | **PASS** | START > Exit Game > title > Single Player > the stage again: the borrows are seated again with no module reload, Up+X works, no crash |
+| Remap (v2 mod) | **PASS (installed)** | "1 remap(s) through the setState thunk"; its path didn't run (Simon's whip never asks for 23 again) |
+| Refused borrow (Jonathan 23 on a Soma frame) | **PASS** | refused for the ctrl tail with a log line; its trigger returns to idle at once, no crash |
+| Damage | not re-confirmed | the penned enemies were unreliable this run; the earlier v2 run saw 18 |
+| Built character's bio text | **FAIL -> fixed 0de5e3f4** | the biography ("...on's looks.") was drawn at the screen's top left in the menus and the stage: the builder wrote it to text group 8 (the short name); the base banks hold it in group 7 |
+
+- State: the game and the pad daemon closed by their own PIDs, `game_oi` and `oi_kit` removed, the lock released.
+  The Survival layer was not run.
+
+## 2026-12-05 15:30-15:34 KST - Multi-instance harness: boot + run 3 --case room (c2003585 + nav calibration; lock slot 29c, coordinator 14, user OK via coordinator 14)
+- Setup: copy `recomps\wrexxial\game_mi`, kit `work\mi_kit` (proxy md5 5f7839e7...), pad-message-box on, `py -3.12 -I work\mi_harness.py`.
+- **Boot: PASS** (title at 60 FPS, proxy option lines, `pad-message-box: on`).
+- **`run 3 --case room`: PASS** (every step and check): host opened room F75SWW; instances 2 and 3 joined one at a time (server log showed 2, then 3
+  members before the next start), all windows up; Finalize / Ready / Start; all three in the same chapter 1 stage at about 60 FPS (tiled shot
+  `work\multi_instance\results\20261205-153011\shots\stage.png`); each `harmonyrecomp.log` shows the online connection, peers and direct links;
+  peak meter captured per PID (0.19-0.20 each, default device); closed by PID (games, pad daemon, Mod Loader, room server).
+- Found while calibrating (`work/multi_instance/nav.json`): the title eats the first input during "Loading..." (about 5 s after START): wait 7 s before the
+  first menu input, else A opens Single Player. Quick Match joins in about 30 s. A killed instance leaves a stale client on the room server until its timeout.
+- Not run in the game yet: cases `c1`, `c2`, `net_handler`, `c3`; 4-6 instances through the harness (G4 did six by hand).
+- State: everything closed by its own PID; game_mi and mi_kit kept; lock released.
+
+## 2026-12-05 15:36-16:06 KST - Join-drop repro: normal search vs vip-only search, 6 instances through the harness (lock slot 29d, coordinator 14, user OK via coordinator 14)
+- Setup: copy `recomps\wrexxial\game_mi`, kit `work\mi_kit`, `py -3.12 -I work\mi_harness.py run 6 --case room --peak 0`,
+  local room server, joins one at a time; drop finder `work\online_addr_1205\drops.py` (a member's XSessionJoin and
+  XSessionLeave of the same remote within 100 ms). Write-up: `work\online_addr_1205\FINDINGS.md`; guest-code reading
+  in `docs/research/LOCAL_COOP.md` 5.7.
+| Run | Search | Joins (incl. retries) | Dropped by members | Results folder |
+| --- | --- | --- | --- | --- |
+| A | normal (`netplay_remote_port = 47658`: LAN broadcast reaches the host) | 6 | 1 (instance 3 at 10.66.0.3, refused by member 2) | `work\multi_instance\results\20261205-153520` |
+| B | vip-only (`netplay_remote_port = 47699` in game_mi's toml) | 5 | 0 | `20261205-154304` |
+| B2 | vip-only | 5 | 0 | `20261205-154922` |
+| A2 | normal | 7 | 2 (instance 3 by member 2; instance 5 by members 2, 3, 4) | `20261205-155534` |
+- **The address is not the cause (PASS):** run A dropped a player at 10.66.0.3, so ".10 rejected" was a one-off.
+- **Normal search: 3 of 13 joins dropped.** The members join the newcomer and leave it again within 8 ms (the game's
+  batch leave, guest sub_82787D30 loc_82788420 after sub_82784A58 fails). Every restart rejoined.
+- **Vip-only search: 0 of 10 joins dropped (PASS).** Every joiner found the host at 10.66.0.1 and joined
+  "session ... host 10.66.0.1". All game traffic went through the online layer (no native "first packet to
+  192.168.50.113" lines). All six reached the same stage in both B runs.
+- Workaround for one-PC multi-instance: `netplay_remote_port` set to a port no lobby listens on (47699), so the search
+  goes only through the room server. Two clean runs against two runs with drops; not yet a fix in a tool.
+- State: all games, pads, the kit Mod Loader and the room server closed by their own PIDs; game_mi toml restored to
+  47658; install untouched; lock released.
+
+## 2026-12-05 16:07-16:14 KST - Character roster online swap (829055ea), Game Testing batch GT-2a (coordinator 14 slot 32, user OK via coordinator 14)
+- Setup: the multi-instance harness (`work\game_testing\gt_harness.py`: mi_harness with the batch's mods kept on from
+  the first Play), copy `recomps\wrexxial\game_mi`, kit `work\mi_kit` with the batch proxy from a clean export of HEAD
+  46e789da (contains 829055ea; md5 9df087cb..., proxyrelease clean; the kit's own 5f7839e7 restored afterwards). The six
+  Soma-host roster characters `work\roster_dev\soma_set\charhost-ros1..6.hodmod` built in the kit (ros1-4 on seats
+  12-15, ros5/ros6 benched 17/18). Two instances in one room (P1 host), both Soma, own ViGEm pads, `--no-mnk`,
+  pad-message-box on. Game windows read with PrintWindow (`work\game_testing\winshot.py`), since a Windows Sandbox
+  (another session's queued Steam tunnel test) covered the desktop.
+
+| Check | Result | Notes |
+|---|---|---|
+| Boot of the batch proxy on both copies (also the shipped-proxy boot check for 74ab5790) | **PASS** | `roster: on (hodroster 1: 4 seated, 2 benched, 60 aliases)`, `table built: 18 records, 2 benched ones taken out`, `game code: all 50 hooked functions are Wrexxial v0.6.0's (title update 2)`, self-check passed, `pad-message-box: on` |
+| 1 Swap seen on the other PC | **FAIL** | In the lobby (team finalized, Preparations > Change Characters) neither copy ever logs `roster: online: in a room`: the online read (kFnOnline 0x8243F6D0) is false there. P1's RB swapped seat 13 (`20000200-... -> 50000200-...`, ros2 -> ros5); P2 got nothing until Start the Game, when both logged `online: in a room` and P2 `online: seat 13: the room swapped it to 50000200-...`. P2 never applied it: at the stage's end both log `roster: online: off line`, and the apply only runs while online with no stage |
+| 2 No bench, 3 occupied seat, 4 joiner | not run | Same cause (the lobby is "off line"); rerun after the owner's fix |
+
+- State: games, pad daemon, kit Mod Loader and room server closed by their own PIDs; kit proxy restored; game_mi kept;
+  lock released. Evidence: `work\game_testing\results\GT-2a\` (both hodproxy.log, shots). Sent to the roster owner
+  (local_a84f96b9).
+
+## 2026-12-05 16:18-16:38 KST - Steam tunnel on one PC with Windows Sandbox: first game test (Reserve 8, coordinator 14 queue after GT-2a, user OK via coordinator 14)
+- Setup: host = the user's main Steam account, copy `recomps\wrexxial\game_st1` + kit `work\st_kit` (tools at HEAD
+  c60ac2e8, proxy 46e789da md5 9df087cb); box = Windows Sandbox (`work\steam_sandbox\steam_box.wsb`) with the user's
+  second Steam account, game at `C:\hod`, its own kit and Python from the share (`work/steam_sandbox/README.md`). The
+  plain level (`mklevel_mp.py`) as chapter 12 on both. Both Soma, `--no-mnk`, one ViGEm pad each (XInput slot 0 on
+  both). The Online button's Steam room (App 480, relay only) on both Mod Loaders. The box was driven with `wsb exec`
+  and its agent: no click by the user was needed. Two launches (run 1, run 2).
+
+| Check | Result | Notes |
+|---|---|---|
+| Room: Host on the main account, Join by code on the second | **PASS** | Rooms 031G0-0162-CPPF and 031G0-0163-HMZB; the box got 127.66.0.2; each player list shows the other with route relay, ping 8-10 ms, link ok, loss 0, quality 100 |
+| Settings written at launch | **PASS** | `netplay_enabled = true`, `netplay_server = ""`, `netplay_ip` 127.66.0.1 / .2, `netplay_peers` the other five |
+| The game's Search finds the host's team through the tunnel | **PASS** (with the box's LAN path blocked) | Run 1's first Quick Match joined over the sandbox's Hyper-V switch, not the tunnel: host log "first packet to 172.18.84.155:49000", bridge 2 packets each way. With the box game's LAN traffic blocked (box firewall only, `box\block_lan.ps1`) that team broke ("The team has been disbanded") and the next Quick Match joined through the tunnel: "first packet to 127.66.0.2:49000". Run 2 (block kept) joined through the tunnel at once |
+| One room, one stage | **PASS** | Both games in chapter 12 with both players; positions the same on both screens |
+| A hit seen on both sides | **PASS** | The box's player attacked the zombie: the host's screen shows it standing, the hit flash, then collapsed (`results\hz_x1-3.png`); on the box it is gone afterwards (`bz_x3.png`) |
+| 60 FPS | **PASS** | Host 60, box 60-61 (F2 counter) in the menus and the stage (the box on vGPU) |
+| Tunnel heartbeat and ping | **PASS** | Online state on both sides through both runs: ping 8-13 ms, link ok, 0 % loss, quality 100; bridge about 3,000 packets each way, none too big, none dropped on the host while both played. No heartbeat lines in the logs: they are written only when a link changes state, and none did |
+| Clean leave | **PASS** | Run 1, the box's Mod Loader Leave: the box went idle at once and stopped its bridge; the host's player list dropped it and the host's game took P2 out of the stage and went on (60 FPS, no crash; its bridge then counted 466 dropped packets addressed to the player who left). Run 2, Exit Game in the box's stage (the pad answered the runtime's message box, pad-message-box on): the box went to its title, P2 left the host's stage. Closing each game: each Mod Loader said "the game was closed: left the room and put your online settings back"; both settings files back to `netplay_enabled = false`, the backup files gone |
+
+- **Found: the game's own LAN search bypasses the tunnel when both PCs share a network** (MAJOR for one-PC and LAN
+  tests; players on different internet connections are not affected). Its broadcast reached the box over the
+  Hyper-V switch and the game then sent its traffic to the box's real address. Spec section 4.4 already says the
+  search also goes out on the real LAN. Tests must block the box's LAN path (`block_lan.ps1`).
+- **Found: a non-Latin Steam name shows blank on the game's gamer cards.** The host account's name is in CJK
+  characters; `netplay_name` took it and the game's font has no glyphs for it. The Latin name on the box showed.
+- **Found: the Online state gives the other players' stand-in address as empty** (only the player's own is filled).
+- **Kit note: pad-message-box was off in run 1.** The kit's Python 3.12 has no `pefile`, so the Mod Loader marked the
+  code mod "incompatible" ("can't read the game's exe") and the start said nothing about it. Run 2 used the repo's
+  `.venv` on the host and `pefile` in the box's Python: "pad-message-box: on" in both `hodproxy.log` files.
+- Also: the box's Windows Firewall asked about harmonyrecomp (left unanswered; the tunnel uses loopback only), and
+  mouse or key input sent through `wsb exec` did not reach the box's game.
+- State: games, pads, both Mod Loaders and the box agent closed by their own PIDs; `game_st1` and `st_kit` removed;
+  install untouched (dxgi.dll md5 7115cec9); lock released. The Windows Sandbox stays open with Steam signed in, its
+  game at `C:\hod` and the LAN block in place. Evidence: `work\steam_sandbox\results\` (shots, both Mod Loader
+  logs, both hodproxy and game logs).
+
+## 2026-12-05 16:39-16:45 KST - Character roster online swap rerun after fix 18935369, Game Testing batch GT-2a (coordinator 14 slot 32, user OK via coordinator 14)
+- Setup as the 16:07 run (harness via `work\game_testing\gt_harness.py`, copy `game_mi`, kit `mi_kit` with ros1-6 built,
+  two instances in one room, P1 host, own ViGEm pads, `--no-mnk`, pad-message-box on), with the owner's DLL
+  `work\roster_dev\out\online_proxy_head2\dxgi.dll` (clean export of 18935369, md5 dcfe0d4b) on both; the kit's own
+  proxy restored afterwards. One launch.
+
+| Check | Result | Notes |
+|---|---|---|
+| Lobby online | **PASS** | Both log `roster: online: in a room: swaps are told to it (2 members)` in the lobby before any stage; `off line (1 members)` on P1 and `off line (0 members)` on P2 when P2 left the team; `in a room (2 members)` on both again when P2 rejoined; no off line at stage start |
+| 1 Swap seen | **PASS** | P1 RB on seat 12: P1 `seat 12: 10000200-... -> 50000200-...` (ros1 -> ros5); P2 at once `online: seat 12: the room swapped it to 50000200-...` and, on opening Character Select, `seat 12: 10000200-... -> 50000200-...`. P2 picking seat 12 got "Already taken". Stage with P1 on seat 12: both alive, P2's screen shows both players |
+| 3 Occupied seat | **PASS** (main path) | P2 picked and confirmed seat 14 (ros3); P1 RB on seat 14: `seat 14: another player in the room is on it: no swap`, no seat 14 swap line on either copy |
+| 4 Joiner | **PASS** | P2 left; P1 alone (off line) RB on seat 15: `seat 15: 40000200-... -> 60000200-...` (local). P2 rejoined by Quick Match: right after `in a room (2 members)` P2 logs `online: seat 15: the room swapped it to 60000200-...`, and at Character Select `seat 15: 40000200-... -> 60000200-...` |
+| 2 No bench | **not run** | Needs instance 2 without ros5: Start Instance reuses Play's mods and shares the player's DLC folder, so one PC can't give the two instances different sets. Asked the owner for a way |
+
+- No `message from member ... dropped` line in either log. State: games, pad daemon, kit Mod Loader and room server
+  closed by their own PIDs; kit proxy restored (5f7839e7); game_mi kept; lock moved to GT-1a. Evidence:
+  `work\game_testing\results\GT-2a_rerun\`.
+
+## 2026-12-05 16:46-17:12 KST - Game Testing batch GT-1a: single player (Dana PRs D1-D4, v2 borrowed moves, bio text, Order of Shadows) in one launch (user OK via coordinator 14)
+- Setup: copy `recomps\wrexxial\game_gt` and kit `work\gt_kit` (tools from HEAD 19ae77a6 by `git archive`), batch proxy
+  `work\game_testing\proxy_46e789da\dxgi.dll` (md5 9df087cb, built from 46e789da, proxyrelease clean), one ViGEm pad,
+  `--no-mnk`, pad-message-box on. Test level = `work\mp_sandbox\mklevel_mp.py` (walls and a flat floor, one zombie in a
+  pen), installed as chapter 12 "GT-1a test". Mods on together: d1_labels, d3_solid, d4_saved (`work\dana_prs_1205\gt1a`),
+  Dana's Nathan v11 (CotM ROM), charparts-borrow-three (`work\open_issues_1205\v2`), vlad_bio_check, and the OoS check
+  split in three (`mk_oos_split.py`: example-oos-art, example-oos-icons, zz-oos-check), because the owner's
+  zz-oos-test mixes a package with file overlays, which HEAD refuses (a360a897). Boot: 64 hooks, self-check passed.
+  Seats: Borrow Three 12, Vlad 13, Nathan 14.
+
+| Check | Result | Notes |
+|---|---|---|
+| D1 menu labels | **PASS** | Nathan's RB list header "TEST RB HEADER" and Enchanted list "TEST ENCH HEADER", on opening and after LB/RB page turns; the B list ("Hunter Skills") and Soma's "Enchantment Soul" keep their own headers; log `kinds: menu_labels on (8 labels from test-gt1a-d1-labels; hodlabels 1)` |
+| D2 Enchanted row | **PASS** (Nathan) / Soma not checkable | Defensive Gear's right column shows the card icon and "Salamander" (later "Serpent") on the Enchanted row; the Offensive Gear column is unchanged. Soma owns no enchantment soul in this save (empty list), so his row is blank as expected; his soul-name half was not checked |
+| D4a saved_equip from menus | **PASS with a delay** | Before any stage, `D4 menu character 1..16 slots ...` lines with `owned(nil, slot 0)` 1+ (nil for empty seats 15-16). A Knife equipped on Nathan's →B changed the save model at once (guest memory slot 10 1554 -> 1551), but the D4 line came only minutes later (346 s): the script scans every 30 "menu" events, and the menu event is far rarer than once a frame, so "within about 1 s" is not met. `stage_start` lines match the stage (Pluto 1761 / Serpent 1743 in slots 12/13) |
+| D3 solid_box | **PASS** (shapes) / **finding** (walking) | Full: `cell code 3`, player y 683.5 on row 704; bottom: `cell code 51`, y 675.5 on row 688 (8 px lower than full in the same row); `9 made, 3 refused (not empty)`. Standing on a 3-cell bottom row (body y 712), the player could not walk off either side: x stayed at 49.5 for 1.5 s of walking each way, freed when the 10 s cells expired. Walking into a bottom row from the floor was not set up |
+| D4b Pluto + Serpent facing | **not confirmed** | Pluto + Serpent equipped (save model), DSS on (Nathan's DSS colour). Knife (→B) and Axe (↑B) thrown facing right and left: the native sub-weapon goes the way he faces, but no second DSS object was visible in any throw, so the fix could not be judged. Bible throws (orbiting) unclear. Owner to say how to see the second shot |
+| v2 borrow lines | **PASS** | `borrow: seat 12: simon state 23 in slot 52`, `charlotte ... slot 51`, `axearmor ... slot 50`; Charlotte's and Axe Armor's DLLs load as "TU2 code", Simon's from DLC00 (plain code); no "is not template" refusal |
+| v2 moves enter | **PASS** Simon, Charlotte / **FAIL?** Axe Armor | Up+X -> state 52 and RB -> state 51 every time, back to idle in ~0.35 s, no crash. Forward tapped twice: the first try walks; when state 50 is entered it lasts 11-20 ms and walking (2) takes over, so no Axe Armor swing plays |
+| v2 damage | Simon **PASS**; Charlotte, Axe Armor not confirmed | Pinned enemies take no hits (plain X neither, same as slot 30). On the free pen zombie Simon's move hit (5000 -> 4990, sparks). The zombie dives and re-emerges next to the player, so later strikes, plain X included, mostly found it unhittable; Charlotte's and Axe Armor's moves never landed in reach |
+| Bio text (v2 and Vlad) | **PASS** | Vlad: top-left card and Main Menu heading "Vlad"; "Built from parts: Jonathan's moves, Alucard's looks." only in Character Select's description page. Title, menus and stage top-left show nothing beyond the normal HUD (Borrow Three too) |
+| OoS sub-weapon icon | **PASS** | Jonathan's Knife row shows the OoS item icon (cell 94) instead of the stock dagger |
+| OoS file: bank | **PASS** (log) | `oos-check VX_ZZOOS_01 true` at t=915 and t=1915; the peak meter can't single it out because the stage music plays the whole time (0.10-0.15 steady) |
+| OoS package bank / Desmond | **not checkable** | The shipped example `oos_art` package fails to install: "rom-sprite also made data/oos/c_desm.col, data/oos/f_desmd.csr, which the package does not take", so `behaviour-art: no art (data/oos/p_desmd.opd is not there)` and VX_OOSTHEME_01 "in no loaded sound bank" (`false`). Example finding for its owner |
+
+- State: game (PID 3456) and pad daemon closed by PID; `gt1a.py remove` deleted game_gt and gt_kit; install untouched.
+  Evidence: `work\game_testing\results\GT-1a\` (shots t0-t52, `hodproxy.log`, `drv\` timelines and sheets).
+
+## 2026-12-05 17:14-17:20 KST - Mod Loader Start Instance 2-6 with room-server-only search (eb54f41e), Game Testing batch GT-2d (user OK via coordinator 14)
+- Harness `work\game_testing\gt_harness.py run 6 --case room` with `GT_NO_SEARCH_ONLY=1` (the harness's own 47699
+  setting off, so only the Mod Loader's `instances.py` sets the search port), copy `game_mi`, kit `mi_kit` with tools
+  refreshed to HEAD 4ef9bc1e, kit proxy 5f7839e7, own pads, `--no-mnk`, pad-message-box on. The player's toml was set
+  back to `netplay_remote_port = 47658` before the run (the GT-2a run had left 47699). One launch of 6.
+
+| Check | Result | Notes |
+|---|---|---|
+| Instance tomls | **PASS** | After Start Instance, `loader_data\instances\2..6\harmonyrecomp.toml` each have `netplay_remote_port = 47662` (ports 47663-47667); before the run they had 47699 |
+| Player's toml untouched | **PASS** | game_mi's toml `netplay_port = 47658`, `netplay_remote_port = 47658` before and after |
+| Joins | **PASS** | 5 of 5 joins on the first try (no retry, no WARN); room server 6 members; all 6 in one stage; online/peer/pad-message-box checks PASS; peak meter 0.17-0.19 on all |
+| Drops / path | **PASS** | `work\online_addr_1205\drops.py --since 17:13`: drops 0 on every instance, no LAN first-sends; each joiner's `XSessionCreate ... join session` reads `host 10.66.0.1` (baseline: 3/13 dropped with the LAN search, 0/10 with the harness's 47699) |
+
+- State: games, pad daemon, kit Mod Loader and room server stopped by the harness by PID; game_mi kept. Evidence:
+  `work\multi_instance\results\20261205-171355\`, `work\game_testing\results\GT-2d\` (harness log, tomls before/after).
+
+## 2026-12-05 17:24-17:40 KST - Steam tunnel re-run (19ae77a6) + local guest (a02a5482) with Windows Sandbox, Game Testing batch ST (user OK via coordinator 14)
+- Setup: `work\steam_sandbox\stage.py` host/level/box from HEAD 440e3a10: host copy `recomps\wrexxial\game_st1`, kit
+  `work\st_kit`, plain test level as chapter 12, Windows Sandbox (second Steam account ArashiKishuuGF) with its own copy;
+  the old LAN block rules removed first (no HoD firewall rule left, no `block_lan.ps1`). `--no-mnk`, ViGEm pads (host
+  pad 1, box pad, and for ST2 a second host pad on XInput slot 1 via `work\game_testing\st_pad2.py`), pad-message-box on.
+  For ST2 the kit's `loader_data\instances.json` had `own_pads: true` (instance 1 reads slot 0, instance 2 slot 1).
+  Two launches on the host (ST, then ST2 with own pads), plus instance 2.
+
+| Check | Result | Notes |
+|---|---|---|
+| ST 1: Quick Match through the tunnel, LAN not reachable | **PASS** | Room 031G0-0166-F57Y. The box joined the host's team at once; host log `first packet to 127.66.0.2:49000`, box `first packet to 127.66.0.1:49000`; no 172.x address in either log |
+| ST 2: names | **PASS** (host side) | Host's gamer card reads "Player 1"; box "ArashiKishuuGF" |
+| ST 3: both lists | **PASS** | `/api/online/state` on both sides: two rows, addresses .1 and .2 |
+| ST tomls | **PASS** | Host: name "Player 1", ip 127.66.0.1, peers .2-.6, `netplay_remote_port = 47662`; box: ArashiKishuuGF, .2, remote 47662 |
+| ST stage | **PASS** | Chapter 12, 60 FPS on both, positions the same; the box player's hit and the zombie's collapse seen on the host. Bridge host out 1122 / in 1168 / dropped 0, box out 1171 / in 1125 / dropped 8; local 0, unknown_source 0 |
+| ST 5: clean end | **PASS** | Closing each game put its toml back (`netplay_enabled = false`, name "") with "left the room and put your online settings back". Minor: when the host's game closed, the box Mod Loader stayed "playing" with only itself listed and the box game went on alone |
+| ST 4: pefile alert | not run | Optional |
+| ST2 1: three players in one stage | **PASS** | Room 031G0-0166-F6JF. Host instance 1 created the team (chapter 12); the box and `POST /api/online/guest` instance 2 ("Player 1 2", 127.66.0.3) joined by Quick Match; Finalize, Ready x3, Start: three players and three HUD portraits on all three screens; positions the same on all three after moving each player |
+| ST2 instance 2 setup | **PASS** | `loader_data\instances\2\harmonyrecomp.toml`: ip 127.66.0.3, port 47663, server "", peers .1/.2/.4/.5/.6, remote 47662; hodproxy.log `gameport: game socket port 49000 bound as 49132`; both lists show three rows with the guest at .3 and the host's `guests: [2]` |
+| ST2 2: logs and bridge | **PASS** | Instance 2's log (`harmonyrecomp.log`, not hodproxy.log): first packets to 127.66.0.1:49000 and 127.66.0.2:49000; host to .2 and .3; box to .1 and .3; no 172.x in any of the three. Host bridge `local` 35 in the menu -> 3227 in the stage, unknown_source 0 |
+| ST2 3: hits and FPS | **PASS** | Each player's attack (Soma's swing) seen on the other two screens; 60 FPS on all three. The zombie's place differed a little between screens in captures taken up to ~0.5 s apart |
+| ST2 4: close and re-add | **PASS** | Instance 2 killed at 17:35:04: by +5 s its row left the host list (`guests: []`) and the box list; host and box kept playing. `POST /api/online/guest` again: slot 2 at 127.66.0.3 again, new window; after the host left the stage and made a new team, it rejoined by Quick Match on the first try. `vips:` is lobby data, not shown in the API or logs, so the slot was judged by the lists and the re-add |
+| ST2 5: clean end | **PASS** | All three games closed: both Mod Loaders "the game was closed: left the room and put your online settings back"; host and box tomls `netplay_enabled = false`, name "" |
+
+- Input note: twice a press after START on the title was lost, so a copy landed in Single Player's Character Select
+  (backed out and redone; a 4.5 s wait after START avoids it). Exit Game from a co-op stage takes the host to the title,
+  and the box went on alone in the stage.
+- State: host games, both host pads, both Mod Loaders, box game and box agent closed by PID; `stage.py remove` deleted
+  game_st1, st_kit and the share; Windows Sandbox left open; install untouched. Evidence:
+  `work\game_testing\results\ST\` (shots, states, tomls, instance 2 / host / box logs).
+
+## 2026-12-05 17:50-18:19 KST - Game Testing batch GT-1b: single player (generic proxy, Dana D3b/D4a/D4b, Order of Shadows, v2 borrow-hit) (user OK via coordinator 14)
+- Setup: copy `recomps\wrexxial\game_gt`, kit `work\gt_kit` (tools from HEAD 8d8df416 by `git archive`), batch proxy
+  `work\game_testing\proxy_8d8df416\dxgi.dll` (md5 62e7b3fe52424b4524ede5d13c3f9753, built from 8d8df416: has 53d3bc5d
+  and b548a69e; proxyrelease clean), one ViGEm pad, `--no-mnk`, pad-message-box on. Mods on together: Enhanced Level
+  Editor Features (collision-shapes), example-oos-art, example-oos-icons, zz-oos-test (owner's three, .jar read only),
+  Dana's d3_solid, d4_saved, d4b_cast_dir (`work\dana_prs_1205\gt1a`), open issues' borrow-hit (seat 13). Test level
+  `work\game_testing\mklevel_gt1b.py`: flat floor and walls, the half and quarter blocks drawn with the
+  `custom:collision_shapes` tiles, HIDE and AUTO warp mirrors, a skeleton pen. Two launches (the first level had the pen
+  between the start and the blocks; the second level fixed that), plus one Level Editor Play launch.
+- M5 (music pack loop) was not run: it already passed on 2026-11-30 (see that entry).
+
+| Check | Result | Notes |
+|---|---|---|
+| PG 1 boot | **PASS** | No "legacy switch" line; `modules: extra lists: hodplayermodule dlltest12, hodplayermodule dlltest12-15, hodshotmodules 2, hodshotmodules 3, hodshotpool 32`; self-check passed; all 62 hooked functions are v0.6.0's |
+| PG 2 half/quarter blocks (Mod Loader start) | **PASS** | `kinds: collision_shapes on (6 shapes, 2 stage tables ...)` and `(stage stage21_00: 6 shapes from collision-shapes)`. Half block (0x11): the player stands on it at y 720 and walks off at x ~662, about 7 px sooner than a full cell would allow. Quarter block (0x15): from the floor it is an 8 px wall on both sides (stops at x ~697-702 and 720; no step up); one landing on it stood at y 728, 8 px below a full cell. The other landings fell short or overshot |
+| PG 3 mirrors (Mod Loader start) | **PASS** / **finding** | `kinds: gimmick_tags on (4 tags from collision-shapes)`. HIDE pair (x 900 <-> 1150): neither mirror drawn; the "Enter mirror" prompt shows and RT warps 902 -> 1150. AUTO (x 1400 -> 1800, one way): touching it warps 1401 -> 1802 with no prompt. **But the AUTO entry mirror is drawn** (Behaviour "hidden, automatic"; its far end is a normal inactive mirror) |
+| PG 4 Editor Play | **PASS** (same finding) | Play from the kit's editor (export as `__playtest__`, package 31, `/api/play?...&collision=1`): `kinds: collision_shapes on (stage stage31_99: 6 shapes ...)`, gimmick_tags on; half block passed over / quarter block stops walking at x 696; hidden mirror RT 900 -> 1150; AUTO 1401 -> 1800 on touch; the AUTO entry mirror is drawn here too |
+| PG 5 CotM enemies | moved to GT-1c | Needs the Catacombs kit |
+| DN2 boot | **PASS** | Behaviour rows include `cell read (solid_box bottom) 823C31D8`; `features: on (... self-check passed)` |
+| D4a saved_equip | **PASS** | B slot Knife -> Axe in Offensive Gear, one cursor move: the new `D4 menu 1 character 3 slots ... 1552 ...` line came right after (slot 9 1551 -> 1552), within seconds (GT-1a: 346 s) |
+| D4b cast direction | **likely PASS** (by eye) / **script finding** | `D4b native sub-weapon cast, index 0` logged. RS needs the game window in front (`hod.key` reads only then; brought it to the front). Each RS gives `D4b dir 1 / dir -1 / default dir handle true x0 nil`: `hod.get(h, "x")` is nil on the cast frame, so the script watches nothing and prints no verdict. Frame bursts: facing right, one knife goes left and two go right; facing left, the left knives hit the wall and one goes right. Overlapping knives can't be counted for sure. RS also toggles the game's camera zoom |
+| D3b walk along a bottom row | **PASS** | `D3 made bottom cells 3 at x0 512 y0 704`, `cell code 51`; standing at y 712 (8 px lower than full, y 704) he walks right off the end (x 540 -> 564, falls at ~573) and left off the other end (612 -> 595, falls to the floor). GT-1a: stuck at x 49.5 |
+| D3b sides | **FAIL** | Same sequence on a full row and a bottom row (cells x 512-560, y 704): from the floor the full row stops him at x 564, he walks back out, and a jump into its side is stopped (falls at x ~566). The bottom row lets him 9-11 px further in (x 555), then he is stuck (R 400 doesn't move him), and a jump pops him through it at 16 px per frame (x 552 -> 536 -> 520 at feet y 722-714, inside the solid band) onto its top. Head bump not set up |
+| OoS (b) package bank | **PASS** | `oos-check package bank true`; VX_OOSTHEME_01 true at 300 and 1300; VX_ZZOOS_01 true at 800 and 1800 |
+| OoS (a) Desmond frames | **FAIL** | The package installs now (HoDGameMod_63 holds `data/oos/p_desmd.opd`), but the boot logs `behaviour-art: no art (data/oos/p_desmd.opd is not there): nothing is drawn`, no `sprite ready`, nothing above the player |
+| OoS sub-weapon icon | **PASS** | Jonathan's Knife row shows the round OoS icon, not the stock dagger |
+| V3 borrow lines | **PASS** | `borrow: seat 13: charlotte state 23 in slot 52` and `axearmor state 23 in slot 51`, both "TU2 code", factories ran; no "is not template" |
+| V3 moves enter | **PASS** | Up+X -> state 52, RB -> state 51, back to idle in ~0.3 s each time, no crash |
+| V3 damage | **FAIL** | Free skeleton (HP 12) in the pen: plain X hits (12 -> 3). Up+X x5 and RB x3 from 16-29 px, facing it: HP stays 3, no spark. Up close, Up+X draws an axe swing (Axe Armor-like art) through the skeleton; RB shows a short pose with no visible attack. Note: Up+X (slot 52 = Charlotte's state) drawing an axe looks swapped |
+
+- Harness notes: player and enemy x in a project file are doubled (bit 0 = facing), so the first level's skeleton
+  stood at x 372, outside its pen. Writing the player's x (body+328) or an enemy's +0x98 doesn't stick (the game
+  restores them), so the HP checks use the skeleton's own HP.
+- State: games (PIDs 17520, 32096, 30208), editor server and pad daemon closed by PID; `gt1b.py remove` deleted
+  game_gt and gt_kit; install untouched. Evidence: `work\game_testing\results\GT-1b\` (shots, drv logs, three
+  hodproxy logs).
+
+## 2026-12-05 18:22-18:38 KST - Steam tunnel: the room's host leaves mid-game, slot table (8d8df416), Game Testing batch ST6 with Windows Sandbox (user OK via coordinator 14)
+- Setup: `work\steam_sandbox\stage.py` host/level/box from HEAD a470f627 (has 8d8df416): host copy
+  `recomps\wrexxial\game_st1`, kit `work\st_kit`, the plain two-player level as chapter 12, Windows Sandbox (second Steam
+  account) with its own copy; `--no-mnk`, ViGEm pads (host pad, box pad, and a second box pad for the local guest),
+  pad-message-box on; box `loader_data\instances.json` `own_pads: true`. Three host launches (case 1, case 2, case 1
+  again with timing), box instance 1 four times, box instance 2 once.
+- Harness: instance 2 can't start from the Sandbox's mapped folder (`instance 2 was not started: the DLC link for
+  instance 2 could not be made: Access is denied.`: no junctions in `C:\share`), so for case 2 the box Mod Loader ran
+  from a local copy `C:\kit` (`box\mllocal.py`; its stdout UTF-8). Not a product issue for players (their kit is on a
+  normal disk). The box agent got a second pad (`set2`/`reset2`), `games`, `kill_pid`, `focus_pid`; `ctl.py pad 3`.
+
+| Check | Result | Notes |
+|---|---|---|
+| 1: host + box playing, host closes its game | **PASS** | Room 031G0-016B-1XQ5 (rerun with timing; first run 031G0-016A-6PBF the same). Host game ended by PID; 0.9 s later the box state went `idle` with "the room's host (<host name>) left and nobody else is in the room, so you left it too: your game plays on alone, and your online settings go back when you close it", slots and players empty. The box game kept playing alone (moved, host's portrait gone). Closing the box game: box toml `netplay_enabled = false` again |
+| 2: host + box + local guest on the box, host closes its game | **PASS** | Room 031G0-016A-6QZC, three players in chapter 12 (host, box, box guest "ArashiKishuuG 2" at 127.66.0.3). Host game ended by PID; at +0.5 s the box became the players' host, at +0.9 s the box stayed `playing` with "the room's host (<host name>) left the room; you hold it now (the game picks its team's new host itself)", slots .2 and .3 (instance 2), `guests: [2]`. Both box windows show the other one's portrait; the guest's walk shows on the box's screen. Closing both box games: "the game was closed: left the room and put your online settings back", toml back |
+| 3: slot table in the log and the state | **PASS** | Both Mod Loader logs: `room slots: 127.66.0.1 <host>`, then `..., 127.66.0.2 ArashiKishuuGF`, then `..., 127.66.0.3 ArashiKishuuGF (local guest 2)`, once per table change (not per tick); after the host left, `room slots: 127.66.0.2 ArashiKishuuGF`. `/api/online/state` `slots` on host and box: (1, .1, host, 1), (2, .2, box, 1), (3, .3, box, 2), the same as the log |
+| finding: log line crashes on a non-ASCII name | **FAIL (minor)** | Box Mod Loader started by the agent (`python -I`, stdout to a file, Windows code page cp1252): each `room slots` line with the host's CJK Steam name raised `[online] tick: UnicodeEncodeError: 'charmap' codec can't encode characters ...` (10 times), so that tick's refresh stopped at the log call (`allow_peers`, share round and bridge tables after it were skipped for that tick; not checked whether a later tick redoes them). The table itself, the leave and case 1 still worked. A player's Mod Loader with stdout to a cp1252 console/file and a non-ASCII friend name hits the same. Owner: Steam tunnel (log writes need `errors="replace"` or UTF-8 stdout) |
+| note: failed guest starts flap the slot table | note | The four refused `POST /api/online/guest` (junction error) each gave the guest a slot that was dropped again (host log lines 88-95: .3 added/removed four times). Harmless; the table settles |
+| note: box message after its game closes | note | After case 1 the box keeps showing the "...so you left it too..." text when its game closes (the toml is put back; the message doesn't say so). Wording only |
+
+- State: host game, host pad, both Mod Loaders, box games (by PID), box Mod Loader (by PID) and box agent closed; box
+  `C:\kit` deleted; `stage.py remove` deleted game_st1, st_kit and the share's staged folders; Windows Sandbox left open
+  (Steam signed in); install untouched. Evidence: `work\game_testing\results\ST6\` (shots, state JSONs, both Mod Loader
+  logs, box toml).
+
+## 2026-12-05 18:44-19:40 KST - Multi-instance batch GT-2b: music zones, patrol paths, collision blocks, Charlotte kick, borrowed moves online (batch proxy 8d8df416; user OK via coordinator 14)
+- Setup: `work\game_testing\gt_harness.py run 2 --case gt_up --no-stage --keep-up` (copy `recomps\wrexxial\game_mi`, kit
+  `work\mi_kit` refreshed to HEAD, proxy `proxy_8d8df416` md5 62e7b3fe in the kit and the copy), mods on in both instances:
+  collision-shapes, music-zones, charlotte-triple-jump, charlotte-jump-kick, charparts-borrow-three (borrow-three.hodmod),
+  pad-message-box ("5 of 5 mods loaded", `collshapes: on`, `kinds: boss_rules on (... 2 gate rows)`, `enemy_paths on`
+  in both logs). `--no-mnk`, two ViGEm pads. Test level `mklevel_gt2b.py` installed as chapter 13 (plain floor, no
+  background, collision cells drawn with `custom:collision_shapes` tiles): player starts x 230-290, music zones A x 600-800
+  BGM_1_B1 and B x 850-1050 BGM_DLC01_05, skeleton on path 1 (x 1250-1450) and axe knight on path 2 (x 1500-1650), control
+  skeleton x 1860, blocks 0x11-0x16 at x 1696-1792, two zombies in pens + switch + door at x 2080-2340. Inst 1 = Borrow
+  Three (seat 13), inst 2 = Charlotte. Two stage runs (the first had the door at x 352 and shut every other check off).
+- **New harness fact, the online chapter pick** (`run_gt2b\NAV_NOTES.md`): the host chooses the chapter in the Create
+  Team form (Chapter row, a custom chapter shows by its number: `Chapter 13 / GT-2b online test` in both lobbies and the
+  guest's Quick Match follows it); disband + create again to change it. The row steps +2 per tap at times (1 -> 11 with
+  5 taps), so read the shot. Mod host characters (Borrow Three) are at the END of the Character Select list (Up from
+  Soma); Charlotte is 6 Downs from Soma. B returns to the lobby's left column (Left does nothing).
+
+| Check | Result | Notes |
+|---|---|---|
+| 296.5 music zones online (check 5) | **PASS** | Inst 2 walked right from x 230: its log `music switched to BGM_1_B1 (track 3)` at zone A, then `BGM_DLC01_05 (track 39)` at B. Inst 1 stood at the start: **no** `music switched` line. No script error. |
+| 277 host drives patrol paths | **PASS (screens)** | Four screen pairs of both windows (`p_c.png`): the skeleton turns between the same two points and the axe knight stays on its stretch on both screens, the control skeleton stands still on both. Exact simultaneity can't be read from sequential shots (about 1 s apart). Both logs: `recorded on path 1`; the guest logs `online role guest (scripted enemies: following the host's positions)` and `a ya_skl walks its path` too (that line is only the integrate hook's first-use line). |
+| 230 collision blocks online | **PASS (partial)** | Both screens show the same six blocks at the same cells; Charlotte (inst 2) walked to them, stopped at the first block face and jumped past them; on inst 1 she is at the same spot. Not isolated: her standing ON a block top (my jumps went past). The "only one machine has the mod" half is not testable on one PC. |
+| V2o borrowed moves online | **PASS (weak)** | Inst 1 (Borrow Three) did Up+X, RB, forward-forward: all three poses show on the host and in inst 2's off-screen player frame (`v_c.png`); logs have the three `borrow: seat 13 ... state 23 in slot 52/51/50` lines on both; no crash/desync/drop for the run. Damage is a known no-op (V3). |
+| CM6 Charlotte kick | **NOT JUDGED** | Inst 2's Charlotte did double jump + Down+Jump three times (can_kick thunk logged on both: `can_kick: ctrl vtable ... -> thunk`), but she stood in the axe knight's range (HP 40/300) and the pose wasn't caught in a shot; the reverse direction needs Charlotte on inst 1 (a second launch). |
+| 270 group door online | **NOT DONE** | Pens moved to the far right (x 2080-2340). In the first stage the Borrow Three host's hits did 7 damage a time and the zombies burrow, so kills can't be judged by screenshot (user note: the zombie vanishes); the door never opened and no `enemy switch group 1 fires` line came. Needs a different method (read enemy HP from guest memory per PID, or a sturdier melee enemy) and a stronger attacker. |
+| SK strike keys 0-127 (Nathan v11) | **NOT RUN** | Nathan is built in `mi_kit` (extract + clone host done, caches kept) but borrow-three also claims seat 13, so Nathan needs its own launch (`gt2b.py mods B`). |
+| GT-2a case 2 (no bench) | **NOT RUN** | Needs its own HOD_FEATURE_DATA for instance 2 and a launch of its own. |
+
+Files: `work\game_testing\results\GT-2b\` (`run1\`, `run2\` both instances' hodproxy.log, shots), tools `gt2b.py`, `mklevel_gt2b.py`.
+Closed: both game instances, pad daemon, kit Mod Loader, room server by PID (`mi_harness.py stop`). Install untouched; `mi_kit` keeps
+the 8d8df416 proxy, chapters 12 and 13 and mod set A on.
+
+## GT-2c multi-instance batch: Survival arena S1 + Catacombs cotm-enemies online (2026-12-05, Game Testing runner 3)
+
+Kit work/mi_kit (HEAD tools 4ef9bc1e, proxy 8d8df416 md5 62e7b3fe), copy game_mi, 2 instances, mods pad-message-box, survival-arena, cotm-enemies (tools/dana_mods copy, CotM ROM from work/cotm_rom; ten enemy modules built first). Evidence: `work/game_testing/run_gt2c/` (cata/, surv/).
+- **S1 Survival arena: FAIL.** Arena chapter installed (chapter 14, "Survival check"), survival-arena mod on, Mod Loader running, Survival Mode > Create a Team > finalize/ready/start on 2 instances (guest joined the Survival room via Quick Match). The stage that loads is the game's own Survival castle map (timer 2:37, screenshots surv/g1.png), not the flat arena. The Mod Loader reports `survival_arenas.plays = stage22_00` but `hodmod_session` for survival-arena is `failed: this game's Survival stage loading is not the one this mod was made for: nothing was changed` (surv/ml_state.json). So pass items 1-3 (arena with pen, items, timer on arena) not met; item 4 trivially true (nothing swapped); item 5 not met. Not a crash: Survival starts and runs on both instances. Owner: open issues (local_2ca4ff9a), sweep S1.
+- **Catacombs "The Moonlight Within" (chapter 12) online, cotm-enemies:** both instances load the stage from a custom chapter pick (Create Team Chapter row 12; Quick Match guest follows). **285 PASS**: host log `behaviour: online role host (scripted enemies: this machine sends their positions)`, guest log `online role guest (... following the host's positions)` and `first enemy following the host's record (net id 151)` (cata/inst*_hodproxy.log). Same stage start screenshots on both (cata/a3.png, b3.png): same enemy/player spots. **286, 287, 279-282 not judged**: the players spawn in a walled start shaft, hold-R/jump macros did not leave it and Cerberus is far; reaching the boss room needs a set.dat start move or a memory writer (none in mictl). 288 not run (one dxgi per copy).
+- Harness notes: gt_harness `gt_up` with `GT_MODS` works with chapters/arena installed by `work/game_testing/gt2c.py chapters|mods` (cotm-enemies must be added before the Catacombs chapter installs). The GT-2b chapter (zz_gt2b) has to be uninstalled first (it needs collision-shapes, else Start Instance 1 is refused).
+
+## 2026-12-05 19:31-20:12 KST - Game Testing batch GT-1c: single player (AUTO mirror alone, CotM Cerberus shot, Order of Shadows Desmond art, Dana D3b/D4b, B8 borrowed attacks) (runner 4, user OK via coordinator 14)
+- Setup: copy `recomps\wrexxial\game_gt`, kit `work\gt_kit` (tools from HEAD 3319d253 by `git archive`), `--no-mnk` not on the command line (as GT-1b), one ViGEm pad, pad-message-box on (log: `pad-message-box: on`). Test level `work\game_testing\mklevel_gt1c.py` (flat floor, no tiles on collision cells, ONE AUTO warp mirror at x 1400 -> 1800 with nothing at x 1800, a skeleton pen at x 736-928, variant B adds a Cerberus (cotm-enemies) at x 2650). Three launches: (1) proxy `proxy_46e789da` (md5 9df087cb), mods d3_solid + Enhanced Level Editor Features (the mirror tag needs it) + pad-message-box, level A; (2) proxy 285046a4 from the coordinator's notes folder (`borrow_attack_285046a4\dxgi.dll`, md5 e3dfb459740ed574a3ff79116e396543; it contains 8d8df416, b548a69e and fd681f04, so it stands for all three), mods example-oos-art, example-oos-icons, zz-oos-test (owner's three, .jar read only), d3_solid, d4b_cast_dir, cotm-enemies (ROM extracted, package built), and a B8 host "Borrow Attack" (Soma frame, Simon body, Simon 23 on Up+X, Charlotte 23 on RB, both `"attack": 0`), level B; (3) the same proxy, cotm-enemies + host "Borrow Axe" (Axe Armor 23 on Up+X, `"attack": 0`), level B. The B8 hosts were built in the kit with `charbuild.py` after turning off the `not_working` gate in the KIT's copy of `nativemoves.py` (HEAD still offers only Up+X and RB for native moves, so Axe Armor got its own host).
+
+| Check | Result | Notes |
+|---|---|---|
+| PG1c AUTO mirror alone (proxy 285046a4) | **PASS** | `kinds: gimmick_tags on (4 tags from collision-shapes)`. Standing at x 1440 and at x 1821 (the far end): no mirror drawn at either place (shots `m_at1440z.png`, `m_at1800.png`). Walking into x 1400 warps the player to x 1800 (y 704, falls to the floor), no prompt; the warp log line `gimmick-tags: a touch warp mirror started a warp` |
+| PG5 CotM Cerberus (proxy 285046a4) | **PASS** | The game starts with cotm-enemies on (no "can't run" refusal; `modules: registered dll/enemy/dll_cerbs.dll`, `dllshotcerbs`, `dllshotlearncerbs`...). In the stage Cerberus (HP 2000) sleeps until the player is within 160 px (at 230 px: nothing), then walks to the player and fires Lightning Orbs: `shot cerbs-shot ... gets the shot think thunk`, `first shot_think`, `shot cerbs-orb ...`; shots `pg5d.png` (white orbs with bolts, the player's HP drops 18 per hit) |
+| OoS Desmond art (proxy 285046a4) | **PASS** | Boot: `behaviour-art: art data/oos/p_desmd.opd (4 frames, from package 61)`, then `art requested (attempt 1) as DLC14:data/oos/p_desmd.opd`, `art found as "p_desmd"`, `oos-check sprite ready 62` (player update 214). Desmond's upper body (red hair) is drawn about 60 px above the player and cycles through frames (`desm2z.png`, 8 frames). Bank still passes: `oos-check package bank true`, VX_OOSTHEME_01 true at 300 and 1300, VX_ZZOOS_01 true at 800 and 1800. The Knife icon was not looked at again (no Offensive Gear visit) |
+| D3b bottom-row walk, proxy 46e789da (before the fix) | as expected | Same sequence on Soma, full row then bottom row (row x 512-560, y0 704, `cell code 3` then `51`): full row: walks along it and off the right end (x 539 -> 672), from the floor stops at x ~563 at its side. Bottom row: after landing on it (y 712) R 1500 and L 1000 move him 0 px (x stays 539): **stuck** until the cells expire, then a jump L passes through the row's x range (539 -> 488) |
+| D3b bottom-row walk, proxy 285046a4 (has b548a69e) | **PASS** | Identical sequence (`gt1a_tools\drv14.py`, `d3b_285.txt`): full row: walk-off 539 -> 672.2, floor side stop ~564. Bottom row: lands y 712, R 1500 walks him along and off the end (539 -> 672.9), from the floor L stops at ~563-566 like the full row, a jump L into the side stops at ~565. So the bottom row now behaves like the full row (the traces match within 1 px; the 46e789da run is stuck). Head bump not tried |
+| D4b cast direction | **no verdict** (script finding) | Needs a character with a real sub-weapon: Soma-frame hosts have a soul on B (item 1674, so the mod's fallback finds no index). With Richter (stock): `D4b native sub-weapon cast, index 0`, LS click (window in front): `D4b casting index 0 player facing -1`, three handles `true`, but `hod.get(h, "x")` is nil for all three (cast frame, frame 9 and frame 30): each prints `GONE (no x to read)`, so the script never gets dir 1 / dir -1 / default x to compare. Same cause as GT-1b (the object's x is not readable by `hod.get(h,"x")`). By eye not captured (burst frames missed the knives) |
+| B8 Simon 23 on Up+X (`"attack": 0`) | **PASS** | `borrow: seat 13: simon state 23 in slot 52`. Every swing stays in slot 52 for 0.33-0.35 s (20 frames) then idle, pressing a direction right after the start does not cut it (0.35 s), a plain X afterwards works (no stuck state, state 23 for 0.35 s). Damage next to Cerberus (HP 2000, 9 per hit, same as plain X): 5 of 6 completed swings hit (misses: Cerberus hit the player in between); on the free skeleton 2 of 8 (plain X: 1 of 3, the skeleton keeps moving) |
+| B8 Charlotte 23 on RB | **PASS** | `borrow: seat 13: charlotte state 23 in slot 51 (TU2 code)`. Swings 0.33-0.35 s in slot 51 then idle; against Cerberus 6 of 8 reps lost HP (9 each); no stuck state |
+| B8 Axe Armor 23 on Up+X | **PASS** | `borrow: seat 13: axearmor state 23 in slot 52 (TU2 code)`. Swings 0.33-0.35 s, back to idle; against Cerberus 5 of 8 reps hit (9 each); misses: rep 1 at 154 px, rep 3 interrupted by a hurt, rep 6 a full swing at 16 px |
+| B8 weapon-object draw | not captured | Burst frames missed the swings (timing); no visual note |
+
+- Harness notes: the pen walls (x 736, 928) cannot be walked through: the runs jump them (`A; hold R 220; hold R+A 100; hold R 900`). Pinned enemies (`pen`, `penn`, `penr`) do not hold inside a pen wall, they get pushed back to x 756. A new drv14 op `php <value>` sets the player's HP (body+4) so a Cerberus fight is survivable. Per-rep tables: `work\game_testing\b8tab2.py` (run with the log and the watch index), `segsum.py`, `segstate.py`. Player died once in launch 2 to Cerberus (results screen), nothing else lost.
+- Not run: GT-1c item "Catacombs kit PG5 via the Catacombs chapter" (done on the plain level instead, same proxy path), D3b head bump, B8 weapon draw note.
+- State: games (PIDs 34020, 27748, 30420) and the pad daemon closed by PID; `gt1c.py remove` deleted game_gt and gt_kit; install untouched. Evidence: `work\game_testing\results\GT-1c\` (shots, drv logs, three hodproxy logs, mods logs, the two B8 host mods).
+
+## 2026-12-05 20:10-21:30 KST - Game Testing runner 5: S1b Survival per instance, GT-2c2 Catacombs online v2, GT-2b2 leftovers (lock taken 20:10, user OK in chat)
+- Setup: kit `work\mi_kit` (tools from HEAD 5bcb94d4 by `git archive`), copy `recomps\wrexxial\game_mi`, proxy 8d8df416, two instances by `gt_harness.py run 2 --case gt_up --no-stage --keep-up --no-mnk`, one ViGEm pad each, pad-message-box on. Driven with `work\game_testing\p5.sh <n> "<pad steps>"` with no window fronting (the game reads its pad in the background); shots with `winshot.py` / `w5.py` / `b5.py` (PrintWindow of each game window, no full-screen grabs). Evidence: `work\game_testing\results\GT-2r5\` (s2_*, c1_*, c2_*, b2_*, logs `<run>_inst1.log` / `_inst2.log`).
+
+| Check | Result | Notes |
+|---|---|---|
+| S1b Survival per instance (5bcb94d4) | **PASS** | `/api/state` `instance_sessions["2"]` has survival-arena applied; both instances load the flat arena (not the castle); the guest picks up an item (score 290); the timer runs out and both go to Results, no crash. Chapter 1 co-op afterwards still loads Chapter 1. Closing instance 2 marks its sessions "ended" and keeps instance 1's; a restart gets a fresh session. Shots `s2_*` |
+| 282 Catacombs v2 (19637214): no early chest | **PASS** | Stage start inside Cerberus's room: no chest at its spot on either screen, no `first dying` / `first death` in either log (c1_start, c1_f_01) |
+| 279 same start | **PASS** | Both players start at the same spot in the boss room, roles host/guest in the logs |
+| 286 same place on both screens | **PASS** | Cerberus idle in the same place in 10 shot pairs 3 s apart (c1_286_00..09, montage) |
+| 287 Cerberus once, chest at the end | **PASS** | C1 (guest fights) and C2 (host fights): the death burst is in the same capture pair on both screens, one death, the chest appears in the same spot on both (c1_f_10..15, c1_chest_z; c2_f_13/14, c2_after_room). C2 logs: host l.83-84, guest l.92-93 `first death` / `first dying` (Cerberus) |
+| 280 B fights alone | **PASS** (shots) | Guest (pad 2) killed it; host sees the death and the chest at the same time. Cerberus also attacked the idle host (HP 303 -> 280). C1's `first death` line was used up by a player death (it prints once per process), so C1 is judged from shots |
+| 281 A fights alone | **PASS** | Host (pad 1) killed it in 14 attack rounds; the guest (never pressed) sees the death at the same moment and the chest in the same spot; guest log has `first death` |
+| 288 old 0.6.1 dxgi on one side | **DROPPED** | The user: the old 0.6.1 proxy is irrelevant. game_mi2 deleted |
+| CM6 reverse (Charlotte kick, host -> guest) | **NOT JUDGED** | Charlotte on inst 1, `can_kick: ... -> thunk` in both logs. Every Down+Jump in the air gave another jump of the triple jump, or a crouch after landing; the kick pose never came out (bursts b2_cm6a/b/c/k120/k200/x). The jump, spin, broom and landing poses match frame by frame on both screens. Needs the kick input from the mod's owner |
+| V2o reverse (Borrow Three on inst 2) | partial | RB and forward-forward poses show in the same frames on both screens (b2_v2o2/3); Up+X not caught. `borrow: seat 13` lines (simon/charlotte/axearmor state 23) in both logs |
+| 230 standing on blocks / 270 group door | **NOT DONE** | Charlotte could not get past the axe knight at x 1500-1650 (HP 300 -> 90 in attack rounds and two jump tries; b2_walk_1..8). A rerun needs a strong host (Soma) or a level without the knight in the way. The first skeleton died on both screens at the same time |
+| GT-2a case 2 | **BLOCKED** | Needs its own mod set and a helper that restarts instance 2 with its own `HOD_FEATURE_DATA` (owner: Opus) |
+
+- Findings: the Catacombs stage does not end after Cerberus dies and the chest is opened (guest opened it in C1 with Up then RT; waited ~40 s, timer kept running, no Results). The host draws the side-room treasure chests as white squares from the stage start (guest draws them normally). `behaviour: first <event>` prints once per game process, so a player death uses up `first death`. The user watched C2: "Cerberus is perfectly insync".
+- Harness notes: `p5.sh` sends pad input with no fronting; presses in menus need about 1.1 s between them (faster ones get dropped). Lobby: Create a Team > D x4 to Chapter, R per step (read the shot); Preparations > Change Characters (Charlotte = 6 Downs from Soma, Borrow Three = 1 Up). `mictl.py tile 2 1280 760` makes the players big enough for pose checks. `mi_harness.py` / `mictl.front` still front windows during launch (follow-up).
+- State: both games, the pad daemon, the kit Mod Loader and the room server closed by `mictl.py stop-all` (own PIDs); kit left with zz_gt2b as chapter 12, Survival check 14, Catacombs uninstalled; game_mi kept.
+
+## 2026-12-05 21:30-22:00 KST - Game Testing runner 5: GT-2b3 leftovers on a plain level, GT-2a case 2, single player Yoko + D4b (same lock, user OK in chat)
+- Setup: GT-2b3 and GT-2a in `work\mi_kit` / `recomps\wrexxial\game_mi` (two instances, `gt_harness.py run 2 --case gt_up --no-stage --keep-up --no-mnk`, one ViGEm pad each, pad-message-box on, no window fronting, PrintWindow shots). GT-2b3 level `work\game_testing\mklevel_gt2b3.py` (chapter 12, "GT-2b3 blocks and door": flat floor, collision blocks at x 480-576, a pen with two 1-HP zombie copies `@zz1hpz` (data-only copy of zombi, the user asked for 1 HP so Charlotte can kill them), a bossDoor at x 1010 and an enemySwitch for group 1). Both players Charlotte in different colours (the user: two players can share a character in different colours). Single player in `recomps\wrexxial\game_gt` / `work\gt_kit` with proxy eb8b886c. Evidence: `work\game_testing\results\GT-2r5\` (b3_*, b4_*, c3_*, `<run>_inst1.log` / `_inst2.log`, sp_yoko.log, sp_d4b.log) and `work\game_testing\run_gt1c\r5_yoko2.txt`.
+
+| Check | Result | Notes |
+|---|---|---|
+| CM6 reverse (Charlotte dive kick, host -> guest) | **PASS** | With the triple-jump mod the kick needs the third jump first: three full A holds, then Down+A. The straight-down kick pose shows in the same frames on both screens, both ways (host kicks / guest kicks). Bursts b3_cm6*, b4_cm6* |
+| 230 standing on the collision blocks online | **PASS** | Each player stands on the blocks at x 480-576 in turn; both screens show the player on top of the blocks at the same height (b3_230on_*, b3_230a_*, b3_230g_*) |
+| 270 group door opens for both | **PASS** | Host log: `boss-rules: stage20_00: enemy switch group 1 fires: its 2 enemies are beaten`; the door at x 1010 is gone on both screens (the user watched: "gate opened on both"); the guest walked through x 1010 (b4_270*) |
+| V2o reverse (Borrow Three on inst 2) | partial | Unchanged from the first section: RB and forward-forward seen on both, Up+X not caught |
+| GT-2a case 2 (roster: a seat with no bench on one PC) | **PASS** | Instance 2 started with its own feature data: `roster: on (hodroster 1: 4 seated, 1 benched, 40 aliases)` and `a record with bench id 17 that roster.txt doesn't list`. Instance 1 `seat 13: 20000200-... -> 50000200-...`; instance 2 `online: seat 13: the room's character (hash b59388c4e17683e1) is not on this PC's bench: it keeps showing 20000200-...`. The Chapter 1 stage ran, no crash (c3_*, c3_inst1/2.log). The user noted: since custom characters use the Soma template, the fallback may be that template rather than Axe Armor |
+| Yoko borrow item, staff attack (single player, eb8b886c) | **PASS** | Up+X gives the staff move (slot 52 for 0.33-0.35 s), Left/Right/Down + X don't cancel into it, plain X before and after still works, the hit does 9 damage like plain X. Timeline `run_gt1c\r5_yoko2.txt`, log sp_yoko.log. Owner already committed daa66be0 on it |
+| D4b cast direction (single player) | **NOT DONE** | The mod's trigger reads `hod.key("PAD_LS")`, which only sees input while the game window is in front; the no-focus rule forbids fronting it. Sent to Reserve 10 for a rebuilt mod with a pad/background trigger (sp_d4b.log) |
+| GT-2c3 Catacombs stage end | **CANCELLED** | The user: the boss chest appearing means the stage clear works; opening it is stock game flow. No launch |
+
+- State: all game instances, pad daemons, kit Mod Loader and room server closed by own PIDs; lock released 22:00. `game_mi` / `mi_kit` kept (chapter 12 = GT-2b3 level, Catacombs uninstalled); `game_gt` / `gt_kit` kept for the D4b re-run.
+
+## 2026-12-05 22:02-22:28 KST - Game Testing runner 5 queue 2: no-focus harness, GT-2a case 2 with the Axe Armor stand-in, D4b, hod.key pad in the background, CF1 crash files (user OK via coordinator 14: "Go ahead and test")
+- Setup: `work\mi_kit` tools and proxy from HEAD a90a84aa (`git archive`; proxy built by `build_proxy.cmd` from the export `work\r5_head_a90a84aa`, md5 5098c091, has 060c6a37 + e687e083 + a90a84aa), copy `recomps\wrexxial\game_mi`. The hod.key run used Reserve 10's dev proxy `work\dana_prs_1205\hodkey_pad\dxgi_ad941937.dll` (md5 1fb4323e; has a90a84aa); the kit was put back on 5098c091 afterwards. D4b in `recomps\wrexxial\game_gt` / `work\gt_kit` with proxy eb8b886c. A foreground logger (`work\game_testing\fglog.py`, GetForegroundWindow every 0.25 s, read-only) ran during each launch. Evidence: `work\game_testing\results\GT-2r5q\`.
+
+| Check | Result | Notes |
+|---|---|---|
+| No-focus harness (e687e083), `mi_harness.py run 4 --case room` | **PASS** | All steps PASS (`work\multi_instance\results\20261205-220251`). The foreground logger saw only claude.exe and the user's Windows Sandbox: no game window took the focus at launch or before pad steps (nofocus_fg.txt). Joins 2-4 PASS with covered windows; instance 4 log: `pad: on (XInput pad 4 is this copy's only pad, read while the owner block Local\HoDPadOwner names instance 4 ...)` and `owner block Local\HoDPadOwner found`. Shots show the game, no blank cells; FPS 60 on all four covered windows (`20261205-220251_fps.png`, fps_z.png). Stale join_3_try2 / join_5 / join_6 shots in that folder are from earlier runs |
+| GT-2a case 2 rerun with the Axe Armor stand-in (060c6a37) | **PASS** | Boot: both logs `roster: 8 hooks`. Instance 2 started with its own feature data (50000200 dropped). The host's RB swapped seat 15 (`40000200-... -> 50000200-...`). Instance 2 log: `roster: online: seat 15: the room's character there is not one this PC can show: a player on it is shown as Axe Armor (id 16) ... (site 824004BC)` and `... is not on this PC's bench: a player on that seat is shown as Axe Armor ...; the seat's row here keeps 40000200-...`. Instance 2's lobby panel shows the host as "???" with the Axe Armor portrait (q_c2_pick_z), and in Chapter 1 the host's player is Axe Armor next to instance 2's own Soma (q_c2_stage_p). The user watched: "shows axe armor, good". Both games ran 60 s in the stage, no crash file, no exception lines (c2_inst1/2.log). During this launch the logger saw game windows in front four times (c2_fg.txt, while the user was watching): the `--override-inst` start path may not use the no-activate start (not confirmed) |
+| Correction to the 21:30 section's GT-2a case 2 row | baseline | That run used proxy 8d8df416 (before 060c6a37, `roster: 7 hooks`): "keeps showing 20000200" is the pre-fallback baseline (no crash), not the final PASS. The row above is the PASS |
+| D4b `hod.cast_skill` direction (rebuilt timer-triggered mod, no button) | **PASS** | The user drove Richter by hand (Up + attack throws). 8 throws, 24 casts, all PASS, none FAIL / NO ATTACK BOX: `dir 1` always right and `dir -1` always left whatever the facing; the default followed the facing at cast time (dx about +/-80, 2-3 attack boxes). Gap: every default cast happened while facing right (the player walked right during the waits), so default-left is not shown (d4b_hodproxy.log) |
+| hod.key pad buttons in the background (ad941937) | **PASS** | Plain level GT-2b4 (chapter 12, mklevel_gt2b4.py: one 1-HP zombie copy and one base `zombi`), mods test-hodkey-pad + test-r5-hurt + collision-shapes, two instances. A, LS, RS on pad 1 (ViGEm) with instance 1 in the background (the logger saw claude.exe and Floorp in front): instance 1 logs exactly one `KEYCHK PAD_A`, `PAD_LS`, `PAD_RS` line each; instance 2 logs none of them (hk_inst1/2.log). F5 skipped (needs focus). The user joined instance 2 by hand on their own pad: the harness's join retry failed (`FAIL window 2 up`) |
+| CF1 proxy crash files on base-enemy hits (a90a84aa) | **PASS** | A hurt-handler-only mod (`test-r5-hurt`, make_cf1_mod.py) on both. The user hit and killed the base `zombi`. No new crash_*.txt in the game's logs folder or the instance folders (cf1_before.txt / cf1_after.txt: only the new harmonyrecomp_032.log), no exception lines in either hodproxy.log |
+| Netem matrix (Reserve 6) | **SKIPPED** | The user: skip it for now |
+| ST6b | not run | Steam sandbox batch only |
+
+- State: all games, pad daemons, kit Mod Loader and room server closed by own PIDs; lock released 22:28. mi_kit: chapter 12 = GT-2b4 level, proxy 5098c091 (HEAD a90a84aa); game_gt / gt_kit kept.

@@ -1,0 +1,21 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-debug-tools",
+ "uuid": "1a6389f5-3898-453f-91ec-c57bce9d7283",
+ "version": 1,
+ "title": "Example: debug tools",
+ "summary": "Example for mod makers: with the mod's Debug option on, draws the player's body box, a few live values and a note over the game (hod.debug.box, text, line, point, watch) and logs with the tick and player columns. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
+ }
+}

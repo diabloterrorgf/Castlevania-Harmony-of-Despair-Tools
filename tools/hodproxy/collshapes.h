@@ -257,19 +257,6 @@ inline bool build_alias(Shape& s, uint32_t code, char* why, size_t whyn) {
   s.kind = kPlayerOnly, s.alias = (uint8_t)code;
   return true;
 }
-// Enhanced Level Editor Features' six blocks (kinds.ELEF_SHAPES: solid, default codes 0x11-0x16), as masks: the
-// one-release legacy switch HOD_COLLSHAPES=1 (spec v0.28 F) runs them in every room of every stage
-inline const uint16_t* legacy_mask(int i) {
-  static const uint16_t k[6][16] = {
-      {0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00},
-      {0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF},
-      {0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0, 0, 0, 0, 0, 0, 0, 0},
-      {0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0, 0, 0, 0, 0, 0, 0, 0},
-      {0, 0, 0, 0, 0, 0, 0, 0, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00, 0xFF00},
-      {0, 0, 0, 0, 0, 0, 0, 0, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF, 0x00FF},
-  };
-  return k[i];
-}
 
 // ---- the PPC context (both SDKs: r3, r0, r1, r2, r4 ... r31, then lr; Wrexxial's fpscr.csr at 0x144)
 inline uint64_t& R(void* c, int n) {
@@ -1148,9 +1135,7 @@ struct Set {
     bool water;
   };
   std::vector<Pure> pure;
-  bool legacy = false;                // (the six blocks in every room of every stage: the HOD_COLLSHAPES=1 switch)
   const Table* find(const char* name) const {
-    if (legacy) return stages.empty() ? nullptr : &stages[0]->t;
     for (const auto& st : stages)
       if (!strcmp(st->t.name, name)) return &st->t;
     return nullptr;
@@ -1404,32 +1389,6 @@ inline int fill_pure(Set& out, Tops tops, Log log) {
     log(line);
   }
   return built;
-}
-
-// The one-release legacy switch (HOD_COLLSHAPES=1 without a kind file; spec v0.28 F): Enhanced Level Editor Features'
-// six blocks at 0x11-0x16 in one default row, every room of every stage
-inline void legacy_kinds(Set& out) {
-  out = Set{};
-  char why[120];
-  out.shapes.resize(6);
-  for (int i = 0; i < 6; i++) {
-    build_shape(out.shapes[i], legacy_mask(i), kSolid, false, why, sizeof why);
-    out.mods.push_back("collision-shapes");
-  }
-  out.stages.push_back(std::make_unique<Set::Stage>());
-  Set::Stage* st = out.stages.back().get();
-  st->room_row.assign(256, 1);
-  st->slots.assign(512, 0);
-  for (int i = 0; i < 6; i++) {
-    st->slots[256 + 0x11 + i] = (uint8_t)(i + 1);
-    st->t.shapes[i + 1] = &out.shapes[i];
-  }
-  st->t.nshapes = 6, st->t.nrows = 1;
-  st->t.room_row = st->room_row.data();
-  st->t.slot = (const uint8_t(*)[256])st->slots.data();
-  strcpy(st->t.name, "*");
-  strcpy(st->t.mods, "collision-shapes");
-  out.legacy = true;
 }
 
 }  // namespace collshapes

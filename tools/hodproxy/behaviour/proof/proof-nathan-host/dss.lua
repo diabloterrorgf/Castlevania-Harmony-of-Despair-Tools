@@ -1359,7 +1359,7 @@ SHOTS.reset, SHOTS.count, SHOTS.on = reset_pool, count, SHOTS_ON
 -- step 6's.
 -- Differences from the compiled port (the engine as built), each a small one:
 --   * A particle is one strike per tick at its box then (life 2 ticks); the game's 12-tick repeat window is shared by
---     the strike key (particle id % 4: hod.strike has keys 0-3; Dana's colliders, a hit-id byte of id % 32). Its
+--     the strike key (particle id % 4: hod.strike had keys 0-3 then, 0-127 since 2026-12-05; Dana's colliders, a hit-id byte of id % 32). Its
 --     strikes share one list of enemies seen (one heal and one aura per enemy while the particle lives, as its one
 --     collider's). An aura's strike has no key (its own repeat window, as Dana's hit-id 0xF0 + n).
 --   * The enemy a Black Dog particle struck is found with hod.enemy_boxes over the strike's box (strike_touched

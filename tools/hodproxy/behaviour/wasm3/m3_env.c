@@ -272,6 +272,21 @@ uint64_t bh_wasm_gas_left (IM3Runtime i_runtime)  /* HoD */
 #endif
 }
 
+IM3Function bh_wasm_function_at (IM3Module i_module, uint32_t i_offset, uint32_t* o_index)  /* HoD */
+{
+    if (!i_module || !i_module->wasmStart) return NULL;
+    for (u32 i = 0; i < i_module->numFunctions; ++i) {
+        IM3Function f = &i_module->functions[i];
+        if (!f->wasm || !f->wasmEnd || f->wasm < i_module->wasmStart) continue;
+        u64 lo = (u64)(f->wasm - i_module->wasmStart), hi = (u64)(f->wasmEnd - i_module->wasmStart);
+        if (i_offset >= lo && i_offset < hi) {
+            if (o_index) *o_index = i;
+            return f;
+        }
+    }
+    return NULL;
+}
+
 M3Result m3_SetResourceLimit (IM3Runtime i_runtime, M3ResourceLimit i_limit, uint64_t i_value)
 {
     if (not i_runtime) {
@@ -421,6 +436,10 @@ void Runtime_Release (IM3Runtime i_runtime)
     Environment_ReleaseCodePages(i_runtime->environment, i_runtime->pagesFull);
 
     m3_Free(i_runtime->originStack);
+
+#if d_m3RecordBacktraces
+    ClearBacktrace(i_runtime);  /* HoD: a trapped runtime's frames (only the next call cleared them) */
+#endif
 
 #if d_m3EnableValidation
     m3_Free(i_runtime->validator);

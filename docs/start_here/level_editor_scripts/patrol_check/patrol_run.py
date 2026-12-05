@@ -85,11 +85,32 @@ PHASE2_STEPS = {
                ("mark", "end"), ("wait", 0.5)],
     # (PATROL_LEVEL=cap: mkcap.py's 70 Skeletons on 70 paths, ENEMY_PATROL_PATHS.md §9; PATROL_DIFF=hard for Hard)
     "cap": [("mark", "idle"), ("wait", 20.0), ("mark", "end"), ("wait", 0.5)],
+    # (PATROL_LEVEL=p302: mkpath302.py's scripted bats of the test mod zz-path-enemy, owed 302: hod.enemy_path)
+    "p302": [("mark", "idle"), ("wait", 25.0), ("mark", "end"), ("wait", 0.5)],
+    # (PATROL_LEVEL=grasha: mkgrasha.py's Glasya Labolas: hops along its path, fights, loses the player, goes back)
+    "grasha": [("mark", "idle"), ("wait", 30.0),
+               ("mark", "near"), ("walk", 560, 10), ("wait", 6.0),
+               ("mark", "away"), ("left", 200, 12), ("wait", 30.0),
+               ("mark", "end"), ("wait", 0.5)],
+    # (PATROL_LEVEL=h303: mk303.py's `extend` copy that chases, then hands back with `move path`, owed 303)
+    "h303": [("mark", "idle"), ("wait", 8.0),
+             ("mark", "at_ext"), ("walk", 1100, 10), ("wait", 4.0),
+             ("mark", "away"), ("left", 260, 12), ("wait", 25.0),
+             ("mark", "end"), ("wait", 0.5)],
     "bosses": [("mark", "idle"), ("wait", 20.0),
                ("mark", "at_grasha"), ("walk", 650, 6), ("wait", 8.0),
                ("mark", "at_sakyu"), ("walk", 1400, 10), ("wait", 8.0),
                ("mark", "at_gaibon"), ("walk", 2150, 10), ("wait", 6.0),
                ("mark", "end"), ("wait", 0.5)],
+    # (PATROL_LEVEL=vfly / vwalk: mkview.py's slide check, every enemy in view while the player stands at x 60)
+    "vfly": [("mark", "view"), ("wait", 30.0), ("mark", "end"), ("wait", 0.5)],
+    "vwalk": [("mark", "view"), ("wait", 30.0), ("mark", "end"), ("wait", 0.5)],
+    # (PATROL_LEVEL=h303 PATROL_STEPS=h303b: then to x 900, out of its 220 px chase range, so the frames show its walk)
+    "h303b": [("mark", "idle"), ("wait", 8.0),
+              ("mark", "at_ext"), ("walk", 1100, 10), ("wait", 4.0),
+              ("mark", "away"), ("left", 260, 12), ("wait", 12.0),
+              ("mark", "view"), ("walk", 900, 10), ("wait", 12.0),
+              ("mark", "end"), ("wait", 0.5)],
 }
 LEVEL = os.environ.get("PATROL_LEVEL", "patrol")
 if LEVEL == "stairs":
@@ -97,9 +118,12 @@ if LEVEL == "stairs":
     OUT = os.path.join(WORK, "run_stairs")
     os.makedirs(OUT, exist_ok=True)
 elif LEVEL in PHASE2_STEPS:
-    STEPS = PHASE2_STEPS[LEVEL]
-    OUT = os.path.join(WORK, "run_" + LEVEL + ("_hard" if os.environ.get("PATROL_DIFF") == "hard" else ""))
+    STEPS = PHASE2_STEPS[os.environ.get("PATROL_STEPS", LEVEL)]
+    OUT = os.path.join(WORK, "run_" + os.environ.get("PATROL_STEPS", LEVEL) + ("_hard" if os.environ.get("PATROL_DIFF") == "hard" else ""))
     os.makedirs(OUT, exist_ok=True)
+
+CROP = tuple(int(v) for v in os.environ["PATROL_CROP"].split(",")) if os.environ.get("PATROL_CROP") else None
+
 
 def saver(q):
     while True:
@@ -107,6 +131,9 @@ def saver(q):
         if it is None:
             return
         name, a = it
+        if CROP:   # (PATROL_CROP=x0,y0,x1,y1: that part of the window at full size, for the slide checks)
+            Image.fromarray(a).crop(CROP).save(os.path.join(OUT, name), quality=85)
+            continue
         Image.fromarray(a).resize((a.shape[1] // 2, a.shape[0] // 2)).save(os.path.join(OUT, name), quality=75)
 
 

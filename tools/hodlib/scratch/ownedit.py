@@ -23,6 +23,9 @@ An enemy's `own` section (version "v": 1) is everything its build needs besides 
    "boss": true,             (optional, 2026-12-02) a boss to the game, as a DLC clone made a boss: the first one the
                              stage creates is the stage's boss (intro, boss music, beating it clears the stage); others
                              play their boss music (guestlib EnemySpec.boss)
+   "rom": {"game", "table"?, "enemy"?, "resources", "sources"},   (2026-12-05, optional; "v" 2 when present) frames
+                             {"rom": {"src", "frame"} | {"src", "anim", "step"}, "palette": k} drawn from the player's own
+                             ROM, kept on each PC only (ownrom.py); the library's sounds may be {"name", "rom": {...}}
    "sound_on": {"hurt": REF, "death": REF}}   (own sounds, optional) the sound on a hit that leaves it alive and on its
                              death. REF: the name of one of its own sounds (the library enemy's "sounds" list,
                              hodlib/enemysounds.py) or the number of a game sound (0-65535, as `sound N` plays)
@@ -49,7 +52,8 @@ from .. import library
 from . import artpack, csrcol, opdfile, ownkind, stems, walker
 from .csrcol import ArtError
 
-V = 1
+V = 1          # (the version an own section without a ROM block keeps, so older tools read it)
+V_ROM = 2      # (with a "rom" block: tools from before it say "made with newer tools"; the most these tools read)
 THINKS = ("idle", "patrol", "ai")
 NAME_RE = re.compile(r"DLL_[A-Za-z0-9]{5}\Z")
 STEM_RE = re.compile(r"[a-z0-9_]{1,10}\Z")        # (p_<stem>.opd; pages f_<stem><n>.csr stay within 12)
@@ -128,9 +132,9 @@ def validate(own, label="it"):
     v = own.get("v")
     if isinstance(v, bool) or not isinstance(v, int) or v < 1:
         raise OwnEditError("%s: damaged data of an enemy made from scratch (no version)" % label)
-    if v > V:
+    if v > V_ROM:
         raise OwnEditError("%s was made with newer tools (enemy-from-scratch data version %d; these tools read up to %d): "
-                           "update the editor to open it" % (label, v, V))
+                           "update the editor to open it" % (label, v, V_ROM))
     try:
         base = ownkind.clean(label, {"name": own.get("name"), "image_base": own.get("image_base")})
     except ce.CustomEnemyError as ex:
@@ -173,16 +177,38 @@ def validate(own, label="it"):
         if len(set(pieces)) != len(pieces):
             raise OwnEditError("%s: a piece of %s is listed twice" % (label, frm["base"]))
         out["from"] = {"base": frm["base"], "pieces": pieces, "game_art": frm.get("game_art") is True}
+    if own.get("rom") is not None:   # (2026-12-05: the player's own ROM, ownrom.py)
+        from . import ownrom
+        try:
+            out["rom"] = ownrom.clean(own["rom"], label)
+        except ownrom.RomError as ex:
+            raise OwnEditError(str(ex))
+        out["v"] = V_ROM
     frames = own.get("frames") or []
     if not isinstance(frames, list) or len(frames) > MAX_FRAMES:
         raise OwnEditError("%s: at most %d frames" % (label, MAX_FRAMES))
     out["frames"] = []
     for i, f in enumerate(frames):
         what = "frame %d" % i
-        if not isinstance(f, dict) or ("src" in f) == ("game" in f):
-            raise OwnEditError("%s: %s needs a picture (src) or a game frame (game)" % (label, what))
+        if not isinstance(f, dict) or sum(k in f for k in ("src", "game", "rom")) != 1:
+            raise OwnEditError("%s: %s needs a picture (src) or a game frame (game), or a ROM frame (rom)" % (label, what))
         c = {}
-        if "src" in f:
+        if "rom" in f:
+            r = f["rom"]
+            if not out.get("rom"):
+                raise OwnEditError("%s: %s is a ROM frame, but it has no ROM block" % (label, what))
+            if not isinstance(r, dict) or not isinstance(r.get("src"), str) or r["src"] not in out["rom"]["sources"] or \
+                    set(r) not in ({"src", "frame"}, {"src", "anim", "step"}):
+                raise OwnEditError("%s: %s's ROM frame is {src, frame} or {src, anim, step} of its ROM sources" % (label, what))
+            c["rom"] = {"src": r["src"]}
+            for k in ("frame", "anim", "step"):
+                if k in r:
+                    c["rom"][k] = _int(r[k], 0, 0xFFFF, "%s's ROM %s" % (what, k))
+            c["palette"] = _int(f.get("palette", 0), 0, 255, "%s's palette" % what)
+            if f.get("pivot") is not None:
+                c["pivot"] = _pair(f["pivot"], -COORD, COORD, "%s's pivot" % what)
+            boxes = f.get("boxes")
+        elif "src" in f:
             c["src"] = _int(f["src"], 0, max(0, ncells - 1), "%s's picture (there are %d)" % (what, ncells)) \
                 if ncells else _int(-1, 0, 0, "%s's picture (there are none)" % what)
             c["pivot"] = _pair(f.get("pivot"), -COORD, COORD, "%s's pivot" % what)
@@ -375,6 +401,31 @@ def uses_game_art(own):
     return any("game" in f for f in own.get("frames") or [])
 
 
+def uses_rom_art(own):
+    """(2026-12-05) Frames drawn from the player's ROM (ownrom.py): never shared, drawn again on each PC."""
+    return any("rom" in f for f in own.get("frames") or [])
+
+
+def drawn_art(own):
+    """Frames drawn on each PC from files never shared (the game's or a ROM's)."""
+    return uses_game_art(own) or uses_rom_art(own)
+
+
+def rom_sounds(sounds):
+    """(index, romsound source) of a library enemy's sounds that come from its ROM."""
+    return [(i, s["rom"]) for i, s in enumerate(sounds or ()) if isinstance(s, dict) and s.get("rom") is not None]
+
+
+def check_rom_sounds(own, sounds, label="it"):
+    """Its ROM sounds need its rom block and read only what the block takes (OwnEditError)."""
+    from . import ownrom
+    for i, spec in rom_sounds(sounds):
+        try:
+            ownrom.check_sound(own.get("rom"), spec, label, 'its sound "%s"' % sounds[i].get("name"))
+        except ownrom.RomError as ex:
+            raise OwnEditError(str(ex))
+
+
 # ---------------------------------------------------------------------- pictures
 def picture(name, assets=None):
     """An asset picture as an RGBA array (raises OwnEditError when it is missing or unreadable)."""
@@ -485,9 +536,24 @@ def frame_inputs(own, assets=None, content_dir=None, game_data=None):
     game = {}
     if uses_game_art(own):
         game = game_frames(own["from"]["base"], sorted({f["game"] for f in own["frames"] if "game" in f}), content_dir, game_data)
+    rom = None
+    if uses_rom_art(own):   # (this PC's store of its ROM's files: ownrom)
+        from . import ownrom
+        try:
+            rom = ownrom.open_sources(own)
+        except ownrom.RomError as ex:
+            raise OwnEditError(str(ex))
     out = []
     for i, f in enumerate(own["frames"]):
-        if "src" in f:
+        if "rom" in f:
+            from . import ownrom
+            try:
+                img, rp = ownrom.draw(rom, f["rom"], f["palette"])
+            except ownrom.RomError as ex:
+                raise OwnEditError("frame %d: %s" % (i, ex))
+            pivot = tuple(f["pivot"]) if f.get("pivot") is not None else rp
+            boxes = f.get("boxes") or []
+        elif "src" in f:
             if cells is not None:
                 img = cells[f["src"]]
                 if f["src"] in empty:
@@ -716,6 +782,9 @@ def description_sha(own, ai=None, portrait=None, assets=None, content_dir=None, 
         body["sounds"] = list(sounds)
     if uses_game_art(own):   # (only then: an enemy of the author's own pictures keeps the SHA it had)
         body["game"] = game_source_sha(own["from"]["base"], content_dir)
+    if own.get("rom"):   # (the block is in "own" with its files' sha256; its spec hash names the store's folder)
+        from . import ownrom
+        body["rom"] = ownrom.spec_hash(own["rom"])
     return _sha_bytes(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
 
@@ -774,6 +843,7 @@ def build(e, profiles=("dojutsu", "wrexxial"), assets=None, content_dir=None, ro
     label = str(e.get("name") or "the enemy")
     p = prepare(e.get("own"), e.get("ai"), assets, content_dir, label, sounds=sound_names(e))
     own = p["own"]
+    check_rom_sounds(own, e.get("sounds"), label)
     if check_stems:
         try:
             stems.check(stems_of(own), skip=own["name"])
@@ -781,12 +851,16 @@ def build(e, profiles=("dojutsu", "wrexxial"), assets=None, content_dir=None, ro
             raise OwnEditError(str(ex))
     portrait = _portrait(own, p["packed"], e.get("portrait"), assets)
     ib = int(own["image_base"], 16)
-    extra = {"stems": stems_of(own), "milestone": "M4", "own_v": V,
+    extra = {"stems": stems_of(own), "milestone": "M4", "own_v": own["v"],
              "desc_sha256": description_sha(own, e.get("ai"), e.get("portrait"), assets, content_dir, p["sounds"]),
              "game_art": ({"base": own["from"]["base"], "pieces": sorted({f["game"] for f in own["frames"] if "game" in f})}
                           if uses_game_art(own) else None)}
-    if uses_game_art(own):   # (M4 step 5: what another PC rebuilds its sprites from, never the game pictures themselves)
+    if uses_game_art(own) or own.get("rom"):   # (M4 step 5: what another PC rebuilds its sprites from, never the game
+        # pictures themselves; a ROM block's too: its sprites and sounds are drawn from that PC's ROM)
         extra["rebuild"] = rebuild_record(own, bool(e.get("portrait")))
+    if own.get("rom"):
+        from . import ownrom
+        extra["rom"] = ownrom.info_of(own["rom"], uses_rom_art(own))
     if p["sounds"]:   # (own sounds: the names its XEX's cues are for; a level's entry must have the same, ownkind.stage)
         extra["sounds"] = p["sounds"]
     if own.get("boss"):   # (a boss: built into its XEX; a level's entry must say the same, ownkind.stage)
@@ -796,7 +870,7 @@ def build(e, profiles=("dojutsu", "wrexxial"), assets=None, content_dir=None, ro
         d, xex, info = ownkind.build_enemy(own["name"], ib, p["spec"], p["files"], portrait, ai=p["ai"], extra=extra,
                                            modules=(), log=log, root=root, shots=own_shots(own), shot=shot,
                                            sounds=p["sounds"])
-        if uses_game_art(own):
+        if drawn_art(own):
             write_source(d, own, assets)
     except ce.CustomEnemyError as ex:
         raise OwnEditError(str(ex))
@@ -835,14 +909,14 @@ def write_source(d, own, assets=None):
 
 
 def rebuild_art(rec, source_dir, content_dir=None, game_data=None):
-    """(M4 step 5) A game-art enemy's sprites and (auto) portrait made again from its "rebuild" record, its author
-    pictures in source_dir and THIS PC's game files. -> ({sprite file: bytes}, portrait DDS bytes or None).
+    """(M4 step 5) A game-art (or ROM-art) enemy's sprites and (auto) portrait made again from its "rebuild" record,
+    its author pictures in source_dir and THIS PC's game files (or its store of the ROM's files, ownrom). -> ({sprite file: bytes}, portrait DDS bytes or None).
     Raises OwnEditError (a missing base game or DLC says what to install)."""
     if not isinstance(rec, dict) or rec.get("portrait") not in ("author", "auto"):
         raise OwnEditError("its rebuild record is damaged")
     own = validate(rec.get("own"))
-    if not uses_game_art(own):
-        raise OwnEditError("its rebuild record is damaged (no game frames)")
+    if not drawn_art(own):
+        raise OwnEditError("its rebuild record is damaged (no game or ROM frames)")
     packed, _, files = make_art(own, frame_inputs(own, source_dir, content_dir, game_data))
     portrait = _portrait(own, packed, None, source_dir) if rec["portrait"] == "auto" else None
     return files, portrait

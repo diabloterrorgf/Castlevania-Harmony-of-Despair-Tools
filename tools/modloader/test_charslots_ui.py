@@ -53,7 +53,7 @@ def test_details():
               nat[0]["short"] == T.HN[:8] and nat[0]["name"] == "Nathan Graves",
               "Nathan (last by uuid): no seat left, the reason, the short uuid (%s)" % nat)
         check(bea == [{"uuid": U(2), "short": U(2)[:8], "name": "Bea", "seat": 13, "preferred": 13, "pin": None,
-                       "no_seat": None}], "Bea: id 13 on this start, her preferred (%s)" % bea)
+                       "no_seat": None, "bench": None, "swap": []}], "Bea: id 13 on this start, her preferred (%s)" % bea)
         gam = by["gamma"]["characters"]
         check([c["seat"] for c in gam] == [14, 15] and all(c["no_seat"] is None for c in gam),
               "gamma: both seated, 14 and 15 (four characters fit) (%s)" % gam)

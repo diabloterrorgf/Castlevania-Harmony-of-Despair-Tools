@@ -29,7 +29,8 @@ ROOT = os.path.dirname(TOOLS)
 
 # Modules the program reaches by name (each command's script), beyond what Nuitka follows by itself.
 MODULES = ["start", "play_chapter", "extract_library", "extract_portraits", "extract_sprites", "extract_gimmick_sprites",
-           "use_game", "import_music", "dev_unlock_lib", "dump_guest"]
+           "use_game", "import_music", "dev_unlock_lib", "dump_guest",
+           "ds_sprite_info", "make_hodmods"]   # (the last two: the Mod Loader's Character from a ROM, charhost/romchar.py)
 PACKAGES = ["hodlib", "editor", "modloader", "charhost"]   # (charhost: character host templates and the host build,
 #            imported by playerhost by name; its templates/ ship as files, below)
 # Dana's ported mods' compiled module code (tools/nathanmodule, tools/cotmmodule: proxyrelease.DANA_PACKAGES) is never
@@ -40,13 +41,21 @@ DATA = [("editor/static", "editor/static"), ("modloader/static", "modloader/stat
         ("enemyai", "enemyai"),   # (the AI engine's sources: compiled into clone modules when they are built)
         ("hodlib/ai_originals", "hodlib/ai_originals"),   # (the official enemies' AI written down, read by aioriginals.py)
         ("hodlib/ai_placement", "hodlib/ai_placement"),   # (the base-game AI placement settings, enemyai.placement_table)
+        ("hodlib/fsb5", "hodlib/fsb5"),   # (FMOD's Vorbis setup headers, python-fsb5's MIT table: fsb5vorbis.py)
         ("hodlib/rom_art", "hodlib/rom_art"),   # (the canned ROM recipes' tables, resrecipes.canned: built-in mods' art;
         #                                        its *.png are generated test art, left out below)
         ("charhost/templates", "charhost/templates"),   # (character host templates, read by charhost/template.py)
+        ("charhost/moves", "charhost/moves"),   # (Build a character's scripted move library, charhost/movelib.py; its
+        #                                        offline/ test bench is left out below)
+        ("hodlib/rom_enemies", "hodlib/rom_enemies"),   # (the Enemy Maker's "From a ROM..." enemy tables, enemymaker.py)
         ("enemyhost", "enemyhost")]   # (the enemy module template catalogue, read by hodlib/behaviourmod.py: spec v0.30)
 DATA_FILES = [("hodlib/game_sound_ids.txt", "hodlib/game_sound_ids.txt"),   # (single data files: gamesounds.IDS_FILE,
-              ("hodlib/charviewer_states.json", "hodlib/charviewer_states.json")]   # charviewer.STATES_FILE)
-NO_DATA = ["editor/static/tests/*", "hodlib/rom_art/*.png"]   # (data files of DATA folders that don't ship)
+              ("hodlib/charviewer_states.json", "hodlib/charviewer_states.json"),   # charviewer.STATES_FILE,
+              ("charhost/romchar_roles.json", "charhost/romchar_roles.json"),   # romchar.ROLES_FILE,
+              ("hodlib/hod_names.json", "hodlib/hod_names.json"),   # luanames.NAMES_FILE (the hod.* typo check),
+              ("hodlib/fsb5/vorbis_headers.bin", "hodlib/fsb5/vorbis_headers.bin")]   # fsb5vorbis.TABLE_FILE: a
+#   .bin, which Nuitka's --include-data-dir leaves out by itself, so it is named here)
+NO_DATA = ["editor/static/tests/*", "hodlib/rom_art/*.png", "charhost/moves/offline/*"]   # (data files of DATA folders that don't ship)
 STAMP = "built_from.json"   # (next to hodtools.exe: the version and sources it was built from, checked by make_package.py)
 
 
@@ -303,6 +312,8 @@ def main():
     build_wamr_tools(a.wamrc)   # (the compiled WASM tier's tools: tools/bin/wamr, next to the proxy that loads their .aot)
     if subprocess.call(["cmd", "/c", os.path.join(TOOLS, "luacheck", "build.cmd")], cwd=TOOLS, stdin=subprocess.DEVNULL):
         raise SystemExit("tools/luacheck/build.cmd failed")   # (tools/bin/luacheck/hodluac.exe: the Lua check at Add)
+    if subprocess.call(["cmd", "/c", os.path.join(TOOLS, "hodmodtest", "build.cmd")], cwd=TOOLS, stdin=subprocess.DEVNULL):
+        raise SystemExit("tools/hodmodtest/build.cmd failed")   # (tools/bin/hodmodtest/hodmod_test.exe: hodtools test)
     shutil.copytree(os.path.join(TOOLS, "bin"), os.path.join(out, "bin"), ignore=shutil.ignore_patterns(PROXY_STAMP))
     with open(os.path.join(out, STAMP), "w") as f:
         json.dump(stamp, f)

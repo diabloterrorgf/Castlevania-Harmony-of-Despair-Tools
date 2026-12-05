@@ -347,8 +347,10 @@ static int lm_log_values(lua_State* L, int first, const char* level) {
   buf[n] = 0;
   lm_charge(L, (size_t)nodes * kLogNodeCost + n / 16);   // (in_engine > 0: a spent budget only marks the stop)
   double secs = qpc_to_ms(qpc_now() - g_log_t0) / 1000.0;
-  mod_log_script(*lm->mod, "[%s] %.3f %s %s: %s", level, secs, kEventNames[lm->cur_event < EV_COUNT ? lm->cur_event : 0],
-          where, buf);
+  char cols[32];
+  log_cols(cols, sizeof cols);
+  mod_log_script(*lm->mod, "[%s] %.3f %s %s %s: %s", level, secs, cols,
+          kEventNames[lm->cur_event < EV_COUNT ? lm->cur_event : 0], where, buf);
   bh_engine_leave(L);
   return 0;
 }
@@ -571,6 +573,27 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
   LuaEntryState saved = {lm->pending_stop, lm->why, lm->in_engine, lm->dropped, lm->guard, lm->active};
   uint64_t c0 = cycles_now();
   int64_t q0 = qpc_now();
+  uint32_t stat_key = kStatNoKey;   // (hod.debug.stats: this outermost entry's row, taken now: a nested emit resets
+  const char* stat_label = "engine";   //  call_handler before the entry ends)
+  if (outer) {
+    int hi = lm->call_handler;
+    if (hi >= 0 && hi < lm->nhandlers) {
+      uint8_t hev = lm->handlers[hi].event;
+      uint32_t rank = 0;   // (its rank among the mod's handlers of that event: stable across stage_start registrations)
+      for (int j = 0; j < hi; j++) rank += lm->handlers[j].event == hev;
+      stat_key = (uint32_t)hev << 8 | (rank & 0xFF);
+      stat_label = hev < EV_COUNT ? kEventNames[hev] : "event";
+    } else if (lm->call_ref != LUA_NOREF) {
+      stat_label = "timer";
+    } else if (lm->cur_event && lm->cur_event < EV_COUNT) {
+      stat_label = kEventNames[lm->cur_event];
+    } else if (lm->call_name) {
+      stat_label = lm->call_name;
+    } else if (lm->mod->loading) {
+      stat_label = "load";   // (the scripts' top level)
+    }
+    lm->mod->dstats.entry_no++;
+  }
   if (outer) {
     lm->tb_len = 0;
     lm->tb[0] = 0;
@@ -603,6 +626,7 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
   lua_pushcfunction(L, lm_msgh);           // (a light C function: no allocation) under the function
   lua_insert(L, base + 1);
   int rc = lua_pcall(L, nargs, nresults, base + 1);
+  double stat_cpu = outer ? dstats_cpu_ms(lm->guard.entry_cycles, lm->guard.excluded_cycles) : 0;
   if (g_timing_every && counted)   // (B5 in game: the handler's own CPU, bh_tiertime.h; counted = an outer entry)
     timing_add(lm->mod->timing, TT_LUA, lm->guard.entry_cycles, lm->guard.entry_qpc, lm->guard.excluded_cycles);
   lua_remove(L, base + 1);
@@ -632,6 +656,8 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     defer_settle(*lm->mod, lm->mod->defer, rc == LUA_OK && !stopped);   // (and its deferred actions, v0.14)
     draws_entry_end(*lm->mod, rc == LUA_OK && !stopped);                // (and its draws)
     store_tx_end(*lm->mod, rc == LUA_OK && !stopped);                   // (and its store changes)
+    mod_mem_check(*lm->mod);                                            // (the 75% memory warning, once a start)
+    dstats_entry(lm->mod->dstats, stat_key, 0, stat_label, budget - lm->budget_left, stat_cpu);   // (hod.debug.stats)
     if (counted && !mod_budget(*lm->mod, budget_charge(lm->mod->budget, false, budget - lm->budget_left,
                                                          lm->cur_event ? kEventNames[lm->cur_event] : "timer")))
       lm_fail_closed(lm, "the per-frame budget (1,000,000 instructions for one owner)");
@@ -673,6 +699,7 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
   // a survivable time stop (Lua only): fatal at the 3rd within 10 s
   uint64_t now = now_ms();
   lm->overrun_ms[lm->overrun_n++ % kTimeOverrunsFatal] = now;
+  lm->mod->dstats.overruns++;   // (hod.debug.stats)
   int recent = 0;
   for (int i = 0; i < kTimeOverrunsFatal && i < lm->overrun_n; i++) recent += now - lm->overrun_ms[i] <= kTimeOverrunWindowMs;
   mod_log(*lm->mod, "handler stopped by the CPU time guard (%d of %d within 10 s)", recent, kTimeOverrunsFatal);

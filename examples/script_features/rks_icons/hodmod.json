@@ -1,0 +1,131 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-rks-icons",
+ "uuid": "8c2d4e61-7a3b-4f19-9e2c-3b5d7a1c9e05",
+ "version": 1,
+ "title": "Example: item icons from Rosenkreuzstilette and Freudenstachel (Steam)",
+ "summary": "Example for mod makers: two dxlib-game sources (the player's own installed Rosenkreuzstilette and Freudenstachel, Steam) and two rom-icon recipes on the item sub sheet: Spiritia's head from the 1-up (item_1up.bmp, 53x37 shrunk to 16x11) in cell 90, the Schnee Kristall (schnee_kristal.bmp, 32x32 shrunk to 16x16) in cell 91. The cells are free ones: an item shows them once a mod points its icon number there. Nothing is shipped; the installs are only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "file-overlay",
+  "rks-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "rks",
+    "kind": "dxlib-game",
+    "label": "Rosenkreuzstilette (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "RKS-STEAM",
+      "files": {
+       "rks.exe": "0d52e5070064f97521a8a5fc7049641fdfa93984fda21cece1f2ab952db691a0"
+      }
+     }
+    ]
+   },
+   {
+    "id": "rksf",
+    "kind": "dxlib-game",
+    "label": "Rosenkreuzstilette Freudenstachel (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "RKSF-STEAM",
+      "files": {
+       "rksf.exe": "85b21c53d58987fd4066cd5dcdb5be57019f4760f7a537ec6b3e04949920c0ef"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/rks/item_1up.bmp",
+    "from": "rks",
+    "get": {
+     "path": "data/graphic/system.dat/item_1up.bmp"
+    },
+    "sha256": "d4ffc2c433780d504c2765f9c6838d2270938d3b1d07b5a933352f5738ed3f86"
+   },
+   {
+    "name": "raw/rksf/schnee_kristal.bmp",
+    "from": "rksf",
+    "get": {
+     "path": "data/graphic/weapon.dat/schnee_kristal.bmp"
+    },
+    "sha256": "bfd20d04e965f813de24b853df42188854037e5d4e61dc88e77eb4784ba095aa"
+   }
+  ],
+  "make": []
+ },
+ "overlays": [
+  {
+   "id": "icon-rks",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "6ff8a31bec04bee0b9a616c7552efe7cc4c418eaf26093e513e48dba68407750",
+   "sha256": "ccbb4fbd61e120b7f1e84251a244569b84908d5cce53ffa2b0bbaec64566ee35",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "RKS-STEAM",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 90,
+       "file": "data/graphic/system.dat/item_1up.bmp",
+       "rect": [
+        2,
+        27,
+        53,
+        37
+       ],
+       "size": [
+        16,
+        11
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "icon-rksf",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "ccbb4fbd61e120b7f1e84251a244569b84908d5cce53ffa2b0bbaec64566ee35",
+   "sha256": "46d35dd0ac0c3f43d466d10a653062f60c75cf70a113d7d56b1d1ece756a6103",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "RKSF-STEAM",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 91,
+       "file": "data/graphic/weapon.dat/schnee_kristal.bmp",
+       "rect": [
+        0,
+        0,
+        32,
+        32
+       ],
+       "size": [
+        16,
+        16
+       ]
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

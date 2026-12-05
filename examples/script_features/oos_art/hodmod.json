@@ -1,0 +1,151 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-oos-art",
+ "uuid": "8d2f4c1a-6b3e-4f7a-9c5d-1e8b2a4f6c01",
+ "version": 1,
+ "title": "Example: art and music from Castlevania: Order of Shadows (J2ME)",
+ "summary": "Example for mod makers: the resources block that reads the player's own Castlevania: Order of Shadows .jar (either v1.0.8 build, or the .zip of both; told by metainfo.bin's sha256, files read by resource number), a rom-sprite recipe that turns Desmond's first four upper-body frames (resource 36) into a HoD sprite in a package (j2me-frames), and a rom-sound bank with 6 seconds of MIDI resource 186 rendered by the tools' synth (j2me-midi). Icons: ../oos_icons. Nothing is shipped; the .jar is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "oos-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "oos",
+    "kind": "j2me-jar",
+    "label": "Castlevania: Order of Shadows (J2ME) .jar",
+    "accept": [
+     {
+      "id": "v108",
+      "label": "v1.0.8 (either build, or the .zip of both)",
+      "game_code": "OOS-J2ME",
+      "files": {
+       "metainfo.bin": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/oos/metainfo.bin",
+    "from": "oos",
+    "get": {
+     "path": "metainfo.bin"
+    },
+    "sha256": "c0f8e1af929fe4e2cc0963bc108ab6b5c99d422fb9fbcb8c4bcf7a1d67b9fe08"
+   },
+   {
+    "name": "raw/oos/res_36.png",
+    "from": "oos",
+    "get": {
+     "path": "36"
+    },
+    "sha256": "1c638ea0967c6ca24968849e880f5110c34fb15d81dca6324b106cca8828b805"
+   },
+   {
+    "name": "raw/oos/res_186.mid",
+    "from": "oos",
+    "get": {
+     "path": "186"
+    },
+    "sha256": "bcbb7c12ddb9f4e4c37ebb1774605652a68897f7c7748ada4e0b2e39bdbb93f3"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-oos-art",
+   "uuid": "8d2f4c1a-6b3e-4f7a-9c5d-1e8b2a4f6c02",
+   "title": "Example Desmond art",
+   "built_package": 17,
+   "make": {
+    "data/oos/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "OOS-J2ME",
+      "sources": {
+       "s": {
+        "format": "j2me-frames",
+        "file": "36"
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_desmd.opd",
+        "pages": "f_desmd",
+        "col": "c_desm.col",
+        "to": "package:data/oos/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 0,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 1,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 2,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 3,
+          "palette": 0
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "data/sound/": {
+     "kind": "rom-sound",
+     "params": {
+      "rom": "OOS-J2ME",
+      "sounds": {
+       "theme": {
+        "format": "j2me-midi",
+        "file": "186",
+        "seconds": 6
+       }
+      },
+      "banks": [
+       {
+        "name": "VX_OOSTHEME",
+        "to": "package:data/sound/",
+        "cues": [
+         {
+          "name": "VX_OOSTHEME_01",
+          "sound": "theme"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

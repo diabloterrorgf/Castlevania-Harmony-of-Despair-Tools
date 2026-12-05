@@ -49,13 +49,16 @@ DEBUG = "debug"
 STORES_TXT = "stores.txt"                # <feature root>\behaviour\stores.txt
 PROXY_MARK = b"hodstores 1"              # in a HoD proxy build that keeps mod stores (reads stores.txt and the lines)
 PROXY_MARK2 = b"hodstores 2"             # ... and guards the version (reads behaviour.txt's mod_version, MOD_SAVE_DATA §3.4)
+PROXY_MARK3 = b"hodstores 3"             # ... and takes 1 MB / 16,384 keys per store (CHARACTER_ROSTER_DESIGN §4)
 MOD_VERSION_MAX = 1000000
 UUID32_RE = re.compile(r"^[0-9a-f]{32}\Z")
 XUID_RE = re.compile(r"^[0-9A-Fa-f]{16}\Z")
 SAVES_RE = re.compile(r"^([0-9a-f]{32})-SAVES\Z")
 OLD_RE = re.compile(r"^([0-9A-Fa-f]{16})\.old-(\d{8}-\d{6})\Z")
 BAD_RE = re.compile(r"^store\.json(?:\.bak)?\.bad-\d{8}-\d{6}\Z")
-DATA_MAX = 64 * 1024                     # serialized data per store (§3.2)
+DATA_MAX = 1024 * 1024                   # serialized data per store (§3.2: 64 KB; 1 MB with PROXY_MARK3; a
+#                                          proxy without it never writes more than 64 KB, so reading takes the larger cap)
+OLD_DATA_MAX = 64 * 1024                 # (a proxy without PROXY_MARK3 refuses a store past this: Import checks it)
 FILE_MAX = DATA_MAX + 4096               # a whole store.json (the header is small)
 MAX_STORE_FROM = 4
 TITLE_ID = "58410A7A"
@@ -775,9 +778,10 @@ def export(root, dest, u=None, xuid=None, running=None):
 _MEMBER_RE = re.compile(r"^([0-9a-f]{32})-SAVES/([0-9A-Fa-f]{16})/store\.json\Z")
 
 
-def _read_import(src, u=None, xuid=None):
+def _read_import(src, u=None, xuid=None, big=True):
     """An exported .zip or a bare store.json -> [(uuid32, xuid, raw, name)], each checked (format, CRC). A bare
-    store.json needs u and xuid (the mod and profile to put it in)."""
+    store.json needs u and xuid (the mod and profile to put it in). big False (the placed proxy lacks PROXY_MARK3):
+    a store past OLD_DATA_MAX is refused, since that proxy could not read it."""
     with open(src, "rb") as f:
         head = f.read(4)
     if head != b"PK\x03\x04":
@@ -788,6 +792,7 @@ def _read_import(src, u=None, xuid=None):
         got = decode(raw)
         if got["newer"]:
             raise StoreError("the store was written by newer tools: update the tools first")
+        _fits(got, big, "the store")
         return [(_u32(u), _xuid(xuid), raw, "")]
     out, names = [], {}
     try:
@@ -817,6 +822,7 @@ def _read_import(src, u=None, xuid=None):
                 raise StoreError("%s: %s" % (info.filename, e)) from None
             if got["newer"]:
                 raise StoreError("%s was written by newer tools: update the tools first" % info.filename)
+            _fits(got, big, info.filename)
             out.append((m.group(1), m.group(2).upper(), raw, names.get(m.group(1), "")))
     if not out:
         raise StoreError("the export holds no store")
@@ -831,7 +837,12 @@ def _read_import(src, u=None, xuid=None):
     return out
 
 
-def import_plan(root, src, u=None, xuid=None, versions=None):
+def _fits(got, big, what):
+    if not big and len(got["data"]) > OLD_DATA_MAX:
+        raise StoreError("%s holds more than 64 KB, which this HoD proxy can't read: update the tools' proxy first" % what)
+
+
+def import_plan(root, src, u=None, xuid=None, versions=None, big=True):
     """What Import would do, for the "replace?" question: [{"uuid32", "xuid", "name", "replaces" (a store is there),
     "mod_version" (its stamp), "newer_mod" (above versions[uuid32], the installed version: the game only reads it)}].
     The export's numbers.json is not imported (decided 2026-11-30, design §9 item 10: the save's numbering travels
@@ -839,14 +850,14 @@ def import_plan(root, src, u=None, xuid=None, versions=None):
     return [{"uuid32": k, "xuid": x, "name": n, "replaces": os.path.isdir(store_dir(root, k, x)),
              "mod_version": decode(r)["header"].get("mod_version"),
              "newer_mod": newer_stamp(decode(r), (versions or {}).get(k)) is not None}
-            for k, x, r, n in _read_import(src, u, xuid)]
+            for k, x, r, n in _read_import(src, u, xuid, big)]
 
 
-def import_stores(root, src, u=None, xuid=None, replace=False, running=None):
+def import_stores(root, src, u=None, xuid=None, replace=False, running=None, big=True):
     """Import an export (or a bare store.json into mod u, profile xuid): each store.json byte for byte; a store that is
     there is replaced only with `replace`, after a copy in _backups (its .bak and save_id.json go: they belonged to
     the old data; the proxy writes a new save_id.json). -> {"imported": n, "backup": path or ""}."""
-    items = _read_import(src, u, xuid)
+    items = _read_import(src, u, xuid, big)
     with StoreLock(root, running=running):
         there = [store_dir(root, k, x) for k, x, _r, _n in items if os.path.isdir(store_dir(root, k, x))]
         if there and not replace:

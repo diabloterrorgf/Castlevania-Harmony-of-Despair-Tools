@@ -1,12 +1,11 @@
 # Enemy Maker: start here
 
-**Status 2026-12-02:** enemies made from scratch are feature-complete offline: M1-M5 (own art, AI, attack box, own
-shots), own sounds (incl. a sound per shot, 028dfdb) and now the **boss setting** (`own.boss`: +61, boss music/defeat
-events from the getters s13/s14/s35; FROM_SCRATCH_ENEMY_DESIGN.md "Boss setting (2026-12-02)"). Nothing open offline.
-Owed in game: `enemy_maker_scripts/owed-game-tests.md` items 233-237 (boss, own sounds, attack-box hit) and 207, 226/230/231.
-**2026-12-03:** custom enemies may go in packages 9, 10 and 17-99 (`SAFE_PACKAGES`; the old six are `PREFERRED_PACKAGES`, tried first;
-`packages_for` says which a level's names fit); above 20 no kill count (ENEMY_DLLS.md "Kill counts"). Owed in game: item 238.
-Older status blocks: `ENEMY_MAKER_HISTORY.md`.
+**Status 2026-12-05:** every kind is built offline (variants, clones, base-game copies, enemies made from scratch: M1-M5, own art, AI,
+attack box, own shots, own sounds incl. a sound per shot, the boss setting). Packages 9, 10 and 17-99 are usable (`SAFE_PACKAGES`; ENEMY_DLLS.md "Kill counts").
+Newest: ROM art and sound for from-scratch enemies (822d85d, 828b96d, part 2): Enemy Maker "From a ROM…", Mod Loader prompt, examples/rom_enemies,
+reviewed; FROM_SCRATCH_ENEMY_DESIGN.md "As built". Game check PASS 2026-12-05 (game-test-results.md; it found and fixed pack_needs).
+Owed in game: `enemy_maker_scripts/owed-game-tests.md` items 233-238 (boss, own sounds, attack-box hit, packages), 207, 226/230/231.
+History: `ENEMY_MAKER_HISTORY.md` (older status blocks, struck-through done items).
 
 Hand-over from the "Make-new-enemy tool for both recomps" session, 2026-11-22. Read this first, then the files it
 points to. Everything targets **Wrexxial v0.6.0** (`recomps\wrexxial\game`); Dojutsu is dropped.
@@ -75,20 +74,13 @@ projects/ (git-ignored or untracked), see section 7.
   `dll/shot/dllshot<5>.dll` modules.txt line is committed (07c6b60; boot passed, b1ba9af); game-checked 2026-11-30
   but for the attack-box hit check (owed 237). Own sounds (shots too) built 2026-12-01 (028dfdb); the boss setting
   built 2026-12-02. Both owed in game (233-236).
-- ~~The Mod Loader's game folder isn't passed to the from-scratch art lookup.~~ Done 2026-11-30 (game_data through ownedit.art_folder ... ownkind.finalize_one).
-- ~~The level check doesn't warn ahead of time that a base game/DLC is needed.~~ Done 2026-11-30 (ceCheck; tests/levelneeds.js).
 - Owed in-game: 207 (compendium after a stage clear), 226/230/231 (collision: Ch1, online, setup copy).
+- Follow-up (2026-12-05, Reserve 23): a refused `walls on` box is now only warned at export (build_package.walls_room_notes: the start space vs enemyclone.FLY_BOX; test_walls_room.py). A runtime note in hodproxy.log when the engine's box check keeps refusing (hodai_engine.cpp lift_step / wait_retry) needs a channel from the enemy module to the proxy that does not exist yet (and nothing mod-specific in the proxy): not done; design it with the engine owner if wanted.
 
 **Known issues:**
-- ~~Ectoplasm copies: the blob alternates palette rows 7/8 (set both).~~ Done 2026-11-30 (BASE_GAME_PAL_MIRROR); in-game look owed.
-- ~~The Axe Knight's thrown axe stays stock colours~~ (own object loaded the stock `p_axe_am.opd`, ai_copies/axe_am.md).
-  Done 2026-11-30: proxy fix 766d954, passed in game (runner 3, 50af83d; record efa1bff).
 - An old proxy plus a renamed copy alone = invisible copy (only with a hand-swapped dxgi.dll).
 - Some own-AI states show the AI's anim briefly (items 155-157): mode 1 by design (both set animations); not the
   glide's cause.
-- ~~The Dead Warrior's own glide cuts `jump 48` to 28-46 px.~~ 2026-11-30: its skid writes vy = 0; engine keeps the
-  jump's vy (hodai_exe.h Services::vy_keep, vykeep_test.py); the proxy's kVyKeep fill passed in game 2026-11-30 (runner 3, 50af83d).
-- ~~Native-Linux process matching in procs.py doesn't work.~~ Done 2026-11-30 (unit test; not run on real Linux).
 
 **User decisions (verbatim where given):**
 - From scratch: own C++/library engine; real PPC XEX; LLVM-only; no shooting until own projectiles.

@@ -1,0 +1,127 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-rksf-art",
+ "uuid": "8c2d4e61-7a3b-4f19-9e2c-3b5d7a1c9e03",
+ "version": 1,
+ "title": "Example: art from Rosenkreuzstilette Freudenstachel (Steam)",
+ "summary": "Example for mod makers: the resources block that reads files from the player's own installed Rosenkreuzstilette Freudenstachel (Steam) (the player picks rksf.exe; the game is told by its sha256, files are read by path, on into the game's .dat archives), a rom-sprite recipe that turns Grolla's first four cells into a HoD sprite in a package (dxlib-cells, one palette a cell). Item icons from the same games: ../rks_icons. Nothing is shipped: the player takes the files from their own install, which is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "rks-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "rks",
+    "kind": "dxlib-game",
+    "label": "Rosenkreuzstilette Freudenstachel (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "RKSF-STEAM",
+      "files": {
+       "rksf.exe": "85b21c53d58987fd4066cd5dcdb5be57019f4760f7a537ec6b3e04949920c0ef"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/rks/grolla.bmp",
+    "from": "rks",
+    "get": {
+     "path": "data/graphic/player.dat/grolla.bmp"
+    },
+    "sha256": "0f3d2f4776b77815ca22e214975b8a94c0f506d00585cb14f7282cfcd7b11f99"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-rksf-art",
+   "uuid": "8c2d4e61-7a3b-4f19-9e2c-3b5d7a1c9e04",
+   "title": "Example Grolla art",
+   "built_package": 17,
+   "make": {
+    "data/rks/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "RKSF-STEAM",
+      "sources": {
+       "s": {
+        "format": "dxlib-cells",
+        "file": "data/graphic/player.dat/grolla.bmp",
+        "cell": [
+         96,
+         96
+        ],
+        "palette": "cell"
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_grolla.opd",
+        "pages": "f_grolla",
+        "col": "c_grol.col",
+        "to": "package:data/rks/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         },
+         {
+          "src": "s",
+          "index": 1
+         },
+         {
+          "src": "s",
+          "index": 2
+         },
+         {
+          "src": "s",
+          "index": 3
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 0,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 1,
+          "palette": 1
+         },
+         {
+          "src": "s",
+          "frame": 2,
+          "palette": 2
+         },
+         {
+          "src": "s",
+          "frame": 3,
+          "palette": 3
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

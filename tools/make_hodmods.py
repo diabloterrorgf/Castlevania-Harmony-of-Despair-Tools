@@ -90,6 +90,8 @@ BUILTIN_UUIDS = {
     "survival-arena": {"": "131f25c7-ad81-5d56-90fa-abfdab4e49ea"},
     "music-zones": {"": "1970ea17-e4ed-4613-9a06-ca0bbf80bea5"},
     "hitbox-overlay": {"": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84"},
+    "pad-message-box": {"": "0c537d3d-ab34-4451-a16c-3d8ecad5ed33"},
+    "voice-language": {"": "fe377901-2812-4454-bf2f-14d6241afe92"},
     "glyphs": {"": "9e10c84c-f890-58aa-b863-e1243c9c6b46",
                "item/glyph/refectio": "b13f8b09-daa8-535d-96e0-7649388a674e",
                "item/glyph/arma-custos": "c58f9173-ee07-5a2e-a167-3384b99ca4fb"},
@@ -337,6 +339,11 @@ def kick_opd(game_data):
     return tpf, new
 
 
+CHARLOTTE_KICK_DIR = os.path.join(HERE, "modloader", "builtin", "charlotte-jump-kick")
+CHARLOTTE_KICK_SCRIPT = "files/behaviour/jump_kick.lua"
+CHARLOTTE_KICK_TESTED = {WREXXIAL_060}   # (version 6: the version 5 script, game-checked 2026-12-05 side by side with v4)
+
+
 def charlotte_jump_kick(game_data):
     stock, new = kick_opd(game_data)
     # check the result with the editor's own reader
@@ -349,49 +356,43 @@ def charlotte_jump_kick(game_data):
     assert [f.hitboxes for f in o.frames[238:241]] == [[tuple(b) for b in f["boxes"]] for f in KICK_RECIPE["frames"]]
     assert o.anims[53].keys == [(238, 12)] and o.anims[54].keys[:2] == [(239, 5), (240, 5)]
     assert [len(f.parts) for f in o.frames[238:241]] == [len(f.parts) for f in o.frames[139:142]]
+    with open(os.path.join(CHARLOTTE_KICK_DIR, "jump_kick.lua"), "rb") as f:
+        files = {CHARLOTTE_KICK_SCRIPT: f.read()}
+    # (version 5, 2026-12-05, Behaviour API follow-up A: a behaviour script instead of the memory writes of versions
+    #  1-4. Her "may kick" answer through the engine's generic can_kick modifier; motions 45/46 through the block's
+    #  "motions", written into each player's own motion table copy by the HoD proxy; the sprite recipe is unchanged)
     manifest = {
-        "format": "hodmod", "format_version": 1, "id": "charlotte-jump-kick", "version": 4,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "charlotte-jump-kick", "version": 6,   # (raise it with any change)
         "title": "Charlotte: Jonathan's leftover jump kick",
         "summary": "Charlotte's character code was made from Jonathan's and still holds his jump kick, switched off, "
                    "with his animation numbers left in her action table. This switches it on and gives it frames of her "
                    "own (her knocked-back pose with a kick hitbox), in whatever costume she wears. In the air after a "
                    "double jump, hold Down and press Jump: she dives diagonally, or straight down with no direction "
                    "held; bouncing off an enemy gives her double jump back. Mods above this one that change her sprite "
-                   "are built on.",
+                   "are built on. A behaviour script: nothing of her code is changed.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
-        "needs": ["memory-patch", "file-overlay", "sprite-edit"],
-        "touches": ["dllCharlotte.vt+0x258", "dllCharlotte.actions[45]", "dllCharlotte.actions[46]"],
+        "needs": ["behaviour", "file-overlay", "sprite-edit"],
         "options": [{"id": "frames", "label": "Kick frames", "default": "new",
                      "choices": [{"value": "new", "label": "Her own kick frames (an extended copy of her sprite file, made from yours)"},
                                  {"value": "slide", "label": "Her slide frames (a test: no game file changed)"}]}],
-        # Only builds it was tried on in the game (the loader's in-game test passed on each, 2026-11-08; v0.6.0's two on
-        # 2026-11-11, the setup's one built from the same source with its release tag): on any other
-        # build of a family it shows "may not work".
-        "builds": [{"name": DOJUTSU, "family": "dojutsu", "tested": True},
-                   {"name": WREXXIAL_051, "family": "wrexxial", "tested": True},
-                   {"name": WREXXIAL_051_SETUP, "family": "wrexxial", "tested": True},
-                   {"name": WREXXIAL_060, "family": "wrexxial", "tested": True},
-                   {"name": WREXXIAL_060_SETUP, "family": "wrexxial", "tested": True}],
+        # (versions 1-4 were tried in the game on the Dojutsu and Wrexxial builds; version 5, the script, not yet)
+        "builds": [{"name": b, "family": "wrexxial", "tested": b in CHARLOTTE_KICK_TESTED}
+                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
         "overlays": [{"id": "frames", "build": KICK_RECIPE, "target": TPF, "enabled_if": "frames=new",
                       "expect_sha256": hashlib.sha256(stock).hexdigest(), "sha256": hashlib.sha256(new).hexdigest()}],
-        "groups": [{"id": "kick", "when": "module:dllCharlotte.dll", "families": ["dojutsu", "wrexxial"],
-                    "writes": [
-                        {"id": "can-kick", "target": {"kind": "guest-module", "module": "dllCharlotte.dll", "rva": "0x30F8"},
-                         "value_kind": "u32be", "expect": "0x831C5560", "write": "0x831C5118",
-                         "what": "ctrl vt+0x258 (may this character kick, Jonathan's switch left in her code): her "
-                                 "shared 'return 0' -> her shared 'return 1'"},
-                        {"id": "act45", "target": {"kind": "guest-module", "module": "dllCharlotte.dll", "rva": "0x24F8"},
-                         "value_kind": "u32be", "expect": 30,
-                         "write": {"frames=new": {"overlay": "frames", "new_anim": 0}, "frames=slide": 16},
-                         "what": "action 45 (straight-down kick): Jonathan's animation 30, left in her table (a "
-                                 "landing in her sprite) -> the recipe's first (53 on the game's own file)"},
-                        {"id": "act46", "target": {"kind": "guest-module", "module": "dllCharlotte.dll", "rva": "0x2500"},
-                         "value_kind": "u32be", "expect": 29,
-                         "write": {"frames=new": {"overlay": "frames", "new_anim": 1}, "frames=slide": 16},
-                         "what": "action 46 (diagonal kick): Jonathan's animation 29, left in her table (her air "
-                                 "book attack in her sprite) -> the recipe's second (54 on the game's own file)"}]}],
+        # Her motion table (image 0x831B2390, 8 bytes a motion; each player's copy at entity+0x74) holds Jonathan's
+        # animations 30 (a landing in her sprite) at 45, the straight-down kick, and 29 (her air book attack) at 46,
+        # the diagonal one: they become the recipe's two new animations (53 and 54 on the game's own file), or her
+        # slide (16) for the test choice.
+        "behaviour": {"api": 1, "families": ["wrexxial"],
+                      "scripts": [{"id": "jump-kick", "lua": CHARLOTTE_KICK_SCRIPT}],
+                      "motions": [{"base": "charlotte", "action": 45,
+                                   "anim": {"frames=new": {"overlay": "frames", "new_anim": 0}, "frames=slide": 16}},
+                                  {"base": "charlotte", "action": 46,
+                                   "anim": {"frames=new": {"overlay": "frames", "new_anim": 1}, "frames=slide": 16}}]},
+        "groups": [],
     }
-    return manifest, {}
+    return manifest, files
 
 
 # ---------------------------------------------------------------- yoko-dive-kick: Charlotte's mod, for Yoko
@@ -473,83 +474,45 @@ def yoko_dive_kick(exe, content):
 
 # ---------------------------------------------------------------- charlotte-triple-jump: her jump count
 # Her double jump is a yes/no byte (ctrl+598): TryDoubleJump (sub_831CB278) allows a jump while it is 0 or she is in
-# water (ctrl+724, which the game sets each frame from IsWaterAt through ctrl vt+0x1B4); the double jump's enter
-# (sub_831CCE90) sets it to 1, or to 0 in water (so every swim stroke gives the air jump back); landing, a new jump and
-# the kick's bounce set it back to 0 (docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md). Her code runs as x86 in
-# harmonyrecomp_dllCharlotte.dll (Wrexxial's builds), so changes there make it a count: the check becomes "below 2",
-# and the enter adds 1 out of water and still sets 0 in water. Checked against these builds' libraries (the patterns
-# are unique inside their functions in each).
-# The enter's block from the branch after its in-water test to the store (57 bytes; the address math is the original's, moved up):
-#   original: jne wet; mov rax,[ctx.r11]; jmp; wet: xor eax,eax; neg r8; mov [ctx.r8],r8; mov [ctx.r11],rax;
-#             <address of ctrl+598 in r10+r9>; mov byte [r10+r9],al        (al = 1 dry, 0 wet)
-#   new (v5): neg r8; mov [ctx.r8],r8; and [ctx.r11],r8 (the same values as before: r8 = -1 dry, 0 wet; r11 = 1 or 0);
-#             the same address math, with its page step made by cmp; sbb r10d,r10d; inc r10d (0 below 0xE0000000, else
-#             1, setae's value, without the xor first: 1 byte shorter); mov al,[r10+r9]; cmp al,2; adc al,0 (count + 1,
-#             kept at 2: the water flag can flip between TryDoubleJump's test and this enter, and v4's inc then counted
-#             to 3); and al,[ctx.r8] (its low byte: 0xFF dry, 0 wet); mov [r10+r9],al. Host r8/r9/r10 end as the
-#             original's; eax and the flags are set again by the next two instructions (mov eax,[rcx]; add eax,0x24).
-#             (dry: min(count + 1, 2); wet: 0, as the base game)
-TRIPLE_ENTER_OLD = ("7506488b4158eb0231c049f7d84c8941404889415841b85602000044034148"
-                    "4e8d0c024531d24181f8000000e0410f93c241c1e20c4388040a")
-TRIPLE_ENTER_NEW = ("49f7d84c8941404c21415841b85602000044034148"
-                    "4e8d0c024181f8000000e04519d241ffc241c1e20c438a040a3c021400224140" "4388040a")
-TRIPLE_WRITES = [
-    # (id, guest function, pattern, offset, expect, write, what). Written in this order, and each step on its own is
-    # harmless: the count alone still stops at 1 jump (and sets 0 in water, as before); with the check too, the jump
-    # is allowed only at 2 (none) until the last write. (The check and allow without the count would never stop.)
-    ("count", 0x831CCE90, TRIPLE_ENTER_OLD + "8b0183c024", 0, TRIPLE_ENTER_OLD, TRIPLE_ENTER_NEW,
-     "double-jump enter: store 1 (0 in water) in ctrl+598 -> add 1 out of water (kept at 2), still 0 in water"),
-    ("check", 0x831CB278, "48 89 46 50 c6 86 24 01 00 00 00 84 c0", 11, "84c0", "3c02",
-     "TryDoubleJump: test al,al (the double-jump byte is 0) -> cmp al,2"),
-    ("allow", 0x831CB278, "88 86 27 01 00 00 74 ??", 6, "74", "72",
-     "TryDoubleJump: je (jump allowed when it is 0) -> jb (allowed while it is below 2)"),
-]
+# water; the double jump's enter sets it to 1 (0 in water); landing, a new jump and the kick's bounce set it to 0
+# (docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md). Versions 1-5 rewrote that code (x86 in her recompiled library). From
+# version 6 (2026-12-05, Behaviour API follow-up A) it is a behaviour script on the engine's generic "air_jumps"
+# modifier (spec "Equipment moves"), which counts her air-jump state's enters and frees the byte while the count is
+# below 2; nothing of her code is changed.
+CHARLOTTE_TJ_DIR = os.path.join(HERE, "modloader", "builtin", "charlotte-triple-jump")
+CHARLOTTE_TJ_SCRIPT = "files/behaviour/triple_jump.lua"
 TRIPLE_BUILDS = {   # build name -> its exe here (only Wrexxial's: Dojutsu's release is being dropped)
     WREXXIAL_060: r"recomps\wrexxial\game\harmonyrecomp.exe",
     WREXXIAL_060_SETUP: r"recomps\wrexxial\game_v060_tag\harmonyrecomp.exe",
     WREXXIAL_051: r"recomps\wrexxial\backup_v0.5.1_bin\harmonyrecomp.exe",
     WREXXIAL_051_SETUP: r"test_release\wrexxial-v0.5.1\HarmonyRecomp\harmonyrecomp.exe",
 }
-# (v0.6.0: one library for both builds. Version 1 was tried in the game 2026-11-16, version 2 with its water fix
-# 2026-11-22, docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md section 6; version 5's count kept at 2 is not yet tried in the
-# game: put the two v0.6.0 builds back here once it is)
-TRIPLE_TESTED = set()
+# (the builds the old code-rewrite versions were checked against; still the four Wrexxial builds other patches use)
+CHARLOTTE_TJ_TESTED = {WREXXIAL_060}   # (version 7: the version 6 script, game-checked 2026-12-05 side by side with v5)
 
 
 def charlotte_triple_jump():
-    rvas = {wid: {} for wid, *_ in TRIPLE_WRITES}
-    for build, rel in TRIPLE_BUILDS.items():
-        exe = os.path.join(ROOT, rel)
-        if not os.path.isfile(exe):
-            print("  (no %s here: no offset for it, its patterns still find the places)" % build)
-            continue
-        lib, e = hodmod.module_library(exe, "dllcharlotte.dll")
-        for wid, guest, aob, off, expect, write, _what in TRIPLE_WRITES:
-            rng = e.func_bounds(guest, hodmod.MODULES["dllcharlotte.dll"][2])   # (the loader's own bounds)
-            hits = e.find(hodmod._aob(aob, wid), *rng)
-            assert len(hits) == 1, (build, wid, len(hits))
-            rva = hits[0] + off
-            assert e.read(rva, len(bytes.fromhex(expect))) == bytes.fromhex(expect), (build, wid)
-            rvas[wid][build] = "0x%X" % rva
-    writes = [{"id": wid, "what": what, "expect": expect, "write": write,
-               "target": {"kind": "host-module-func", "module": "dllCharlotte.dll", "guest_func": "0x%08X" % guest,
-                          "aob": aob.replace(" ", ""), "occurrence": 1, "of": 1, "offset": off, "rva": rvas[wid]}}
-              for wid, guest, aob, off, expect, write, what in TRIPLE_WRITES]
-    return {
-        "format": "hodmod", "format_version": 1, "id": "charlotte-triple-jump", "version": 5,   # (raise it with any change)
+    """(manifest, carried files)."""
+    with open(os.path.join(CHARLOTTE_TJ_DIR, "triple_jump.lua"), "rb") as f:
+        files = {CHARLOTTE_TJ_SCRIPT: f.read()}
+    m = {
+        "format": "hodmod", "format_version": 1, "id": "charlotte-triple-jump", "version": 7,   # (raise it with any change)
         "title": "Charlotte: triple jump",
         "summary": "Idea: Dana (Discord: danacrysalis) from the HarmonyRecomp Discord. Charlotte can jump twice in the "
                    "air instead of once: a jump and two more. Landing, a new jump, the jump kick's bounce and a swim "
-                   "stroke in water give both back (with the jump kick mod, the kick still needs an air jump first). "
-                   "Her air jump is a yes/no flag in her code, so this rewrites a short run of her program code (about "
-                   "60 bytes) while the game runs (Wrexxial's builds; nothing on disk).",
+                   "stroke in water give both back (with the jump kick mod, Down + Jump kicks once she has used an air "
+                   "jump). A behaviour script on the HoD proxy's air jumps modifier: nothing of her code is changed. "
+                   "Needs the HoD proxy that comes with these tools.",
         "author": "Dana (danacrysalis) for the idea, made by HoD Map Editor",
         "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
-        "needs": ["code-patch"],
-        "touches": ["dllCharlotte.TryDoubleJump", "dllCharlotte.doubleJumpEnter"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in TRIPLE_TESTED} for b in TRIPLE_BUILDS],
-        "groups": [{"id": "triple-jump", "when": "early", "families": ["wrexxial"], "writes": writes}],
+        "needs": ["behaviour"],
+        "builds": [{"name": b, "family": "wrexxial", "tested": b in CHARLOTTE_TJ_TESTED}
+                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "behaviour": {"api": 1, "families": ["wrexxial"],
+                      "scripts": [{"id": "triple-jump", "lua": CHARLOTTE_TJ_SCRIPT}]},
+        "groups": [],
     }
+    return m, files
 
 
 # ---------------------------------------------------------------- sound-heap: a bigger heap for music
@@ -2880,7 +2843,8 @@ def survival_arena():
 # file changes.
 MUSIC_ZONES_DIR = os.path.join(HERE, "modloader", "builtin", "music-zones")
 MUSIC_ZONES_SCRIPT = "files/behaviour/music_zones.lua"
-MUSIC_ZONES_TESTED = {WREXXIAL_060}   # (2026-12-04: zones, the feet on three characters, a boss fight's music)
+MUSIC_ZONES_TESTED = {WREXXIAL_060}   # (2026-12-04: zones, the feet on three characters, a boss fight's music;
+#  2026-12-05, version 3: the body box, a zone above the head reached by a jump, one at chest height)
 
 
 def music_zones():
@@ -2889,8 +2853,9 @@ def music_zones():
     with open(os.path.join(MUSIC_ZONES_DIR, "music_zones.lua"), "rb") as f:
         files = {MUSIC_ZONES_SCRIPT: f.read()}
     m = {
-        "format": "hodmod", "format_version": 1, "id": musiczones.MOD_ID, "version": 2,   # (raise it with any change;
-        # 2: zones hold the player's feet, p.feet_x / p.feet_y, 2026-12-04)
+        "format": "hodmod", "format_version": 1, "id": musiczones.MOD_ID, "version": 3,   # (raise it with any change;
+        # 2: zones hold the player's feet, p.feet_x / p.feet_y, 2026-12-04; 3: any part of the body box, p.box_*,
+        # 2026-12-05)
         "title": "Music zones",
         "summary": "Lets a chapter made with the Level Editor change its music in places: when a player walks into "
                    "one of the level's music zones, the music switches to that zone's track (any track the game has: "
@@ -2905,6 +2870,69 @@ def music_zones():
         "behaviour": {"api": 1, "families": ["wrexxial"],
                       "scripts": [{"id": "music-zones", "lua": MUSIC_ZONES_SCRIPT}],
                       "data": {"zones": {"computed": musiczones.COMPUTED}}},
+        "groups": [],
+    }
+    return m, files
+
+
+# ---------------------------------------------------------------- voice-language: English or Japanese voices per character
+# Each character's (and each boss's) voices in English or Japanese, in place of the game's one setting (the user,
+# 2026-12-05). A Lua behaviour mod on the HoD proxy's generic hod.voice_language (bh_sound.h; features.h "voice
+# language"): a row per character names the tags of its voices ("VX_<tag>" banks, "VX_<tag>_..." cues; the game's
+# files and the character templates' RE), the player picks English, Japanese or the game's setting for each. Getsu Fuma
+# and Axe Armor have no voices (their modules name no bank: FUMA_TEMPLATE_RE.md, AXEARMOR_TEMPLATE_RE.md).
+VOICE_LANGUAGE_DIR = os.path.join(HERE, "modloader", "builtin", "voice-language")
+VOICE_LANGUAGE_SCRIPT = "files/behaviour/voice_language.lua"
+VOICE_LANGUAGE_DATA = "files/behaviour/voices.json"
+VOICE_LANGUAGE_TESTED = {WREXXIAL_060}   # (game check 2026-12-05: select voices, a player bank, enemy voices)
+VOICE_ROWS = [   # (option id, label, the tags: bank name's, cues')
+    ("soma", "Soma Cruz", ["SOMA", "SOM"]),
+    ("alucard", "Alucard", ["ALUCARD", "ALC"]),
+    ("jonathan", "Jonathan Morris", ["JONATHAN", "JON"]),
+    ("charlotte", "Charlotte Aulin", ["CHARLOTTE", "CHA"]),
+    ("shanoa", "Shanoa", ["SHANOA", "SHA"]),
+    ("julius", "Julius Belmont", ["JULIUS", "JUL"]),
+    ("yoko", "Yoko Belnades", ["YOKO", "YOK"]),
+    ("richter", "Richter Belmont", ["RICHTER", "RIC"]),
+    ("maria", "Maria Renard", ["MARIA", "MAR"]),
+    ("simon", "Simon Belmont", ["CIMON", "CIM"]),
+] + [("host%d" % s, "Host character, seat %d (Japanese needs its mod's own Japanese voices)" % s,
+      ["CH%d" % s, "C%d" % s]) for s in (12, 13, 14, 15)] + [
+    ("dracula", "Boss: Dracula", ["DRA"]),
+    ("death", "Boss: Death", ["DEATH"]),
+    ("astarte", "Boss: Astarte", ["ASH"]),
+    ("brauner", "Boss: Brauner", ["BRONEL", "BRN"]),
+    ("puppet", "Boss: Puppet Master", ["PAPPET", "PAPET"]),
+    ("others", "Other enemies and bosses", ["*"]),
+]
+VOICE_CHOICES = [{"value": "game", "label": "The game's setting"}, {"value": "en", "label": "English"},
+                 {"value": "ja", "label": "Japanese"}]
+
+
+def voice_language():
+    """(manifest, carried files)."""
+    with open(os.path.join(VOICE_LANGUAGE_DIR, "voice_language.lua"), "rb") as f:
+        files = {VOICE_LANGUAGE_SCRIPT: f.read()}
+    rows = [{"option": o, "tags": t} for o, _, t in VOICE_ROWS]
+    files[VOICE_LANGUAGE_DATA] = json.dumps({"rows": rows}, indent=1).encode("utf-8")
+    m = {
+        "format": "hodmod", "format_version": 1, "id": "voice-language", "version": 1,   # (raise it with any change)
+        "title": "Voice language per character",
+        "summary": "English or Japanese voices for each character instead of the game's one setting: the playable "
+                   "characters, host characters (seats 12-15), the bosses with their own voices and one choice for "
+                   "all other enemies. Character Select's voices follow it too. \"The game's setting\" follows the "
+                   "game. Getsu Fuma and Axe Armor have no voices. A host character needs its mod's Japanese voices "
+                   "for Japanese; without them it is silent, as with the game's Japanese setting. Each machine plays "
+                   "its own choice online. Needs the HoD proxy that comes with these tools.",
+        "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
+        "needs": ["behaviour"],
+        "builds": [{"name": b, "family": "wrexxial", "tested": b in VOICE_LANGUAGE_TESTED}
+                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "options": [{"id": o, "label": label, "default": "game", "choices": VOICE_CHOICES}
+                    for o, label, _ in VOICE_ROWS],
+        "behaviour": {"api": 1, "families": ["wrexxial"],
+                      "scripts": [{"id": "voice-language", "lua": VOICE_LANGUAGE_SCRIPT}],
+                      "data": {"voices": VOICE_LANGUAGE_DATA, "options": {"computed": "options"}}},
         "groups": [],
     }
     return m, files
@@ -2997,6 +3025,30 @@ def hitbox_overlay(exe, content=None):
     return hitbox_overlay_manifest(hitbox_overlay_overlays(read)), files
 
 
+# ---------------------------------------------------------------- pad-message-box: the pad on the runtime's message boxes
+# The recomp runtime shows the game's message boxes (the pause menu's Exit Game "Are you sure?") as an ImGui popup that
+# only a mouse click answers. The HoD proxy's host-side feature pad-message-box (tools/hodproxy/padbox.h) lets the pad
+# answer it: A the first button (Yes), B the last (No). Nothing else; no files, no game code.
+PAD_MESSAGE_BOX_TESTED = {WREXXIAL_060}   # (game check 2026-12-05: Exit Game box, B No, A Yes, on our source build)
+
+
+def pad_message_box():
+    return {
+        "format": "hodmod", "format_version": 1, "id": "pad-message-box", "version": 1,   # (raise it with any change)
+        "title": "Gamepad on message boxes",
+        "summary": "Lets the gamepad answer the message boxes the game shows in its own window, such as the pause "
+                   "menu's Exit Game \"Any unsaved data will be lost. Are you sure?\": A picks Yes (the first button) "
+                   "and B picks No (the last one), with no mouse. Needs the HoD proxy that comes with these tools; an "
+                   "XInput pad (Xbox-style, or one Steam Input shows as one).",
+        "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",
+        "needs": ["pad-message-box"],
+        "builds": [{"name": b, "family": "wrexxial", "tested": b in PAD_MESSAGE_BOX_TESTED}
+                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "features": [{"id": "pad-message-box", "families": ["wrexxial"]}],
+        "groups": [],
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dojutsu", default=os.path.join(ROOT, r"runtime\release\HarmonyRecomp-windows-amd64\harmonyrecomp.exe"))
@@ -3019,7 +3071,7 @@ def main():
                          "pin the art made from it (never carried)")
     ap.add_argument("--only", choices=("charlotte-jump-kick", "yoko-dive-kick", "charlotte-triple-jump", "sound-heap",
                                        "collision-shapes", "time-limit", "survival-arena", "music-zones", "hitbox-overlay",
-                                       "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies"),
+                                       "voice-language", "pad-message-box", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies"),
                     help="build just this mod (each build rewrites its file, with a new time inside)")
     ap.add_argument("--jump-boots", action="store_true",
                     help="collision-shapes: build it with Jump Boots (needs a HoD proxy with the behaviour engine and "
@@ -3056,7 +3108,7 @@ def main():
         print("stage-list-99.hodmod", len(data), "bytes,", sum(len(g["writes"]) for g in m["groups"]), "writes")
     makers = {"charlotte-jump-kick": lambda: charlotte_jump_kick(a.game_data),
               "yoko-dive-kick": lambda: yoko_dive_kick(a.wrexxial, a.content),
-              "charlotte-triple-jump": lambda: (charlotte_triple_jump(), None),
+              "charlotte-triple-jump": charlotte_triple_jump,
               "sound-heap": lambda: (sound_heap(), None),
               "collision-shapes": lambda: collision_shapes(a.wrexxial, a.content, a.jump_boots or a.speed_boots or JUMP_BOOTS_IN_MOD,
                                                            a.kinds or KINDS_IN_MOD),
@@ -3064,6 +3116,8 @@ def main():
               "survival-arena": lambda: (survival_arena(), None),
               "music-zones": music_zones,
               "hitbox-overlay": lambda: hitbox_overlay(a.wrexxial, a.content),
+              "pad-message-box": lambda: (pad_message_box(), None),
+              "voice-language": voice_language,
               "glyphs": lambda: glyphs(a.wrexxial, a.content, a.ooe),
               "shield-rod": lambda: shield_rod(a.wrexxial, a.content, a.sotn),
               "familiars": lambda: familiars(a.wrexxial, a.content, a.sotn),

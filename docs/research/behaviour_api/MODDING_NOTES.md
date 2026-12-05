@@ -128,7 +128,7 @@ Each folder has `behaviour.txt` (the manifest), the script, and `settings.json` 
   Loader serves); the proxy loads the bank with every stage. `hod.sound(cue, x, y)` plays a cue at world (x, y) and
   returns false when the cue isn't loaded. At most 16 a frame.
 - **Attacks:** `hod.strike{owner = p, x, y, hw, hh, power}` makes an attack area the game resolves like its own
-  (optional `elements`, `repeat` (the game's repeat-hit window, s), `key` 0-3 (strikes with one key share a target's
+  (optional `elements`, `repeat` (the game's repeat-hit window, s), `key` 0-127 (strikes with one key share a target's
   repeat immunity), `life` (s, default 0.12; write `["repeat"] = s`, repeat is a Lua keyword), `regions = true` for a large area clipped to the stage). Only this
   machine's live player can own one, so the damage happens once, on the caster's machine. `power` is the damage the
   game takes: apply your own formula first (SotN's spells: P + (P/64 + 0.25) x `p.int`). At most 768 live per mod.
@@ -163,7 +163,9 @@ Each folder has `behaviour.txt` (the manifest), the script, and `settings.json` 
   `hod.enemy_move`), `0, 0, "wait"` while it pauses at a point, `0, 0, "end"` when a "once" path is over, or nil
   (no path). Each call is one frame of the path: call it once a think. `speed` px/s (0 or left out: the path's own);
   `flying`: toward the point up and down too. WASM: `enemy_path(e, speed, flying, dst) -> 1 walk / 0 wait / 2 end /
-  -1 none`, vx and vy as two f64 at dst.
+  -1 none`, vx and vy as two f64 at dst. **Set the picture yourself:** the path only moves the enemy, so when the
+  state changes to "walk" play your walk (`hod.enemy_sprite(e, {anim = WALK})`, WASM `enemy_sprite(e, 1, WALK, 0,
+  0, 0)`) and on "wait" / "end" your stand, or it slides in its last picture. A flying enemy may keep flapping.
 - `hod.floor_push`, `hod.wall`, `hod.sound` and `hod.vars(e)` work inside a think handler.
 - **Your own death sequence:** `hod.on("dying", fn(e), {filter = {enemy = "pworm"}})` runs once, at the first frame
   after the enemy's death starts. Answer `{sequence_ticks = n}` (a whole number, 0 to 1800): for n frames the

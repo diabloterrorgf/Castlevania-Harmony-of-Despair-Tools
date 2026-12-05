@@ -1,0 +1,21 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-debug-inspect",
+ "uuid": "952995af-1038-4add-88cd-c1e093e2bec6",
+ "version": 1,
+ "title": "Example: inspecting a script mod",
+ "summary": "Example for mod makers: lists a player's fields (hod.debug.fields), a character module's hooks on this build (hod.debug.hooks), what each handler costs (hod.debug.stats, hod.debug.mark / measure) and the mod's net messages (hod.debug.net) in the mod log; a test runs it offline with `hodtools test`. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
+ }
+}

@@ -76,7 +76,7 @@ def test_file():
     arr = b"[1]"
     hd = json.dumps({"format": 1, "data_version": 0, "data_bytes": 3, "crc32": ms.crc(1, 0, arr)}).encode()
     check(raises(ms.StoreError, ms.decode, hd + b"\n" + arr), "the data must be an object")
-    check(raises(ms.StoreError, ms.encode, {"k": "x" * (ms.DATA_MAX + 1)}), "64 KB cap")
+    check(raises(ms.StoreError, ms.encode, {"k": "x" * (ms.DATA_MAX + 1)}), "1 MB cap")
     # (a vector for the proxy brief: the same bytes must give the same check there)
     v = b'{"rod_level":4,"seen_intro":true,"kills":{"bone_pillar":12}}'
     check(ms.crc(1, 2, v) == "%08x" % (zlib.crc32(b"1:2:" + v) & 0xFFFFFFFF), "vector")
@@ -297,6 +297,11 @@ def test_list_and_actions(tmp, root):
     check(raises(ms.StoreError, ms.import_stores, root2, bare, running=NO), "a bare store.json needs mod and profile")
     ms.import_stores(root2, bare, u=U2, xuid=X, running=NO)
     check(ms.load(ms.store_dir(root2, U2, X))[1]["value"] == {"solo": 1}, "bare import")
+    put(bare, ms.encode({"k": "x" * (ms.OLD_DATA_MAX + 10)}))
+    check(raises(ms.StoreError, ms.import_stores, root2, bare, u=U2, xuid=X, running=NO, big=False),
+          "a store past 64 KB is refused for a proxy without hodstores 3")
+    check(ms.import_stores(root2, bare, u=U2, xuid=X, replace=True, running=NO)["imported"] == 1,
+          "... and taken by a proxy with it")
     put(bare, b"bad")
     check(raises(ms.StoreError, ms.import_stores, root2, bare, u=U2, xuid=X, running=NO), "a damaged import is refused")
     evil = os.path.join(tmp, "evil.zip")

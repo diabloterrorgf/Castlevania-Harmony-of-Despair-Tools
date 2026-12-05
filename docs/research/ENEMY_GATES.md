@@ -72,7 +72,9 @@ that sends, syncs online and opens is the game's own code.
 How to make "door opens when these enemies are beaten": place the enemies, type the same group in each one's "Opens
 switch groups"; place an enemySwitch anywhere, "When its enemy dies" = send on, "Waits for" = that group; Link tool:
 the switch, then the door (or a mirror with Behaviour "off until switched on"). Several doors can hang under one
-switch; one enemy can be in several groups.
+switch; one enemy can be in several groups. The example level Group Switch Example
+(examples/levels, made by examples/build_group_switch_example.py; the editor adds it to projects/ once) shows both:
+a group door and a switched mirror.
 
 ## 3. Not covered
 - Other gimmicks that ignore 522/521 (see the editor's TRIG_ACCEPTS) don't react, as with any switch.

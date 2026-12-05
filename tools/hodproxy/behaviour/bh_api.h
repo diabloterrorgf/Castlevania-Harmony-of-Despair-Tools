@@ -27,6 +27,7 @@
 #include "bh_wasm.h"
 #include "bh_store_api.h"
 #include "bh_colview.h"   // (the debug view's capture table, namespace bhcv)
+#include "../padmap.h"     // (padmap::reads: hod.key's pad buttons follow the copy's pad option)
 
 namespace bh {
 
@@ -51,6 +52,11 @@ static int api_motion_map(lua_State* L);
 static int api_facing(lua_State* L);
 static int api_is_replay(lua_State* L);
 static int api_set(lua_State* L);
+// hod.debug.record's hooks (bh_record.h, below): a handler run begins / ends, a field read, the game's answer
+static void rec_event(Mod& m, uint8_t ev, const EmitArg* a, int n);
+static void rec_event_end(Mod& m);
+static void rec_read_top(lua_State* L, uint64_t h, const char* name, size_t n);
+static void rec_read(Mod& m, uint64_t h, const char* name, size_t n, int ty, double v);
 static bool char_name_ok(const Mod& m, lua_State* L, int idx) {
   if (lua_type(L, idx) != LUA_TSTRING) return false;
   for (int i = 0; i < m.nchars; i++)
@@ -468,6 +474,7 @@ static int lm_emit_run(LuaMod* lm, uint8_t ev, const EmitArg* args, int nargs, E
   bool prev_open = lm->reg_open;
   int ran = 0;
   bool failed = false;
+  if (n) rec_event(*lm->mod, ev, args, nargs);   // (hod.debug.record: bh_record.h)
   for (int k = 0; k < n && !lm->mod->off.load(); k++) {
     int i = idx[k];   // (a registration before it shifts the array: find it again by its seq)
     if (i >= lm->nhandlers || lm->handlers[i].seq != seq[k])
@@ -500,6 +507,7 @@ static int lm_emit_run(LuaMod* lm, uint8_t ev, const EmitArg* args, int nargs, E
       if (ev == EV_STAGE_START && r != ENTRY_DECLARED) lm_fail_closed(lm, "a stage_start handler was stopped");
     }
   }
+  if (n) rec_event_end(*lm->mod);
   lm->emit_failed = failed;   // (after the loop: a nested emit inside a handler set it for its own run)
   return ran;
 }
@@ -651,6 +659,10 @@ enum MpSource : uint8_t { MPS_OTHER = 0, MPS_HIT, MPS_CURSE, MPS_ITEM, MPS_HEART
 #include "bh_inputsup.h"   // (DSS: hod.input.suppress)
 #include "bh_solid.h"   // (Dana's request 1: hod.solid_box, hod.solid_clear, hod.cell)
 #include "bh_debugview.h"   // (the debug view: hod.key, hod.collision_boxes, hod.cells, hod.cell_runs, hod.cell_mask)
+#include "bh_debugdraw.h"   // (debug mode's draws: hod.debug.box, line, point, text, watch)
+#include "bh_trace.h"   // (hod.trace: fields of a player each update into the log)
+#include "bh_record.h"   // (hod.debug.record: events, arguments and reads of a player into the log)
+#include "bh_debugx.h"   // (hod.debug.fields, hooks, stats, mark / measure, net: follow-up B part 7)
 
 // --- the other Lua calls ----------------------------------------------------------------------------------------------
 
@@ -1523,7 +1535,7 @@ static void api_open_lua(lua_State* L) {
                                   {"damage_rule", api_damage_rule}, {"attack_rule", api_attack_rule},
                                   {"modifier", api_modifier}, {"set_modifier", api_set_modifier},
                                   {"withdraw", api_withdraw}, {"rule_uses", api_rule_uses},
-                                  {"body_override", api_body_override}, {"get", api_get},
+                                  {"body_override", api_body_override}, {"get", api_get}, {"trace", api_trace},
                                   {"heal", api_heal}, {"add_mastery", api_add_mastery}, {"equip", api_equip},
                                   {"drain_hp", api_drain_hp}, {"clear_enemy_shots", api_clear_enemy_shots},
                                   {"skill_power", api_skill_power}, {"sprite", api_sprite},
@@ -1535,10 +1547,11 @@ static void api_open_lua(lua_State* L) {
                                   {"stage_size", api_stage_size}, {"camera", api_camera}, {"bytes", api_bytes},
                                   {"sound", api_sound}, {"sound_bank", api_sound_bank},
                                   {"music", api_music}, {"music_now", api_music_now}, {"stage", api_stage},
+                                  {"voice_language", api_voice_language},
                                   {"strike", api_strike}, {"strike_touched", api_strike_touched},
                                   {"guard_box", api_guard_box}, {"nearest_enemy", api_nearest_enemy},
                                   {"body_history", api_body_history}, {"menu_text", api_menu_text}, {"weapon_clip", api_weapon_clip}, {"anchor", api_anchor}, {"item_text", api_item_text}, {"menu_footer", api_menu_footer},
-                                  {"enemy_boxes", api_enemy_boxes}, {"owned", api_owned}, {"enemy_move", api_enemy_move}, {"enemy_kill", api_enemy_kill}, {"enemy_path", api_enemy_path},
+                                  {"enemy_boxes", api_enemy_boxes}, {"owned", api_owned}, {"saved_equip", api_saved_equip}, {"enemy_move", api_enemy_move}, {"enemy_kill", api_enemy_kill}, {"enemy_path", api_enemy_path},
                                   {"enemy_shot", api_enemy_shot}, {"shot_move", api_shot_move}, {"shot_end", api_shot_end},
                                   {"shot_place", api_shot_place}, {"shot_keep", api_shot_keep}, {"spawn_shot", api_spawn_shot},
                                   {"enemy_sprite", api_enemy_sprite}, {"shot_sprite", api_shot_sprite},
@@ -1572,7 +1585,9 @@ static void api_open_lua(lua_State* L) {
   static const luaL_Reg kNet[] = {{"send", api_net_send}, {"on", api_net_on}, {nullptr, nullptr}};
   luaL_newlib(L, kNet);
   lua_setfield(L, -2, "net");
-  static const luaL_Reg kInput[] = {{"suppress", api_input_suppress}, {nullptr, nullptr}};
+  static const luaL_Reg kInput[] = {{"suppress", api_input_suppress}, {"history", api_input_history},
+                                    {"inject", api_input_inject},     {"hold_for", api_input_hold_for},
+                                    {"release", api_input_release},   {nullptr, nullptr}};
   luaL_newlib(L, kInput);
   lua_setfield(L, -2, "input");
   lua_createtable(L, 0, (int)(sizeof kElementBits / sizeof kElementBits[0]));   // hod.elements: name -> bit
@@ -1607,7 +1622,12 @@ static void api_open_lua(lua_State* L) {
   }
   lua_setfield(L, -2, "menu_screens");
   static const luaL_Reg kDebug[] = {{"dump", api_debug_dump}, {"on", api_debug_on}, {"assert", api_debug_assert},
-                                    {nullptr, nullptr}};
+                                    {"box", api_debug_box}, {"line", api_debug_line}, {"point", api_debug_point},
+                                    {"text", api_debug_text}, {"watch", api_debug_watch},
+                                    {"record", api_debug_record}, {"fields", api_debug_fields},
+                                    {"hooks", api_debug_hooks},   {"stats", api_debug_stats},
+                                    {"mark", api_debug_mark},     {"measure", api_debug_measure},
+                                    {"net", api_debug_net},       {nullptr, nullptr}};
   luaL_newlib(L, kDebug);
   lua_setfield(L, -2, "debug");
   g_lm_format_args = api_format_args;
@@ -1635,8 +1655,10 @@ m3ApiRawFunction(wapi_log) {
     buf[k] = (c < 0x20 && c != '\t') || c == 0x7f ? ' ' : (char)c;
   }
   buf[len] = 0;
-  mod_log_script(*wm->mod, "[%s] %.3f - wasm: %s", kLevels[level], g_log_t0 ? qpc_to_ms(qpc_now() - g_log_t0) / 1000.0 : 0.0,
-          buf);
+  char cols[32];
+  log_cols(cols, sizeof cols);
+  mod_log_script(*wm->mod, "[%s] %.3f %s - wasm: %s", kLevels[level],
+          g_log_t0 ? qpc_to_ms(qpc_now() - g_log_t0) / 1000.0 : 0.0, cols, buf);
   m3ApiSuccess();
 }
 
@@ -2031,6 +2053,7 @@ m3ApiRawFunction(wapi_net_on) {
   if (!net_name_ok(name, (size_t)len)) m3ApiTrap("hod.net_on: the name must be [a-z0-9_-], 1-40 characters");
   if (const char* e = wasm_on_add(wm, EV_NET, "net", "v(ii)", fn, order, (uint16_t)net_name_tag(name, (size_t)len)))
     m3ApiTrap(e);
+  dnet_name_add(*wm->mod, name, (size_t)len);   // (hod.debug.net's lines name it)
   m3ApiReturn(1);
 }
 // answer(key_ptr, len, f64 value) -> i32: an answered event's answer, the Lua table's fields one call each (hurt:
@@ -2090,6 +2113,17 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"shared_set_str", "i(*i*i)", &wapi_shared_set_str},
                               {"shared_del", "i(*i)", &wapi_shared_del},
                               {"debug_on", "i()", &wapi_debug_on},     {"debug_assert", "v(i*i)", &wapi_debug_assert},
+                              {"debug_box", "i(FFFFiiF)", &wapi_debug_box}, {"debug_line", "i(FFFFiiF)", &wapi_debug_line},
+                              {"debug_point", "i(FFiiF)", &wapi_debug_point},
+                              {"debug_text", "i(FF*iiiF)", &wapi_debug_text},
+                              {"debug_watch", "i(*i*i)", &wapi_debug_watch},
+                              {"debug_record", "i(i*ii)", &wapi_debug_record},
+                              {"debug_fields", "i(i*i)", &wapi_debug_fields},
+                              {"debug_hooks", "i(*i*i)", &wapi_debug_hooks},
+                              {"debug_stats", "i(*i)", &wapi_debug_stats},
+                              {"debug_mark", "i(*i)", &wapi_debug_mark},
+                              {"debug_measure", "F(*i)", &wapi_debug_measure},
+                              {"debug_net", "i(i)", &wapi_debug_net},
                               {"on", "i(*iii)", &wapi_on},             {"deferred", "i(i)", &wapi_deferred},
                               {"claim_skill", "i(iiiFii)", &wapi_claim_skill},
                               {"damage_rule", "i(iiiiFiFi)", &wapi_damage_rule},
@@ -2119,6 +2153,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"bytes_len", "i(*i)", &wapi_bytes_len}, {"bytes_read", "i(*ii*i)", &wapi_bytes_read},
                               {"sound", "i(*iFF)", &wapi_sound}, {"sound_bank", "i(*i*i)", &wapi_sound_bank},
                               {"music", "i(*i)", &wapi_music}, {"music_now", "i(*i)", &wapi_music_now},
+                              {"voice_language", "i(*ii)", &wapi_voice_language},
                               {"stage", "i(*i)", &wapi_stage},
                               {"net_send", "i(i*ii)", &wapi_net_send}, {"strike", "i(iFFFFFiFiFi)", &wapi_strike},
                               {"strike_touched", "i(i)", &wapi_strike_touched},
@@ -2130,7 +2165,12 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"anchor", "i(iFFF)", &wapi_anchor},
                               {"item_text", "i(ii)", &wapi_item_text}, {"menu_footer", "i(iii)", &wapi_menu_footer},
                               {"input_suppress", "i(iii)", &wapi_input_suppress},
+                              {"input_history", "i(i*i)", &wapi_input_history},
+                              {"input_inject", "i(iii)", &wapi_input_inject}, {"trace", "i(i*ii)", &wapi_trace},
+                              {"input_hold_for", "i(iiiii*i)", &wapi_input_hold_for},
+                              {"input_release", "i(i)", &wapi_input_release},
                               {"solid_box", "i(iFFFFi)", &wapi_solid_box}, {"solid_clear", "i(iFFFF)", &wapi_solid_clear},
+                              {"solid_box_shape", "i(iFFFFii)", &wapi_solid_box_shape},
                               {"cell", "i(FF)", &wapi_cell},
                               {"ceiling_push", "F(FF)", &wapi_ceiling_push},   // (Lua/WASM parity, 2026-12-03)
                               {"key", "i(*i)", &wapi_key}, {"collision_boxes", "i(*i)", &wapi_collision_boxes},
@@ -2153,7 +2193,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"shot_sprite", "i(iiiiiFFF)", &wapi_shot_sprite},
                               {"spawn_shot", "i(iiiFFii)", &wapi_spawn_shot}, {"shot_owner", "i(i)", &wapi_shot_owner},
                               {"is_host", "i()", &wapi_is_host}, {"decl_id", "i(i*i)", &wapi_decl_id}, {"kind", "i(i)", &wapi_kind}, {"net_on", "i(*iii)", &wapi_net_on}, {"answer", "i(*iF)", &wapi_answer},
-                              {"enemy_boxes", "i(FFFFi*i)", &wapi_enemy_boxes}, {"owned", "i(iii)", &wapi_owned},
+                              {"enemy_boxes", "i(FFFFi*i)", &wapi_enemy_boxes}, {"owned", "i(iii)", &wapi_owned}, {"saved_equip", "i(ii)", &wapi_saved_equip},
                               {"has_status", "i(ii)", &wapi_has_status}, {"cure_status", "i(ii)", &wapi_cure_status},
                               {"add_status", "i(iiF)", &wapi_add_status},
                               {"cast_skill", "i(iiiiFFi)", &wapi_cast_skill}, {"soul_orb", "i(iiFF)", &wapi_soul_orb},

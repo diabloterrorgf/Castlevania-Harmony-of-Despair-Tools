@@ -1234,3 +1234,137 @@ $('own-start-go').onclick = () => ownStartGo($('own-start-go').dataset.piece || 
 $('own-start-stats').onclick = () => ownStartGo('stats');
 const _ownStartTabShow = ownTabShow;
 ownTabShow = function (tab) { _ownStartTabShow(tab); ownStartRender(); };   // eslint-disable-line no-func-assign
+
+// ---------------------------------------------------------------- "From a ROM…" (2026-12-05)
+// An enemy of a GBA or DS game from the picker's tables (hodlib/rom_enemies, server ops own_rom_*): the player's ROM is
+// taken once into this PC's store (the system's file dialog), each enemy is shown with its first frame drawn from it,
+// and Use replaces its art (frames and animations) with that enemy's, drawn from each player's own copy, never shared
+// (asked first, like Start from…). Sounds: one of the ROM's sounds (OoE: its STRM_EN_* streams by name; CotM: an m4a
+// song number) listened to and added to its Sounds list as {name, rom}.
+const OWN_ROM = { tables: [], table: '', sounds: null, tok: 0 };
+function ownRomTable() { return OWN_ROM.tables.find((t) => t.table === OWN_ROM.table) || null; }
+async function ownRomOpen(soundsFirst) {
+  const e = ownCur(); if (!e) return;
+  try { OWN_ROM.tables = (await post('/api/enemylib/own_rom_games', {})).tables || []; }
+  catch (err) { status('From a ROM: ' + err.message, true); return; }
+  const mine = e.own.rom && e.own.rom.table;
+  if (mine && OWN_ROM.tables.some((t) => t.table === mine)) OWN_ROM.table = mine;
+  else if (!OWN_ROM.tables.some((t) => t.table === OWN_ROM.table)) OWN_ROM.table = (OWN_ROM.tables.find((t) => !t.error) || {}).table || '';
+  $('rom-table').innerHTML = OWN_ROM.tables.map((t) => `<option value="${esc(t.table)}"${t.error ? ' disabled' : ''}>${esc(t.error ? t.table + ' (damaged: ' + t.error + ')' : t.label + ' · ' + t.enemies + ' enemies')}</option>`).join('');
+  $('rom-table').value = OWN_ROM.table;
+  if (!$('own-rom-dlg').open) $('own-rom-dlg').showModal();
+  await ownRomShow();
+  if (soundsFirst) $('rom-snd').scrollIntoView({ block: 'nearest' });
+}
+async function ownRomShow() {
+  const t = ownRomTable(), tok = ++OWN_ROM.tok;
+  $('rom-enemies').innerHTML = '';
+  $('rom-snd').classList.add('hidden');
+  if (!t) { $('rom-state').textContent = 'No ROM tables found'; return; }
+  $('rom-state').textContent = t.ready ? 'Your copy is here' : 'Choose your copy of the game first';
+  $('rom-state').classList.toggle('err', !t.ready);
+  $('rom-take').textContent = t.ready ? 'Choose it again…' : 'Choose your copy…';
+  let r;
+  try { r = await post('/api/enemylib/own_rom_enemies', { table: t.table }); }
+  catch (err) { if (tok === OWN_ROM.tok) $('rom-state').textContent = err.message; return; }
+  if (tok !== OWN_ROM.tok) return;
+  $('rom-enemies').innerHTML = r.enemies.map((x) => `<figure data-id="${esc(x.id)}" title="${esc(x.name + ': ' + x.frames + ' frames, ' + x.anims + ' animations' + (x.error ? ' · ' + x.error : ''))}">` +
+    (x.picture ? `<img src="${x.picture}" alt="">` : `<div class="none muted small">${x.error ? 'can\'t draw' : 'no picture yet'}</div>`) +
+    `<figcaption>${esc(x.name)}</figcaption><button type="button" class="ghost small" data-use="${esc(x.id)}"${r.ready ? '' : ' disabled'}>Use</button></figure>`).join('');
+  await ownRomSounds();
+}
+async function ownRomSounds() {
+  const e = ownCur(), t = ownRomTable();
+  const mine = e && e.own.rom && e.own.rom.table === (t && t.table);
+  $('rom-snd').classList.toggle('hidden', !t);
+  if (!t) return;
+  let s;
+  try { s = OWN_ROM.sounds = await post('/api/enemylib/own_rom_sounds', { table: t.table }); }
+  catch (err) { $('rom-snd-note').textContent = err.message; return; }
+  const strm = s.format === 'sdat-strm' || s.format === 'j2me-midi';
+  $('rom-snd-strm').classList.toggle('hidden', !strm);
+  $('rom-snd-song-l').classList.toggle('hidden', s.format !== 'm4a-song');
+  if (strm) $('rom-snd-strm').innerHTML = (s.strm || []).map((n) => `<option>${esc(n)}</option>`).join('');
+  else $('rom-snd-song').max = String(Math.max(0, (s.songs || 1) - 1));
+  for (const b of ['rom-snd-listen', 'rom-snd-add']) $(b).disabled = !s.ready || !s.format;
+  $('rom-snd-add').disabled = $('rom-snd-add').disabled || !mine;
+  $('rom-snd-note').textContent = !s.format ? 'The tools list no sounds of this game' :
+    !s.ready ? 'Choose your copy of the game to listen' :
+    !mine ? 'Use one of this ROM\'s enemies first: its sounds come from the ROM its art comes from' :
+    s.format === 'j2me-midi' ? `${(s.strm || []).length} MIDI tunes and effects of the game, by their numbers in the .jar` :
+    strm ? `${(s.strm || []).length} enemy voices and sounds of the game, by their names in the game's files` :
+    `Song numbers 0 to ${(s.songs || 1) - 1}: the game's music and its sound effects share them`;
+}
+function ownRomPick() {
+  const s = OWN_ROM.sounds || {};
+  if (s.format === 'sdat-strm' || s.format === 'j2me-midi') return $('rom-snd-strm').value;
+  const n = Math.round(+$('rom-snd-song').value);
+  return $('rom-snd-song').value === '' || !Number.isFinite(n) ? null : n;
+}
+$('own-rom-open').onclick = () => ownRomOpen(false);
+$('f-snd-rom').onclick = () => ownRomOpen(true);
+$('rom-close').onclick = () => $('own-rom-dlg').close();
+$('rom-table').onchange = () => { OWN_ROM.table = $('rom-table').value; ownRomShow(); };
+$('rom-take').onclick = async () => {
+  const t = ownRomTable(), e = ownCur(); if (!t) return;
+  $('rom-state').textContent = 'Reading your copy…';
+  let r;
+  try { r = await post('/api/enemylib/own_rom_take', { table: t.table, enemy: e ? { name: e.name, own: e.own } : null }); }
+  catch (err) { $('rom-state').textContent = err.message; $('rom-state').classList.add('err'); return; }
+  if (r.cancelled) { await ownRomShow(); return; }
+  t.ready = !!r.ready;
+  status(r.ready ? `Your ${t.label} is ready on this PC` : `Your ${t.label} could not be taken`, !r.ready);
+  await ownRomShow();
+};
+$('rom-enemies').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button[data-use]'), e = ownCur(), t = ownRomTable();
+  if (!b || !e || !t) return;
+  const name = b.closest('figure').querySelector('figcaption').textContent;
+  if (!confirm(`Use ${name} from your ${t.label} as ${e.name}'s art? This replaces its frames and animations (its pictures stay in its Art list but are no longer used); everything else stays as it is. ` +
+    'Its frames are drawn from each player\'s own copy of the game: building or installing it then needs that ROM on the PC.')) return;
+  let r;
+  try { r = await post('/api/enemylib/own_rom_use', { table: t.table, id: b.dataset.use, enemy: { name: e.name, own: e.own, sounds: e.sounds } }); }
+  catch (err) { status('From a ROM: ' + err.message, true); return; }
+  if (ownCur() !== e) return;
+  edit((x) => { x.own = r.own; if (r.sounds.length) x.sounds = r.sounds; else delete x.sounds; });
+  if ((r.dropped || []).length && typeof aiCheckSoon === 'function') aiCheckSoon(true);
+  OWN.frame = 0; OWN.anim = 0;
+  ownPics(); ownPackSoon(true); ownTabRender(); ownStartRender();
+  if (typeof renderSounds === 'function') renderSounds();
+  status(r.note);
+  await ownRomSounds();
+});
+$('rom-snd-listen').onclick = async () => {
+  const t = ownRomTable(), pick = ownRomPick(); if (!t || pick === null) return;
+  try {
+    const r = await post('/api/enemylib/own_rom_listen', { table: t.table, pick });
+    const a = $('rom-snd-audio'); a.src = r.wav;
+    await a.play();
+  } catch (err) { status('Listen: ' + err.message, true); }
+};
+$('rom-snd-add').onclick = async () => {
+  const t = ownRomTable(), e = ownCur(), pick = ownRomPick(); if (!t || !e || pick === null) return;
+  const name = $('rom-snd-name').value.trim() || (typeof pick === 'number' ? 'Song ' + pick : pick.replace(/^STRM_EN_/, '').slice(0, 24));
+  if (!SND_NAME_RE.test(name)) { status('A sound name is 1 to 24 letters, digits, spaces, _ or -', true); return; }
+  if ((e.sounds || []).length >= SND_MAX && !(e.sounds || []).some((s) => s.name.toLowerCase() === name.toLowerCase())) { status(`At most ${SND_MAX} sounds of its own`, true); return; }
+  if ((e.sounds || []).some((s) => s.name.toLowerCase() === name.toLowerCase()) && !confirm(`${e.name} has a sound "${name}" already: replace it?`)) return;
+  let r;
+  try { r = await post('/api/enemylib/own_rom_sound', { table: t.table, pick, name, enemy: { name: e.name, own: e.own, sounds: e.sounds } }); }
+  catch (err) { status('From the ROM: ' + err.message, true); return; }
+  if (ownCur() !== e) return;
+  edit((x) => { x.own = r.own; x.sounds = r.sounds; });
+  if (typeof renderSounds === 'function') renderSounds();
+  status(`Sound "${name}" added from your ${t.label}. Play it in the script with: sound "${name}"`);
+};
+// (the Art tab says which ROM its frames need; the Sounds list offers the ROM's sounds once it has one)
+const _ownRomStartRender = ownStartRender;
+ownStartRender = function () {   // eslint-disable-line no-func-assign
+  _ownRomStartRender();
+  const e = ownCur(); if (!e) return;
+  const r = e.own.rom, rom = r && (e.own.frames || []).some((x) => 'rom' in x);
+  if (rom) {
+    const label = ((r.resources || {}).sources || [{}])[0].label || r.game;
+    $('own-gameart').classList.remove('hidden');
+    $('own-gameart').textContent = `Uses frames from your ${label}. They are never shared: a level, chapter or share pack records the need, and each player chooses their own copy (in the Mod Loader).`;
+  }
+};

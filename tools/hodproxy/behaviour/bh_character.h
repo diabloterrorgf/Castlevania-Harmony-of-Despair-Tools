@@ -144,6 +144,42 @@ static int char_held_declared(int seat) {
   HostChar* c = char_of_seat(seat);
   return c ? c->nheld : 0;
 }
+// The seat's borrowed moves (spec v0.31; data, kept after a fall as the named motions are: the fallback sends a player
+// in a slot to idle anyway), n into out (at most max)
+static int char_borrows(int seat, CharBorrow* out, int max) {
+  HostChar* c = char_of_seat(seat);
+  int n = 0;
+  for (int i = 0; c && i < c->nborrow && n < max; i++) out[n++] = c->borrow[i];
+  return n;
+}
+// A setState(st) asked for while the player is in state cur: the borrowed move's remap of st when cur is one (st when
+// none applies, or the mod off)
+static int char_borrow_remap(int seat, int cur, int st) {
+  LoadedMod* m = nullptr;
+  HostChar* c = char_of_seat(seat, &m);
+  const charhost::Template* t = c ? char_template(*c) : nullptr;
+  if (!t || !c->nborrow || m->mod.off.load() || char_seat_off(seat)) return st;
+  for (int i = 0; i < c->nborrow; i++) {
+    const CharBorrow& bo = c->borrow[i];
+    if (t->slots[bo.slot] != cur) continue;
+    for (int k = 0; k < bo.nremap; k++)
+      if (bo.remap_from[k] == st && bo.remap_to[k] > 0) return bo.remap_to[k];
+    return st;
+  }
+  return st;
+}
+// How many borrowed moves the seat's character declares (they hold the template's last slots)
+static int char_borrow_count(int seat) {
+  HostChar* c = char_of_seat(seat);
+  return c ? c->nborrow : 0;
+}
+// The remap entries the seat's borrowed moves declare (the set-up installs the setState thunk for them)
+static int char_borrow_remaps(int seat) {
+  HostChar* c = char_of_seat(seat);
+  int n = 0;
+  for (int i = 0; c && i < c->nborrow; i++) n += c->borrow[i].nremap;
+  return n;
+}
 // The motion a script state's enter requests (-1: none, or the mod off)
 static int char_state_motion(int seat, int base) {
   HostChar* c = char_of_seat(seat);

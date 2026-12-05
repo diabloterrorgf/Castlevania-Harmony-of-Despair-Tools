@@ -12,6 +12,7 @@
   <span class="muted small">A player character's states, animations, boxes and sounds, read from your own game files</span>
   <span class="grow"></span>
   <select id="cv-pick" title="One of the 12 characters of the game, or a custom character from an installed game mod"></select>
+  <a href="/charbuild" class="small" title="Make a custom character from parts of the 12: one character's moves with anyone's looks, voice and stats">Build a character</a>
   <a href="/" class="small">Home</a>
 </header>
 <div id="cv-msg" class="cv-msg hidden"></div>
@@ -45,8 +46,15 @@
       <label class="sw attack"><input type="checkbox" id="cv-b-attack" checked> Attack box</label>
       <label class="sw other"><input type="checkbox" id="cv-b-other" checked> Other boxes</label>
       <label class="sw script"><input type="checkbox" id="cv-b-script" checked> Script boxes</label>
+      <label class="sw weapon" title="Box 0 of the weapon's frame: the clip the game tests for weapon hits"><input type="checkbox" id="cv-b-weapon" checked> Weapon box</label>
       <label><input type="checkbox" id="cv-pivot" checked> Pivot</label>
       <label><input type="checkbox" id="cv-mute"> Mute</label>
+    </div>
+    <div id="cv-wbar" class="cv-bar hidden">
+      <label title="A weapon this character can equip (the weapon table's character bits), drawn on the attack states 23-25">Weapon
+        <select id="cv-weapon"></select></label>
+      <select id="cv-wsprite" class="hidden" title="The row's sprite slots for this character"></select>
+      <span id="cv-wnote" class="muted small"></span>
     </div>
     <div class="cv-stage"><canvas id="cv-canvas" width="520" height="380"></canvas></div>
     <div id="cv-keys" class="cv-keys" title="The animation's keys: width = time; grey = never drawn at this frame rate"></div>

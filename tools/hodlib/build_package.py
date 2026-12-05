@@ -70,18 +70,20 @@ def compose_layer(cells, tilesets, w, h, lib_dir):
     return out
 
 
-def far_from_image(path, width, height, fit="tile"):
-    """A parallax background from any picture, sized like the stage.
+def far_from_image(path, width, height, fit="tile", pixel_art=False):
+    """A parallax background from any picture (a path, or a PIL image), sized like the stage.
 
     fit "tile": scale to the stage height and repeat across; "cover": scale and crop to fill.
+    pixel_art: scale by the nearest pixel (a ROM's layer, hodlib/romtiles.py), not smoothed.
     """
-    src = Image.open(path).convert("RGB")
+    src = (path if isinstance(path, Image.Image) else Image.open(path)).convert("RGB")
+    how = Image.NEAREST if pixel_art else Image.LANCZOS
     if fit == "cover":
         s = max(width / src.width, height / src.height)
-        im = src.resize((round(src.width * s), round(src.height * s)), Image.LANCZOS)
+        im = src.resize((round(src.width * s), round(src.height * s)), how)
         x, y = (im.width - width) // 2, (im.height - height) // 2
         return np.asarray(im.crop((x, y, x + width, y + height)).convert("RGBA"))
-    tile = src.resize((max(1, round(src.width * height / src.height)), height), Image.LANCZOS)
+    tile = src.resize((max(1, round(src.width * height / src.height)), height), how)
     out = Image.new("RGB", (width, height))
     for x in range(0, width, tile.width):
         out.paste(tile, (x, 0))
@@ -134,6 +136,60 @@ def hidden_warps(project):
                 continue
             n += len(b) >= 16 and int.from_bytes(b[12:16], "big") in HIDDEN_WARP_MAGICS
     return n
+def walls_room_notes(project, hit, w, h):
+    """Notes for cloned enemies that fly by default (enemyclone.flies_alone) and say `walls on` in their AI, placed
+    where the space around their start is smaller than the body box "walls on" gives them (enemyclone.FLY_BOX): the
+    AI engine's box check then gives no box until the enemy reaches room for one, and it flies through walls until
+    then (hodai_engine.cpp lift_step; found with a Gaibon under a low ceiling, 2026-12-05). The space: from the start
+    cell, up to the first cell with a ceiling bit (code & 2), down to the first with a floor bit (code & 1), left and
+    right to the first with a wall bit (code & 2). Only the start is looked at (the AI may say it elsewhere)."""
+    from . import enemyclone
+    import re
+    custom = {e.get("id"): e for e in project.get("custom_enemies") or [] if isinstance(e, dict)}
+    notes, seen = [], set()
+    code = lambda cx, cy: int(hit[cy * w + cx]) & 0xFF if 0 <= cx < w and 0 <= cy < h else 3
+    for mode in ("normal", "hard"):
+        for p in (project.get(mode) or {}).get("enemies") or []:
+            name = str(p.get("name") or "")
+            e = custom.get(name[1:]) if name.startswith("@") else None
+            ai = (e or {}).get("ai") or {}
+            if not e or not re.search(r"^\s*walls\s+on\b", str(ai.get("script") or ""), re.M):
+                continue
+            base = e.get("base")
+            # (an "original" copy installs no AI; only DLC clones get the engine's box: FLY_BOX)
+            if ai.get("mode") == "original" or not str(base or "").startswith("DLL_") \
+                    or not enemyclone.flies_alone(base, ai.get("mode") or "replace"):
+                continue
+            try:
+                x, y = int(p.get("x", 0)) >> 1, int(p.get("y", 0))
+            except (TypeError, ValueError):
+                continue
+            cx, cy = x // CELL, y // CELL
+            if (name, cx, cy) in seen or not (0 <= cx < w and 0 <= cy < h):
+                continue
+            seen.add((name, cx, cy))
+            l, t, r, b = enemyclone.fly_box(base)
+            up = cy
+            while up > 0 and not code(cx, up - 1) & 2:
+                up -= 1
+            down = cy
+            while down < h - 1 and not code(cx, down + 1) & 1:
+                down += 1
+            left = cx
+            while left > 0 and not code(left - 1, cy) & 2:
+                left -= 1
+            right = cx
+            while right < w - 1 and not code(right + 1, cy) & 2:
+                right += 1
+            tall, wide = (down - up + 1) * CELL, (right - left + 1) * CELL
+            if tall < b - t or wide < r - l:
+                notes.append("%s (x %d, y %d) says `walls on`, but its body (%d x %d px) doesn't fit in the space "
+                             "where it starts (%d x %d px): it gets no walls until it reaches room for its body, and "
+                             "flies through walls until then" % (e.get("name") or name[1:], x, y, r - l, b - t, wide,
+                                                                 tall))
+    return notes
+
+
 def shape_table(project):
     """The level's shape table cleaned: [{"room", "code", "mod", "shape"}] sorted by (room, code), each (room, code)
     once; [] when it has none."""
@@ -645,11 +701,22 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
         os.makedirs(os.path.join(dst, sub), exist_ok=True)
     open(os.path.join(dst, "000info", "package%02d.dat" % pkg), "wb").write(b"PackageInfo\r\n")
 
+    for key in tilesets:   # (a ROM tileset a share pack brought whose picture this PC couldn't make: see-through tiles)
+        if key.startswith("custom:") and os.path.exists(tilesets_mod.path(key[7:], tilesets_mod.ROM_PLACEHOLDER)):
+            raise ValueError("tileset %s is made from a ROM this PC doesn't have yet: pick the ROM in Tilesets, "
+                             "From a ROM, then Rebuild" % key[7:])
     for layer, cells in (("fg", fg), ("bg", bg)):
         img = compose_layer(cells, tilesets, w, h, lib_dir)
         tex = dds.encode_argb(img, mips=2)
         arc = write_arc([("data/stage/%s_%s.dds" % (stage, layer), tex)])
         open(os.path.join(dst, "data", "arc", "%s_%s.arc" % (stage, layer)), "wb").write(arc)
+    # Tiles and a far background from the player's own ROMs (romtiles.py): which cells they are and their recipes, so
+    # an exported chapter leaves the art out and the player's own ROM draws it on install
+    from . import romtiles
+    rom_info = romtiles.package_info(project, {"fg": fg, "bg": bg}, w, h, tilesets_mod.load_meta)
+    if rom_info:
+        with open(os.path.join(dst, romtiles.PACKAGE_FILE), "w", encoding="utf-8") as f:
+            json.dump(rom_info, f)
 
     grid = Hit2(w, h, [hit[r * w:(r + 1) * w].tolist() for r in range(h)], [])
     open(os.path.join(dst, "data", "stage", stage + "_hit.hit2"), "wb").write(grid.serialize(recompute_rooms=True))
@@ -678,7 +745,15 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
             open(os.path.join(dst, "data", "stage", f), "wb").write(make_set(q, mode))
 
     far_path = os.path.join(dst, "data", "stage", stage + "_far.dds")
-    if project.get("far_image"):
+    if project.get("far_rom"):   # (a ROM layer as the far background: drawn from this PC's ROM, romtiles.py)
+        try:
+            pic = romtiles.render(project["far_rom"])
+        except romtiles.RomTilesError as e:
+            raise ValueError("far background: %s" % e) from None
+        img = far_from_image(Image.fromarray(pic, "RGBA"), w * CELL, h * CELL, project.get("far_fit", "tile"),
+                             pixel_art=True)
+        open(far_path, "wb").write(dds.encode_dxt1(img))
+    elif project.get("far_image"):
         img = far_from_image(os.path.join(library.ROOT, project["far_image"]), w * CELL, h * CELL,
                              project.get("far_fit", "tile"))
         open(far_path, "wb").write(dds.encode_dxt1(img))
@@ -782,6 +857,7 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
         shutil.rmtree(backup, ignore_errors=True)
     open(os.path.join(hdr_dir, content_id + ".header"), "wb").write(hdr)
     removed, warnings = [], list(ce_notes)
+    warnings += [n for n in walls_room_notes(project, hit, w, h) if n not in warnings]
     test_copy = project.get("id") == chapterpack.EDITOR_TEST_ID   # (Play's copy: the level's own install stays)
     if test_copy:   # (copies Play made in other packages before package 31 was kept for it)
         for folder in _editor_folders():

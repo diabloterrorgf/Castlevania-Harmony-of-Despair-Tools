@@ -23,7 +23,7 @@
 // class's vtable whose think and first-update slots are ours ("bcx", below). The original classes, their vtables and
 // their objects are never changed.
 //
-// And it runs the game mod Extended collision (half and quarter blocks) when HOD_COLLSHAPES=1 is set for a start
+// And it runs the engine kind collision_shapes (mods' own collision shapes) when a start's kind file names any
 // ("extended collision", below; collshapes.h): Wrexxial v0.6.0 only, after a boot self-check.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -43,12 +43,17 @@
 #include "../enemyai/hodai_sound.h" // (custom enemies' own sounds: their banks, loaded once a stage, cues by name)
 #include "modlines.h"               // (modules.txt rules across lines: the shot-module pool, names, slots)
 #include "collshapes.h"             // (the game mod Extended collision: half and quarter blocks)
+#include "gameport.h"               // (HOD_GAME_PORT, copyopts.h: two copies of the game on one PC)
+#include "padmap.h"                 // (HOD_PAD: each copy its own pad)
+#include "audiodev.h"               // (HOD_AUDIO_DEVICE: each copy its own output device)
+#include "instance.h"               // (HOD_INSTANCE / _DIR: several instances from one game folder)
 #include "hubmasks.h"               // (AOB-style fingerprints of the checked game functions, 0.5.1)
 // (enemy patrol paths, enemypaths.h: set once its file loads with rows; an AI's `move path` (hodai_exe.h move 9, through
 // bcx_services) and the behaviour API's hod.enemy_path ask them. path_step: one frame along the path of a recorded
 // object, its velocity (px/s) in vx / vy: 1 moving, 0 waiting at a point, 2 a "once" path ended, -1 no path)
 static int (*g_ep_path_step)(uint8_t* b, uint32_t obj, double speed, bool fly, double* vx, double* vy) = nullptr;
 static int (*g_ep_path_has)(uint8_t* b, uint32_t obj) = nullptr;
+static int (*g_ep_path_anim)(uint8_t* b, uint32_t obj, int k) = nullptr;   // (path_step's picture: hodai_exe.h)
 #define BH_ENEMY_PATH_STEP g_ep_path_step   // (hod.enemy_path asks it: bh_game_api.h)
 #ifdef HOD_FEATURE_BEHAVIOUR
 #include "behaviour/bh_engine.h"    // (the behaviour engine: Lua + WebAssembly mods; runs only with HOD_BEHAVIOUR set)
@@ -193,11 +198,10 @@ static bool g_runtime_match;
 #ifdef HOD_FEATURE_HUB
 // Marks for the tools (as redirects.h's "hodredirects 1"): a hub build that accepts the fixed modules.txt lines below
 // holds these bytes whole (hodlib/playerhost and cotmkit look for them). Logged once at start, so they stay linked.
-// Both player marks stay: the first tells older tools that seat 12 (Nathan) is accepted, the second that all four
+// Both player marks stay: the first tells older tools that seat 12 is accepted, the second that all four
 // character seats are (data/player/dlltest12.dll .. dlltest15.dll, CHARACTER_SLOTS_DESIGN §4).
-static const char kMarkPlayerModule[] = "hodplayermodule dlltest12";        // (Nathan's player module line)
+static const char kMarkPlayerModule[] = "hodplayermodule dlltest12";        // (seat 12's player module line)
 static const char kMarkPlayerSeats[] = "hodplayermodule dlltest12-15";      // (the four seats' player module lines)
-static const char kMarkShotModules[] = "hodshotmodules cotm";          // (older tools: the seven Catacombs names; K8 drops it)
 static const char kMarkShotModules2[] = "hodshotmodules 2";            // (any dll/shot/dllshot<3-12 of a-z 0-9>.dll line)
 // The shot-module pool (modlines.h): dll/shot/dllshot<1-24 of a-z 0-9>.dll, a clone line's optional fourth field (its
 // clone slot), one name or slot offered twice refused, at most this many shot modules (keep it modlines::kShotPool).
@@ -238,8 +242,8 @@ static void read_modules(HMODULE runtime, const char* runtime_name) {
   char* line = line_buf.data();
   std::vector<Module> mods;
 #ifdef HOD_FEATURE_HUB
-  logf("modules: extra lists: %s, %s, %s, %s, %s, %s", kMarkPlayerModule, kMarkPlayerSeats, kMarkShotModules, kMarkShotModules2,
-       kMarkShotModules3, kMarkShotPool);
+  logf("modules: extra lists: %s, %s, %s, %s, %s", kMarkPlayerModule, kMarkPlayerSeats, kMarkShotModules2, kMarkShotModules3,
+       kMarkShotPool);
 #endif
   while (fgets(line, (int)line_buf.size(), f)) {
     size_t l = strlen(line);
@@ -470,12 +474,20 @@ static bool menu_step_due(MenuStep& s, uint8_t* base) {
 
 static void base_clones_sync(void* ctx, uint8_t* base);
 static void cs_stage_enter(uint8_t* base);   // (the engine kind collision_shapes: this stage's code table)
+#if defined(HOD_FEATURE_HUB) && defined(HOD_FEATURE_BEHAVIOUR)
+namespace roster {
+static void stage_enter(void* ctx, uint8_t* base);   // (roster.h: the room's holders come in before the stage loads)
+}
+#endif
 
 // H5, the stage task's enter: the menus are done for this game session; the base-game clones' class names are added
 // (always installed, also without fast play: the fast-play part is gated by g_fast as before)
 static void h_stage_enter(void* ctx, uint8_t* base) {
   if (g_fast && !g_menus_done) logf("fastplay: the stage started: menu steps off");
   g_menus_done = true;
+#if defined(HOD_FEATURE_HUB) && defined(HOD_FEATURE_BEHAVIOUR)
+  roster::stage_enter(ctx, base);   // (online: a swap the room made, before the stage loads its modules and files)
+#endif
   cs_stage_enter(base);   // (before the game's enter: the stage loads in the task's next updates)
   base_clones_sync(ctx, base);
   o_stage_enter(ctx, base);
@@ -2772,6 +2784,7 @@ static hodexe::Services bcx_services() {
   s.say = bcx_say;
   s.path_step = g_ep_path_step;   // (enemy patrol paths: `move path`, null without a path file)
   s.path_has = g_ep_path_has;
+  s.path_anim = g_ep_path_anim;
   if (g_bcx.show_ok) s.spr_show = g_bcx.spr_show;   // (else the zombie's body is not shown at a mode-2 start)
   // format 2 (else each does nothing / answers 0)
   if (g_bcx.sound_ok) s.sound = g_bcx.sound;
@@ -4161,9 +4174,9 @@ static void base_clones_sync(void* ctx, uint8_t* base) {
 }
 
 // ---------------------------------------------------------------------------------------------------- extended collision
-// The game mod Extended collision (half and quarter blocks, cell codes 0x11-0x16; docs/research/COLLISION_SHAPES.md),
-// only when HOD_COLLSHAPES=1 is in the game's environment (the Mod Loader's start and Play set it; without it nothing
-// here runs and nothing is logged). At boot (install_hooks, before any guest thread runs): the host functions of the
+// The engine kind collision_shapes (mods' own cell shapes; docs/research/COLLISION_SHAPES.md), only when the start's
+// kind file kinds\collision_shapes.txt is there (the Mod Loader writes it from the mods that declare shapes; without
+// it nothing here runs and nothing is logged). At boot (install_hooks, before any guest thread runs): the host functions of the
 // cell read and the four probes, and the three game functions the ports call, are fingerprinted (size and FNV-1a 64,
 // raw or AOB-style: hubmasks.h; a differing build logs "collshapes: warning: ..." and goes on, 0.5.1); the ports must
 // equal them for every code and in-cell position (collshapes::selfcheck, on scratch memory of its own; this decides);
@@ -4188,15 +4201,16 @@ static const CsFunc kCsFuncs[8] = {
 // ---- the engine kind collision_shapes (spec v0.28 B, C, F; plan §8): HOD_FEATURE_DATA\kinds\collision_shapes.txt,
 // read in the collision boot (cs_prepare, before the self-check and the patch), whether or not HOD_BEHAVIOUR lists a
 // mod. A good file turns the ports on with one code table per stage of the start's chapters; the stage enter publishes
-// that stage's table (or none: stock). Without the file, the one-release legacy switch HOD_COLLSHAPES=1 runs
-// Enhanced Level Editor Features' six blocks at 0x11-0x16 in every stage. A bad file: the kind off (one log line).
+// that stage's table (or none: stock). Without the file nothing runs (the proxy holds no shapes of its own; the old
+// switch HOD_COLLSHAPES=1 is gone: the Mod Loader turns a manifest's old feature into kinds). A bad file: the kind
+// off (one log line).
 // The mark below tells the Mod Loader this build runs kinds (kinds.PROXY_MARK); it is also logged, so it stays.
 static const char kKindsMark[] = "hodkinds 1";
 static const char kKindsMark2[] = "hodkinds 2";   // (v2 bodies, free heights: COLLISION_SHAPES.md §7; kinds.PROXY_MARK2)
 static const char kKindsMark3[] = "hodkinds 3";   // (pure: shapes, made by a cell_height function: kinds.PROXY_MARK3)
 static const char kKindsMark4[] = "hodkinds 4";   // (one-way walls and ceilings: ONE_WAY_COLLISION.md §2; kinds.PROXY_MARK4)
 static collshapes::Set g_kinds;   // (immutable once the ports are on; its tables live for the whole start)
-static int g_cs_mode;             // 0 off, 1 the legacy six, 2 the kind file
+static int g_cs_mode;             // 0 off, 2 the kind file (1 was the retired legacy switch)
 static bool g_cs_on;   // (the collision ports' jumps are in: the hub ends those functions' chains in its ports)
 
 static std::wstring kinds_file(const wchar_t* name) {   // <HOD_FEATURE_DATA>\kinds\<name>, or empty
@@ -4207,26 +4221,17 @@ static std::wstring kinds_file(const wchar_t* name) {   // <HOD_FEATURE_DATA>\ki
   while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
   return p + L"\\kinds\\" + name;
 }
-static bool cs_legacy_env() {
-  wchar_t v[8];
-  DWORD n = GetEnvironmentVariableW(L"HOD_COLLSHAPES", v, 8);
-  return n == 1 && v[0] == L'1';
-}
 static bool cs_file_there() {
   std::wstring p = kinds_file(L"collision_shapes.txt");
   return !p.empty() && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
-static bool cs_wanted() { return cs_file_there() || cs_legacy_env(); }
+static bool cs_wanted() { return cs_file_there(); }
 
-// Reads the kind file (or takes the legacy six) into g_kinds; sets g_cs_mode. Logs a refused file.
+// Reads the kind file into g_kinds; sets g_cs_mode. Logs a refused file.
 static void cs_prepare() {
   g_cs_mode = 0;
   std::wstring p = kinds_file(L"collision_shapes.txt");
-  if (p.empty() || GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
-    if (cs_legacy_env()) collshapes::legacy_kinds(g_kinds), g_cs_mode = 1;
-    return;
-  }
-  if (cs_legacy_env()) logf("kinds: warning: collision_shapes: HOD_COLLSHAPES=1 is ignored (the kind file decides)");
+  if (p.empty() || GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) return;
   HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   LARGE_INTEGER sz{};
   if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &sz) || sz.QuadPart > (16 << 20)) {
@@ -4268,7 +4273,7 @@ static bool stage_name_at_enter(uint8_t* base, char* out, size_t n) {
   return i > 0;
 }
 static void cs_stage_enter(uint8_t* base) {
-  if (g_cs_mode != 2 || !g_cs_on) return;   // (off, or the legacy six: one table for every stage, published at boot)
+  if (g_cs_mode != 2 || !g_cs_on) return;   // (off)
   char name[40];
   bool named = stage_name_at_enter(base, name, sizeof name);
   const collshapes::Table* t = named ? g_kinds.find(name) : nullptr;
@@ -4338,11 +4343,7 @@ static void collshapes_boot() {
   g_cs_on = true;
   logf("collshapes: on (self-check: %llu comparisons equal in %u ms; the cell read and the four probes run the ports; "
        "%d of the 5 jumps span two pages)", (unsigned long long)n, ms, spans);
-  if (g_cs_mode == 1) {   // (the legacy six: every stage)
-    collshapes::g_table = g_kinds.find("");
-    logf("collshapes: legacy switch HOD_COLLSHAPES=1 (%s): Enhanced Level Editor Features' six blocks at 0x11-0x16 in "
-         "every stage", kKindsMark);
-  } else {
+  {
     int used = 0;
     for (const auto& st : g_kinds.stages) used += st->t.nshapes;
     logf("kinds: collision_shapes on (%zu shapes, %zu stage tables, %d stage shapes; %s, %s, %s, %s; each table at "
@@ -4367,6 +4368,7 @@ static void collshapes_boot() {
 // ---------------------------------------------------------------------------------------------------- features hub
 // Game features as ordered hook chains on the game's functions (CVHDmods plan M4; hub builds: hub.h, features.h)
 #include "hub.h"
+#include "padbox.h"   // (pad-message-box: a host-side feature of the runtime's message box, no guest hook)
 // (enemy patrol paths, enemypaths.h: a base-game class's copied vtable, the Enemy Maker copies' with settings; 0: none)
 static uint32_t ep_copy_vtable(const char* cls) {
   for (int c = 0; c < kNumBase; c++)
@@ -4444,7 +4446,7 @@ static const char* hub_implied_base() {
 
 static void install_hooks() {
   const char* who = g_fast ? "fastplay" : "baseclones";
-  cs_prepare();   // (the kind file collision_shapes.txt, or the legacy switch HOD_COLLSHAPES=1)
+  cs_prepare();   // (the kind file collision_shapes.txt)
   const bool cs = g_cs_mode != 0;
 #ifdef HOD_FEATURE_BEHAVIOUR
   bh::boot([](const char* line) { logf("%s", line); });   // (HOD_BEHAVIOUR unset: returns at once)
@@ -4613,6 +4615,9 @@ static void patch_exe() {
       }
       read_modules(runtime, name);
       g_runtime = runtime;
+#ifdef HOD_FEATURE_HUB
+      if (hub::named(padbox::kId)) padbox::install(runtime, &logf);   // (the runtime's message box answers the pad)
+#endif
 #ifdef HOD_FEATURE_REDIRECTS
       redirects::install(runtime);   // (HOD_REDIRECTS set: its import slots now; the table on the first call)
 #endif
@@ -4669,7 +4674,17 @@ static __declspec(noinline) BOOL proxy_attach(HINSTANCE h) {
   bool game = !_wcsicmp(exe_name, L"harmonyrecomp.exe");
   if (exe_name != g_dir) g_dir[exe_name - g_dir] = 0;
   std::wstring mods = std::wstring(g_dir) + L"hodmods";
+  if (game) mods = instance::log_folder(mods);   // (HOD_INSTANCE_DIR: this instance's own log)
   if (game && GetFileAttributesW(mods.c_str()) != INVALID_FILE_ATTRIBUTES) {
+    // the last 5 starts' logs are kept (v0.20 A): hodproxy.log is this start's, hodproxy.1.log the one before, up to
+    // hodproxy.4.log (four renames; a failed one only loses the oldest). Without a hodproxy.log nothing moves: Play's
+    // fast start (enemyproxy.py rotate_proxy_logs) has already shifted them the same way.
+    bool have = GetFileAttributesW((mods + L"\\hodproxy.log").c_str()) != INVALID_FILE_ATTRIBUTES;
+    for (int k = 3; have && k >= 0; k--) {
+      std::wstring from = mods + (k ? std::wstring(L"\\hodproxy.") + wchar_t(L'0' + k) + L".log" : L"\\hodproxy.log");
+      std::wstring to = mods + L"\\hodproxy." + wchar_t(L'0' + k + 1) + L".log";
+      MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
     g_log = _wfopen((mods + L"\\hodproxy.log").c_str(), L"w");
   }
   logf("hodproxy 2 (dxgi.dll proxy for HarmonyRecomp enemy modules; base clones with AI engine %d)", hodexe::kEngine);
@@ -4680,6 +4695,10 @@ static __declspec(noinline) BOOL proxy_attach(HINSTANCE h) {
   if (game) {
     arm_fastplay();
     patch_exe();
+    gameport::install(GetModuleHandleW(nullptr), g_dir, &logf);   // (its own exe import slots; no feature hub)
+    padmap::install(GetModuleHandleW(L"rexruntime.dll"), g_dir, &logf);   // (HOD_PAD: rexruntime's GetProcAddress slot)
+    audiodev::install(GetModuleHandleW(L"rexruntime.dll"), g_dir, &logf);   // (HOD_AUDIO_DEVICE: its CoCreateInstance slot)
+    instance::install(GetModuleHandleW(nullptr), GetModuleHandleW(L"rexruntime.dll"), g_dir, &logf);   // (after patch_exe: chains the redirects' _Fiopen)
   }
   return TRUE;
 }

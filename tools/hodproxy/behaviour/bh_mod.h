@@ -16,6 +16,7 @@
 #include "bh_tiertime.h"
 #include "bh_drawlist.h"
 #include "bh_game.h"
+#include "bh_dbgstats.h"   // (hod.debug.stats, mark / measure, net: follow-up B part 7)
 #include "../charhost_tmpl.h"   // (host character templates: the HostChar below, bh_character_api.h)
 
 namespace bh {
@@ -67,6 +68,24 @@ struct CharHeld {              // a `held` rule (characters.json): a native atta
   int32_t phase_held, phase_release;   //  the button is held and `phase_release` at the release; 0: no phase named
 };
 static const int kMaxCharHeld = 4;
+// A borrowed move (spec v0.31, CHARACTER_PARTS_DESIGN.md §9): another player module's native state, run in one of the
+// host's script slots (the template's slots from the last one down). The proxy (charhost.h) loads the donor module,
+// builds the donor's state object for the host's ctrl and puts it in the slot.
+static const int kMaxCharBorrows = 4, kMaxBorrowFields = 8, kMaxBorrowRemaps = 8;
+struct CharBorrow {
+  char name[41];               // its script-state id (hod.set_state, WASM set_state, remap targets)
+  int8_t donor;                // the donor's template (charhost::kTemplates index)
+  int8_t slot;                 // its index in the host template's slots (base state = slots[slot])
+  int16_t state;               // the donor's native state id
+  int8_t attack;               // v0.31 "attack": the game's weapon-attack kind its enter starts (0 / 1), -1 none
+  int nfields;
+  uint16_t field_at[kMaxBorrowFields];   // ctrl offsets written at each enter (big-endian words), the host's values
+  uint32_t field_val[kMaxBorrowFields];  //  put back when the player leaves the state
+  int nremap;
+  int16_t remap_from[kMaxBorrowRemaps];  // a donor state id the donor's code asks for while in this state...
+  int16_t remap_to[kMaxBorrowRemaps];    // ...becomes this host state (resolved after the scripts load)
+  char remap_name[kMaxBorrowRemaps][41]; // (a target given by name: "" for a number)
+};
 struct HostChar {
   char name[41], tmpl[17];
   int seat;
@@ -87,6 +106,8 @@ struct HostChar {
   CharMotion motions[kMaxCharMotions];   // the named motions (immutable after load; data order)
   int nheld;
   CharHeld held[kMaxCharHeld];   // the `held` rules (immutable after load)
+  int nborrow;
+  CharBorrow borrow[kMaxCharBorrows];   // the entry's "borrow" moves (immutable after load)
   std::atomic<bool> mute_voice;   // hod.mute_native_voice: the seat's voice cue answers "silent" (reset at load)
   std::atomic<uint32_t> mmap[kMaxMotionMap];   // hod.motion_map: ((id + 1) << 16) | anim per entry, 0 none (reset at
                                                //  load; a call writes them in order, a reader may see one mixed frame)
@@ -139,6 +160,13 @@ struct Mod {
   uint64_t net_times[16][4];    // hod.net.send's last 4 sends per player (bh_net.h, 4 a second)
   int nsprites;
   ModStore* store;              // hod.store (bh_store.h; null: the mod has no uuid line, its status is "off")
+  std::atomic<uint32_t> limits_said;   // mod_limit's warnings logged this start (bit per ModLimit; bit 31 memory)
+  int8_t dbg_art;               // debug mode: the debug-font art's sprite id (bh_debugdraw.h; 0 none)
+  uint32_t dd_frame[kDrawOwners];   // hod.debug draws: the frame counted and its draws so far, per player (each player's
+  uint16_t dd_n[kDrawOwners];       //  entries are its own update's: one thread at a time, under the mod's lock)
+  int nwatch;                   // hod.debug.watch's names, in the order first watched (their rows)
+  char watch[32][24];
+  DebugStats dstats;            // hod.debug.stats / mark / measure / net (bh_dbgstats.h; follow-up B part 7)
 };
 
 static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const char*)) {
@@ -174,6 +202,13 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.draw_mark = {0, 0, -1};
   m.nsprites = 0;
   m.store = nullptr;
+  m.limits_said.store(0);
+  m.dbg_art = 0;
+  memset(m.dd_frame, 0, sizeof m.dd_frame);
+  memset(m.dd_n, 0, sizeof m.dd_n);
+  m.nwatch = 0;
+  memset(m.watch, 0, sizeof m.watch);
+  dstats_init(m.dstats);
   m.nbanks = 0;
   m.sound_n = 0;
   m.sound_frame = 0;
@@ -291,11 +326,39 @@ static void mod_log_v(Mod& m, bool script, const char* fmt, va_list ap) {
   m.sink(line);
 }
 
+// The tick and owner columns of a script line (v0.20 B; v0.21 J follow-up 3): "t=<frame> <owner>", the owner being
+// the player whose update runs this entry (p1-p16) or "-" (a global event, a timer, a menu)
+static void log_cols(char* out, size_t n) {
+  int o = ts()->owner_scope;
+  unsigned t = (unsigned)g_frame_no.load(std::memory_order_relaxed);
+  if (o >= 0 && o < 16)
+    snprintf(out, n, "t=%u p%d", t, o + 1);
+  else
+    snprintf(out, n, "t=%u -", t);
+}
+
 static void mod_log(Mod& m, const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   mod_log_v(m, false, fmt, ap);
   va_end(ap);
+}
+
+// The soft-limit and memory warnings (v0.20 B; v0.21 J follow-up 3): each logged once per start, in the engine's
+// lines ("<mod>: limit: ..." / "<mod>: memory warning: ..."), so a mod maker sees a call refused by a cap before
+// players hit it. Plain C (any thread; a flag raced by two workers logs at most twice).
+enum ModLimit { LIM_DRAWS = 0, LIM_DRAW_FRAME, LIM_STRIKES, LIM_DEBUG_DRAWS, LIM_WATCH, LIM_TRACE, LIM_MEASURE, LIM_COUNT };
+static void mod_limit(Mod& m, ModLimit which, const char* what) {
+  uint32_t bit = 1u << which;
+  if (m.limits_said.fetch_or(bit, std::memory_order_relaxed) & bit) return;
+  mod_log(m, "limit: %s (logged once per start)", what);
+}
+// After an outermost entry: the mod's memory past 75% of its cap (once per start)
+static void mod_mem_check(Mod& m) {
+  size_t t = m.mem.total.load(std::memory_order_relaxed);
+  if ((uint64_t)t * 4 <= (uint64_t)m.mem.cap * 3) return;
+  if (m.limits_said.fetch_or(1u << 31, std::memory_order_relaxed) & (1u << 31)) return;
+  mod_log(m, "memory warning: %zu KB of %zu KB (over 75%%; at the cap the mod is turned off)", t >> 10, m.mem.cap >> 10);
 }
 
 static void mod_log_script(Mod& m, const char* fmt, ...) {

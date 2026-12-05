@@ -1,0 +1,123 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-luna-art",
+ "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000001",
+ "version": 1,
+ "title": "Example: art from Touhou Luna Nights (Steam)",
+ "summary": "Example for mod makers: the resources block that reads the player's own installed Touhou Luna Nights (Steam, a GameMaker game: the player picks touhou_luna_nights.exe; the game is told by its sha256), and a rom-sprite recipe that turns Sakuya's standing animation (the sprite player_stop in data.win, frames 0, 4, 8, 12, 16, 20) into a HoD sprite in a package (pc-frames: the game's own origin, one palette for every frame). Item icons from the same game: ../pc_icons. Nothing is shipped: the player takes the frames from their own install, which is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "pcgame-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "luna",
+    "kind": "pc-game",
+    "label": "Touhou Luna Nights (Steam) install",
+    "hint": "Choose touhou_luna_nights.exe in the game's folder.",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "LUNANIGHTS-STEAM",
+      "files": {
+       "touhou_luna_nights.exe": "866d17df7f00819d99fe1954fcf6e47c223483c50aa116a17683bc49e2a291f0"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/luna/player_stop.frames",
+    "from": "luna",
+    "get": {
+     "path": "data.win/sprites/player_stop"
+    },
+    "sha256": "cfd8a67ca179dad5d6912201fb137420849ce0b2c8529cfe4566a07a944d5ab5"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-luna-art",
+   "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000002",
+   "title": "Example Sakuya art",
+   "built_package": 17,
+   "make": {
+    "data/luna/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "LUNANIGHTS-STEAM",
+      "sources": {
+       "s": {
+        "format": "pc-frames",
+        "file": "data.win/sprites/player_stop",
+        "origin": "game",
+        "palette": "sheet"
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_sakya.opd",
+        "pages": "f_sakya",
+        "col": "c_sakya.col",
+        "to": "package:data/luna/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 0,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 4,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 8,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 12,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 16,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 20,
+          "palette": 0
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

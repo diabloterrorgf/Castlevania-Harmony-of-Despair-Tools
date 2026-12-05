@@ -26,6 +26,7 @@ Public:
   build_bank(tag, clips)                   -> {file name: bytes} (both languages)
   bank_bytes(clips)                        -> the size of one language's pair (for the limits and the estimate)
 """
+import json
 import os
 import re
 import struct
@@ -88,9 +89,14 @@ def cue_name(tag, i, jp=False):
 
 
 # --------------------------------------------------------------------------------------------------- the list
-def clean_sounds(label, sounds):
+MAX_ROM_SPEC = 2048          # (a sound from a ROM: its romsound source's JSON)
+
+
+def clean_sounds(label, sounds, rom=False):
     """A custom enemy's "sounds" as a level or the library holds them -> [{"name", "file"}], checked: at most
-    MAX_SOUNDS, names as NAME_RE and unique (ignoring case, as the script finds them), files as FILE_RE."""
+    MAX_SOUNDS, names as NAME_RE and unique (ignoring case, as the script finds them), files as FILE_RE. rom: (an enemy
+    made from scratch, 2026-12-05) a sound may be {"name", "rom": {romsound source}} instead, decoded from the
+    player's ROM at install (ownrom.py; its build's ROM block checks it there)."""
     if sounds in (None, []):
         return []
     _need(isinstance(sounds, list), "%s: its sounds are damaged" % label)
@@ -102,8 +108,20 @@ def clean_sounds(label, sounds):
         _need(isinstance(name, str) and NAME_RE.match(name),
               "%s: bad sound name %r (1 to 24 letters, digits, spaces, _ or -)" % (label, str(name)[:30]))
         _need(name.lower() not in seen, "%s: two sounds are named %r" % (label, name))
-        _need(isinstance(f, str) and FILE_RE.match(f), "%s: sound %r has a bad file name" % (label, name))
         seen.add(name.lower())
+        if s.get("rom") is not None:
+            _need(rom, "%s: sound %r comes from a ROM: only an enemy made from scratch with a ROM block has those"
+                  % (label, name))
+            r = s["rom"]
+            try:
+                ok = isinstance(r, dict) and isinstance(r.get("format"), str) and (
+                    len(json.dumps(r, separators=(",", ":"))) <= MAX_ROM_SPEC)
+            except (TypeError, ValueError, RecursionError):
+                ok = False
+            _need(ok and f is None, "%s: sound %r's ROM source is damaged" % (label, name))
+            out.append({"name": name, "rom": json.loads(json.dumps(r))})
+            continue
+        _need(isinstance(f, str) and FILE_RE.match(f), "%s: sound %r has a bad file name" % (label, name))
         out.append({"name": name, "file": f})
     return out
 

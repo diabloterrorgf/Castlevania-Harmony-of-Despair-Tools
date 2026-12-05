@@ -57,8 +57,11 @@ FORMAT_COLLISION_SHAPES = 10   # (a shape table, collision_shapes [{room, code, 
 #                                codes as Extended collision's six, or as other codes)
 FORMAT_ADDED_MOD_ENEMIES = 11   # (enemies from a game mod a player added: needs_mods names it with "added", matched by
 #                                 UUID at Start; a loader from before it would not know the need)
+FORMAT_ROM_TILES = 12   # (tiles or a far background from the player's own ROMs, package/romtiles.json: the pack leaves
+#                          that art out and the installing loader draws it from the player's ROM; a loader from before
+#                          it would install the level with holes where the ROM tiles go)
 FORMATS = (FORMAT, FORMAT_CUSTOM_ENEMIES, FORMAT_BASEGAME, FORMAT_MODULES, FORMAT_BASEGAME_AI, FORMAT_OWN, FORMAT_OWN_WALLS,
-           FORMAT_COLLISION, FORMAT_MOD_ENEMIES, FORMAT_COLLISION_SHAPES, FORMAT_ADDED_MOD_ENEMIES)
+           FORMAT_COLLISION, FORMAT_MOD_ENEMIES, FORMAT_COLLISION_SHAPES, FORMAT_ADDED_MOD_ENEMIES, FORMAT_ROM_TILES)
 EXT = ".hodchapter"
 MOD_PREFIX = "HoDMod_"
 # Built-in game mods a chapter may say it needs (needs_hodmods): the Mod Loader shows it, and Start refuses while one is
@@ -265,6 +268,16 @@ def _write_pack(tmp, package_dir, header_path, m):
     if (isinstance(m.get("needs_hodmods"), list) and any(h != "collision-shapes" for h in m["needs_hodmods"])) or \
             (own_enemies and recipe_mods(package_dir)):   # (a game mod's enemies, or another game mod: newer still)
         m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_MOD_ENEMIES))
+    from . import romtiles   # (ROM tiles: the cells and far background drawn from the player's own ROM, never carried)
+    try:
+        rom_files = romtiles.stripped_files(package_dir)
+        if os.path.exists(os.path.join(package_dir, romtiles.PACKAGE_FILE)):
+            with open(os.path.join(package_dir, romtiles.PACKAGE_FILE), "rb") as f:
+                games = romtiles.games_of(romtiles.read_info(f.read()))
+            m = dict(m, format=max(int(m.get("format") or FORMAT), FORMAT_ROM_TILES),
+                     needs_roms=[{"game": g, "name": romtiles.GAMES[g]["name"]} for g in games])
+    except romtiles.RomTilesError as e:
+        raise PackError("the level's ROM tiles: %s" % e)
     leave_out = set()
     if own_enemies:   # (enemies made from scratch with game pictures: never carried, drawn on install: ownkind.unshared)
         try:
@@ -283,6 +296,9 @@ def _write_pack(tmp, package_dir, header_path, m):
                 if own_enemies and customenemies.generated(rel):   # (the player's DLC files: made again on install)
                     continue
                 if rel in leave_out:   # (game pictures of an enemy made from scratch: the player's game draws them)
+                    continue
+                if rel in rom_files:   # (the ROM's art cleared out: the installing player's ROM draws it)
+                    z.writestr("package/" + rel, rom_files[rel])
                     continue
                 z.write(full, "package/" + rel)
         z.write(header_path, "package.header")
@@ -455,6 +471,16 @@ def _read_manifest(path_or_bytes):
         if out["needs_object_heap_mib"] and objheap.MOD_ID not in out["needs_hodmods"]:
             out["needs_hodmods"] = sorted(out["needs_hodmods"] + [objheap.MOD_ID])
         out["format"] = m["format"]
+        # (tiles and a far background from the player's own ROMs: which ROMs, and whether this PC has them)
+        out["needs_roms"] = []
+        if "package/romtiles.json" in names:
+            from . import romtiles
+            try:
+                info = romtiles.read_info(z.read("package/romtiles.json"))
+            except romtiles.RomTilesError as e:
+                raise PackError("damaged package (%s)" % e)
+            out["needs_roms"] = [{"game": g, "name": romtiles.GAMES[g]["name"], "have": romtiles.have(g)}
+                                 for g in romtiles.games_of(info)]
         # Custom enemies (they fit only some package numbers): counted from the pack's own recipe, not the manifest.
         recipe = "package/" + customenemies.RECIPE
         out["custom_enemies"] = 0
@@ -473,6 +499,11 @@ def _read_manifest(path_or_bytes):
                 ga = [e["own"]["game_art"] for e in r.get("enemies") or [] if isinstance(e, dict)
                       and isinstance(e.get("own"), dict) and isinstance(e["own"].get("game_art"), dict)]
                 out["needs_game_art"] = sorted({str(g.get("base")) for g in ga})
+                # (2026-12-05: enemies made from scratch drawn from the player's own ROM: the Mod Loader asks for it)
+                out["needs_rom"] = [{"enemy": str(e["own"].get("name")), "title": str(e.get("name") or ""),
+                                     "label": str(e["own"]["rom"].get("label")), "game": str(e["own"]["rom"].get("game"))}
+                                    for e in r.get("enemies") or [] if isinstance(e, dict) and isinstance(e.get("own"), dict)
+                                    and isinstance(e["own"].get("rom"), dict)]
                 out["needs_dlc"] = out["needs_dlc"] or any(b not in customenemies.BASE_GAME for b in out["needs_game_art"])
             except (ValueError, TypeError, AttributeError):
                 raise PackError("damaged package (custom enemies)")
@@ -612,6 +643,11 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
                     data = bytes(b)
                 open(out, "wb").write(data)
             hdr = bytearray(z.read("package.header"))
+        from . import romtiles
+        try:   # (ROM tiles: drawn from the player's own ROMs, romtiles.py)
+            romtiles.finalize_package(dst)
+        except (romtiles.RomTilesError, ValueError) as e:
+            raise PackError(str(e))
         try:   # (custom enemies: made real for this package number, from the player's own DLC files)
             notes = [o["note"] for o in customenemies.finalize(dst, pkg, content_dir, game_data) if o.get("note")]
         except customenemies.CustomEnemyError as e:

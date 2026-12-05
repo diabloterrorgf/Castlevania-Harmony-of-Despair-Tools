@@ -24,6 +24,8 @@ static void logf(const char* f, ...) {
 }
 static std::string g_kind;   // (the kind file's text: what hub::kind_text hands the parser)
 static int g_calls_face, g_calls_anim, g_next_calls;
+static uint64_t g_room_ans = 1, g_sight_ans = 1;   // (Glasya Labolas's room-ahead and sight tests' answers)
+static int g_calls_room, g_calls_sight;
 namespace hub {
 using Fn = void (*)(void* ctx, uint8_t* base);
 struct Next {
@@ -32,10 +34,12 @@ struct Next {
 };
 static int kind_text(const char*, std::string& out) { return g_kind.empty() ? 0 : (out = g_kind, 1); }
 static uint32_t block(const char*, uint32_t, void*, uint8_t*) { return 0x40001000; }
-static bool call(void*, uint8_t*, uint32_t guest, const uint64_t*, int, uint64_t* = nullptr, const double* = nullptr,
+static bool call(void*, uint8_t*, uint32_t guest, const uint64_t*, int, uint64_t* r3 = nullptr, const double* = nullptr,
                  double* = nullptr) {
   if (guest == 0x82242A88) g_calls_face++;
   if (guest == 0x8225CEC0) g_calls_anim++;
+  if (guest == 0x82322E38 && r3) g_calls_room++, *r3 = g_room_ans;
+  if (guest == 0x82322610 && r3) g_calls_sight++, *r3 = g_sight_ans;
   return true;
 }
 static std::wstring data_path(const char*) { return L""; }
@@ -110,9 +114,11 @@ static void spawn(const char* nm, int x, int y, uint32_t h) {
   g_spawn_handle = h;
   enemypaths::spawn(hub::Next{game_spawn}, ctx, g_b);
 }
+static double g_dt = 1.0 / 60;   // (the integrate's f1: the game's frame time)
 static void integrate(uint32_t obj) {
-  uint64_t ctx[40] = {};
+  uint64_t ctx[48] = {};
   ctx[3] = obj;
+  memcpy((uint8_t*)ctx + enemypaths::kCtxF1, &g_dt, 8);
   enemypaths::integrate(hub::Next{game_integrate}, ctx, g_b);
 }
 
@@ -269,6 +275,24 @@ int main(int argc, char** argv) {
   w32(kSkel + 0xF3A4, 0);
   integrate(kSkel);
   check("even when idle again", g_seen_vx == 7.f);
+  {   // (its AI's `move path` then: path_anim, the walk / stand of its class (ya_skl 0 / 2) on the first sprite)
+    auto spr_anim = [](int n) { *(uint16_t*)(g_b + kSprite + 8) = _byteswap_ushort((uint16_t)n); };
+    spr_anim(2);
+    check("move path, moving with its stand showing: its walk (0)", enemypaths::path_anim(g_b, kSkel, 1) == 0);
+    spr_anim(0);
+    check("moving with its walk showing: nothing", enemypaths::path_anim(g_b, kSkel, 1) == -1);
+    check("waiting at a point with its walk showing: its stand (2)", enemypaths::path_anim(g_b, kSkel, 0) == 2 &&
+                                                                          enemypaths::path_anim(g_b, kSkel, 2) == 2);
+    spr_anim(1);
+    check("another animation (its attack) is left alone", enemypaths::path_anim(g_b, kSkel, 1) == -1 &&
+                                                              enemypaths::path_anim(g_b, kSkel, 0) == -1);
+    spr_anim(2), w32(kSkel + 0xF3A4, 1);
+    check("its own think out of its idle state: nothing", enemypaths::path_anim(g_b, kSkel, 1) == -1);
+    w32(kSkel + 0xF3A4, 0);
+    check("no path (-1): nothing", enemypaths::path_anim(g_b, kSkel, -1) == -1);
+    check("an object not recorded: nothing", enemypaths::path_anim(g_b, kOther, 1) == -1);
+    spr_anim(0);
+  }
   set_stage("stage05_00"), spawn("x", 0, 0, 0x00010001), set_stage("stage31_00");
   *(g_b + kSkel + 0xEC) = 1;
   spawn("ya_skl.190", 400, 200, 0x00010001);
@@ -333,28 +357,79 @@ int main(int argc, char** argv) {
     check("then 1: toward point 2 (right) at the path's speed", k2 == 1 && fabs(vx - 60) < 0.01 && fabs(vy) < 0.01);
     int k3 = enemypaths::path_step(g_b, kOther, 90, false, &vx, &vy);
     check("a speed given is used instead of the path's", k3 == 1 && fabs(vx - 90) < 0.01);
+    check("a class the hook has no row for: no picture", enemypaths::path_anim(g_b, kOther, 1) == -1);
     *(g_b + kOther + 0xEC) = 1;
     set_stage("stage05_00"), spawn("x", 0, 0, 0x00010001), set_stage("stage31_00");
     spawn("dLL_PWorm", 700, 200, 0x00010002);
     check("never a boss (its boss byte), AI-only or not", enemypaths::g_nrec == 0);
     *(g_b + kOther + 0xEC) = 0;
   }
-  // ---- Glasya Labolas: idle only while its alert flag +0xF3F4 is 0; never resumed
+  // ---- Glasya Labolas: idle only while its alert flag +0xF3F4 is 0; it hops by its own lunge (state 4 from step 0)
+  // at its idle loop's end; lost for kLoseSecs with Resume on: the flag cleared, back to its path
   {
     w32(kSkel, 0x821E4238);
-    enemypaths::parse("kinds 1\npts stage31_00 1 1 60 0 1 80 200 200 200\npath stage31_00 800 200 grasha 1\n", w,
+    enemypaths::parse("kinds 1\npts stage31_00 1 1 60 0 1 20 200 300 200\npath stage31_00 800 200 grasha 1\n", w,
                       sizeof w);
     set_stage("stage05_00"), spawn("x", 0, 0, 0x00010001), set_stage("stage31_00");
-    wf(kSkel + 88, 100.f), wf(kSkel + 128, 7.f), w32(kSkel + 0xF3A4, 1), *(g_b + kSkel + 0xF3F4) = 0;
+    wf(kSkel + 88, 100.f), wf(kSkel + 128, 7.f), wf(kSkel + 120, 1.f), w32(kSkel + 0xF3A4, 1), w32(kSkel + 0xF3D0, 9);
+    *(g_b + kSkel + 0xF3F4) = 0, *(g_b + kSprite + 74) = 1;   // (mid-loop)
     spawn("grasha", 800, 200, 0x00010001);
     integrate(kSkel);
-    check("Glasya Labolas in state 1 with its alert flag 0 walks its path", fabsf(fabsf(g_seen_vx) - 60.f) < 0.01f);
-    *(g_b + kSkel + 0xF3F4) = 1;
+    check("Glasya Labolas mid idle loop: no hop yet, no velocity of the path's (its own 7)",
+          g_seen_vx == 7.f && rd32(kSkel + 0xF3A4) == 1);
+    int faces = g_calls_face;
+    *(g_b + kSprite + 74) = 0;   // (its idle loop's end)
     integrate(kSkel);
-    check("its alert flag set (state 1 still): its own velocity, a wake", g_seen_vx == 7.f);
-    *(g_b + kSkel + 0xF3F4) = 0;
+    check("loop end, its point (x 20) behind it: turned by the face helper, the hop waits",
+          g_calls_face == faces + 1 && rd32(kSkel + 0xF3A4) == 1 && g_seen_vx == 7.f);
+    wf(kSkel + 120, -1.f);   // (as the face helper leaves it)
+    int rooms = g_calls_room;
     integrate(kSkel);
-    check("never steered again, though the path says resume", g_seen_vx == 7.f);
+    check("facing it: its room test asked, its own hop started (state 4, step 0), no velocity written",
+          g_calls_room == rooms + 1 && rd32(kSkel + 0xF3A4) == 4 && rd32(kSkel + 0xF3D0) == 0 && g_seen_vx == 7.f);
+    integrate(kSkel);
+    check("during its hop: left to the game, not a wake", rd32(kSkel + 0xF3A4) == 4 && !enemypaths::g_rec[0].woke);
+    w32(kSkel + 0xF3A4, 1), wf(kSkel + 88, 60.f);   // (landed 40 px on)
+    integrate(kSkel);
+    check("the hop measured (40 px) and the next one started at once (loop end, 40 px to go)",
+          fabsf(enemypaths::g_rec[0].hop_len - 40.f) < 0.5f && rd32(kSkel + 0xF3A4) == 4);
+    w32(kSkel + 0xF3A4, 1), wf(kSkel + 88, 30.f);   // (10 px from its point: there, about half a hop)
+    *(g_b + kSprite + 74) = 1;
+    integrate(kSkel);
+    check("within half a hop of its point: there, on to the next (x 300)", enemypaths::g_rec[0].wp == 1 &&
+                                                                         rd32(kSkel + 0xF3A4) == 1);
+    *(g_b + kSprite + 74) = 0, wf(kSkel + 120, 1.f), g_room_ans = 0;
+    for (int i = 0; i < 3; i++) integrate(kSkel);
+    check("no room ahead three times: no hop, on to the next point (back to x 20)",
+          rd32(kSkel + 0xF3A4) == 1 && enemypaths::g_rec[0].wp == 0);
+    g_room_ans = 1;
+    *(g_b + kSkel + 0xF3F4) = 1, g_sight_ans = 1;   // (it saw the player)
+    for (int i = 0; i < 300; i++) integrate(kSkel);
+    check("alert while its sight test sees the player: its own AI, the flag kept", g_seen_vx == 7.f &&
+                                                                                 *(g_b + kSkel + 0xF3F4) == 1);
+    g_sight_ans = 0;
+    for (int i = 0; i < 179; i++) integrate(kSkel);
+    check("unseen for 179 frames: the flag still set", *(g_b + kSkel + 0xF3F4) == 1);
+    w32(kSkel + 0xF3A4, 6);
+    integrate(kSkel);
+    check("the 180th frame in its beam (state 6): not cleared mid-move", *(g_b + kSkel + 0xF3F4) == 1);
+    w32(kSkel + 0xF3A4, 1);
+    integrate(kSkel);
+    check("lost, in its idle state: the flag cleared", *(g_b + kSkel + 0xF3F4) == 0);
+    wf(kSkel + 120, -1.f), wf(kSkel + 88, 100.f);
+    integrate(kSkel);
+    check("idle again: back on its path (it hops toward x 20)", rd32(kSkel + 0xF3A4) == 4 && !enemypaths::g_rec[0].woke);
+    // (Resume off: lost or not, it stays awake)
+    enemypaths::parse("kinds 1\npts stage31_00 1 1 60 0 0 20 200 300 200\npath stage31_00 800 200 grasha 1\n", w,
+                      sizeof w);
+    set_stage("stage05_00"), spawn("x", 0, 0, 0x00010001), set_stage("stage31_00");
+    w32(kSkel + 0xF3A4, 1), *(g_b + kSkel + 0xF3F4) = 0, *(g_b + kSprite + 74) = 1;
+    spawn("grasha", 800, 200, 0x00010001);
+    integrate(kSkel);
+    *(g_b + kSkel + 0xF3F4) = 1, g_sight_ans = 0;
+    for (int i = 0; i < 400; i++) integrate(kSkel);
+    check("Resume off: never cleared, never steered again", *(g_b + kSkel + 0xF3F4) == 1 && rd32(kSkel + 0xF3A4) == 1);
+    g_sight_ans = 1, *(g_b + kSprite + 74) = 1;
   }
   // ---- the Succubus: idle while her handler is 0x823489B0; turned by sprite 0's flip and +0xF3CC
   {
@@ -373,6 +448,43 @@ int main(int argc, char** argv) {
     check("in her handler 0x823489B0 she walks her path (left, to x 80)", fabsf(g_seen_vx + 60.f) < 0.01f);
     check("turned as her turn does: sprite 0's flip 0 and +0xF3CC 0, not the face helper",
           rd32(kSprite + 0x30) == 0 && rd32(kSkel + 0xF3CC) == 0 && g_calls_face == faces);
+  }
+  // ---- the timers count the game's frame time (the integrate's f1), not frames: a 1 s pause (60) lasts 1 s at 30,
+  // 60 and 120 fps; path_step (`move path`, hod.enemy_path) times by the dt its record's last integrate saw
+  {
+    auto pause_calls = [&](double dt) {   // (calls from its arrival at point 1 until it moves again)
+      w32(kSkel, 0x821E54F8), w32(kSkel + 0xF3A4, 0), wf(kSkel + 88, 100.f), wf(kSkel + 128, 7.f);
+      enemypaths::parse("kinds 1\npts stage31_00 1 1 60 60 1 100 200 300 200\npath stage31_00 950 200 ya_skl 1\n", w,
+                        sizeof w);
+      set_stage("stage05_00"), spawn("x", 0, 0, 0x00010001), set_stage("stage31_00");
+      spawn("ya_skl", 950, 200, 0x00010001);
+      g_dt = dt;
+      int n = 0;
+      for (; n < 1000; n++) {
+        integrate(kSkel);
+        if (g_seen_vx != 0.f) break;
+      }
+      g_dt = 1.0 / 60;
+      return n;
+    };
+    int n30 = pause_calls(1.0 / 30), n60 = pause_calls(1.0 / 60), n120 = pause_calls(1.0 / 120);
+    check("a 1 s pause: 31 calls at 30 fps, 61 at 60, 121 at 120 (the arrival call, then 1 s of frames)",
+          n30 == 31 && n60 == 61 && n120 == 121);
+    double nan = std::nan("");
+    check("an f1 that can't be a frame's time (NaN, 0, over 0.25 s): timed at 60 fps",
+          pause_calls(nan) == 61 && pause_calls(0.0) == 61 && pause_calls(0.5) == 61);
+    w32(kOther, 0x821E0000);
+    wf(kOther + 88, 100.f), wf(kOther + 92, 200.f);
+    enemypaths::parse("kinds 1\npts stage31_00 1 1 60 60 1 100 200 200 200\npath stage31_00 700 200 * 1\n", w, sizeof w);
+    set_stage("stage05_00"), spawn("x", 0, 0, 0x00010001), set_stage("stage31_00");
+    spawn("dLL_PWorm", 700, 200, 0x00010002);
+    g_dt = 1.0 / 30;
+    integrate(kOther);   // (an AI-only record: not steered, but its dt is kept)
+    g_dt = 1.0 / 60;
+    double vx = 0, vy = 0;
+    int waits = 0;
+    while (waits < 1000 && enemypaths::path_step(g_b, kOther, 0, false, &vx, &vy) == 0) waits++;
+    check("path_step times its pause by the record's integrate dt (30 fps: 1 s in 31 calls)", waits == 31);
   }
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

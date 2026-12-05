@@ -1,0 +1,17 @@
+{
+ "id": "uppercut",
+ "name": "Uppercut",
+ "summary": "Up + X on the ground: a rising attack that hits above and in front, then a normal fall.",
+ "kind": "state",
+ "states": 1,
+ "trigger": "up-x",
+ "triggers": ["up-x", "rb"],
+ "air": true,
+ "motions": {"rise": {"fallback": [28, 45], "label": "Rising pose"}},
+ "params": {
+  "rise": {"default": 420.0, "min": 150.0, "max": 900.0, "label": "Take-off speed (px/s)"},
+  "gravity": {"default": 900.0, "min": 300.0, "max": 2400.0, "label": "Gravity on the way up (px/s²)"},
+  "forward": {"default": 0.5, "min": 0.0, "max": 2.0, "label": "Forward drift (times the walk speed)"},
+  "power": {"default": 1.5, "min": 0.0, "max": 5.0, "label": "Hit power (times the weapon's attack; 0 = no hit)"}
+ }
+}

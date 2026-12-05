@@ -268,8 +268,16 @@ static bool ev_wasm_run(LoadedMod* m, WasmMod* wm, int slot, uint32_t seq, uint8
   wm->reg_open = stage_start;
   uint8_t prev_ev = wm->cur_event;
   wm->cur_event = ev;
+  rec_event(m->mod, ev, args, nargs);   // (hod.debug.record: bh_record.h)
+  uint32_t module = 0, rank = 0;   // (hod.debug.stats: the handler's row, as bh_lua.h's)
+  while ((int)module < m->nwasm && m->wasm[module] != wm) module++;
+  for (int j = 0; j < slot; j++) rank += wm->handlers[j].event == ev;
+  uint32_t prev_key = wm->stat_key;
+  wm->stat_key = (module & 0xFF) << 16 | (uint32_t)ev << 8 | (rank & 0xFF);
   WasmCallResult r = wm_call_fn(wm, f, kEventNames[ev], (uint32_t)nargs, av, stage_start ? kWasmLoadUnits : kWasmHandlerUnits,
                                 stage_start ? kLoadCpuMs : kHandlerCpuMs);
+  wm->stat_key = prev_key;
+  rec_event_end(m->mod);
   wm->reg_open = false;
   wm->cur_event = prev_ev;
   (void)m;   // (a trap already failed the mod closed)
@@ -351,6 +359,7 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
       solid_report(md);   // (bh_solid.h: its solid cells this stage)
       if (modlock_acquire(md.lock, &md, WAIT_OTHER) == LOCK_OK) {   // (the Mod Loader's budget meter reads these
         mod_budget_report(md);                                       //  lines; a busy lock keeps them for the next)
+        dx_stage_report(md);                                         // (debug mode: measures and stats, bh_debugx.h)
         modlock_release(md.lock);
       }
       if (!md.off.load() && ev_lock(g_mods[i], ev)) {
@@ -376,9 +385,12 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
 // --- the proxy's hook points ------------------------------------------------------------------------------------------
 
 static void ev_store_deliver();
+static void reload_stage_start();   // (bh_reload.h)
+static void reload_frame();
 static void ev_stage_start() {
   g_stage_gen.fetch_add(1);
   if (!ev_ready()) return;
+  reload_stage_start();   // (reload requests: before the store event and stage_start's handlers)
   ev_store_deliver();   // (a store loaded since the last menu frame: its event comes before the stage's, v0.22 D)
   ev_run(EV_STAGE_START, nullptr, 0, 0);
 }
@@ -628,6 +640,12 @@ static bool ev_input(uint32_t guest, int32_t index, uint32_t* held, uint32_t* pr
     }
   }
   if (ps) ps->last_held = st.held;
+  if (ps && g_rec_n.load(std::memory_order_relaxed)) {   // (hod.debug.record: the answer the game gets)
+    char j[128];
+    snprintf(j, sizeof j, "{\"held\": %u, \"pressed\": %u, \"released\": %u, \"consume\": %s}", st.held, st.pressed,
+             st.released, st.consume ? "true" : "false");
+    rec_answer(ps->h, EV_INPUT, j);
+  }
   *held = st.held;
   *pressed = st.pressed;
   *released = st.released;
@@ -1218,6 +1236,12 @@ static bool ev_hurt(uint32_t target, Kind tk, uint32_t source, Kind sk, double* 
   static const BlockSpec kSpec = {EV_HURT, WAIT_HIT, 6, hurt_args, hurt_read, hurt_stop, hurt_match, nullptr, nullptr,
                                   nullptr, hurt_answer};
   if (!st.cancel && ev_has(EV_HURT)) changed |= ev_block(kSpec, &st, sizeof st);
+  if (tk == K_PLAYER && g_rec_n.load(std::memory_order_relaxed)) {   // (hod.debug.record: the answer the game gets)
+    char j[96];
+    snprintf(j, sizeof j, "{\"amount\": %.17g, \"cancel\": %s}", std::isfinite(st.amount) ? st.amount : 0.0,
+             st.cancel ? "true" : "false");
+    rec_answer(st.target, EV_HURT, j);
+  }
   if (!changed) return false;
   *amount = st.amount;
   *bits = (*bits & ~kStatusMask) | st.status;
@@ -2122,6 +2146,19 @@ static void ev_obj_drain() {
       a[1].i = (int64_t)e.amount;
       a[2].i = (int64_t)e.bits;
       uint64_t tags = e.bits;
+      for (int i = 0; i < g_nmods; i++) {   // (hod.debug.net: the mod's receive, logged on this machine only)
+        Mod& md = g_mods[i]->mod;
+        if (!md.debug || !md.dstats.net_on || md.off.load() || net_mod_tag(md) != ((tags >> 16) & 0xFFFF)) continue;
+        HandleSlot hs;
+        int from = handle_get(g_handles, h, K_PLAYER, &hs) ? hs.owner : -1;
+        double local = 0;
+        bool loc = game_field(e.guest, PF_LOCAL, &local) && local == 1;
+        char nm[48];
+        dnet_name_of(md, (uint32_t)tags, nm, sizeof nm);
+        bool locked = modlock_acquire(md.lock, &md, WAIT_OTHER) == LOCK_OK;   // (logged either way: no line lost)
+        dnet_log(md, "recv: name=%s value=%u size=2 from=p%d (%s)", nm, (unsigned)a[1].i, from + 1, loc ? "local" : "remote");
+        if (locked) modlock_release(md.lock);
+      }
       ev_run(EV_NET, a, 3, 0, net_match, &tags, tags);
       continue;
     }
@@ -2212,6 +2249,7 @@ static void ev_player_update(double dt, uint32_t guest = 0, int32_t index = -1, 
       hist_record(guest, x, y, rd && rd->has_anim ? rd->frame : -1, f < 0 ? -1 : 1);
     }
     ev_update_around(EV_AFTER_UPDATE, ps, index, dt);
+    trace_tick(guest, index);   // (hod.trace: after its after_update handlers, bh_trace.h)
     ev_player_changes(ps, index, rd);
     ev_player_events(ps, index, dt);
     if (index >= 0 && index < kMaxPlayers) {   // (its drain point: the end of its update, v0.7 E)
@@ -2220,6 +2258,7 @@ static void ev_player_update(double dt, uint32_t guest = 0, int32_t index = -1, 
       stone_end_tick(index, guest);   // (hod.add_status(p, "stone", n): the stone's end, bh_game_api.h)
       ev_draws_publish(index);
     }
+    rec_tick(guest);   // (hod.debug.record: the update's last step written, one update counted, bh_record.h)
   }
   SetLastError(err);
 }
@@ -2317,6 +2356,7 @@ static void ev_global_frame(double dt) {
   }
   if (ticks == kMaxTicksPerFrame) g_tick_acc = 0;   // (a long frame: the rest of its ticks are dropped)
   ev_drain(kOwnerGlobal, WAIT_OTHER);   // (the global owner's drain point, v0.6 C)
+  reload_frame();   // (bh_reload.h: "now" reload requests, no mod lock held)
   ev_undo_all();
   ReleaseSRWLockExclusive(&g_global_lk);
 }
@@ -2355,3 +2395,5 @@ static void ev_undo_all() {
 }
 
 }  // namespace bh
+
+#include "bh_reload.h"   // (reload without restarting the game: its stage-start and frame steps above)

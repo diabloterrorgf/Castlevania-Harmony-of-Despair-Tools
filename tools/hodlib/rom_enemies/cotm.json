@@ -1,0 +1,4760 @@
+{
+ "game": "AAME",
+ "table": "cotm",
+ "label": "Castlevania: Circle of the Moon (USA) ROM",
+ "kind": "gba-rom",
+ "accept": [
+  {
+   "id": "usa",
+   "label": "Castlevania: Circle of the Moon (USA)",
+   "game_code": "AAME",
+   "files": {},
+   "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+  }
+ ],
+ "sounds": {
+  "format": "m4a-song",
+  "songs": 455,
+  "files": []
+ },
+ "enemies": [
+  {
+   "id": "skeleton",
+   "name": "Skeleton",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 6
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       10
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       10,
+       3
+      ],
+      [
+       11,
+       3
+      ],
+      [
+       12,
+       3
+      ],
+      [
+       13,
+       3
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       14,
+       8
+      ],
+      [
+       15,
+       8
+      ],
+      [
+       16,
+       8
+      ],
+      [
+       17,
+       8
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "skeleton_bomber",
+   "name": "Skeleton Bomber",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name; row confirmed by the CotM ports (cotm_bomber_art)",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 7
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       10
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       10,
+       4
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       4
+      ],
+      [
+       18,
+       4
+      ],
+      [
+       19,
+       4
+      ],
+      [
+       20,
+       4
+      ],
+      [
+       21,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       22,
+       8
+      ],
+      [
+       23,
+       8
+      ],
+      [
+       24,
+       8
+      ],
+      [
+       25,
+       8
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "skeleton_spear",
+   "name": "Skeleton (spear)",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name; a skeleton with a spear; its CotM name is not certain",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 9
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       10
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       6,
+       3
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       7,
+       8
+      ],
+      [
+       8,
+       8
+      ],
+      [
+       9,
+       8
+      ],
+      [
+       10,
+       8
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "axe_armor",
+   "name": "Axe Armor",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 20
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       2,
+       15
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       5,
+       15
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       7,
+       15
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       5,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       8,
+       15
+      ],
+      [
+       9,
+       6
+      ],
+      [
+       10,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       10,
+       15
+      ],
+      [
+       9,
+       6
+      ],
+      [
+       8,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       4
+      ],
+      [
+       18,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "flame_armor",
+   "name": "Flame Armor",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 21
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       2,
+       15
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       5,
+       10
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       10,
+       6
+      ],
+      [
+       11,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       12,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       13,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       14,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       15,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       16,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim8",
+     "keys": [
+      [
+       17,
+       1
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "fire_demon",
+   "name": "Fire Demon",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 22
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       31
+      ],
+      [
+       3,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       10
+      ],
+      [
+       7,
+       10
+      ],
+      [
+       10,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       8,
+       10
+      ],
+      [
+       9,
+       10
+      ],
+      [
+       10,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       11,
+       6
+      ],
+      [
+       12,
+       6
+      ],
+      [
+       13,
+       6
+      ],
+      [
+       14,
+       6
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "ice_armor",
+   "name": "Ice Armor",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 23
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    },
+    {
+     "src": "body",
+     "frame": 30
+    },
+    {
+     "src": "body",
+     "frame": 31
+    },
+    {
+     "src": "body",
+     "frame": 32
+    },
+    {
+     "src": "body",
+     "frame": 33
+    },
+    {
+     "src": "body",
+     "frame": 34
+    },
+    {
+     "src": "body",
+     "frame": 35
+    },
+    {
+     "src": "body",
+     "frame": 36
+    },
+    {
+     "src": "body",
+     "frame": 37
+    },
+    {
+     "src": "body",
+     "frame": 38
+    },
+    {
+     "src": "body",
+     "frame": 39
+    },
+    {
+     "src": "body",
+     "frame": 40
+    },
+    {
+     "src": "body",
+     "frame": 41
+    },
+    {
+     "src": "body",
+     "frame": 42
+    },
+    {
+     "src": "body",
+     "frame": 43
+    },
+    {
+     "src": "body",
+     "frame": 44
+    },
+    {
+     "src": "body",
+     "frame": 45
+    },
+    {
+     "src": "body",
+     "frame": 46
+    },
+    {
+     "src": "body",
+     "frame": 47
+    },
+    {
+     "src": "body",
+     "frame": 48
+    },
+    {
+     "src": "body",
+     "frame": 49
+    },
+    {
+     "src": "body",
+     "frame": 50
+    },
+    {
+     "src": "body",
+     "frame": 51
+    },
+    {
+     "src": "body",
+     "frame": 52
+    },
+    {
+     "src": "body",
+     "frame": 53
+    },
+    {
+     "src": "body",
+     "frame": 54
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       2,
+       15
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       10,
+       4
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       4
+      ],
+      [
+       18,
+       4
+      ],
+      [
+       19,
+       4
+      ],
+      [
+       20,
+       4
+      ],
+      [
+       21,
+       4
+      ],
+      [
+       22,
+       4
+      ],
+      [
+       23,
+       4
+      ],
+      [
+       24,
+       4
+      ],
+      [
+       25,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       26,
+       4
+      ],
+      [
+       27,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       28,
+       4
+      ],
+      [
+       29,
+       4
+      ],
+      [
+       30,
+       4
+      ],
+      [
+       31,
+       4
+      ],
+      [
+       32,
+       4
+      ],
+      [
+       33,
+       4
+      ],
+      [
+       34,
+       4
+      ],
+      [
+       35,
+       4
+      ],
+      [
+       36,
+       4
+      ],
+      [
+       37,
+       4
+      ],
+      [
+       38,
+       4
+      ],
+      [
+       39,
+       4
+      ],
+      [
+       40,
+       4
+      ],
+      [
+       41,
+       4
+      ],
+      [
+       42,
+       4
+      ],
+      [
+       43,
+       4
+      ],
+      [
+       44,
+       4
+      ],
+      [
+       45,
+       4
+      ],
+      [
+       46,
+       4
+      ],
+      [
+       47,
+       4
+      ],
+      [
+       48,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       49,
+       4
+      ],
+      [
+       50,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       51,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       52,
+       6
+      ],
+      [
+       53,
+       6
+      ],
+      [
+       54,
+       6
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "thunder_armor",
+   "name": "Thunder Armor",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 24
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       2,
+       15
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       5,
+       10
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       10,
+       4
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       4
+      ],
+      [
+       18,
+       4
+      ],
+      [
+       19,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       20,
+       4
+      ],
+      [
+       24,
+       4
+      ],
+      [
+       21,
+       4
+      ],
+      [
+       24,
+       4
+      ],
+      [
+       22,
+       4
+      ],
+      [
+       24,
+       4
+      ],
+      [
+       23,
+       4
+      ],
+      [
+       24,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "ice_demon",
+   "name": "Ice Demon",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 30
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       31
+      ],
+      [
+       3,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       10,
+       6
+      ],
+      [
+       12,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       12,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       13,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       14,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       15,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim8",
+     "keys": [
+      [
+       11,
+       6
+      ],
+      [
+       9,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       6,
+       6
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "thunder_demon",
+   "name": "Thunder Demon",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 32
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       31
+      ],
+      [
+       3,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       10,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       11,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       12,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       13,
+       3
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       14,
+       3
+      ],
+      [
+       15,
+       3
+      ],
+      [
+       16,
+       3
+      ],
+      [
+       17,
+       3
+      ],
+      [
+       18,
+       3
+      ],
+      [
+       19,
+       3
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       20,
+       4
+      ],
+      [
+       21,
+       4
+      ],
+      [
+       22,
+       4
+      ],
+      [
+       23,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "wind_demon",
+   "name": "Wind Demon",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 34
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       31
+      ],
+      [
+       3,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       5
+      ],
+      [
+       7,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       8,
+       5
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       10,
+       3
+      ],
+      [
+       11,
+       2
+      ],
+      [
+       12,
+       3
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       5
+      ],
+      [
+       15,
+       5
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "earth_demon",
+   "name": "Earth Demon",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 37
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       31
+      ],
+      [
+       3,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       10,
+       4
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       18,
+       6
+      ],
+      [
+       19,
+       6
+      ],
+      [
+       20,
+       10
+      ],
+      [
+       21,
+       10
+      ],
+      [
+       22,
+       8
+      ],
+      [
+       23,
+       6
+      ],
+      [
+       24,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       21,
+       8
+      ],
+      [
+       22,
+       6
+      ],
+      [
+       23,
+       4
+      ],
+      [
+       24,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim8",
+     "keys": [
+      [
+       25,
+       6
+      ],
+      [
+       26,
+       4
+      ],
+      [
+       27,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim9",
+     "keys": [
+      [
+       28,
+       6
+      ],
+      [
+       29,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "man_eater",
+   "name": "Man Eater",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name; a man-eating plant; its CotM name is not certain",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 39
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       10
+      ],
+      [
+       2,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       6
+      ],
+      [
+       2,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       2,
+       10
+      ],
+      [
+       1,
+       10
+      ],
+      [
+       0,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       3,
+       10
+      ],
+      [
+       4,
+       10
+      ],
+      [
+       5,
+       10
+      ],
+      [
+       4,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       6,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       9,
+       6
+      ],
+      [
+       10,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       11,
+       6
+      ],
+      [
+       12,
+       6
+      ],
+      [
+       13,
+       6
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "poison_worm",
+   "name": "Poison Worm",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name; row confirmed by the CotM ports (cotm_enemy_art)",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 50
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       8
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       3,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       8,
+       8
+      ],
+      [
+       9,
+       8
+      ],
+      [
+       10,
+       8
+      ],
+      [
+       11,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       12,
+       6
+      ],
+      [
+       13,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       14,
+       6
+      ],
+      [
+       15,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       16,
+       6
+      ],
+      [
+       17,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       18,
+       6
+      ],
+      [
+       19,
+       6
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "lizard_man",
+   "name": "Lizard Man",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 54
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       22
+      ],
+      [
+       1,
+       22
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       2,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       15
+      ],
+      [
+       2,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       8,
+       8
+      ],
+      [
+       9,
+       8
+      ],
+      [
+       10,
+       8
+      ],
+      [
+       11,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       0,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       1,
+       1
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "minotaur",
+   "name": "Minotaur",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 55
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       1,
+       31
+      ],
+      [
+       0,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       2,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       3,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       10,
+       4
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       4
+      ],
+      [
+       18,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "red_minotaur",
+   "name": "Red Minotaur",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 56
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       1,
+       31
+      ],
+      [
+       0,
+       31
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       2,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       3,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       10,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       11,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       12,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim8",
+     "keys": [
+      [
+       13,
+       1
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "witch",
+   "name": "Witch",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 86
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       13
+      ],
+      [
+       1,
+       13
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       2,
+       13
+      ],
+      [
+       3,
+       13
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       4,
+       7
+      ],
+      [
+       5,
+       7
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       7
+      ],
+      [
+       7,
+       7
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "griffin",
+   "name": "Griffin",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 88
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       15
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       15
+      ],
+      [
+       3,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       0,
+       8
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       3,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       0,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       6,
+       4
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       6,
+       4
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       10,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "arachne",
+   "name": "Arachne",
+   "note": "Name by look: CotM keeps no enemy name text; the commonly used name",
+   "files": [
+    {
+     "name": "raw/rom/rom.bin",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 8388608
+     },
+     "sha256": "ad9fabaf4398e0f4a2a095bacddc6c0dc7e139903b41e088ca3590c44b684da0"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "cotm-enemy",
+     "enemy": 90
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       15
+      ],
+      [
+       1,
+       15
+      ],
+      [
+       2,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       0,
+       15
+      ],
+      [
+       3,
+       15
+      ],
+      [
+       4,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       15
+      ],
+      [
+       6,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       9,
+       6
+      ],
+      [
+       10,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       11,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       12,
+       10
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  }
+ ]
+}

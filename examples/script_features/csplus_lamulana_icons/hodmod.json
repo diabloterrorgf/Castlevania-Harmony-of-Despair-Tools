@@ -1,0 +1,128 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-csplus-lamulana-icons",
+ "uuid": "5b7e2c90-3d4f-4a81-9c6e-2f8a1d4b9c05",
+ "version": 1,
+ "title": "Example: item icons from Cave Story+ and La-Mulana (Steam)",
+ "summary": "Example for mod makers: two png-game sources (the player's own installed Cave Story+ and La-Mulana, Steam) and two rom-icon recipes on the item sub sheet: Cave Story+'s Polar Star (the 1x weapon icons, ArmsImage.0.png, 16x16) in cell 90, La-Mulana's Leather Whip (00item.png, 28x28 shrunk to 16x16) in cell 91. The cells are free ones: an item shows them once a mod points its icon number there. Nothing is shipped; the installs are only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "file-overlay",
+  "csplus-convert",
+  "lamulana-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "csplus",
+    "kind": "png-game",
+    "label": "Cave Story+ (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "CSPLUS-STEAM",
+      "files": {
+       "data/Graphic/Classic/data/ArmsImage.0.png": "5e8c23eda6b742f775dc08e0ea60d51e021199f0e37cce271deb6cc0feddab4f"
+      }
+     }
+    ]
+   },
+   {
+    "id": "lamulana",
+    "kind": "png-game",
+    "label": "La-Mulana (Steam) install",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "LAMULANA-STEAM",
+      "files": {
+       "data/graphics/00/00item.png": "f9f6c7a8649ed65494e3d490767da40d440292f8ee8b4f1a6d4842b0db246dfd"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/csplus/ArmsImage.0.png",
+    "from": "csplus",
+    "get": {
+     "path": "data/Graphic/Classic/data/ArmsImage.0.png"
+    },
+    "sha256": "5e8c23eda6b742f775dc08e0ea60d51e021199f0e37cce271deb6cc0feddab4f"
+   },
+   {
+    "name": "raw/lamulana/00item.png",
+    "from": "lamulana",
+    "get": {
+     "path": "data/graphics/00/00item.png"
+    },
+    "sha256": "f9f6c7a8649ed65494e3d490767da40d440292f8ee8b4f1a6d4842b0db246dfd"
+   }
+  ],
+  "make": []
+ },
+ "overlays": [
+  {
+   "id": "icon-csplus",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "6ff8a31bec04bee0b9a616c7552efe7cc4c418eaf26093e513e48dba68407750",
+   "sha256": "1c1e59168234a72bfe65e2205788a25f8cf44f68700a1db67529e1f7802c6df3",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "CSPLUS-STEAM",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 90,
+       "file": "data/Graphic/Classic/data/ArmsImage.0.png",
+       "rect": [
+        32,
+        0,
+        16,
+        16
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "icon-lamulana",
+   "target": "data/gimmick/icon/icon00_sub.dds",
+   "expect_sha256": "1c1e59168234a72bfe65e2205788a25f8cf44f68700a1db67529e1f7802c6df3",
+   "sha256": "1f2fa01e9d46e6687c0d645ee3f0c7d7259ab9f4b994042d9a98c0c32af79628",
+   "build": {
+    "kind": "rom-icon",
+    "output": "icon00_sub.dds",
+    "params": {
+     "rom": "LAMULANA-STEAM",
+     "sheet": "sub",
+     "icons": [
+      {
+       "cell": 91,
+       "file": "data/graphics/00/00item.png",
+       "rect": [
+        362,
+        86,
+        28,
+        28
+       ],
+       "size": [
+        16,
+        16
+       ]
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -298,7 +298,7 @@
         <div class="pal-head"><span class="label">Music zones</span></div>
         <label class="small">New zones play <select id="mz-track" title="The track a zone you draw next plays"></select></label>
         <ul id="mz-list" class="list"></ul>
-        <p class="muted small">Drag on the map to draw a zone. When a player walks into it, the music changes to its track; if
+        <p class="muted small">Drag on the map to draw a zone. When any part of a player goes into it (a jump counts), the music changes to its track; if
           that track is already playing, nothing happens. Walking out keeps the music. Where zones overlap, the lower one in
           this list counts. A boss's music still starts as usual. Online, each player hears the zone they walked into.
           Needs the game mod Music zones (Play turns it on for its run).</p>
@@ -514,6 +514,7 @@
       <label class="fl">…or picture</label><select id="l-far-image"><option value="">(none)</option></select>
       <label class="fl">Picture fit</label><select id="l-far-fit" title="How an uploaded background picture fills the screen"><option value="tile">Tile (repeat)</option><option value="cover">Cover (fill, crop the edges)</option></select>
       <label class="fl">Upload</label><input id="l-far-upload" type="file" accept="image/png,image/jpeg">
+      <label class="fl">…or ROM layer</label><span><span id="l-far-rom">(none)</span> <button id="l-far-rom-clear" type="button" class="ghost tiny" title="Stop using the ROM layer as the parallax background">Clear</button></span>
       <label class="fl">Area style</label><input id="l-area" type="number" min="0" max="4">
       <label class="fl">Boss room</label><input id="l-boss" type="number" min="0" max="255" title="Room id marked on the pause-menu map">
           <label class="fl">More boss rooms</label><input id="l-boss-more" type="text" placeholder="e.g. 3, 5" title="More room ids painted red on the pause-menu map (decoys, or several bosses); the marker stays on Boss room">
@@ -554,12 +555,20 @@
   <form method="dialog">
     <div class="dlg-head"><h3>Import a picture</h3><span class="grow"></span><button type="button" data-close class="icon" title="Close"><svg class="ic"><use href="#i-close"/></svg></button></div>
     <div class="fields wide">
-      <label class="fl">Picture</label><input id="t-file" type="file" accept="image/png,image/jpeg">
+      <label class="fl">From</label><select id="t-src" title="A picture file, or a room of a Castlevania game from your own ROM"><option value="file">A picture file</option><option value="rom">Your own GBA / DS ROM</option></select>
+      <label class="fl t-src-file">Picture</label><input id="t-file" class="t-src-file" type="file" accept="image/png,image/jpeg">
+      <label class="fl t-src-rom hidden">Game</label><span class="t-src-rom hidden"><select id="rt-game"></select> <button id="rt-pick" type="button" class="ghost" title="Choose your own copy of the game (.gba, .nds or a .zip of one). It is read where it is, never copied">Pick ROM…</button></span>
+      <label class="fl t-src-rom hidden">Room</label><select id="rt-room" class="t-src-rom hidden" title="The game's rooms (sector and room number, size in screens)"></select>
+      <label class="fl t-src-rom hidden">Layer</label><select id="rt-layer" class="t-src-rom hidden"></select>
+      <label class="fl t-src-rom hidden">Take</label><select id="rt-part" class="t-src-rom hidden"><option value="layer">The layer as laid out in the room (stamp it)</option><option value="tiles">Its tileset, every block (paint with them)</option><option value="far">The layer as the level's parallax background</option></select>
+      <label class="fl t-src-rom hidden">Size</label><select id="rt-scale" class="t-src-rom hidden" title="1×: the game's own pixels, one 16 px block per cell. 2×: each pixel doubled"><option value="1">1× (the game's pixels)</option><option value="2">2×</option></select>
       <label class="fl">Tileset name</label><input id="t-name" placeholder="my_tiles">
       <label class="fl">Default physics</label><select id="t-default"></select>
-      <label class="fl">Fill level</label><label class="chk"><input type="checkbox" id="t-fit"> scale to the level and fill the background</label>
+      <label class="fl t-src-file">Fill level</label><label class="chk t-src-file"><input type="checkbox" id="t-fit"> scale to the level and fill the background</label>
     </div>
-    <p class="muted small">The picture is cut into 16×16 tiles (duplicates merged) and becomes a brush.</p>
+    <div id="rt-preview-box" class="t-src-rom hidden"><img id="rt-preview" alt="" style="max-width:100%;max-height:260px;image-rendering:pixelated;background:#000"><div id="rt-info" class="muted small"></div></div>
+    <p class="muted small t-src-file">The picture is cut into 16×16 tiles (duplicates merged) and becomes a brush.</p>
+    <p class="muted small t-src-rom hidden">Tiles from your own ROM are cut into 16×16 tiles the same way. A level you share carries only which room and layer they come from: each player's own ROM draws them (the Mod Loader asks for it).</p>
     <menu><button id="t-import" type="button" class="primary">Import</button></menu>
   </form>
 </dialog>

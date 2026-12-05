@@ -35,6 +35,45 @@ ASSET_RE = re.compile(r"^(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|\Z))[A-
 CUE_RE = re.compile(r"^BGM_[A-Z0-9_]{1,27}\Z")
 
 
+def _rom_tileset(z, t, meta_n, taken, writes, skipped):
+    """A ROM tileset from a share pack (its recipe, no picture): drawn from this PC's own ROM, or kept see-through with
+    a note when this PC has no such ROM yet (Rebuild in the editor draws it later). Returns the name it gets, or None."""
+    from . import romtiles
+    from PIL import Image
+    try:
+        m = tilesets.clean_meta(safejson.loads(z.read(meta_n)), t)
+    except ValueError:
+        skipped.append("tileset %s (damaged)" % t)
+        return None
+    if not m.get("rom"):
+        skipped.append("tileset " + t)
+        return None
+    try:   # (the same recipe and physics here already: reuse it)
+        here = tilesets.load_meta(t)
+        if here.get("rom") == m["rom"] and here["collision"] == m["collision"]:
+            return t
+    except (OSError, ValueError):
+        pass
+    try:
+        pic = romtiles.render(m["rom"])
+        atlas, n, _ = tilesets.slice_image(Image.fromarray(pic, "RGBA"))
+        if n != m["tiles"]:
+            raise romtiles.RomTilesError("it cuts into %d tiles, the level's has %d" % (n, m["tiles"]))
+        placeholder = False
+    except romtiles.RomTilesError as e:
+        atlas, placeholder = tilesets.placeholder_atlas(m["tiles"]), True
+        skipped.append("tileset %s's tiles (%s; the level opens with them see-through)" % (t, e))
+    buf = io.BytesIO()
+    atlas.save(buf, "PNG")
+    new = _free(t, lambda n: os.path.exists(tilesets.path(n, "tileset.json")) or n in taken, 48)
+    taken.add(new)
+    m["name"] = new
+    writes += [(tilesets.path(new, "tiles.png"), buf.getvalue()), (tilesets.path(new, "tileset.json"), json.dumps(m).encode())]
+    if placeholder:
+        writes.append((tilesets.path(new, tilesets.ROM_PLACEHOLDER), b""))
+    return new
+
+
 def _new_enemy_kinds(project):
     """Whether the level has custom enemies 0.0.4-ALPHA would change on save: a clone, one from the enemy library, or
     one made from a base-game enemy (its base has no DLL_ name). As the editor's ceNewKinds (editor.js)."""
@@ -84,12 +123,30 @@ def _shape_table(project):
     return bool(chapterpack.clean_shape_table(project.get("collision_shapes") if isinstance(project, dict) else None))
 
 
+def _rom_used(project):
+    """Whether a level paints with tiles from a ROM or has a ROM far background (romtiles.py)."""
+    if not isinstance(project, dict):
+        return False
+    if project.get("far_rom"):
+        return True
+    for key in project.get("tilesets") or []:
+        if isinstance(key, str) and key.startswith("custom:") and tilesets.NAME_RE.match(key[7:]):
+            try:
+                if tilesets.load_meta(key[7:]).get("rom"):
+                    return True
+            except (OSError, ValueError):
+                pass
+    return False
+
+
 def _level_format(project):
     """The format a saved level says it has (levels from before formats were written are 1), raised to 5 for a level
     with custom enemies of the newer kinds (version.LEVEL_FORMAT) saved before that number was written for them."""
     f = project.get("format") if isinstance(project, dict) else None
     f = f if isinstance(f, int) and not isinstance(f, bool) and f > 0 else 1
     from . import ownwalls, enemypaths
+    if _rom_used(project):   # (ROM tiles or a ROM far background: format 11)
+        return max(f, 11)
     if enemypaths.project_data(project):   # (patrol paths: format 10)
         return max(f, 10)
     if _shape_table(project):   # (a shape table: format 9)
@@ -105,6 +162,8 @@ def pack_version_of(project):
     """The share pack version for this level (version.SHARE_PACK_VERSION's notes): 3 with custom enemies of the newer
     kinds, 2 with plain variants only, else 1; 4 with the kinds 0.1.1-ALPHA would strip; 5 with own wall pictures."""
     from . import ownwalls, enemypaths
+    if _rom_used(project):   # (ROM tiles: older editors would skip the recipe-only tilesets)
+        return 9
     if enemypaths.project_data(project):   # (patrol paths: older editors would drop them)
         return 8
     if _shape_table(project):   # (a shape table: older editors would read its codes as other shapes or codes)
@@ -144,7 +203,7 @@ def _own_store_files(name, label=None, notes=None):
         info = ownkind.read_store(st)
     except (OSError, ValueError, TypeError, AttributeError, RecursionError, customenemies.CustomEnemyError):
         return []
-    if ownkind.game_art_of(info):
+    if ownkind.game_art_of(info) or ownkind.rom_of(info):   # (2026-12-05: a ROM block's rebuild record too)
         try:
             ownkind.check_rebuild(st, info, label or name)
         except customenemies.CustomEnemyError as ex:
@@ -263,6 +322,10 @@ def _import_own(z, names, c, store, writes, skipped, renamed, native, pack_clone
             from .scratch.ownstart import base_title, needs_text
             renamed.append("%s uses %s's pictures from the game: installing the level draws them from your game files "
                            "(it needs %s installed)" % (label, base_title(game["base"]), needs_text(game["base"])))
+        rom = ownkind.rom_of(info)
+        if rom:   # (2026-12-05: drawn from the player's own ROM; never in a pack)
+            renamed.append("%s uses %s from your %s: installing the level needs your copy (choose it in the Mod "
+                           "Loader)" % (label, "pictures and sounds" if rom.get("art") else "sounds", rom["label"]))
     from .enemyclone import LAYOUT
     shot = ownkind.shot_of(info)   # (M5: its shot module's host libraries, from this build's shot XEX)
     mods = [(name, ib, xex_sha)] + ([(shot["name"], shot["image_base"], info["sha256"].get(shot["xex"]))] if shot else [])
@@ -354,7 +417,11 @@ def export(name, out=None, notes=None):
         for key in project.get("tilesets", []):
             if key.startswith("custom:"):
                 t = key[7:]
-                for f in ("tiles.png", "tileset.json"):
+                try:   # (made from a ROM: only its recipe goes; the receiver's own ROM draws the tiles, romtiles.py)
+                    rom = tilesets.load_meta(t).get("rom")
+                except (OSError, ValueError):
+                    rom = None
+                for f in ("tileset.json",) if rom else ("tiles.png", "tileset.json"):
                     p = tilesets.path(t, f)
                     if os.path.exists(p):
                         z.write(p, "tilesets/%s/%s" % (t, f))
@@ -606,6 +673,12 @@ def import_pack(data, allow_native=False, fallback_uuid=None):
             continue
         t = key[7:]
         png_n, meta_n = "tilesets/%s/tiles.png" % t, "tilesets/%s/tileset.json" % t
+        if tilesets.NAME_RE.match(t) and meta_n in names and png_n not in names:   # (a ROM tileset: its recipe only)
+            got = _rom_tileset(z, t, meta_n, taken, writes, skipped)
+            if got and got != t:
+                key_map[key] = "custom:" + got
+                renamed.append("tileset %s → %s" % (t, got))
+            continue
         if not tilesets.NAME_RE.match(t) or png_n not in names or meta_n not in names:
             skipped.append("tileset " + t)
             continue
@@ -681,6 +754,9 @@ def import_pack(data, allow_native=False, fallback_uuid=None):
             continue
         kept = []
         for s in c["sounds"]:
+            if isinstance(s, dict) and s.get("rom") is not None:   # (from the player's ROM: no file, decoded on install)
+                kept.append({"name": s.get("name"), "rom": s["rom"]})
+                continue
             f = os.path.basename(str(s.get("file") or "")) if isinstance(s, dict) else ""
             if f not in snds:
                 blob = z.read("sounds/" + f) if enemysounds.FILE_RE.match(f) and "sounds/" + f in names else None

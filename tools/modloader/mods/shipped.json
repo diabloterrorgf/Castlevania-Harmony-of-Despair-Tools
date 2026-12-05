@@ -3,22 +3,13 @@
  "mods": {
   "charlotte-jump-kick": {
    "uuid": "ca96b9bd-05e7-59b9-a027-118a91bd7e61",
-   "version": 4,
-   "privileged": [
-    "code-write:0829050b81a0eb52",
-    "code-write:942434db021c0118",
-    "code-write:b0836099ccbd7e8a"
-   ]
+   "version": 6,
+   "privileged": []
   },
   "charlotte-triple-jump": {
    "uuid": "448a435e-cb8a-5b3b-b8c0-5373e1d85cae",
-   "version": 5,
-   "privileged": [
-    "code-write:046079b14eb70781",
-    "code-write:84669459f0fa1e83",
-    "code-write:ca11e05aa1b1f734",
-    "needs:code-patch"
-   ]
+   "version": 7,
+   "privileged": []
   },
   "collision-shapes": {
    "uuid": "0269e513-dc78-5ec0-896b-21ec5404af07",
@@ -32,8 +23,15 @@
   },
   "music-zones": {
    "uuid": "1970ea17-e4ed-4613-9a06-ca0bbf80bea5",
-   "version": 2,
+   "version": 3,
    "privileged": []
+  },
+  "pad-message-box": {
+   "uuid": "0c537d3d-ab34-4451-a16c-3d8ecad5ed33",
+   "version": 1,
+   "privileged": [
+    "needs:pad-message-box"
+   ]
   },
   "sound-heap": {
    "uuid": "75731f05-3129-53d0-b26a-d0a4a71f6d92",
@@ -58,6 +56,11 @@
    "privileged": [
     "needs:stage-time"
    ]
+  },
+  "voice-language": {
+   "uuid": "fe377901-2812-4454-bf2f-14d6241afe92",
+   "version": 1,
+   "privileged": []
   },
   "yoko-dive-kick": {
    "uuid": "2d43171f-69b5-4474-abc6-61bbc1a28d85",

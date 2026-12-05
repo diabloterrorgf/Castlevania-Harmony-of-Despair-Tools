@@ -25,7 +25,7 @@ import hashlib
 import struct
 
 __all__ = ["CotmGfxError", "check_rom", "rom_bytes", "lz77", "palette5", "rgb8", "part_pixels", "flip_x", "flip_y",
-           "baked", "read_parts", "Part", "EnemySprite", "enemy_sprite", "script_steps", "compose", "render_rgba", "row_pack",
+           "baked", "read_parts", "Part", "EnemySprite", "enemy_sprite", "frame_of_part", "script_steps", "compose", "render_rgba", "row_pack",
            "page_pixels", "Canvas", "BASE", "SIZES", "COTM_SHA1", "GAME_CODE", "ROM_SIZE", "GFX_TABLE",
            "SPRITE_TABLE"]
 
@@ -259,9 +259,21 @@ def enemy_sprite(rom, index):
     banks = sorted({p.bank for f in frames for p in f})
     palettes = {b: palette5(rom, pal + 32 * (b - banks[0])) for b in banks}
     _need(script + 4 <= len(rom), "enemy %d script out of range" % index)
-    idle = struct.unpack_from("<H", rom, script + 2)[0]
-    return EnemySprite(index, frames, trailing, palettes, tiles, idle if idle < len(frames) else 0,
+    idle = frame_of_part(frames, struct.unpack_from("<H", rom, script + 2)[0])
+    return EnemySprite(index, frames, trailing, palettes, tiles, idle,
                        {"palette": pal, "tiles": lz, "script": script, "parts": parts})
+
+
+def frame_of_part(frames, part):
+    """The frame whose first part is part `part` of the enemy's part list (a script step's second value is a part index:
+    frame k starts at the sum of the part counts of frames 0..k-1; Skeleton walk 0,4,9,4 = frames 0,1,2,1), 0 when no
+    frame starts there. For enemies with one part per frame it equals the frame number."""
+    at = 0
+    for k, f in enumerate(frames):
+        if at == part:
+            return k
+        at += len(f)
+    return 0
 
 
 def script_steps(rom, off, limit=4096):

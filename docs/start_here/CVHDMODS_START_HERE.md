@@ -11,16 +11,11 @@ Dana has given permission to port, clean up and fix the mods; the repo has no LI
 **Full detail:** [docs/research/CVHDMODS_PLAN.md](../research/CVHDMODS_PLAN.md). Read §10 (decisions) and §8 (phases)
 first.
 
-**Status (2026-11-29):**
-- **2026-12-02: Dana's five mods no longer ship** (the user: fixes go to Dana as pull requests). Built into
-`tools/dana_mods/` (never packaged); players add Dana's release; `hodlib/shippedmods.py` `FORMER` gives those files
-the last shipped version's powers, never more (reference 11.2; `modloader/test_former_dana_mods.py`).
-- The ports shipped in 0.5.0-0.5.2-SUPERALPHA; history (phases, older notes) is in `CVHDMODS_HISTORY.md`.
-- Behaviour API spec **v0.2-v0.23 settled** (v0.21 = ad93e0a: script-free triple jump, read-only condition handlers,
-  metered debug formatting, the item icon-sheet merge with `hod.icon` for Lua and WASM; v0.22 (2026-11-30) mod save
-  data, stores next to the game save; v0.23 (2026-11-30) the character host, CHARACTER_HOST_DESIGN.md H0).
-- Engine: step 1 and its 3 MAJOR fixes are the HoD proxy session's (`HOD_PROXY_START_HERE.md`). Next here: the
-  `.hodmod` `behaviour` block, parser and loader parts (icon merge included).
+**Status (2026-12-05, checked on HEAD):**
+- Dana's five mods no longer ship (2026-12-02): `tools/dana_mods/`, never packaged; fixes go to Dana as pull requests. Ports shipped in 0.5.0-0.5.2-SUPERALPHA.
+- Behaviour API spec v0.2-v0.30 settled (v0.21 done 2026-11-29); engine is the HoD proxy session's (`HOD_PROXY_START_HERE.md`).
+- Next here: the `.hodmod` `behaviour` block, parser and loader parts (icon merge included); 2026-12-05 build check under v0.21 lists what is still to build.
+- History (older status, open questions): `CVHDMODS_HISTORY.md`.
 
 ## Decisions (user)
 - **Runtime only.** New files may be added to the install folder. No existing file may change, even temporarily,
@@ -62,11 +57,6 @@ engine." Icon sheets: "make sure the new LUA/WebAssembly version can and does it
   `.hodmod`s keep shipping until each new version is checked side by side.
 - Still to measure once the engine runs: budgets with Nathan-sized scripts and 6 players, engine-wide caps, stack
   headroom, the hazard kill-byte lock, enemy AI online, call overlap.
-
-## Open questions to the user
-- None blocking. To decide after tests:
-  - whether the triple jump or kick mod uses `hod.input.hold_for` (v0.21's name for `combo`) (a lone air jump up to one frame late);
-  - whether Nathan's CotM card icon moves to the 0.5.2 icon route (cell 80, as Dana did).
 
 ## Notes and side files
 - CVHDmods working notes, copied from the side-notes folder: `docs/research/cvhdmods_notes/`. That covers:

@@ -126,3 +126,5 @@ static inline bool in_list(const int* l, int n, int v) {
 }
 
 }  // namespace charhost
+
+#include "charhost_borrow.h"   // (borrowed moves, spec v0.31: how each module builds each state object; generated)

@@ -90,11 +90,11 @@ try:
                                       {"name": "+warpMirror", "params": hw(1, 2, 1, build_package.HIDDEN_WARP_DOOR)},
                                       {"name": "warpMirror", "params": hw(1, 2, 1, build_package.HIDDEN_WARP_AUTO + 1)}]
     ok("automatic and door mirrors counted", build_package.hidden_warps(mirrors) == 3, build_package.hidden_warps(mirrors))
-    ok("the marks are the proxy's (hiddenwarp.h kHide/kAuto/kDoor)",
+    ok("the marks are the tags HIDE, AUTO, DOOR (declared by the mod's gimmick_tags; the proxy holds none)",
        [build_package.HIDDEN_WARP_MAGIC, build_package.HIDDEN_WARP_AUTO, build_package.HIDDEN_WARP_DOOR] ==
-       [int.from_bytes(t, "big") for t in (b"HIDE", b"AUTO", b"DOOR")] and all(
+       [int.from_bytes(t, "big") for t in (b"HIDE", b"AUTO", b"DOOR")] and not any(
            ("0x%08X" % v) in open(os.path.join(TOOLS, "hodproxy", "hiddenwarp.h")).read()
-           for v in build_package.HIDDEN_WARP_MAGICS[:3]))   # (SWON: declared by the mod only, ENEMY_GATES.md)
+           for v in build_package.HIDDEN_WARP_MAGICS))
     lv = level()
     lv.setdefault("normal", {}).setdefault("gimmicks", []).append(
         {"x": 64, "y": 64, "name": "warpMirror", "params": hw(128, 64, 1, build_package.HIDDEN_WARP_AUTO)})

@@ -9,8 +9,11 @@ file and in RAM (and behind a pointer) gives the same frames; what a recipe can'
 Golden (the player's own files, read only; skipped when absent): on the Order of Ecclesia (USA) zip in the checkout's
 root, ds-sprite reads Refectio's and Arma Custos' so/ files exactly as ooe-sprite does (with the dev game: the whole
 arma_custos.json run gives the same files byte for byte), the common sprite kept in the arm9 (RAM) draws its candle
-and money bag, and tools/ds_sprite_info.py finds Shanoa's sprite, 29 pages and palette list. No Dawn of Sorrow or
-Portrait of Ruin ROM was on the machine these checks were written on: their tables are DSVEdit's, unchecked.
+and money bag, and tools/ds_sprite_info.py finds Shanoa's sprite, 29 pages and palette list.
+Releases (always): ds_sprite_info's table picks Portrait of Ruin Japan's addresses by revision and refuses an unknown
+one; every release it reads is in both ROM tables. With the dumps in the root (each skipped when absent): Dawn of
+Sorrow Japan Rev 1, Portrait of Ruin Japan Rev 0 and Rev 1, Order of Ecclesia Japan and Korea read a player exactly as
+the USA release does (2026-12-04: every player of every release was compared, ROM_ART_RECIPES.md section 12).
 """
 import copy
 import os
@@ -317,9 +320,52 @@ def golden():
               sorted(outs)))
 
 
+RELEASE_ZIPS = [   # (the USA zip, another release's zip, a player: the player's own dumps in the checkout's root)
+    ("Castlevania - Dawn of Sorrow (USA).zip", "Akumajou Dracula - Sougetsu no Juujika (Japan) (Rev 1).zip", "soma"),
+    ("Castlevania - Portrait of Ruin (USA).zip", "Akumajou Dracula - Gallery of Labyrinth (Japan).zip", "jonathan"),
+    ("Castlevania - Portrait of Ruin (USA).zip", "Akumajou Dracula - Gallery of Labyrinth (Japan) (Rev 1).zip",
+     "jonathan"),
+    ("Castlevania - Order of Ecclesia (USA) (En,Fr).zip", "Akumajou Dracula - Ubawareta Kokuin (Japan).zip", "shanoa"),
+    ("Castlevania - Order of Ecclesia (USA) (En,Fr).zip", "Castlevania - Order of Ecclesia (Korea).zip", "shanoa"),
+]
+
+
+def releases():
+    """ds_sprite_info's release table: the right revision's addresses or a refusal; the ROM tables know every code;
+    with the dumps there, each Japanese / Korean release's player reads as the USA one's (frames, pages, palettes)."""
+    import ds_sprite_info as info
+    check(info.game("ACBJ", 0)["players"]["jonathan"] == 0x0221E834 and
+          info.game("ACBJ", 1)["players"]["jonathan"] == 0x02217F1C and info.game("ACVJ", 0) is None and
+          info.game("YR9J", 0)["overlays"] == (21,) and info.game("XXXX", 0) is None,
+          "ds_sprite_info.game: Portrait of Ruin Japan by revision, an unknown revision or code is None")
+    check(info.game("ACBE", 0)["players"]["richter"] == 0x0221E954 and
+          info.game("ACBE", 0)["players"]["old-axe-armor"] == 0x0221EA04, "Portrait of Ruin USA: Richter's entry at "
+          "the table's stride (0x0221E954), the others as DSVEdit's")
+    check(all(c in romart.ROMS and c in romsound.ROMS and romart.ROMS[c]["capability"] ==
+              romart.ROMS[c[:3] + "E"]["capability"] for c in info.RELEASES),
+          "every release the helper reads is in romart.ROMS and romsound.ROMS, with its USA game's capability")
+    for us_zip, other_zip, player in RELEASE_ZIPS:
+        a, b = os.path.join(REPO, us_zip), os.path.join(REPO, other_zip)
+        if not (os.path.exists(a) and os.path.exists(b)):
+            print("skip: %s or its USA release is not in the checkout's root" % other_zip)
+            continue
+        ra, rb = info.Rom(a), info.Rom(b)
+        sa, sb = [info.source(r, *(lambda e: (
+            r.u32(e + 4) if r.u32(e + 4) in r.assets or r.where(r.u32(e + 4)) is not None else
+            r.asset_list[struct.unpack("<H", r.mem.read(e + 0x12, 2))[0]], r.u32(e + 8), r.pages(r.u32(e))))(
+                r.game["players"][player])) for r in (ra, rb)]
+        da, db = [romart._DsSprite(romart._ds_source(s, player, 0x7FFFFFFF), r.files) for s, r in ((sa, ra), (sb, rb))]
+        check(sa["pages"] == sb["pages"] and sa["palettes"] != sb["palettes"] and da.nframes == db.nframes and
+              da.nanims == db.nanims and all(da.image(n) == db.image(n) for n in range(0, da.nframes, 7)) and
+              da.palette(0) == db.palette(0),
+              "%s (%s Rev %d): %s reads as the USA one's (%d frames, the same pages and palette, its own palette "
+              "address %s)" % (other_zip, rb.code, rb.revision, player, db.nframes, sb["palettes"]["ram"]))
+
+
 def main():
     synthetic()
     golden()
+    releases()
     print("\n%d failed" % len(FAILS) if FAILS else "\nall passed")
     return 1 if FAILS else 0
 

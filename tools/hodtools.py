@@ -9,6 +9,9 @@ tools/build_exe.py; in this checkout `python tools/hodtools.py <command>` does t
                                                    status, every hash that differs from what its recipes make
   hodtools build-hashes <file.hodmod> [--out f | --in-place]   the same, then the mod written again with the real
                                                    hashes (hodlib/modcheck.py has the details)
+  hodtools test <mod folder | file.hodmod> [-v]   the mod's behaviour scripts run offline (no game) against its
+                                                   tests/*.json; --from-log <hodproxy.log> makes a test from a
+                                                   hod.debug.record recording (hodlib/modtest.py has the details)
 
 The editor and the loader also run these themselves: editor-server, loader-server, extract-library,
 extract-portraits, extract-sprites, extract-gimmick-sprites.
@@ -54,6 +57,9 @@ def main():
     if cmd in ("check", "build-hashes"):   # (Dana's request 6: modders' real result hashes)
         from hodlib import modcheck
         return modcheck.main([cmd] + rest)
+    if cmd == "test":   # (follow-up B part 6: the offline runner, spec v0.20 F)
+        from hodlib import modtest
+        return modtest.main(rest)
     if cmd == "use-game":
         import use_game
         return _run(lambda: use_game.main(sys.argv[1:]), "use_game", rest)   # (its main takes the arguments)

@@ -1,0 +1,16 @@
+{
+ "name": "a quick second Jump becomes Down + Jump",
+ "steps": [
+  {"event": "input", "held": 0, "pressed": 0},
+  {"event": "update"},
+  {"event": "input", "held": 16, "pressed": 16, "expect": {"held": 16, "pressed": 16, "no_log": ["quick"]}},
+  {"event": "update", "repeat": 5},
+  {"event": "input", "held": 0, "pressed": 0},
+  {"event": "input", "held": 16, "pressed": 16,
+   "expect": {"held": 24, "pressed": 24, "log": ["quick second Jump: Down + Jump"]}},
+  {"event": "update", "repeat": 30},
+  {"event": "input", "held": 16, "pressed": 16, "expect": {"held": 16, "pressed": 16}},
+  {"event": "update", "repeat": 20},
+  {"event": "input", "held": 16, "pressed": 16, "expect": {"held": 16, "pressed": 16, "no_log": ["quick"]}}
+ ]
+}

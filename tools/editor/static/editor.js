@@ -409,7 +409,10 @@ const ceOwnUsed = (p) => ((p || {}).custom_enemies || []).some((c) => c && c.bas
 function extCells(p) { let n = 0; for (const e of shapesUsed(p).values()) n += e.n; return n; }
 // 9: a level with a shape table (a shape other than Enhanced Level Editor Features' six at their default codes)
 // 10: an enemy placement linked to a patrol path ("path" on the enemy, "paths" on its layer: an older editor drops both)
-function levelFormatOf(p) { return ptUsed(p) ? 10 : shapesForSave(p) ? 9 : extCells(p) ? 8 : ownWallsUsed(p) || ceOwnUsed(p) ? 7 : ceNewerKinds(p) ? 6 : ceNewKinds(p) ? 5 : hasSpawners(p) ? 4 : (p.custom_enemies && p.custom_enemies.length) ? 3 : 2; }
+// Tiles or a parallax background from the player's own ROMs (format 11, sharepack._rom_used)
+const romUsed = (p) => !!(p && (p.far_rom || (p.tilesets || []).some((k) => k.startsWith('custom:') &&
+  (S.customTilesets || []).some((c) => c.name === k.slice(7) && c.rom))));
+function levelFormatOf(p) { return romUsed(p) ? 11 : ptUsed(p) ? 10 : shapesForSave(p) ? 9 : extCells(p) ? 8 : ownWallsUsed(p) || ceOwnUsed(p) ? 7 : ceNewerKinds(p) ? 6 : ceNewKinds(p) ? 5 : hasSpawners(p) ? 4 : (p.custom_enemies && p.custom_enemies.length) ? 3 : 2; }
 // What a save writes: this editor's own number for what the level holds, or a newer editor's number (it keeps what it
 // did not understand).
 function savedFormat(p) { return (p.format | 0) > levelFormat() ? p.format | 0 : levelFormatOf(p); }
@@ -418,6 +421,7 @@ function serializeProject(asDraft = false) {
   identityFill(p);
   const out = Object.assign({}, p, { fg: b64FromTyped(p.fg), bg: b64FromTyped(p.bg), hit: b64FromTyped(p.hit) });
   if (!out.far_image) delete out.far_image;
+  if (!out.far_rom) delete out.far_rom;
   // (the shape table: one row per (room, code) cells use; none for a level without shapes or with only the six
   // default ones, which then saves as before)
   const cs = shapesForSave(p);
@@ -590,8 +594,12 @@ function sanitizeProject(json) {
       }
       // its own sounds (clones, base-game copies, made from scratch: hodlib/enemysounds.clean_sounds checks them again)
       if (Array.isArray(c.sounds) && c.sounds.length && c.sounds.length <= 16) {
+        // (2026-12-05: an enemy made from scratch may have {name, rom}: a sound of the player's ROM, ownrom.py)
+        const romSnd = (x) => c.own && x.rom && typeof x.rom === 'object' && !Array.isArray(x.rom) && typeof x.rom.format === 'string' &&
+          JSON.stringify(x.rom).length <= 2048;
         const sn = c.sounds.filter((x) => x && typeof x === 'object' && /^[A-Za-z0-9_][A-Za-z0-9_ \-]{0,23}$/.test(String(x.name)) &&
-          /^[A-Za-z0-9_\-]{1,60}\.wav$/.test(String(x.file))).map((x) => ({ name: String(x.name), file: String(x.file) }));
+          (romSnd(x) || /^[A-Za-z0-9_\-]{1,60}\.wav$/.test(String(x.file))))
+          .map((x) => (romSnd(x) ? { name: String(x.name), rom: JSON.parse(JSON.stringify(x.rom)) } : { name: String(x.name), file: String(x.file) }));
         if (sn.length === c.sounds.length) o.sounds = sn;
       }
       const ib = c.clone && typeof c.clone === 'object' && Number.isInteger(c.clone.image_base) && c.clone.image_base > 0 && c.clone.image_base <= 0xFFFFFFFF
@@ -813,19 +821,21 @@ async function saveWithAsk() {
   await save();
 }
 async function loadFar() {
-  const p = S.project, want = p.far_image || p.far, token = (S.farToken || 0) + 1;
+  const farKey = (q) => (q.far_rom ? JSON.stringify(q.far_rom) : q.far_image || q.far);
+  const p = S.project, want = farKey(p), token = (S.farToken || 0) + 1;
   S.farToken = token;
   let im = null;
   try {
-    im = p.far_image ? await loadImage('/assets/' + p.far_image.split('/').pop()) : await loadImage(`/library/${p.far}/far.png`);
-  } catch (e) { im = null; }
-  if (S.farToken !== token || S.project !== p || (p.far_image || p.far) !== want) return;   // superseded
+    im = p.far_rom ? await loadImage(romPictureUrl(p.far_rom)) :   // (a ROM layer: drawn by this PC's own ROM)
+      p.far_image ? await loadImage('/assets/' + p.far_image.split('/').pop()) : await loadImage(`/library/${p.far}/far.png`);
+  } catch (e) { im = null; if (p.far_rom) status('The ROM parallax background: pick your ROM (Import, Your own GBA / DS ROM)', true); }
+  if (S.farToken !== token || S.project !== p || farKey(p) !== want) return;   // superseded
   S.far = im;
   draw();
 }
 
 // ---------------------------------------------------------------- undo
-const SETTINGS = ['name', 'title', 'titles', 'package', 'chapter', 'stage', 'far', 'far_image', 'far_fit', 'bgm', 'bgm_boss', 'area', 'flag34', 'boss_room', 'boss_rooms_more',
+const SETTINGS = ['name', 'title', 'titles', 'package', 'chapter', 'stage', 'far', 'far_image', 'far_rom', 'far_fit', 'bgm', 'bgm_boss', 'area', 'flag34', 'boss_room', 'boss_rooms_more',
                   'custom_enemies', 'enemy_art', 'chest_pools', 'own_walls', 'collision_ext', 'oneway_stairs', 'collision_shapes', 'custom_time_limit', 'time_limit_minutes',
                   'music_zones'];
 // The Survival layer in an undo step: both blocks as JSON, or null without a layer.
@@ -966,10 +976,11 @@ function drawNow() {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
   if ($('show-far').checked && S.far) {
-    if (S.project.far_image && S.project.far_fit !== 'cover') {
+    const own = S.project.far_rom || S.project.far_image;
+    if (own && S.project.far_fit !== 'cover') {
       const tw = Math.max(1, Math.round(S.far.width * H / S.far.height));   // same as build_package.far_from_image
       for (let x = 0; x < W; x += tw) ctx.drawImage(S.far, x, 0, tw, H);
-    } else if (S.project.far_image) {   // cover: same as build_package.far_from_image
+    } else if (own) {   // cover: same as build_package.far_from_image
       const s = Math.max(W / S.far.width, H / S.far.height), dw = S.far.width * s, dh = S.far.height * s;
       ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
       ctx.drawImage(S.far, (W - dw) / 2, (H - dh) / 2, dw, dh);
@@ -2740,7 +2751,7 @@ function tilesetChoices() {
   $('t-set').innerHTML = levels.map((s) => `<optgroup label="${esc(tpLevelLabel(s.key))}">` +
       `<option value="${s.key}|fg">${esc(stageLabel(s))} · foreground (${s.tiles_fg} tiles)</option>` +
       `<option value="${s.key}|bg">${esc(stageLabel(s))} · background (${s.tiles_bg} tiles)</option></optgroup>`).join('') +
-    (mine.length ? `<optgroup label="Your tilesets">${mine.map((c) => `<option value="custom:${esc(c.name)}|both">${esc(c.name)} (${c.tiles | 0} tiles)</option>`).join('')}</optgroup>` : '');
+    (mine.length ? `<optgroup label="Your tilesets">${mine.map((c) => `<option value="custom:${esc(c.name)}|both">${esc(c.name)} (${c.tiles | 0} tiles${c.rom ? ', from your ' + esc((RT.games.find((g) => g.game === c.rom_game) || {}).short || 'ROM') + (c.missing ? ': needs your ROM' : '') : ''})</option>`).join('')}</optgroup>` : '');
 }
 async function refreshCustomTilesets() {
   const r = await api('/api/tilesets');
@@ -2760,6 +2771,10 @@ async function loadTileset(value) {
   const token = (T.token || 0) + 1;
   Object.assign(T, { key, layer, img: null, sel: null, dirty: false, oy: 0, token });
   let collision, img;
+  const romRow = key.startsWith('custom:') && (S.customTilesets || []).find((c) => c.name === key.slice(7) && c.rom);
+  if (romRow && romRow.missing && confirm(`Tileset ${romRow.name} comes from ${romRow.rom}, which this PC hasn't drawn yet (its tiles show see-through). Draw it from your own ROM now? (Pick the ROM in Import, Your own GBA / DS ROM, first.)`)) {
+    await rebuildRomTileset(romRow.name);
+  }
   if (key.startsWith('custom:')) {
     const meta = await api('/api/tileset?name=' + encodeURIComponent(key.slice(7)));
     collision = meta.collision.slice();
@@ -3051,8 +3066,14 @@ async function importPicture() {
       }
     }
     if (name2 !== name) status(`A tileset named ${name} exists; saved this one as ${name2}`);
-    name = name2;
-    const meta = r.tileset, key = 'custom:' + name, physics = +$('t-default').value;
+    return await useImportedTileset(r.tileset, name2, 'picture ' + file.name, fit);
+  } catch (e) { status('Import failed: ' + e.message, true); return false; }
+}
+// A tileset just imported (a picture, or a ROM's room): its default physics, the palette shows it, and the whole picture
+// becomes the brush (fit: painted as the level's background at once).
+async function useImportedTileset(meta, name, what, fit) {
+  {
+    const key = 'custom:' + name, physics = +$('t-default').value;
     if (physics && !fit) {   // every non-empty tile gets the chosen default physics
       meta.collision = meta.collision.map((v, t) => (t ? physics : 0));
       await api('/api/tileset/physics', { method: 'POST', body: JSON.stringify({ name, collision: meta.collision }) });
@@ -3076,14 +3097,136 @@ async function importPicture() {
     S.brush = b; clearPickedPieces();
     if (fit) {
       snapshot(); applyBrushAt(0, 0); draw();
-      status(`Imported ${file.name} as the level background (${meta.tiles} tiles)`);
+      status(`Imported ${what} as the level background (${meta.tiles} tiles)`);
     } else {
       setTool('stamp');
-      status(`Imported ${file.name}: ${meta.tiles} tiles. Click on the map to place it (top-left corner).`);
+      status(`Imported ${what}: ${meta.tiles} tiles. Click on the map to place it (top-left corner).`);
     }
-    $('brush-info').textContent = `Brush: ${c.w}×${c.h} from picture ${file.name}`;
+    $('brush-info').textContent = `Brush: ${c.w}×${c.h} from ${what}`;
     return true;
+  }
+}
+
+// ---------------------------------------------------------------- tiles and backgrounds from the player's own ROMs
+// (hodlib/romtiles.py: Dawn of Sorrow, Aria of Sorrow). A tileset made this way keeps only its recipe in a share pack
+// or chapter: each player's own ROM draws the tiles.
+const RT = { games: [], rooms: [] };
+function importSource() {
+  const rom = $('t-src').value === 'rom';
+  document.querySelectorAll('#dlg-import .t-src-file').forEach((e) => e.classList.toggle('hidden', rom));
+  document.querySelectorAll('#dlg-import .t-src-rom').forEach((e) => e.classList.toggle('hidden', !rom));
+  if (rom && !RT.games.length) romGames();
+}
+async function romGames(pick) {
+  try {
+    const r = await api('/api/romtiles');
+    RT.games = r.games;
+    const keep = pick || $('rt-game').value;
+    $('rt-game').innerHTML = RT.games.map((g) => `<option value="${esc(g.game)}">${esc(g.name)}${g.have ? '' : ' (pick your ROM)'}</option>`).join('');
+    if (keep && RT.games.some((g) => g.game === keep)) $('rt-game').value = keep;
+    else { const have = RT.games.find((g) => g.have); if (have) $('rt-game').value = have.game; }
+    await romRooms();
+  } catch (e) { status('ROM tiles: ' + e.message, true); }
+}
+async function romPick() {
+  try {
+    status('Choose your ROM in the window that opened…');
+    const r = await api('/api/romtiles/pick', { method: 'POST', body: '{}' });
+    if (r.cancelled) { status('No ROM chosen'); return; }
+    status('ROM found: ' + ((r.games.find((g) => g.game === r.game) || {}).name || r.game));
+    await romGames(r.game);
+  } catch (e) { status('That ROM: ' + e.message, true); }
+}
+async function romRooms() {
+  const g = RT.games.find((x) => x.game === $('rt-game').value);
+  RT.rooms = [];
+  $('rt-room').innerHTML = ''; $('rt-layer').innerHTML = '';
+  if (!g || !g.have) { $('rt-info').textContent = g ? `Pick your own ${g.name} ROM first.` : ''; $('rt-preview').removeAttribute('src'); return; }
+  $('rt-info').textContent = 'Reading the rooms…';
+  const r = await api('/api/romtiles/rooms?game=' + encodeURIComponent(g.game));
+  RT.rooms = r.rooms;
+  $('rt-room').innerHTML = RT.rooms.map((m, i) => {
+    const big = m.layers.reduce((a, l) => (l.w * l.h > a.w * a.h ? l : a), m.layers[0]);
+    return `<option value="${i}">Sector ${m.sector}, room ${m.room} (${big.w}×${big.h} px)</option>`;
+  }).join('');
+  romLayers();
+}
+function romLayers() {
+  const m = RT.rooms[+$('rt-room').value];
+  $('rt-layer').innerHTML = m ? m.layers.map((l) => `<option value="${l.layer}">Layer ${l.layer} (${l.w}×${l.h} px${l.scroll === 0 ? ', fixed: a backdrop' : ''})</option>`).join('') : '';
+  romPreview();
+}
+function romRecipe() {
+  const m = RT.rooms[+$('rt-room').value];
+  if (!m) return null;
+  const part = $('rt-part').value;
+  return { game: $('rt-game').value, sector: m.sector, room: m.room, layer: +$('rt-layer').value,
+           part: part === 'tiles' ? 'tiles' : 'layer', scale: +$('rt-scale').value };
+}
+function romPictureUrl(r, thumb) {
+  return `/api/romtiles/picture?game=${encodeURIComponent(r.game)}&sector=${r.sector}&room=${r.room}&layer=${r.layer}&part=${r.part}&scale=${r.scale || 1}` + (thumb ? '&thumb=' + thumb : '');
+}
+async function romPreview() {
+  const r = romRecipe();
+  if (!r) { $('rt-preview').removeAttribute('src'); return; }
+  const token = (RT.token || 0) + 1;
+  RT.token = token;
+  try {
+    const res = await fetch(romPictureUrl(r, 512), { cache: 'no-store' });
+    if (RT.token !== token) return;
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const size = res.headers.get('X-Picture-Size') || '';
+    $('rt-preview').src = URL.createObjectURL(await res.blob());
+    $('rt-info').textContent = `${size.replace('x', '×')} px` + ($('rt-part').value === 'far' ? ': the level\'s parallax background' :
+      $('rt-part').value === 'tiles' ? ': every block of the tileset' : ': the layer as the game lays it out');
+    if (!$('t-name').value || $('t-name').dataset.auto === '1') {
+      const g = RT.games.find((x) => x.game === r.game);
+      $('t-name').value = `${(g ? g.short : r.game).replace(/[^A-Za-z]/g, '').toLowerCase().slice(0, 12)}_s${r.sector}_r${r.room}_l${r.layer}${r.part === 'tiles' ? '_tiles' : ''}`;
+      $('t-name').dataset.auto = '1';
+    }
+  } catch (e) { if (RT.token === token) $('rt-info').textContent = 'Can\'t draw that layer: ' + e.message; }
+}
+async function importRom() {
+  if (!S.project) { status('Create or open a level first', true); return false; }
+  const r = romRecipe();
+  if (!r) { status('Pick your ROM and a room first', true); return false; }
+  const g = RT.games.find((x) => x.game === r.game) || {};
+  const what = `${g.short || r.game} sector ${r.sector} room ${r.room} layer ${r.layer}`;
+  try {
+    if ($('rt-part').value === 'far') {   // the parallax background: only the recipe is kept (its sha256 from the import)
+      status('Drawing ' + what + '…');
+      const t = await api('/api/romtiles/recipe', { method: 'POST', body: JSON.stringify({ recipe: r }) });
+      snapshot();
+      S.project.far_rom = t.recipe;
+      $('l-far-rom').textContent = what;
+      await loadFar();
+      status(`${what} is the level's parallax background now`);
+      return true;
+    }
+    let name = ($('t-name').value.trim() || what).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48);
+    status('Importing ' + what + '…');
+    let res = null, name2 = name;
+    for (let n = 2; !res; n++) {
+      try {
+        res = await api('/api/tileset/import_rom', { method: 'POST', body: JSON.stringify({ name: name2, recipe: r }) });
+      } catch (e) {
+        if (e.code !== 'exists' || n > 99) throw e;
+        name2 = `${name.slice(0, 44)}_${n}`;
+      }
+    }
+    $('t-name').value = ''; $('t-name').dataset.auto = '1';
+    return await useImportedTileset(res.tileset, name2, what, false);
   } catch (e) { status('Import failed: ' + e.message, true); return false; }
+}
+async function rebuildRomTileset(name) {
+  try {
+    await api('/api/tileset/rebuild', { method: 'POST', body: JSON.stringify({ name }) });
+    await ensureAtlas('custom:' + name, true);
+    S.chunks.clear();
+    await refreshCustomTilesets();
+    draw();
+    status(`Tileset ${name} drawn from your ROM`);
+  } catch (e) { status(`Tileset ${name}: ${e.message}`, true); }
 }
 async function uploadFarPicture() {
   try {
@@ -3600,7 +3743,7 @@ function ceFromLib(e, keep) {
   if (e.portrait) c.portrait = e.portrait;
   if (typeof e.gravity === 'number' && (e.kind === 'clone' || e.kind === 'basegame')) c.gravity = e.gravity;   // (its own gravity)
   if (Array.isArray(e.sounds) && e.sounds.length && ['own', 'clone', 'basegame'].includes(e.kind))   // (its own sounds, as to_level)
-    c.sounds = e.sounds.map((x) => ({ name: x.name, file: x.file }));
+    c.sounds = e.sounds.map((x) => (x.rom ? { name: x.name, rom: x.rom } : { name: x.name, file: x.file }));   // (a ROM sound: its source)
   if (e.kind === 'own') {   // (made from scratch, as hodlib/enemylib.to_level: its name and address, its AI for "My AI")
     c.own = { name: e.own.name, image_base: e.own.image_base };
     const sh = ceOwnShots(e.own.shots);   // (its own projectiles' names, as enemylib._own_entry: its AI may shoot them)
@@ -4574,6 +4717,7 @@ function fillLevelTab() {
   $('l-area').value = p.area; $('l-boss').value = p.boss_room;
   $('l-boss-more').value = (p.boss_rooms_more || []).join(', ');
   $('l-w').value = p.width; $('l-h').value = p.height; $('l-far-fit').value = p.far_fit === 'cover' ? 'cover' : 'tile';
+  $('l-far-rom').textContent = p.far_rom ? `${(RT.games.find((g) => g.game === p.far_rom.game) || {}).short || p.far_rom.game} sector ${p.far_rom.sector} room ${p.far_rom.room} layer ${p.far_rom.layer} (used before the picture and parallax above)` : '(none)';
   fillStrength();
   $('l-collext').checked = !!p.collision_ext;
   fillTimeLimit();
@@ -6223,8 +6367,8 @@ function ptFillSelect(o) {   // the enemy settings' Patrol path choice
   const info = !can ? pc.why.replace(/^./, (c) => c.toUpperCase())
     : pc.by === 'ai' ? 'Its own AI follows the path: give it "move path" (Enemy Maker, Behaviour); until then it acts as its AI says.'
     : pc.by === 'script' ? "Its game mod's script follows the path with hod.enemy_path, if the script does; else it acts as before."
-    : pc.cls === 'sakyu' ? 'Only a Succubus placed with "No disguise" walks it; a disguised one waits as before.'
-    : pc.cls === 'grasha' ? 'Glasya Labolas slides along it in its idle pose (it has no walk), and once it notices a player it never goes back to it.' : '';
+    : pc.cls === 'sakyu' ? 'Only a Succubus placed with "No disguise" walks it; a disguised one waits as before (her disguise never moves in the game and has no walking picture).'
+    : pc.cls === 'grasha' ? 'Glasya Labolas has no walk: it hops along it with its own lunge (at its own speed, not the path\'s). Once it has lost the player for 3 s it goes back to it (with Resume on).' : '';
   note.classList.toggle('hidden', !info);
   note.textContent = info;
 }
@@ -6896,7 +7040,18 @@ $('btn-source').onclick = () => {
 $('btn-import').onclick = () => $('dlg-import').showModal();
 $('t-phys').addEventListener('change', () => { if (T.sel && S.brush && S.brush.from === 'tiles') brushFromTiles(); });
 $('t-save').onclick = saveTilePhysics;
-$('t-import').onclick = async () => { if (await importPicture()) $('dlg-import').close(); };
+$('t-import').onclick = async () => { if (await ($('t-src').value === 'rom' ? importRom() : importPicture())) $('dlg-import').close(); };
+$('t-src').onchange = importSource;
+$('rt-game').onchange = () => romRooms().catch((e) => status('ROM tiles: ' + e.message, true));
+$('rt-pick').onclick = romPick;
+$('rt-room').onchange = romLayers;
+for (const id of ['rt-layer', 'rt-part', 'rt-scale']) $(id).onchange = romPreview;
+$('t-name').oninput = () => { $('t-name').dataset.auto = '0'; };
+$('l-far-rom-clear').onclick = () => {
+  if (!S.project || !S.project.far_rom) return;
+  snapshot(); delete S.project.far_rom; $('l-far-rom').textContent = '(none)'; loadFar();
+  status('The ROM parallax background is cleared');
+};
 $('l-far-upload').addEventListener('change', uploadFarPicture);
 ['show-far', 'show-bg', 'show-fg', 'show-hit', 'show-rooms', 'show-enemies', 'show-gimmicks', 'show-players', 'show-music'].forEach((id) => $(id).addEventListener('change', () => {
   if (S.sel && !kindVisible(S.sel.kind)) { S.sel = null; showProps(); }

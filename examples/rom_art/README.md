@@ -8,9 +8,12 @@ The frame numbers, page files and sha256 values come from the ROM, so these exam
 own ROM, not finished mods. `tools/ds_sprite_info.py` reads the ROM on your PC and prints or writes everything the
 recipe needs. Nothing from the ROM leaves your PC; the PNGs it draws are for you to look at.
 
-**Status (2026-12-04):** the reader and the helper were checked on Order of Ecclesia's ROM only. No Dawn of Sorrow or
-Portrait of Ruin ROM was available. Their table addresses are DSVEdit's and have not been tried. If a step below stops
-with an error, the error names the address or file it could not read.
+**Status (2026-12-05):** checked on the USA and Japanese ROMs of all three games and Order of Ecclesia's Korean one, and
+tried in the game (Soma's spin, Jonathan's walk and an Order of Ecclesia sprite as a host character's body). The helper reads Dawn of Sorrow
+USA or Japan Rev 1, Portrait of Ruin USA or Japan (Rev 0 or Rev 1) and Order of Ecclesia USA, Japan or Korea; it
+names the supported dumps when it refuses one. A recipe is made for the release you ran the helper on. Soma's high
+jump is animation 10 (frames 164-175). If a step below stops with an error, the error names the address or file it
+could not read.
 
 ## Dawn of Sorrow: the Hippogryph high jump
 
@@ -76,3 +79,33 @@ buffer, the helper finds the file through the player entry's asset index. Use `p
 - Every `ftc/` file and the header range `{offset 0, size 512}` go into the resources block, as the helper lists them.
 - Sounds: `rom-sound` with `"rom": "ACVE"` (or `ACBE`) takes `sdat-strm` and `sdat-wave` from the game's `.sdat`,
   as for Order of Ecclesia. Take the `.sdat` by the path in your ROM's file list.
+
+# Art from the Castlevania NES games (`nes-sprite`)
+
+`rom-sprite`'s `nes-sprite` source and `rom-icon` read the player's own Castlevania (USA, Rev A), Castlevania II:
+Simon's Quest (USA) or Castlevania III: Dracula's Curse (USA) `.nes` file. Spec: `docs/research/ROM_ART_RECIPES.md`
+section 14. `tools/nes_sprite_info.py` knows each game's characters as presets:
+
+```
+python tools/nes_sprite_info.py "Castlevania III - Dracula's Curse (USA).nes" --list
+python tools/nes_sprite_info.py "<your .nes>" --preset sypha --png sypha.png
+python tools/nes_sprite_info.py "<your .nes>" --preset sypha --frames 1-12 --name sypha --recipe sypha.json
+python tools/nes_sprite_info.py "Castlevania (USA) (Rev A).nes" --preset items --icons 80:100,43:101 --recipe icons.json
+```
+
+The first `--recipe` writes a `resources` block (an `nes-rom` source that accepts the game by its body's sha256 and
+takes the whole body) and a package `make` entry (`rom-sprite`, the frames packed into `p_sypha.opd`). Add `resources`,
+`packages` and `cv3-convert` to `needs` (`cv1-convert` / `cv2-convert` for the other games). The `--icons` form writes
+a `rom-icon` overlay on `icon00_sub.dds` instead: give it the `expect_sha256` of the sheet (`hodtools build-hashes`),
+and put `file-overlay` in `needs`.
+
+Sounds from the NES games: `rom-sound` with `{"format": "nes-sound", "sound": N}` plays sound N with the game's own
+sound driver (effects and songs share the numbers). List them and listen first:
+
+```
+python tools/nes_sound_info.py "<your .nes>" --list
+python tools/nes_sound_info.py "<your .nes>" --wav 11 --out whip.wav
+```
+
+The resources block is the one `--recipe` writes above (the whole body). The Castlevania Double Pack's two games read
+their songs with `m4a-song` too (`"rom": "BXKE-ACH"`, `"BXKE-A2C"`, `"BXKP-..."`; the whole 16 MB cart).

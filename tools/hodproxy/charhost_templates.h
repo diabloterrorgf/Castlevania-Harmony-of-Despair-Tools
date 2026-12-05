@@ -577,7 +577,7 @@ static const Template kTemplates[] = {
    276, 0x11328, {0x19DA8, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1BEF8, 29, 0xF1925B906B3DDE53ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   11, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   11, 2, {0x8244D518, 0x8244D5E4}}, // base_id_sites: the module's id, answered at these exe return addresses
   {"yoko", "host:yoko", 0x2CB0, 288,
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)

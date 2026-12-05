@@ -195,7 +195,7 @@ local function mock(with_art)
     if t.team == "ally" then assert(t.power < 0 and t.power >= -1e6 and t.elements == nil, "ally strike")
     else assert(t.team == nil and t.power > 0 and t.power <= 1e6, "strike power") end
     assert(t.hw >= 1 and t.hh >= 1 and life >= .01 and life <= .5, "strike ranges")
-    assert(t.key == nil or (math.type(t.key) == "integer" and t.key >= 0 and t.key <= 3), "strike key")
+    assert(t.key == nil or (math.type(t.key) == "integer" and t.key >= 0 and t.key <= 127), "strike key")
     assert(t.elements == nil or (t.elements & 0x1F) == 0, "strike elements")
     local h = {t = t}
     M.strikes[#M.strikes + 1] = h

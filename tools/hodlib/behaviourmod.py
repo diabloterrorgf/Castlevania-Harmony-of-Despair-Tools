@@ -50,7 +50,8 @@ template's command query, check_commands), "states" (its script-state ids, at mo
 "native_off" (the template's groups), "move" (the template's movement fields, range-checked), "voice_bank" (a sound
 asset id), "held" (spec v0.29: hold-to-continue rules on native states, check_held) and "select_voice" ({"bank": a
 sound asset id, "cue": a cue of that bank, optional "cue_ja" for the game's Japanese voices}: played when the character
-is confirmed on Character Select, as the game's own select voices; the bank counts as one of the block's 4).
+is confirmed on Character Select, as the game's own select voices; the bank counts as one of the block's 4), and
+"borrow" (spec v0.31: other characters' native states in its last script slots, check_borrow).
 Its data file entry gets those keys too, and behaviour.txt a character line.
 
 "enemies" (COTM_ENEMIES_BEHAVIOUR_PLAN parts A, C, F, G): the mod's enemies, each a clone of a DLC enemy module at its
@@ -89,6 +90,9 @@ The manifest, behaviour.txt (ASCII lines):
     uuid <uuid32>                        the mod's store key (mod save data; only with a proxy that keeps stores:
                                          hodlib/modstores.py PROXY_MARK, which also writes behaviour\\stores.txt)
     store_from <uuid32>                  0-4: other mods' stores to copy at the first load (the block's "store_from")
+    motion <template> <action> <anim>    0-16 (the block's "motions", parse_motions, resolved at each start; only for a
+                                         proxy with MOTIONS_MARK): word 0 of that base-game character's motion table
+                                         entry, in every player's own copy (bh_basemotions.h)
     debug_store 1                        debug mode's test store (no line: the real one)
 
 Everything here is checked the way the proxy checks it, so a mod the loader writes is never refused for its manifest;
@@ -103,6 +107,7 @@ import os
 import re
 import shutil
 import struct
+import time
 import uuid
 
 from . import kinds, wasmcheck, wasmpure
@@ -129,8 +134,8 @@ CHARACTERS_DATA = "characters"                       # the block's "characters" 
 LOADER_DATA = (ITEMS_DATA, ASSETS_DATA, CHARACTERS_DATA)   # (data names only the loader writes; in this order)
 COMPILE = ("auto", "never")   # (a wasm script's "compile": never keeps it on wasm3; WASM_LOADTIME_COMPILE.md §13)
 BLOCK_KEYS = {"api", "scripts", "data", "bins", "rows", "families", "store_from", "enemies", "shots", "assets",
-              "characters", "pure", "collision_shapes", "gimmick_tags", "menu_icons"}   # (the last three: engine kinds,
-#                                                                                   hodlib/kinds.py)
+              "characters", "pure", "motions", "reload", "collision_shapes", "gimmick_tags", "menu_icons",
+              "menu_labels"}   # (the last four: engine kinds, hodlib/kinds.py)
 # "data" and "bins" values: a file the mod carries, or {"build": {kind, params, output}, "sha256"}: a resource recipe's
 # output made at each start (audit C3; hodmod checks the build: a data build's output must be a "data" output of its
 # kind, resrecipes.output; a bin's a "data", "bin" or "feature" one), written as <name>.json / <name>.bin. A data value
@@ -138,6 +143,9 @@ BLOCK_KEYS = {"api", "scripts", "data", "bins", "rows", "families", "store_from"
 # (hodmod.COMPUTED_SETTINGS, hodmods.hub_computed; the mod names the feature), written as {key: number}.
 MAX_BINS = 8                                         # (bh_bytes.h kMaxBinFiles)
 BIN_MAX = 32 << 20                                   # all of a mod's .bin files (bh_bytes.h)
+RELOAD_FILE = "reload.txt"   # (beside the mods' folders: the Mod Loader's Reload requests, bh_reload.h)
+RELOAD_KINDS = ("stage", "now")   # (the block's "reload": when a Reload takes effect; spec v0.20 F, v0.21 F)
+SRCMAP_MAX = 1 << 20                                 # a wasm script's source map (bh_wasmtrace.h kSrcMapMaxBytes)
 SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 MAX_STORE_FROM = 4                                   # (mod save data: other mods' stores to take over, by UUID)
 UUID32_RE = re.compile(r"^[0-9a-f]{32}\Z")
@@ -148,7 +156,7 @@ BANK_PATH_RE = re.compile(r"^data/sound/([A-Za-z0-9_]{1,40})\.(xsb|xwb)\Z")   # 
 MAX_CHARACTERS = 16                                  # (character references in one block)
 MAX_HOSTS = 4                                        # (host characters in one block: the seats, spec v0.23 B)
 HOST_KEYS = ("host", "scripts", "motions", "commands", "states", "native_off", "move",
-             "voice_bank", "held", "select_voice")   # (a host entry's own keys)
+             "voice_bank", "held", "select_voice", "borrow")   # (a host entry's own keys)
 SELECT_VOICE_KEYS = ("bank", "cue", "cue_ja")        # (select_voice: bh_character_api.h char_select_voice)
 CUE_RE = re.compile(r"^[A-Za-z0-9_]{1,63}\Z")        # (a cue name: bh_sound.h sound_name_ok, kCueMax)
 MAX_HELD = 4                                         # (a host entry's held rules: bh_mod.h kMaxCharHeld)
@@ -157,12 +165,16 @@ HELD_OPTIONAL = ("phase",)   # (a held rule's phase field, spec v0.29 addendum: 
 MAX_COMMANDS, MAX_COMMAND, MAX_ART = 32, 63, 4095    # (a commands file: bh_mod.h kMaxCharCommands, bh_character_api.h)
 COMMAND_TYPES = (9, 10)                              # (a command's type: 9 weapon skill, 10 martial art)
 MAX_MOTIONS = 128                                    # (a motions file: bh_mod.h kMaxCharMotions)
+MAX_MOTION_LINES = 16                                # (the block's "motions": bh_basemotions.h kMaxMotionLines)
+MOTION_ACTION_MAX, MOTION_ANIM_MAX = 1023, 65535     # (a motion line's numbers: kMotionMaxAction, kMotionMaxAnim)
+MOTIONS_MARK = b"hodmotions 1"                       # (in a HoD proxy build that reads "motion" lines, bh_basemotions.h)
 MOTION_NAME_RE = re.compile(r"^[a-z0-9_\-]{1,40}\Z")  # (bh_character_api.h char_motion_name_ok)
 HOST_FREE_MOTIONS = {"simon": 43, "soma": 0}         # (the free motion ids' count of a template whose motions table
                                                      #  lists no "free" yet: gen_charhost.py FREE_MOTIONS, host_motions)
 REF_KEYS = ("character", "name", "tested")           # (a character reference's keys: charseats)
 TEMPLATE_RE = re.compile(r"^[a-z][a-z0-9]{0,15}\Z")  # (character host template names: charhost template.NAME_RE)
 SEAT_FIRST, SEAT_LAST = 12, 15                       # (character seats: charseats.SEATS)
+PARK_FIRST, PARK_LAST = 17, 31                       # (bench parking ids: charseats.PARKING, the roster)
 MAX_ENEMIES, MAX_ENEMIES_ALL = 16, 48                # (bh_enemies.h kMaxEnemiesPerMod, kMaxEnemyDecls: shots count too)
 SLOT_FIRST, SLOT_LAST, SLOT_SIZE = 0x86000000, 0x87F00000, 0x100000   # (clone slots: kEnemySlotFirst/Last/Size)
 # The enemy and shot module templates and their named fields (spec v0.30 A/B): the HoD proxy's generated catalogue,
@@ -763,7 +775,7 @@ def pure_lines(block):
 
 
 def manifest_text(api, scripts, data=(), rows=(), debug=False, store=None, enemies=(), characters=(), item_rows=(),
-                  fields=False, bins=(), pure=()):
+                  fields=False, bins=(), pure=(), motions=()):
     """behaviour.txt's text (ASCII, LF). scripts: [(id, "lua" | "wasm")] in order, or (id, "wasm", "never") for a
     script that stays on wasm3 (a "nocompile" line after the script lines); data: [name]; bins: [name] (the
     "bin" lines, hod.bytes: bh_loader.h); rows: [(kind, index,
@@ -771,8 +783,9 @@ def manifest_text(api, scripts, data=(), rows=(), debug=False, store=None, enemi
     without stores); enemies: parse_enemies' entries; characters: [(name, seat, template)] (host_lines); item_rows:
     [(type, index)] of the consumable item_slots rows the mod adds this start (spec v0.27 "item" lines: refused natively
     unless its own script answers); fields: the proxy reads field lines (FIELDS_MARK, _enemy_lines); pure: [(id,
-    script, kind, default word, export)] (pure_lines: "pure" lines after the nocompile lines). Raises BehaviourError
-    on anything the proxy would refuse."""
+    script, kind, default word, export)] (pure_lines: "pure" lines after the nocompile lines); motions: [(template,
+    action, anim)] (motion_lines; only for a proxy with MOTIONS_MARK). Raises BehaviourError on anything the proxy
+    would refuse."""
     api = _int(api, "api", 1, 99999)
     scripts, data, rows = list(scripts), list(data), list(rows)
     if not 1 <= len(scripts) <= MAX_SCRIPTS:
@@ -857,6 +870,7 @@ def manifest_text(api, scripts, data=(), rows=(), debug=False, store=None, enemi
             raise BehaviourError("item row %d %d listed twice" % (ty, ix))
         lines.append("item %d %d" % (ty, ix))
     lines.extend(_character_lines(list(characters)))
+    lines.extend(motion_lines(motions))
     lines.extend(_enemy_lines(list(enemies), fields))
     lines.extend(_store_lines(store))
     text = "\n".join(lines) + "\n"
@@ -866,14 +880,17 @@ def manifest_text(api, scripts, data=(), rows=(), debug=False, store=None, enemi
 
 
 def _character_lines(characters):
-    """The host characters' "character <name> <seat> <template>" lines (0-4; names and seats each once)."""
+    """The host characters' "character <name> <seat> <template>" lines (0-4; names and seats each once). A benched
+    character (the roster, CHARACTER_ROSTER_DESIGN §7: only with a proxy carrying `hodroster 1`) has its parking id
+    17-31 for a seat: its scripts load with no player until the proxy swaps it onto a seat."""
     if len(characters) > MAX_HOSTS:
         raise BehaviourError("at most %d host characters" % MAX_HOSTS)
     out, names, seats = [], set(), set()
     for name, seat, template in characters:
         if not isinstance(name, str) or not ID_RE.match(name) or name in names:
             raise BehaviourError("bad or repeated character name %r" % (name,))
-        _int(seat, "character %s seat" % name, SEAT_FIRST, SEAT_LAST)
+        if not (isinstance(seat, int) and PARK_FIRST <= seat <= PARK_LAST):
+            _int(seat, "character %s seat" % name, SEAT_FIRST, SEAT_LAST)
         if seat in seats:
             raise BehaviourError("two host characters in seat %d" % seat)
         if not isinstance(template, str) or not TEMPLATE_RE.match(template):
@@ -1118,7 +1135,101 @@ def _host(r, w, scripts, data, sounds):
                                  "its cue name ([A-Za-z0-9_], 1-63), optional \"cue_ja\"}" % (w, ", ".join(sounds) or "none"))
         sv = dict(sv)
     out["select_voice"] = sv
+    out["borrow"] = check_borrow(r.get("borrow", []), t, r["host"], out["states"], "%s.borrow" % w)   # (spec v0.31)
     return out
+
+
+MAX_BORROWS, MAX_BORROW_FIELDS, MAX_BORROW_REMAPS = 4, 8, 8   # (bh_mod.h kMaxCharBorrows, kMaxBorrowFields, ...Remaps)
+BORROW_CTRL = {"simon": 844, "julius": 844, "jonathan": 844, "richter": 844, "fuma": 848}   # (charhost_borrow.h: the
+#                                                       ctrl sizes past the common 840 bytes; the rest are 840)
+
+
+def check_borrow(v, t, host, states=(), what="borrow"):
+    """A host entry's "borrow" list (spec v0.31, as the proxy's char_borrow_parse reads it) -> the list: at most 4 (and
+    the template's slots); each {"name": a script-state id not in "states", each once, "from": a template name or its
+    character id, "state": 1 up to the donor's state count, optional "fields": {"<ctrl offset>" (hex "0x.." or decimal;
+    8 up to the host's ctrl size - 4, a multiple of 4, not the state slots 0x5C-0x133 nor the words 556-595): a whole
+    number from -2^31 to 2^32-1} (at most 8), optional "remap": {"<donor state>": a host native state that is no script
+    slot, or a script-state / borrowed name} (at most 8), optional "attack": 0 or 1 (the game's weapon-attack kind the
+    borrowed enter starts)}. Raises BehaviourError."""
+    template = charhost_template()
+    cap = min(MAX_BORROWS, len(t["states"]["slots"]))
+    if not isinstance(v, list) or len(v) > cap:
+        raise BehaviourError("%s: a list of at most %d moves" % (what, cap))
+    nslots = len(t["states"]["slots"])
+    if len(v) + len(states) > nslots:   # (the borrows and the script states share the template's script slots)
+        raise BehaviourError("%s: %d borrowed moves and %d script states need %d script slots; %s has %d"
+                             % (what, len(v), len(states), len(v) + len(states), host, nslots))
+    ids = {}
+    for name in template.names():
+        try:
+            ids[_template_id(template.load(name))] = name
+        except (template.TemplateError, KeyError, ValueError, TypeError):
+            pass
+    size = BORROW_CTRL.get(host, 840)
+    count = int(t["states"].get("count", 54))
+    slots = set(t["states"]["slots"])
+    out, names = [], set()
+    for i, b in enumerate(v):
+        w = "%s[%d]" % (what, i)
+        d = None
+        if isinstance(b, dict):
+            f = b.get("from")
+            d = f if isinstance(f, str) and f in template.names() else ids.get(f) if _number(f) and f == int(f) else None
+        dt = host_template(d) if d else None
+        st = b.get("state") if isinstance(b, dict) else None
+        if not isinstance(b, dict) or set(b) - {"name", "from", "state", "fields", "remap", "attack"} or dt is None or \
+                not (_number(st) and st == int(st) and 1 <= st < int(dt["states"].get("count", 54))) or \
+                not isinstance(b.get("name"), str) or not ID_RE.match(b["name"]):
+            raise BehaviourError("%s: {\"name\": a script-state id, \"from\": a host template's name or character id, "
+                                 "\"state\": one of its states (1 up), optional \"fields\", \"remap\", \"attack\"}" % w)
+        if b["name"] in names:
+            raise BehaviourError("%s: %r is named twice" % (w, b["name"]))
+        if b["name"] in states:
+            raise BehaviourError("%s: %r is also in \"states\" (a borrowed move is not a script state)" % (w, b["name"]))
+        names.add(b["name"])
+        e = {"name": b["name"], "from": b["from"], "state": int(st)}
+        fl = b.get("fields")
+        if fl is not None:
+            if not isinstance(fl, dict) or len(fl) > MAX_BORROW_FIELDS:
+                raise BehaviourError("%s.fields: {\"<ctrl offset>\": n} (at most %d)" % (w, MAX_BORROW_FIELDS))
+            seen = set()
+            for k, x in fl.items():
+                try:
+                    o = int(k, 16) if isinstance(k, str) and k[:2].lower() == "0x" else int(k, 10)
+                except (TypeError, ValueError):
+                    o = -1
+                ok = 8 <= o and o + 4 <= size and not o & 3 and not 0x5C <= o < 0x5C + 4 * 54 and not 556 <= o < 596
+                if not ok or not (_number(x) and x == int(x) and -2 ** 31 <= x <= 2 ** 32 - 1) or o in seen:
+                    raise BehaviourError("%s.fields: %r: a ctrl offset (8-0x%X, a multiple of 4, not the state slots "
+                                         "0x5C-0x133 or the state words 556-595), each once, and a whole number" % (
+                                             w, str(k)[:15], size - 4))
+                seen.add(o)
+            e["fields"] = dict(fl)
+        rm = b.get("remap")
+        if rm is not None:
+            if not isinstance(rm, dict) or len(rm) > MAX_BORROW_REMAPS:
+                raise BehaviourError("%s.remap: {\"<donor state>\": a host state} (at most %d)" % (w, MAX_BORROW_REMAPS))
+            for k, x in rm.items():
+                ok = isinstance(k, str) and k.isdigit() and 1 <= int(k) < int(dt["states"].get("count", 54))
+                ok = ok and (isinstance(x, str) and ID_RE.match(x) or
+                             _number(x) and x == int(x) and 1 <= x < count and int(x) not in slots)
+                if not ok:
+                    raise BehaviourError("%s.remap: %r: a donor state (1 up) to a host native state (1-%d, not a "
+                                         "script slot) or a script-state / borrowed name" % (w, str(k)[:7], count - 1))
+            e["remap"] = dict(rm)
+        if "attack" in b:
+            if isinstance(b["attack"], bool) or b["attack"] not in (0, 1):
+                raise BehaviourError("%s.attack: 0 or 1 (the game's weapon-attack kind)" % w)
+            e["attack"] = int(b["attack"])
+        out.append(e)
+    return out
+
+
+def _template_id(t):
+    """A template's character id (its def's stock id field)."""
+    v = t["def"]["fields"]["id"]["stock"]
+    return int(v, 0) if isinstance(v, str) else int(v)
 
 
 def check_held(v, t, what="held"):
@@ -1203,6 +1314,13 @@ def parse_characters(v, what="behaviour.characters", scripts=(), data=(), sounds
     return out
 
 
+def host_keys(ref):
+    """[(key, value)] of a host entry's own keys for the engine's characters data: every HOST_KEYS key (None when the
+    entry lacks it), except "borrow" (spec v0.31), which is left out unless the entry has borrowed moves, so a mod
+    without them gives the same data as before v0.31."""
+    return [(k, ref.get(k)) for k in HOST_KEYS if k != "borrow" or ref.get("borrow")]
+
+
 def host_names(block):
     """The block's host characters' local names, in its order ([] with none)."""
     return [k for k, r in (block.get("characters") or {}).items() if "host" in r]
@@ -1217,6 +1335,83 @@ def host_lines(block):
     if got is None:
         raise BehaviourError("the characters' seats of this start are missing (a check without seats)")
     return [(k, got[k]["id"], block["characters"][k]["host"]) for k in names]
+
+
+def parse_motions(v, what="behaviour.motions"):
+    """The block's "motions" (spec "Base-module motions"): base-game characters' motion table entries this mod gives
+    other animations, [{"base": a character host template's name (the base game's own character of that module, e.g.
+    "charlotte"), "action": a motion id of its table, "anim": the .opd animation number}] (0-16). "anim" may also be
+    {"overlay": one of the mod's opd-append recipes, "new_anim": n} (the number that recipe's n-th new animation gets
+    in this start's file) or {"<option>=<value>": either of those, ...} (1-8; hodmod checks the overlays and options
+    and resolves it at each start). -> [{"base", "action", "anim"}] ([] for None). Raises BehaviourError."""
+    if v is None:
+        return []
+    if not isinstance(v, list) or len(v) > MAX_MOTION_LINES:
+        raise BehaviourError("%s: a list of at most %d entries" % (what, MAX_MOTION_LINES))
+    out, seen = [], set()
+    for i, e in enumerate(v):
+        w = "%s[%d]" % (what, i)
+        if not isinstance(e, dict) or set(e) != {"base", "action", "anim"}:
+            raise BehaviourError("%s: {base, action, anim}" % w)
+        size = host_motions(e["base"])[1]   # (host_template refuses a name these tools don't have)
+        if not isinstance(size, int):
+            raise BehaviourError("%s.base: template %s has no motion table" % (w, e["base"]))
+        act = _int(e["action"], w + ".action", 0, min(size, MOTION_ACTION_MAX + 1) - 1)
+        if (e["base"], act) in seen:
+            raise BehaviourError("%s: %s action %d listed twice" % (w, e["base"], act))
+        seen.add((e["base"], act))
+        a = e["anim"]
+        if isinstance(a, dict) and "new_anim" not in a:
+            if not 1 <= len(a) <= 8:
+                raise BehaviourError("%s.anim: 1 to 8 option values" % w)
+            vals = list(a.values())
+        else:
+            vals = [a]
+        for x in vals:
+            if isinstance(x, dict):
+                if set(x) != {"overlay", "new_anim"} or not isinstance(x["overlay"], str):
+                    raise BehaviourError("%s.anim: a value from a recipe is {overlay, new_anim}" % w)
+                _int(x["new_anim"], w + ".anim new_anim", 0, 255)
+            else:
+                _int(x, w + ".anim", 0, MOTION_ANIM_MAX)
+        out.append({"base": e["base"], "action": act, "anim": a})
+    return out
+
+
+def motion_lines(motions):
+    """manifest_text's motions checked: [(template, action, anim)] with plain numbers (0-16, each (template, action)
+    once). -> the "motion" lines. Raises BehaviourError."""
+    motions = list(motions)
+    if len(motions) > MAX_MOTION_LINES:
+        raise BehaviourError("at most %d motion lines" % MAX_MOTION_LINES)
+    out, seen = [], set()
+    for t, act, anim in motions:
+        if not isinstance(t, str) or not TEMPLATE_RE.match(t):
+            raise BehaviourError("motion: bad template %r" % (t,))
+        _int(act, "motion action", 0, MOTION_ACTION_MAX)
+        _int(anim, "motion anim", 0, MOTION_ANIM_MAX)
+        if (t, act) in seen:
+            raise BehaviourError("motion %s %d listed twice" % (t, act))
+        seen.add((t, act))
+        out.append("motion %s %d %d" % (t, act, anim))
+    return out
+
+
+def motion_clashes(mods, refused=()):
+    """mods: [(mod id, [(template, action, anim)])] in load order -> {mod id: why} for each mod naming a (template,
+    action) an earlier mod (not refused) already named (the proxy would refuse the later mod at load)."""
+    owner, out = {}, {}
+    for mid, lines in mods:
+        if mid in refused:
+            continue
+        clash = [(t, a) for t, a, _n in lines if (t, a) in owner]
+        if clash:
+            t, a = clash[0]
+            out[mid] = "its %s motion %d is also changed by %s" % (t, a, owner[(t, a)])
+            continue
+        for t, a, _n in lines:
+            owner[(t, a)] = mid
+    return out
 
 
 def data_names(block, items=False):
@@ -1263,7 +1458,10 @@ def parse_block(b, names, families, kit_slots=None):
     sc = b.get("scripts", [] if kind_rows else None)
     if not isinstance(sc, list) or not (0 if kind_rows else 1) <= len(sc) <= MAX_SCRIPTS:
         raise BehaviourError("behaviour.scripts: a list of 1 to %d (0 to %d in a block with collision_shapes, "
-                             "gimmick_tags or menu_icons)" % (MAX_SCRIPTS, MAX_SCRIPTS))
+                             "gimmick_tags, menu_icons or menu_labels)" % (MAX_SCRIPTS, MAX_SCRIPTS))
+    if b.get("reload", "stage") not in RELOAD_KINDS:
+        raise BehaviourError('behaviour.reload: "stage" (the default: a Reload takes effect at the next stage start) or '
+                             '"now" (at once, for a mod with no stage-scoped state)')
     if not sc:
         extra = sorted(k for k in b if k not in ("api", "scripts", "families") + kinds.KEYS)
         if extra:
@@ -1303,7 +1501,8 @@ def parse_block(b, names, families, kit_slots=None):
            "characters": parse_characters(b.get("characters"), scripts=[x["id"] for x in scripts],
                                           data=[d["name"] for d in data],
                                           sounds=[x["id"] for x in (assets or {}).get("sounds", [])]),
-           "kinds": kind_rows, "pure": parse_pure(b.get("pure"), scripts)}
+           "kinds": kind_rows, "pure": parse_pure(b.get("pure"), scripts), "motions": parse_motions(b.get("motions")),
+           "reload": b.get("reload", "stage")}
     check_shot_paths(enemies, out["pure"])
     if scripts:   # (a kinds-only block writes no behaviour.txt: HOD_BEHAVIOUR doesn't list it)
         fits(out)
@@ -1325,7 +1524,8 @@ def fits(block, rows=None, items=False):
                       {"uuid": "0" * 31 + "1", "store_from": [("%032x" % (i + 2)) for i in range(len(block["store_from"]))],
                        "debug_store": True, "mod_version": 1000000}, block["enemies"],
                       [(k, SEAT_FIRST + i, block["characters"][k]["host"]) for i, k in enumerate(host_names(block))],
-                      fields=fields, bins=[d["name"] for d in block.get("bins") or ()], pure=pure_lines(block))
+                      fields=fields, bins=[d["name"] for d in block.get("bins") or ()], pure=pure_lines(block),
+                      motions=[(m["base"], m["action"], MOTION_ANIM_MAX) for m in block.get("motions") or ()])
 
 
 def _file(path, what, ext, names):
@@ -1566,10 +1766,51 @@ def loader_data(block):
         if block.get("characters_data") is None:
             raise BehaviourError("the characters' seats of this start are missing (a check without seats)")
         # (a host entry without a commands or motions file, or a select_voice, has no such key: the proxy reads a null
-        # as a bad name)
+        # as a bad name; no borrowed moves: no "borrow", the entry as before spec v0.31)
         out[CHARACTERS_DATA] = {k: {a: x for a, x in e.items()
-                                    if not (a in ("commands", "motions", "select_voice") and x is None)}
+                                    if not (a in ("commands", "motions", "select_voice") and x is None)
+                                    and not (a == "borrow" and not x)}
                                 if isinstance(e, dict) else e for k, e in block["characters_data"].items()}
+    return out
+
+
+def _mod_out(mid, block, files, debug, store, fields):
+    """One mod's files for its engine folder (write_mods): {file name: bytes}, behaviour.txt first."""
+    if not isinstance(mid, str) or not ID_RE.match(mid):
+        raise BehaviourError("bad mod id %r" % (mid,))
+    loader = loader_data(block)
+    bins = block.get("bins") or []
+    text = manifest_text(block["api"], script_lines(block),
+                         [d["name"] for d in block["data"]] + list(loader), block["rows"], debug,
+                         store, block.get("enemies") or (), host_lines(block),
+                         block.get("item_rows") or (), fields, [d["name"] for d in bins], pure_lines(block),
+                         block.get("motion_lines") or ())
+    out = {"behaviour.txt": text.encode("ascii")}
+    out.update(("%s.%s" % (s["id"], s["kind"]), files[s["file"]]) for s in block["scripts"])
+    for sc in block["scripts"]:   # (a wasm script's source map when the mod ships one, beside it or as
+        # files/behaviour/<id>.wasm.map: the engine's tracebacks then name file:line; a bigger one is left out)
+        if sc["kind"] == "wasm":
+            for name in (sc["file"] + ".map", "files/behaviour/%s.wasm.map" % sc["id"]):
+                if name in files and len(files[name]) <= SRCMAP_MAX:
+                    out["%s.wasm.map" % sc["id"]] = files[name]
+                    break
+    built = block.get("built") or {}   # ({"data" | "bins": {name: bytes}}: the recipes' outputs this start)
+    for key, ext, most in (("data", "json", DATA_MAX), ("bins", "bin", BIN_MAX)):
+        total = 0
+        for d in block.get(key) or []:
+            if "file" in d:
+                raw = files[d["file"]]
+            else:
+                raw = (built.get(key) or {}).get(d["name"])
+                if raw is None:
+                    raise BehaviourError("%s: its %s file %s was not made this start" % (mid, ext, d["name"]))
+                if key == "data":
+                    check_json(raw, "%s's data file %s" % (mid, d["name"]))
+            total += len(raw)
+            if total > most:
+                raise BehaviourError("%s: its behaviour.%s files are over %d MB together" % (mid, key, most >> 20))
+            out["%s.%s" % (d["name"], ext)] = raw
+    out.update(("%s.json" % n, json.dumps(v, sort_keys=True, indent=1).encode("ascii")) for n, v in loader.items())
     return out
 
 
@@ -1583,34 +1824,7 @@ def write_mods(root, mods, stores=None, fields=False):
     (the ids, comma-separated), "" with none. Raises BehaviourError (OSError when a file can't be written)."""
     plan = []
     for mid, block, files, debug in mods:
-        if not isinstance(mid, str) or not ID_RE.match(mid):
-            raise BehaviourError("bad mod id %r" % (mid,))
-        loader = loader_data(block)
-        bins = block.get("bins") or []
-        text = manifest_text(block["api"], script_lines(block),
-                             [d["name"] for d in block["data"]] + list(loader), block["rows"], debug,
-                             (stores or {}).get(mid), block.get("enemies") or (), host_lines(block),
-                             block.get("item_rows") or (), fields, [d["name"] for d in bins], pure_lines(block))
-        out = {"behaviour.txt": text.encode("ascii")}
-        out.update(("%s.%s" % (s["id"], s["kind"]), files[s["file"]]) for s in block["scripts"])
-        built = block.get("built") or {}   # ({"data" | "bins": {name: bytes}}: the recipes' outputs this start)
-        for key, ext, most in (("data", "json", DATA_MAX), ("bins", "bin", BIN_MAX)):
-            total = 0
-            for d in block.get(key) or []:
-                if "file" in d:
-                    raw = files[d["file"]]
-                else:
-                    raw = (built.get(key) or {}).get(d["name"])
-                    if raw is None:
-                        raise BehaviourError("%s: its %s file %s was not made this start" % (mid, ext, d["name"]))
-                    if key == "data":
-                        check_json(raw, "%s's data file %s" % (mid, d["name"]))
-                total += len(raw)
-                if total > most:
-                    raise BehaviourError("%s: its behaviour.%s files are over %d MB together" % (mid, key, most >> 20))
-                out["%s.%s" % (d["name"], ext)] = raw
-        out.update(("%s.json" % n, json.dumps(v, sort_keys=True, indent=1).encode("ascii")) for n, v in loader.items())
-        plan.append((mid, out))
+        plan.append((mid, _mod_out(mid, block, files, debug, (stores or {}).get(mid), fields)))
     value = ",".join(mid for mid, _ in plan)
     if len(value) > 2047:
         raise BehaviourError("too many behaviour mods on for one start (their ids over 2047 characters)")
@@ -1621,20 +1835,118 @@ def write_mods(root, mods, stores=None, fields=False):
         if d not in ids and os.path.isdir(os.path.join(base, d)):
             shutil.rmtree(os.path.join(base, d), ignore_errors=True)
     for mid, out in plan:
-        folder = os.path.join(base, mid)
-        os.makedirs(folder, exist_ok=True)
-        for name, b in out.items():
-            dst = os.path.join(folder, name)
-            if os.path.isfile(dst) and os.path.getsize(dst) == len(b):
-                with open(dst, "rb") as f:
-                    if f.read() == b:
-                        continue
-            tmp = dst + ".%s.tmp" % uuid.uuid4().hex[:6]
-            with open(tmp, "wb") as f:
-                f.write(b)
-            os.replace(tmp, dst)
-        for n in os.listdir(folder):
-            p = os.path.join(folder, n)
-            if n not in out and os.path.isfile(p):
-                os.remove(p)
+        _write_folder(os.path.join(base, mid), out)
     return value
+
+
+def _write_folder(folder, out):
+    """out's files into folder (each replaced at once; an unchanged one is left alone), and its other files go."""
+    os.makedirs(folder, exist_ok=True)
+    for name, b in out.items():
+        dst = os.path.join(folder, name)
+        if os.path.isfile(dst) and os.path.getsize(dst) == len(b):
+            with open(dst, "rb") as f:
+                if f.read() == b:
+                    continue
+        tmp = dst + ".%s.tmp" % uuid.uuid4().hex[:6]
+        with open(tmp, "wb") as f:
+            f.write(b)
+        os.replace(tmp, dst)
+    for n in os.listdir(folder):
+        p = os.path.join(folder, n)
+        if n not in out and os.path.isfile(p):
+            os.remove(p)
+
+
+# --- Reload without restarting the game (spec v0.20 F, v0.21 F; the engine's side: bh_reload.h) ---------------------
+# The Mod Loader's Reload writes one mod's scripts and data again into its folder (behaviour.txt stays as the start
+# wrote it: a reload covers scripts and data only), then a request line into behaviour\reload.txt. The engine answers
+# in its log ("<mod>: reload <n>: done ..." / "refused: ..." / "failed: ...").
+_STORE_WORDS = ("uuid", "store_from", "debug_store", "mod_version")   # (manifest lines start_stores decides)
+_MANIFEST_PARTS = (("lua", "its scripts"), ("wasm", "its scripts"), ("nocompile", "its scripts"),
+                   ("data", "its data files"), ("bin", "its binary files"), ("row", "its added rows"),
+                   ("item", "its item rows"), ("enemy", "its enemies and shots"), ("shot", "its enemies and shots"),
+                   ("option", "its enemies and shots"), ("preload", "its enemies and shots"),
+                   ("field", "its enemies and shots"), ("character", "its host characters"),
+                   ("pure", "its pure functions"), ("motion", "its base-module motions"), ("debug", "its Debug switch"),
+                   ("api", "its api version"))
+
+
+def _manifest_change(old, new):
+    """What differs between two behaviour.txt texts, their store lines aside ("" when nothing does)."""
+    def lines(t):
+        return [l for l in t.splitlines() if l.strip() and not l.startswith("#") and l.split()[0] not in _STORE_WORDS]
+    a, b = lines(old), lines(new)
+    if a == b:
+        return ""
+    for word, what in _MANIFEST_PARTS:
+        if [l for l in a if l.split()[0] == word] != [l for l in b if l.split()[0] == word]:
+            return what
+    return "its behaviour block"
+
+
+def reload_files(root, mid, block, files, debug, fields=False):
+    """Mod mid's scripts and data written again into root\\behaviour\\<mid>\\ for a Reload (its block and files as
+    write_mods takes them). behaviour.txt is kept: a block whose manifest differs from the one this start wrote (its
+    store lines aside) raises BehaviourError naming what changed, before anything is written. -> the files written
+    again (names)."""
+    folder = os.path.join(root, "behaviour", mid)
+    try:
+        with open(os.path.join(folder, "behaviour.txt"), "rb") as f:
+            started = f.read()
+    except OSError:
+        raise BehaviourError("%s is not one of this start's behaviour mods (its folder has no behaviour.txt)" %
+                             mid) from None
+    out = _mod_out(mid, block, files, debug, None, fields)
+    what = _manifest_change(started.decode("ascii", "replace"), out["behaviour.txt"].decode("ascii"))
+    if what:
+        raise BehaviourError("%s changed (%s): Reload takes new scripts and data only; that needs a new start" % (
+            mid, what))
+    out["behaviour.txt"] = started
+    changed = []
+    for name, b in out.items():
+        p = os.path.join(folder, name)
+        try:
+            with open(p, "rb") as f:
+                if f.read() == b:
+                    continue
+        except OSError:
+            pass
+        changed.append(name)
+    _write_folder(folder, out)
+    return changed
+
+
+def reload_request(root, mid, kind):
+    """A Reload request for mod mid into root\\behaviour\\reload.txt (its line replaced; the others kept; the file
+    replaced at once) -> the request number (the engine does a number other than the last it read for that mod)."""
+    if kind not in RELOAD_KINDS or not ID_RE.match(mid):
+        raise BehaviourError("bad reload request %r %r" % (mid, kind))
+    path = os.path.join(root, "behaviour", RELOAD_FILE)
+    lines = {}
+    try:
+        with open(path, "r", encoding="ascii", errors="replace") as f:
+            for line in f:
+                w = line.split()
+                if len(w) == 3 and ID_RE.match(w[0]) and w[1].isdigit():
+                    lines[w[0]] = (int(w[1]), w[2])
+    except OSError:
+        pass
+    prev = lines.get(mid, (0, ""))[0]
+    seq = int(time.time() * 1000) % 4000000000 + 1   # (1..4e9: fits the engine's 32-bit number)
+    if seq == prev:
+        seq = seq % 4000000000 + 1
+    lines[mid] = (seq, kind)
+    tmp = path + ".%s.tmp" % uuid.uuid4().hex[:6]
+    with open(tmp, "w", encoding="ascii", newline="\n") as f:
+        f.write("".join("%s %d %s\n" % (k, n, v) for k, (n, v) in sorted(lines.items())))
+    os.replace(tmp, path)
+    return seq
+
+
+def clear_reload(root):
+    """A new start: the last start's Reload requests go (the engine must not take them for this start's)."""
+    try:
+        os.remove(os.path.join(root, "behaviour", RELOAD_FILE))
+    except OSError:
+        pass

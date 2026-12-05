@@ -1,0 +1,17 @@
+{
+ "id": "dash_tackle",
+ "name": "Dash tackle",
+ "summary": "Double-tap forward: a short wind-up, then a dash that hits what is in front, then a brake. A wall stops it.",
+ "kind": "state",
+ "states": 1,
+ "trigger": "tap2-forward",
+ "triggers": ["tap2-forward", "rb"],
+ "motions": {"dash": {"fallback": [45, 9], "label": "Dash pose"}},
+ "params": {
+  "speed": {"default": 4.0, "min": 1.0, "max": 8.0, "label": "Dash speed (times the walk speed)"},
+  "windup": {"default": 0.066, "min": 0.0, "max": 0.5, "label": "Wind-up (s)"},
+  "dash": {"default": 0.35, "min": 0.1, "max": 1.0, "label": "Dash time (s)"},
+  "brake": {"default": 0.4, "min": 0.05, "max": 1.0, "label": "Brake time (s)"},
+  "power": {"default": 1.5, "min": 0.0, "max": 5.0, "label": "Hit power (times the weapon's attack; 0 = no hit)"}
+ }
+}

@@ -3,10 +3,12 @@
 // or which keys it uses. Lua calls below; the same calls as WASM imports at the end of the file:
 //   hod.key(name) -> bool: the key (or pad button) is held now, or a key was tapped since the last read (a tap
 //     shorter than a frame; GetAsyncKeyState's low bit, best effort: shared by every reader in the process, and
-//     ignored when that key's last read is over 250 ms old), and the game's window is in front (the foreground window
-//     belongs to this process); false otherwise. Keys: F1-F24, A-Z, 0-9, NUM0-NUM9, SHIFT, CTRL, ALT, SPACE,
-//     TAB, ENTER, ESC, BACKSPACE, INSERT, DELETE, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT. Pad buttons (any
-//     XInput pad 0-3; xinput1_4 loaded at the first pad name): PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_LS,
+//     ignored when that key's last read is over 250 ms old), and, for a key, the game's window is in front (the
+//     foreground window belongs to this process); false otherwise. Keys: F1-F24, A-Z, 0-9, NUM0-NUM9, SHIFT, CTRL, ALT,
+//     SPACE, TAB, ENTER, ESC, BACKSPACE, INSERT, DELETE, HOME, END, PAGEUP, PAGEDOWN, UP, DOWN, LEFT, RIGHT. Pad buttons
+//     (xinput1_4 loaded at the first pad name; no window focus needed: the pads this copy reads, padmap::reads: with
+//     the pad option HOD_PAD=<n> only pad <n> (with "<n>f" only while the window is in front or the owner block names
+//     this copy), without it any XInput pad 0-3): PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_LS,
 //     PAD_RS (the stick clicks), PAD_BACK, PAD_START, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT. An unknown name raises.
 //     User32's GetAsyncKeyState and GetForegroundWindow, found at the first call (no hook, no window procedure).
 //   hod.collision_boxes() -> array (<= 1024): the collision shapes the game registered (823C4C40) or queried with
@@ -125,9 +127,12 @@ static bool dv_key_down(int code) {
     bool tap = (s & 1) != 0 && now - last <= 250;
     return dv_focused() && ((s & 0x8000) != 0 || tap);
   }
-  if (!dv_focused()) return false;
+  // (pads: no window focus needed. The pads this copy's game reads: with the pad option, HOD_PAD=<n>, only pad <n>,
+  // and with "<n>f" only while this copy's window is in front or its owner block names it; without it, any pad 0-3,
+  // like the game itself, which reads pads in the background too: padmap.h)
   if (!dv_xinput()) return false;
   for (DWORD i = 0; i < 4; i++) {
+    if (!::padmap::reads(i)) continue;
     DvPadState st = {};
     if (g_dv_pad(i, &st) == 0 && (st.buttons & (code & 0xFFFF))) return true;
   }

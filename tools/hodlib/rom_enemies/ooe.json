@@ -1,0 +1,4635 @@
+{
+ "game": "YR9E",
+ "table": "ooe",
+ "label": "Castlevania: Order of Ecclesia (USA) ROM",
+ "kind": "nds-rom",
+ "accept": [
+  {
+   "id": "usa",
+   "label": "Castlevania: Order of Ecclesia (USA)",
+   "game_code": "YR9E",
+   "files": {
+    "ftc/arm9.bin": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+   }
+  }
+ ],
+ "sounds": {
+  "format": "sdat-strm",
+  "sdat": "data/sound_data.sdat",
+  "strm": [
+   "STRM_EN_AKNGT_V01",
+   "STRM_EN_ALESS_V01",
+   "STRM_EN_ALESS_V02",
+   "STRM_EN_ALESS_V03",
+   "STRM_EN_ALESS_V04",
+   "STRM_EN_ALESS_V05",
+   "STRM_EN_ALESS_V06",
+   "STRM_EN_ARKNY_V01",
+   "STRM_EN_ARMR_V01",
+   "STRM_EN_ARMR_V02",
+   "STRM_EN_ARMR_V03",
+   "STRM_EN_ARMR_V04",
+   "STRM_EN_ARMR_V05",
+   "STRM_EN_ATAMA_V01",
+   "STRM_EN_ATAMA_V02",
+   "STRM_EN_ATAMA_V03",
+   "STRM_EN_ATAMA_V04",
+   "STRM_EN_CHUPA_V01",
+   "STRM_EN_CHUPA_V02",
+   "STRM_EN_CWOMN_V01",
+   "STRM_EN_CWOMN_V02",
+   "STRM_EN_CWOMN_V03",
+   "STRM_EN_CWOMN_V04",
+   "STRM_EN_CWOMN_V05",
+   "STRM_EN_DEMON_V01",
+   "STRM_EN_DEMON_V02",
+   "STRM_EN_DEMON_V03",
+   "STRM_EN_DEMON_V04",
+   "STRM_EN_DORAK_V01",
+   "STRM_EN_DRAKL_V01",
+   "STRM_EN_DRAKL_V02",
+   "STRM_EN_DRAKL_V03A",
+   "STRM_EN_DRAKL_V03B",
+   "STRM_EN_DRAKL_V03C",
+   "STRM_EN_DRAKL_V04",
+   "STRM_EN_DRAKL_V05",
+   "STRM_EN_DRAKL_V06",
+   "STRM_EN_DRAKL_V07",
+   "STRM_EN_DRAKL_V08",
+   "STRM_EN_DRAKL_V09",
+   "STRM_EN_ECTP_OUTV",
+   "STRM_EN_EFLWR_OUTV",
+   "STRM_EN_ELMO_V01",
+   "STRM_EN_ELMO_V02",
+   "STRM_EN_ELMO_V03",
+   "STRM_EN_ELMO_V04",
+   "STRM_EN_FEMALE_V01",
+   "STRM_EN_FEMALE_V01B",
+   "STRM_EN_FEMALE_V02",
+   "STRM_EN_FEMALE_V02B",
+   "STRM_EN_FEMALE_V03",
+   "STRM_EN_FEMALE_V03B",
+   "STRM_EN_FEMALE_V04",
+   "STRM_EN_FEMALE_V04B",
+   "STRM_EN_FEMALE_V05",
+   "STRM_EN_FEMALE_V05B",
+   "STRM_EN_FEMALE_V06",
+   "STRM_EN_FEMALE_V06B",
+   "STRM_EN_FEMALE_V07",
+   "STRM_EN_FEMALE_V07B",
+   "STRM_EN_FEMALE_V08",
+   "STRM_EN_FEMALE_V08B",
+   "STRM_EN_FEMALE_V09",
+   "STRM_EN_FEMALE_V09B",
+   "STRM_EN_FEMALE_V10",
+   "STRM_EN_FEMALE_V10B",
+   "STRM_EN_FEMALE_V11",
+   "STRM_EN_FEMALE_V11B",
+   "STRM_EN_FEMALE_V12",
+   "STRM_EN_FEMALE_V12B",
+   "STRM_EN_FEMALE_V13",
+   "STRM_EN_FEMALE_V13B",
+   "STRM_EN_FEMALE_V14",
+   "STRM_EN_FEMALE_V14B",
+   "STRM_EN_FEMALE_V14R",
+   "STRM_EN_FEMALE_V15",
+   "STRM_EN_FEMALE_V15B",
+   "STRM_EN_FEMALE_V15BR",
+   "STRM_EN_FEMALE_V15R",
+   "STRM_EN_FEMALE_V16B",
+   "STRM_EN_FEMALE_V16BR",
+   "STRM_EN_FLEDY_V01",
+   "STRM_EN_FLEDY_V02",
+   "STRM_EN_FRANK_V01",
+   "STRM_EN_FRANK_V02",
+   "STRM_EN_FRANK_V03",
+   "STRM_EN_FRANK_V04",
+   "STRM_EN_FRANK_V05",
+   "STRM_EN_FRANK_V06",
+   "STRM_EN_FRANK_V07",
+   "STRM_EN_FRANK_V08",
+   "STRM_EN_HLMAN_OUTV",
+   "STRM_EN_INVIS_V01",
+   "STRM_EN_INVIS_V02",
+   "STRM_EN_INVIS_V03",
+   "STRM_EN_KAIJYU_OUTV",
+   "STRM_EN_KENTA_V01",
+   "STRM_EN_KENTA_V02",
+   "STRM_EN_KUSA_V01",
+   "STRM_EN_KUSA_V02",
+   "STRM_EN_KYON_V01",
+   "STRM_EN_LDMAN_OUTV",
+   "STRM_EN_LFACE_V01",
+   "STRM_EN_LFACE_V02",
+   "STRM_EN_LFACE_V03",
+   "STRM_EN_LFACE_V04",
+   "STRM_EN_LFACE_V05",
+   "STRM_EN_MALE_V01",
+   "STRM_EN_MALE_V02",
+   "STRM_EN_MALE_V03",
+   "STRM_EN_MALE_V04",
+   "STRM_EN_MALE_V05",
+   "STRM_EN_MALE_V06",
+   "STRM_EN_MALE_V07",
+   "STRM_EN_MALE_V08",
+   "STRM_EN_MALE_V09",
+   "STRM_EN_MALE_V10",
+   "STRM_EN_MALE_V11",
+   "STRM_EN_MALE_V12",
+   "STRM_EN_MALE_V13",
+   "STRM_EN_MALE_V13R",
+   "STRM_EN_MALE_V14",
+   "STRM_EN_MALE_V14R",
+   "STRM_EN_MANDRA_OUTV",
+   "STRM_EN_MSTRM_V01",
+   "STRM_EN_MSTRM_V02",
+   "STRM_EN_MSTRM_V03",
+   "STRM_EN_MSTRM_V04",
+   "STRM_EN_MSTRM_V05",
+   "STRM_EN_MSTRM_V06",
+   "STRM_EN_MSTRM_V07",
+   "STRM_EN_MSTRM_V08A",
+   "STRM_EN_MSTRM_V08B",
+   "STRM_EN_MSTRM_V09",
+   "STRM_EN_MSTRM_V10",
+   "STRM_EN_MSTRM_V11",
+   "STRM_EN_MSTRM_V12",
+   "STRM_EN_NECRM_V01",
+   "STRM_EN_NECRM_V02",
+   "STRM_EN_NECRM_V03",
+   "STRM_EN_OARMR_V01",
+   "STRM_EN_OARMR_V02",
+   "STRM_EN_SPKTR_V01",
+   "STRM_EN_SPKTR_V02",
+   "STRM_EN_SUCB_V01",
+   "STRM_EN_SUCB_V02",
+   "STRM_EN_SUCB_V03",
+   "STRM_EN_SUCB_V04",
+   "STRM_EN_SUCB_V05",
+   "STRM_EN_SUCB_V06",
+   "STRM_EN_SUCB_V07",
+   "STRM_EN_SUCB_V08",
+   "STRM_EN_SUCB_V09",
+   "STRM_EN_TAMPO_V01",
+   "STRM_EN_TAMPO_V02",
+   "STRM_EN_TAMPO_V03",
+   "STRM_EN_TAMPO_V04",
+   "STRM_EN_UNDTK_V01",
+   "STRM_EN_UNDTK_V02",
+   "STRM_EN_UNDTK_V03",
+   "STRM_EN_UNDTK_V04",
+   "STRM_EN_VANSE_V01",
+   "STRM_EN_VANSE_V02",
+   "STRM_EN_VANSE_V03",
+   "STRM_EN_VANSE_V04",
+   "STRM_EN_VANSE_V05",
+   "STRM_EN_VANSE_V06",
+   "STRM_EN_WBAT_V01",
+   "STRM_EN_WBAT_V02",
+   "STRM_EN_WBAT_V03",
+   "STRM_EN_WBAT_V04",
+   "STRM_EN_WBAT_V05",
+   "STRM_EN_WBAT_V06",
+   "STRM_EN_WBAT_V07",
+   "STRM_EN_WBAT_V08",
+   "STRM_EN_WBAT_V09",
+   "STRM_EN_WBAT_V10",
+   "STRM_EN_WMAN_V01",
+   "STRM_EN_WMAN_V02",
+   "STRM_EN_WMAN_V03",
+   "STRM_EN_WMAN_V04",
+   "STRM_EN_WMAN_V05",
+   "STRM_EN_WMAN_V06",
+   "STRM_EN_WMAN_V07",
+   "STRM_EN_WMAN_V08",
+   "STRM_EN_WMAN_V09",
+   "STRM_EN_WMAN_V10",
+   "STRM_EN_WMAN_V11",
+   "STRM_EN_WMAN_V12",
+   "STRM_EN_WMAN_V13",
+   "STRM_EN_WWOLF_OUTV",
+   "STRM_EN_ZONBIE_V01",
+   "STRM_EN_ZONBIE_V02",
+   "STRM_EN_ZONBIE_V03",
+   "STRM_EN_ZONBIE_V04",
+   "STRM_EN_ZONBIE_V05",
+   "STRM_EN_ZONBIE_V06",
+   "STRM_EN_ZONBIE_V07"
+  ],
+  "files": [
+   {
+    "name": "raw/rom/data/sound_data.sdat",
+    "from": "rom",
+    "get": {
+     "path": "data/sound_data.sdat"
+    },
+    "sha256": "16c961b00e918a8b2e022432357d23266f5313b65c8ac97679354cdba4681112"
+   }
+  ]
+ },
+ "enemies": [
+  {
+   "id": "bat",
+   "name": "Bat",
+   "note": "Enemy id 0x00; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_armc02.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_armc02.dat"
+     },
+     "sha256": "7d328eacf28cff1372386db5b79bad8ca4622a1791479cb10c9a56f01d62622d"
+    },
+    {
+     "name": "raw/rom/sc/f_armc02.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_armc02.dat"
+     },
+     "sha256": "67c3c1874205a01861188e9d428ae91ff62541001699f54d4d1c1cfe939bddce"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_armc02.dat",
+     "pages": [
+      "sc/f_armc02.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CA010"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       10,
+       161
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       10,
+       8
+      ],
+      [
+       11,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       6,
+       2
+      ],
+      [
+       7,
+       2
+      ],
+      [
+       8,
+       2
+      ],
+      [
+       9,
+       1
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       1,
+       2
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "zombie",
+   "name": "Zombie",
+   "note": "Enemy id 0x01; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_zbr.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_zbr.dat"
+     },
+     "sha256": "c3b09f724a5d54383603d2224ca14c80c846f0f47fa6cf07d8fa35e06f7f470d"
+    },
+    {
+     "name": "raw/rom/sc/f_zbr00.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_zbr00.dat"
+     },
+     "sha256": "e147415c2e00250cd60c0a874450f64efdec22d3b8ae67583c5efee488e50e24"
+    },
+    {
+     "name": "raw/rom/sc/f_zbr01.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_zbr01.dat"
+     },
+     "sha256": "20d7ea537b70db2700717da0f85cdd4dd89ef0257a50d465a489648dfa38f0b7"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_zbr.dat",
+     "pages": [
+      "sc/f_zbr00.dat",
+      "sc/f_zbr01.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CB52C"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    },
+    {
+     "src": "body",
+     "frame": 30
+    },
+    {
+     "src": "body",
+     "frame": 31
+    },
+    {
+     "src": "body",
+     "frame": 32
+    },
+    {
+     "src": "body",
+     "frame": 33
+    },
+    {
+     "src": "body",
+     "frame": 34
+    },
+    {
+     "src": "body",
+     "frame": 35
+    },
+    {
+     "src": "body",
+     "frame": 36
+    },
+    {
+     "src": "body",
+     "frame": 37
+    },
+    {
+     "src": "body",
+     "frame": 38
+    },
+    {
+     "src": "body",
+     "frame": 39
+    },
+    {
+     "src": "body",
+     "frame": 40
+    },
+    {
+     "src": "body",
+     "frame": 41
+    },
+    {
+     "src": "body",
+     "frame": 42
+    },
+    {
+     "src": "body",
+     "frame": 43
+    },
+    {
+     "src": "body",
+     "frame": 44
+    },
+    {
+     "src": "body",
+     "frame": 45
+    },
+    {
+     "src": "body",
+     "frame": 46
+    },
+    {
+     "src": "body",
+     "frame": 47
+    },
+    {
+     "src": "body",
+     "frame": 48
+    },
+    {
+     "src": "body",
+     "frame": 49
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       7
+      ],
+      [
+       2,
+       7
+      ],
+      [
+       3,
+       7
+      ],
+      [
+       4,
+       7
+      ],
+      [
+       5,
+       9
+      ],
+      [
+       6,
+       10
+      ],
+      [
+       7,
+       8
+      ],
+      [
+       8,
+       7
+      ],
+      [
+       9,
+       7
+      ],
+      [
+       10,
+       7
+      ],
+      [
+       11,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       2
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       6
+      ],
+      [
+       16,
+       12
+      ],
+      [
+       17,
+       11
+      ],
+      [
+       18,
+       14
+      ],
+      [
+       19,
+       4
+      ],
+      [
+       25,
+       3
+      ],
+      [
+       24,
+       3
+      ],
+      [
+       23,
+       3
+      ],
+      [
+       0,
+       12
+      ],
+      [
+       23,
+       7
+      ],
+      [
+       24,
+       7
+      ],
+      [
+       49,
+       3
+      ],
+      [
+       48,
+       5
+      ],
+      [
+       23,
+       3
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       2,
+       2
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       2,
+       3
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       22,
+       1
+      ],
+      [
+       23,
+       2
+      ],
+      [
+       24,
+       2
+      ],
+      [
+       25,
+       2
+      ],
+      [
+       26,
+       2
+      ],
+      [
+       27,
+       2
+      ],
+      [
+       28,
+       2
+      ],
+      [
+       29,
+       2
+      ],
+      [
+       30,
+       2
+      ],
+      [
+       31,
+       2
+      ],
+      [
+       32,
+       2
+      ],
+      [
+       33,
+       2
+      ],
+      [
+       34,
+       2
+      ],
+      [
+       35,
+       2
+      ],
+      [
+       36,
+       2
+      ],
+      [
+       37,
+       2
+      ],
+      [
+       38,
+       2
+      ],
+      [
+       39,
+       2
+      ],
+      [
+       40,
+       2
+      ],
+      [
+       41,
+       2
+      ],
+      [
+       42,
+       2
+      ],
+      [
+       43,
+       2
+      ],
+      [
+       44,
+       2
+      ],
+      [
+       45,
+       2
+      ],
+      [
+       46,
+       2
+      ],
+      [
+       47,
+       104
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "skeleton",
+   "name": "Skeleton",
+   "note": "Enemy id 0x02; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_ya_skl.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_ya_skl.dat"
+     },
+     "sha256": "a8969db74466be7bbf4a9d7a5103cf2801f1ea39cd23708e3cef6e26d5bdd2df"
+    },
+    {
+     "name": "raw/rom/sc/t_ya_skl.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_ya_skl.dat"
+     },
+     "sha256": "ae0b9db6804f5a6106e476fc0df6c717df2444508801a5704517a9b792e89281"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_ya_skl.dat",
+     "pages": [
+      "sc/t_ya_skl.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CABF0"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    },
+    {
+     "src": "body",
+     "frame": 30
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       5,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       0,
+       5
+      ],
+      [
+       1,
+       5
+      ],
+      [
+       6,
+       5
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       9,
+       5
+      ],
+      [
+       10,
+       5
+      ],
+      [
+       11,
+       31
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       12,
+       7
+      ],
+      [
+       13,
+       7
+      ],
+      [
+       0,
+       54
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       0,
+       4
+      ],
+      [
+       12,
+       5
+      ],
+      [
+       13,
+       15
+      ],
+      [
+       12,
+       6
+      ],
+      [
+       0,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       23,
+       3
+      ],
+      [
+       24,
+       3
+      ],
+      [
+       25,
+       3
+      ],
+      [
+       26,
+       3
+      ],
+      [
+       27,
+       3
+      ],
+      [
+       28,
+       3
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "bone_scimitar",
+   "name": "Bone Scimitar",
+   "note": "Enemy id 0x05; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_ya_sk3.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_ya_sk3.dat"
+     },
+     "sha256": "3f888197ff1bc51d935a3fbaed9fe4e55b867efff02362bdeb9139d42ed6be60"
+    },
+    {
+     "name": "raw/rom/sc/t_ya_sk3.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_ya_sk3.dat"
+     },
+     "sha256": "8f08081aa52e56e87fb1cc204d4c6cf5c20744127c73b59bfcf6c8b31389ad4c"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_ya_sk3.dat",
+     "pages": [
+      "sc/t_ya_sk3.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CC538"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       5,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       0,
+       5
+      ],
+      [
+       1,
+       5
+      ],
+      [
+       6,
+       5
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       5
+      ],
+      [
+       9,
+       5
+      ],
+      [
+       10,
+       5
+      ],
+      [
+       11,
+       1
+      ],
+      [
+       12,
+       30
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       4
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       13,
+       7
+      ],
+      [
+       14,
+       7
+      ],
+      [
+       0,
+       54
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       0,
+       4
+      ],
+      [
+       13,
+       5
+      ],
+      [
+       14,
+       15
+      ],
+      [
+       13,
+       6
+      ],
+      [
+       0,
+       6
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "bone_archer",
+   "name": "Bone Archer",
+   "note": "Enemy id 0x0C; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_fu_bsk.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_fu_bsk.dat"
+     },
+     "sha256": "05bb52e7d68366f3a1a2cb8167ccc8647afdd3eaac01f08d828c40ec8a71b5c0"
+    },
+    {
+     "name": "raw/rom/sc/t_fu_bsk.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_fu_bsk.dat"
+     },
+     "sha256": "6f306adf8c2781fb9060bb9e2664b3e287e37d3c7a24956a8627ad358432ad02"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_fu_bsk.dat",
+     "pages": [
+      "sc/t_fu_bsk.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CAC34"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    },
+    {
+     "src": "body",
+     "frame": 30
+    },
+    {
+     "src": "body",
+     "frame": 31
+    },
+    {
+     "src": "body",
+     "frame": 32
+    },
+    {
+     "src": "body",
+     "frame": 33
+    },
+    {
+     "src": "body",
+     "frame": 34
+    },
+    {
+     "src": "body",
+     "frame": 35
+    },
+    {
+     "src": "body",
+     "frame": 36
+    },
+    {
+     "src": "body",
+     "frame": 37
+    },
+    {
+     "src": "body",
+     "frame": 38
+    },
+    {
+     "src": "body",
+     "frame": 39
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       10,
+       8
+      ],
+      [
+       11,
+       7
+      ],
+      [
+       12,
+       8
+      ],
+      [
+       11,
+       7
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       0,
+       49
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       4,
+       17
+      ],
+      [
+       5,
+       28
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       2
+      ],
+      [
+       6,
+       2
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       48
+      ],
+      [
+       8,
+       8
+      ],
+      [
+       9,
+       12
+      ],
+      [
+       4,
+       7
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       1,
+       16
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       0,
+       17
+      ],
+      [
+       14,
+       28
+      ],
+      [
+       15,
+       1
+      ],
+      [
+       16,
+       1
+      ],
+      [
+       15,
+       1
+      ],
+      [
+       16,
+       1
+      ],
+      [
+       15,
+       1
+      ],
+      [
+       16,
+       2
+      ],
+      [
+       15,
+       2
+      ],
+      [
+       16,
+       3
+      ],
+      [
+       15,
+       48
+      ],
+      [
+       8,
+       8
+      ],
+      [
+       9,
+       12
+      ],
+      [
+       4,
+       7
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       1,
+       16
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       17,
+       48
+      ],
+      [
+       18,
+       24
+      ],
+      [
+       19,
+       1
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       19,
+       1
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       19,
+       1
+      ],
+      [
+       20,
+       2
+      ],
+      [
+       19,
+       2
+      ],
+      [
+       20,
+       3
+      ],
+      [
+       19,
+       16
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       4,
+       16
+      ],
+      [
+       5,
+       28
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       2
+      ],
+      [
+       6,
+       2
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       6,
+       48
+      ],
+      [
+       8,
+       8
+      ],
+      [
+       9,
+       12
+      ],
+      [
+       4,
+       7
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       1,
+       16
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       10,
+       28
+      ],
+      [
+       32,
+       1
+      ],
+      [
+       33,
+       1
+      ],
+      [
+       34,
+       16
+      ],
+      [
+       35,
+       28
+      ],
+      [
+       36,
+       1
+      ],
+      [
+       37,
+       1
+      ],
+      [
+       36,
+       1
+      ],
+      [
+       37,
+       1
+      ],
+      [
+       36,
+       1
+      ],
+      [
+       37,
+       2
+      ],
+      [
+       36,
+       2
+      ],
+      [
+       37,
+       3
+      ],
+      [
+       36,
+       32
+      ],
+      [
+       38,
+       8
+      ],
+      [
+       39,
+       12
+      ],
+      [
+       34,
+       3
+      ],
+      [
+       33,
+       3
+      ],
+      [
+       32,
+       3
+      ],
+      [
+       10,
+       16
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "spear_guard",
+   "name": "Spear Guard",
+   "note": "Enemy id 0x0D; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_ya_ya0.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_ya_ya0.dat"
+     },
+     "sha256": "067f8d051bd68fb173e6bfbd1f30558465a93fc1cfc015d8d4d89d1d97e177ba"
+    },
+    {
+     "name": "raw/rom/sc/t_ya_ya0.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_ya_ya0.dat"
+     },
+     "sha256": "f12a2379dfb230f329e2a0238efc7d34d87731d157fc85740358bde1a83f7aa9"
+    },
+    {
+     "name": "raw/rom/sc/t_ya_ya1.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_ya_ya1.dat"
+     },
+     "sha256": "bae45515504106c6f714399e9716cf366c952cc9a6811d65a2e5c12d85c18af8"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_ya_ya0.dat",
+     "pages": [
+      "sc/t_ya_ya0.dat",
+      "sc/t_ya_ya1.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CA034"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    },
+    {
+     "src": "body",
+     "frame": 30
+    },
+    {
+     "src": "body",
+     "frame": 31
+    },
+    {
+     "src": "body",
+     "frame": 32
+    },
+    {
+     "src": "body",
+     "frame": 33
+    },
+    {
+     "src": "body",
+     "frame": 34
+    },
+    {
+     "src": "body",
+     "frame": 35
+    },
+    {
+     "src": "body",
+     "frame": 36
+    },
+    {
+     "src": "body",
+     "frame": 37
+    },
+    {
+     "src": "body",
+     "frame": 38
+    },
+    {
+     "src": "body",
+     "frame": 39
+    },
+    {
+     "src": "body",
+     "frame": 40
+    },
+    {
+     "src": "body",
+     "frame": 41
+    },
+    {
+     "src": "body",
+     "frame": 42
+    },
+    {
+     "src": "body",
+     "frame": 43
+    },
+    {
+     "src": "body",
+     "frame": 44
+    },
+    {
+     "src": "body",
+     "frame": 45
+    },
+    {
+     "src": "body",
+     "frame": 46
+    },
+    {
+     "src": "body",
+     "frame": 47
+    },
+    {
+     "src": "body",
+     "frame": 48
+    },
+    {
+     "src": "body",
+     "frame": 49
+    },
+    {
+     "src": "body",
+     "frame": 50
+    },
+    {
+     "src": "body",
+     "frame": 51
+    },
+    {
+     "src": "body",
+     "frame": 52
+    },
+    {
+     "src": "body",
+     "frame": 53
+    },
+    {
+     "src": "body",
+     "frame": 54
+    },
+    {
+     "src": "body",
+     "frame": 55
+    },
+    {
+     "src": "body",
+     "frame": 56
+    },
+    {
+     "src": "body",
+     "frame": 57
+    },
+    {
+     "src": "body",
+     "frame": 58
+    },
+    {
+     "src": "body",
+     "frame": 59
+    },
+    {
+     "src": "body",
+     "frame": 60
+    },
+    {
+     "src": "body",
+     "frame": 61
+    },
+    {
+     "src": "body",
+     "frame": 62
+    },
+    {
+     "src": "body",
+     "frame": 63
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       32
+      ],
+      [
+       2,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       3,
+       22
+      ],
+      [
+       4,
+       8
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       5,
+       8
+      ],
+      [
+       6,
+       37
+      ],
+      [
+       5,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       7,
+       6
+      ],
+      [
+       8,
+       6
+      ],
+      [
+       9,
+       8
+      ],
+      [
+       10,
+       31
+      ],
+      [
+       9,
+       2
+      ],
+      [
+       11,
+       2
+      ],
+      [
+       12,
+       2
+      ],
+      [
+       13,
+       2
+      ],
+      [
+       14,
+       49
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       15,
+       6
+      ],
+      [
+       16,
+       6
+      ],
+      [
+       17,
+       6
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       20,
+       1
+      ],
+      [
+       18,
+       6
+      ],
+      [
+       19,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       22,
+       6
+      ],
+      [
+       23,
+       6
+      ],
+      [
+       24,
+       4
+      ],
+      [
+       25,
+       5
+      ],
+      [
+       26,
+       38
+      ],
+      [
+       27,
+       3
+      ],
+      [
+       28,
+       3
+      ],
+      [
+       29,
+       22
+      ],
+      [
+       30,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       30,
+       22
+      ],
+      [
+       31,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       32,
+       7
+      ],
+      [
+       33,
+       15
+      ],
+      [
+       34,
+       3
+      ],
+      [
+       35,
+       3
+      ],
+      [
+       36,
+       3
+      ],
+      [
+       37,
+       22
+      ],
+      [
+       36,
+       2
+      ],
+      [
+       35,
+       2
+      ],
+      [
+       34,
+       2
+      ],
+      [
+       33,
+       2
+      ],
+      [
+       32,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim8",
+     "keys": [
+      [
+       3,
+       6
+      ],
+      [
+       38,
+       6
+      ],
+      [
+       39,
+       6
+      ],
+      [
+       40,
+       15
+      ],
+      [
+       41,
+       3
+      ],
+      [
+       42,
+       3
+      ],
+      [
+       43,
+       3
+      ],
+      [
+       44,
+       22
+      ],
+      [
+       43,
+       2
+      ],
+      [
+       42,
+       2
+      ],
+      [
+       41,
+       2
+      ],
+      [
+       40,
+       6
+      ],
+      [
+       39,
+       6
+      ],
+      [
+       38,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim9",
+     "keys": [
+      [
+       61,
+       6
+      ],
+      [
+       62,
+       2
+      ],
+      [
+       63,
+       2
+      ],
+      [
+       62,
+       2
+      ],
+      [
+       63,
+       2
+      ],
+      [
+       62,
+       2
+      ],
+      [
+       63,
+       18
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "winged_guard",
+   "name": "Winged Guard",
+   "note": "Enemy id 0x1B; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_fskl68.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_fskl68.dat"
+     },
+     "sha256": "6ddfcb062d293b502b23abb1ea3e72095c14358ae3545b2e81e2f8b06d77d9c5"
+    },
+    {
+     "name": "raw/rom/sc/t_fskl68.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_fskl68.dat"
+     },
+     "sha256": "4abf10df2c66d1928b7bde4065da9f6ba9df4ca8112be154a0c45df4963c97c0"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_fskl68.dat",
+     "pages": [
+      "sc/t_fskl68.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CA904"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       1,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "skeleton_frisky",
+   "name": "Skeleton Frisky",
+   "note": "Enemy id 0x26; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_divsk.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_divsk.dat"
+     },
+     "sha256": "3a1082fc88541cdbf9c56e9961df848a211f05d1e9c8064477196cee14934eb8"
+    },
+    {
+     "name": "raw/rom/sc/t_divsk0.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_divsk0.dat"
+     },
+     "sha256": "23c013e731167d4f658cca913a706488bb2670faabe9db955ee989b9079f3010"
+    },
+    {
+     "name": "raw/rom/sc/t_divsk1.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/t_divsk1.dat"
+     },
+     "sha256": "59eb887536ae8c0cf2d99c21bdffe344efb40dfd92a06f2dc6947dea3fe6a848"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_divsk.dat",
+     "pages": [
+      "sc/t_divsk0.dat",
+      "sc/t_divsk1.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CC514"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       7,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       10,
+       3
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "yeti",
+   "name": "Yeti",
+   "note": "Enemy id 0x3A; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_yeti.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_yeti.dat"
+     },
+     "sha256": "c72911030ea9e53f21a405887eaa415445a8654a43c071fa67ec82abc36d3c19"
+    },
+    {
+     "name": "raw/rom/sc/f_yeti0.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_yeti0.dat"
+     },
+     "sha256": "efee7f2adf760d904286f8c2449caa5af3b37271b54f2ca763e21eecbb606c59"
+    },
+    {
+     "name": "raw/rom/sc/f_yeti1.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_yeti1.dat"
+     },
+     "sha256": "ca9130490cd1a31f6dddf8768d7f8c7eed8071f785d55336cc99e449dbcaf342"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_yeti.dat",
+     "pages": [
+      "sc/f_yeti0.dat",
+      "sc/f_yeti1.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CC5A0"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       15
+      ],
+      [
+       1,
+       8
+      ],
+      [
+       2,
+       12
+      ],
+      [
+       3,
+       15
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       4,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       5,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim3",
+     "keys": [
+      [
+       6,
+       1
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       6,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim4",
+     "keys": [
+      [
+       8,
+       1
+      ],
+      [
+       9,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim5",
+     "keys": [
+      [
+       10,
+       1
+      ],
+      [
+       11,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim6",
+     "keys": [
+      [
+       12,
+       1
+      ],
+      [
+       13,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim7",
+     "keys": [
+      [
+       14,
+       1
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "ghoul",
+   "name": "Ghoul",
+   "note": "Enemy id 0x48; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_zbs.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_zbs.dat"
+     },
+     "sha256": "c9199a12c255b00656aee74f351fa1f4431c61610d4a9c3ac36bc1e83cd63fdb"
+    },
+    {
+     "name": "raw/rom/sc/f_zbs00.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_zbs00.dat"
+     },
+     "sha256": "3f70f99403de3c4da2df2bb432d5b5de363fb044389907ac45e166a5823577b2"
+    },
+    {
+     "name": "raw/rom/sc/f_zbs01.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_zbs01.dat"
+     },
+     "sha256": "3196a6bad49f97e0330fdaf147c08d3572942bddcdb5be009da00444b48f8159"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_zbs.dat",
+     "pages": [
+      "sc/f_zbs00.dat",
+      "sc/f_zbs01.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CB5F4"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    },
+    {
+     "src": "body",
+     "frame": 27
+    },
+    {
+     "src": "body",
+     "frame": 28
+    },
+    {
+     "src": "body",
+     "frame": 29
+    },
+    {
+     "src": "body",
+     "frame": 30
+    },
+    {
+     "src": "body",
+     "frame": 31
+    },
+    {
+     "src": "body",
+     "frame": 32
+    },
+    {
+     "src": "body",
+     "frame": 33
+    },
+    {
+     "src": "body",
+     "frame": 34
+    },
+    {
+     "src": "body",
+     "frame": 35
+    },
+    {
+     "src": "body",
+     "frame": 36
+    },
+    {
+     "src": "body",
+     "frame": 37
+    },
+    {
+     "src": "body",
+     "frame": 38
+    },
+    {
+     "src": "body",
+     "frame": 39
+    },
+    {
+     "src": "body",
+     "frame": 40
+    },
+    {
+     "src": "body",
+     "frame": 41
+    },
+    {
+     "src": "body",
+     "frame": 42
+    },
+    {
+     "src": "body",
+     "frame": 43
+    },
+    {
+     "src": "body",
+     "frame": 44
+    },
+    {
+     "src": "body",
+     "frame": 45
+    },
+    {
+     "src": "body",
+     "frame": 46
+    },
+    {
+     "src": "body",
+     "frame": 47
+    },
+    {
+     "src": "body",
+     "frame": 48
+    },
+    {
+     "src": "body",
+     "frame": 49
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       11
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       7
+      ],
+      [
+       7,
+       5
+      ],
+      [
+       8,
+       4
+      ],
+      [
+       9,
+       4
+      ],
+      [
+       10,
+       4
+      ],
+      [
+       11,
+       5
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       2
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       6
+      ],
+      [
+       16,
+       12
+      ],
+      [
+       17,
+       11
+      ],
+      [
+       18,
+       14
+      ],
+      [
+       19,
+       4
+      ],
+      [
+       25,
+       3
+      ],
+      [
+       24,
+       3
+      ],
+      [
+       23,
+       3
+      ],
+      [
+       0,
+       12
+      ],
+      [
+       23,
+       7
+      ],
+      [
+       24,
+       7
+      ],
+      [
+       49,
+       3
+      ],
+      [
+       48,
+       5
+      ],
+      [
+       23,
+       3
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       2,
+       2
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       5,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       2,
+       3
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       22,
+       1
+      ],
+      [
+       23,
+       2
+      ],
+      [
+       24,
+       2
+      ],
+      [
+       25,
+       2
+      ],
+      [
+       26,
+       2
+      ],
+      [
+       27,
+       2
+      ],
+      [
+       28,
+       2
+      ],
+      [
+       29,
+       2
+      ],
+      [
+       30,
+       2
+      ],
+      [
+       31,
+       2
+      ],
+      [
+       32,
+       2
+      ],
+      [
+       33,
+       2
+      ],
+      [
+       34,
+       2
+      ],
+      [
+       35,
+       2
+      ],
+      [
+       36,
+       2
+      ],
+      [
+       37,
+       2
+      ],
+      [
+       38,
+       2
+      ],
+      [
+       39,
+       2
+      ],
+      [
+       40,
+       2
+      ],
+      [
+       41,
+       2
+      ],
+      [
+       42,
+       2
+      ],
+      [
+       43,
+       2
+      ],
+      [
+       44,
+       2
+      ],
+      [
+       45,
+       2
+      ],
+      [
+       46,
+       2
+      ],
+      [
+       47,
+       104
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "blood_skeleton",
+   "name": "Blood Skeleton",
+   "note": "Enemy id 0x4B; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_rskl.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_rskl.dat"
+     },
+     "sha256": "3fc97b641597c19d8925aecac05890a473c376eccdf8b2be6e75956e5ca8bd2d"
+    },
+    {
+     "name": "raw/rom/sc/f_rskl.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_rskl.dat"
+     },
+     "sha256": "431a3832aea3d5a33f89f2592831b6a3df6f920c894d9ba49f2fccc7ef5e53a0"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_rskl.dat",
+     "pages": [
+      "sc/f_rskl.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CACFC"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    },
+    {
+     "src": "body",
+     "frame": 6
+    },
+    {
+     "src": "body",
+     "frame": 7
+    },
+    {
+     "src": "body",
+     "frame": 8
+    },
+    {
+     "src": "body",
+     "frame": 9
+    },
+    {
+     "src": "body",
+     "frame": 10
+    },
+    {
+     "src": "body",
+     "frame": 11
+    },
+    {
+     "src": "body",
+     "frame": 12
+    },
+    {
+     "src": "body",
+     "frame": 13
+    },
+    {
+     "src": "body",
+     "frame": 14
+    },
+    {
+     "src": "body",
+     "frame": 15
+    },
+    {
+     "src": "body",
+     "frame": 16
+    },
+    {
+     "src": "body",
+     "frame": 17
+    },
+    {
+     "src": "body",
+     "frame": 18
+    },
+    {
+     "src": "body",
+     "frame": 19
+    },
+    {
+     "src": "body",
+     "frame": 20
+    },
+    {
+     "src": "body",
+     "frame": 21
+    },
+    {
+     "src": "body",
+     "frame": 22
+    },
+    {
+     "src": "body",
+     "frame": 23
+    },
+    {
+     "src": "body",
+     "frame": 24
+    },
+    {
+     "src": "body",
+     "frame": 25
+    },
+    {
+     "src": "body",
+     "frame": 26
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       6
+      ],
+      [
+       2,
+       6
+      ],
+      [
+       3,
+       6
+      ],
+      [
+       4,
+       6
+      ],
+      [
+       5,
+       6
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       6
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       8,
+       3
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       10,
+       2
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       17,
+       8
+      ],
+      [
+       18,
+       6
+      ],
+      [
+       19,
+       2
+      ],
+      [
+       20,
+       8
+      ],
+      [
+       21,
+       8
+      ],
+      [
+       22,
+       8
+      ],
+      [
+       23,
+       8
+      ],
+      [
+       24,
+       8
+      ],
+      [
+       25,
+       16
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       25,
+       8
+      ],
+      [
+       24,
+       8
+      ],
+      [
+       23,
+       8
+      ],
+      [
+       22,
+       8
+      ],
+      [
+       21,
+       8
+      ],
+      [
+       20,
+       8
+      ],
+      [
+       19,
+       2
+      ],
+      [
+       18,
+       6
+      ],
+      [
+       17,
+       8
+      ],
+      [
+       16,
+       4
+      ],
+      [
+       15,
+       4
+      ],
+      [
+       14,
+       4
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       12,
+       4
+      ],
+      [
+       11,
+       4
+      ],
+      [
+       10,
+       2
+      ],
+      [
+       9,
+       3
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       1,
+       16
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  },
+  {
+   "id": "medusa_head",
+   "name": "Medusa Head",
+   "note": "Enemy id 0x60; name from the game's text",
+   "files": [
+    {
+     "name": "raw/rom/so/p_medusa.dat",
+     "from": "rom",
+     "get": {
+      "path": "so/p_medusa.dat"
+     },
+     "sha256": "c0d20ea30ab9a5af528c5dfab8933f4814a9dfde6c360f29c452adb34ad46fdf"
+    },
+    {
+     "name": "raw/rom/sc/f_medus0.dat",
+     "from": "rom",
+     "get": {
+      "path": "sc/f_medus0.dat"
+     },
+     "sha256": "42c870c7a3608cd7bbc190363c2eccae28666d990f9335f30b459be1fe0e76b7"
+    },
+    {
+     "name": "raw/rom/range_0x0_512",
+     "from": "rom",
+     "get": {
+      "offset": 0,
+      "size": 512
+     },
+     "sha256": "d93ad068557903258c81c369310de3f04bfc98660d76eaf08fc718f57e7d7b9d"
+    },
+    {
+     "name": "raw/rom/ftc/arm9.bin",
+     "from": "rom",
+     "get": {
+      "path": "ftc/arm9.bin"
+     },
+     "sha256": "d601ade8f47ad08c59dd23c5556cda550ed270c0cfe4a276cc5d621444673a1b"
+    }
+   ],
+   "sources": {
+    "body": {
+     "format": "ds-sprite",
+     "sprite": "so/p_medusa.dat",
+     "pages": [
+      "sc/f_medus0.dat"
+     ],
+     "palettes": {
+      "ram": "0x020CAC98"
+     },
+     "code": [
+      "arm9"
+     ]
+    }
+   },
+   "frames": [
+    {
+     "src": "body",
+     "frame": 0
+    },
+    {
+     "src": "body",
+     "frame": 1
+    },
+    {
+     "src": "body",
+     "frame": 2
+    },
+    {
+     "src": "body",
+     "frame": 3
+    },
+    {
+     "src": "body",
+     "frame": 4
+    },
+    {
+     "src": "body",
+     "frame": 5
+    }
+   ],
+   "palette": 0,
+   "anims": [
+    {
+     "name": "anim0",
+     "keys": [
+      [
+       0,
+       10
+      ],
+      [
+       1,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim1",
+     "keys": [
+      [
+       2,
+       10
+      ],
+      [
+       3,
+       10
+      ]
+     ],
+     "loop": true
+    },
+    {
+     "name": "anim2",
+     "keys": [
+      [
+       4,
+       10
+      ],
+      [
+       5,
+       10
+      ]
+     ],
+     "loop": true
+    }
+   ]
+  }
+ ]
+}

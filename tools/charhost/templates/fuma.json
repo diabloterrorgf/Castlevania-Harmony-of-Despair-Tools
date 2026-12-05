@@ -1195,7 +1195,7 @@
       "used_by": "the player object's init (rva 0x118E0): li r5,-1, stored only at ctrl+752 (stw r5,0x2F0(r3) at rva 0x11ACC), the wave's level",
       "tag": "code",
       "check": "GF12",
-      "note": "ctrl+752 goes into each shot request (record +12) and the weapon-shot object (+160); with -1 the wave shot is made but never shows or hits. The exe sets it (vt+544, rva 0x147B8) only in 8244D4E8 and only for character ids 10-11 (Getsu): 0, 1 or 2 from his sword's level. A host (ids 12-16) kept -1 (game run 2026-12-04: with wave_request alone no wave; ctrl+752 written to 0 live, the wave showed and a penned Axe Armor lost 4-5 HP a swing). li r5,0 starts the host at stock Getsu's first wave; the host's wave doesn't grow with the sword's level"
+      "note": "ctrl+752 goes into each shot request (record +12) and the weapon-shot object (+160); with -1 the wave shot is made but never shows or hits. The exe sets it (vt+544, rva 0x147B8) only in 8244D4E8 and only for character ids 10-11 (Getsu): 0, 1 or 2 from his sword's level. A host (ids 12-16) kept -1 (game run 2026-12-04: with wave_request alone no wave; ctrl+752 written to 0 live, the wave showed and a penned Axe Armor lost 4-5 HP a swing). li r5,0 starts the host at stock Getsu's first wave; from then on 8244D4E8 sets it as for Getsu, through the base_id_sites at 0x8244D518 and 0x8244D5E4 (Fix 3). As for stock Getsu, 8244D4E8 first writes -1 and ends there on a non-local copy or a def with collection count 0 (Fix 2 alone left 0 there)"
     }
   ],
   "hooks": [
@@ -1636,6 +1636,18 @@
       "supported": true
     }
   },
+  "base_id_sites": [
+    {
+      "lr": "0x8244D518",
+      "function": "0x8244D4E8",
+      "what": "the wave level (ctrl+752): for ids 10-11 the exe sets it to -1 through the module's setter (vt+544, rva 0x147B8: stw r4,752(r3)), and on a local player with a record to 0, 1 or 2 from 8245D320: per collection id of the def (+0x8C mode 2, +0x8D count, +0x90 ids; Getsu's sub-weapons 17-19, type 5) a level 1-9 from the character's own use counter (0x82936BD8 + 4 x (50 x (record id - 1) + sub), thresholds 16 ... 99999 at 0x821D48C0), 0 when not owned; the sum below 20: 0, below 9 per id: 1, at it: 2. Any other id leaves it alone, so without this site a host's wave never grows (Fix 3)"
+    },
+    {
+      "lr": "0x8244D5E4",
+      "function": "0x8244D4E8",
+      "what": "the same function's second id test, just before the setter call with the level's 0/1/2 (Fix 3)"
+    }
+  ],
   "checks": {
     "GF1": {
       "needs": "a game copy now (memory reads on a stock Getsu player)",
@@ -1683,6 +1695,11 @@
       "needs": "the seat-13 Getsu host (GF6)",
       "do": "play a stage with the test character (it carries no voice bank); watch the log for a VX_CH13 bank open",
       "expect": "Getsu is silent: no bank is opened (entry 274 answers 0) and no cue plays; a mod can't give a Getsu host a voice through the module's bank path"
+    },
+    "GF14": {
+      "needs": "the seat-13 Getsu host (GF6) on a proxy built with this template's base_id_sites, and stock Getsu for the comparison; memory writes into the save data (restored after)",
+      "do": "seat-13 host and stock Getsu, one at a time, each standing in a stage with a penned enemy. First read p+0x92C (the record index), p+0x930 (1: local), the record at [[0x8291D968]+4] + 808 x index (+0 the character id: 13 for the host, 11 for Getsu; u16 +788 = 2; u16 +790 = 3; [+796] -> 0x620, 0x621, 0x622) and the owned bytes 0x82934FA8/A9/AA (high nibble must be non-zero; set it to 1 if 0, keep the low nibble). Note the six counters (host 0x8293757C/80/84, Getsu 0x829373EC/F0/F4). Then write the character's three counters: 0, 0, 0 (levels 1+1+1 = 3), then 16384, 16384, 4096 (7+7+6 = 20), then 99999 x 3 (27); after each write swing once standing and read ctrl+0x2F0 (752) after the swing and the wave's size and damage. Last, with the counters back to their first values, hit the penned enemy with each sub-weapon and read the character's own counters again. Restore every written byte; don't save the game",
+      "expect": "the proxy logs 'the id word answers 11 at 2 exe sites'; ctrl+752 = 0, 1, 2 for the three writes on the host exactly as on stock Getsu, and the wave grows as his; the host's sub-weapon hits raise only its own counters (0x8293757C...), Getsu's only his (0x829373EC...)"
     }
   }
 }

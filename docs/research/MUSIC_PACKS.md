@@ -45,6 +45,10 @@ length) and `package/` = the files under package number 00. Installing renumbers
 display name "HoD Music: <title>" and the content id at 0x108). Reading checks that the manifest's track list is the
 def file's (the loader shows the manifest; the game reads the files).
 
+**Soundtrack packs** (format 2, 2026-12-05): `manifest.json` only, a recipe naming a game's tracks (GBA m4a songs, DS
+sequences and streams, DxLib `.wav`s). The Mod Loader makes a format-1 pack from the player's own copy of the game and
+installs that; Install refuses the recipe itself. Spec: `docs/research/ROM_ART_RECIPES.md` section 21.
+
 ## 4. XMA **[static, offline]**
 
 **XACT from XNA Game Studio 4.0 Refresh** (2026-11-22, `hodlib/xnatools.py`, test `tools/hodlib/test_xnatools.py`):

@@ -1,0 +1,28 @@
+vorbis_headers.bin: the Vorbis setup headers FMOD leaves out of FSB5 banks, keyed by the CRC-32 an FSB5 Vorbis
+sample names (tools/hodlib/fsb5vorbis.py reads it). It is the table of python-fsb5 (Simon Pinfold, HearthSim),
+https://github.com/HearthSim/python-fsb5, file fsb5/vorbis_headers.py at commit
+5acfaed9b44167eeebbd5f0414745cc23a2104a7 (sha256 abb2a177ddad75d4c42f8c19ae20cd86be4145761ff40881136a13652dd3aa70),
+the same 161 entries packed as binary (docs/research/ROM_ART_RECIPES.md section 16 gives the layout). Its MIT
+license follows.
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Simon Pinfold
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
