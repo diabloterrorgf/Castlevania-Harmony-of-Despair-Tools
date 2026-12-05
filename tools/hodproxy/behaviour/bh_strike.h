@@ -385,17 +385,21 @@ static int api_enemy_boxes(lua_State* L) {
   return 1;
 }
 // hod.owned: p this machine's player (nil otherwise: a remote player's save isn't here); the count, or nil when the
-// item does not exist or no save model is there yet
+// item does not exist or no save model is there yet. p nil (Dana's request, 2026-12-04): this machine's save itself,
+// with no player (the inventory is one for every character; the menus before a stage have no player to name)
 static int owned_now(uint64_t ph, int type, int index) {
+  uint8_t* base = game_read_base();
+  if (!base || !g_game.owned) return -1;
+  if (!ph) return g_game.owned(base, type, index);
   uint32_t g = player_guest(ph);
   double local = 0;
-  uint8_t* base = game_read_base();
-  if (!g || !base || !g_game.owned || !game_field(g, PF_LOCAL, &local) || local != 1) return -1;
+  if (!g || !game_field(g, PF_LOCAL, &local) || local != 1) return -1;
   return g_game.owned(base, type, index);
 }
 static int api_owned(lua_State* L) {
-  uint64_t ph = lm_to_handle(L, 1, K_PLAYER);
-  if (!ph) return luaL_error(L, "hod.owned: the first argument must be a player");
+  uint64_t ph = 0;
+  if (!lua_isnil(L, 1) && !(ph = lm_to_handle(L, 1, K_PLAYER)))
+    return luaL_error(L, "hod.owned: the first argument must be a player or nil (this machine's save)");
   int type = -1, isint = 0;
   lua_Integer index = 0;
   if (lua_gettop(L) >= 3) {   // (p, kind, index)
@@ -410,6 +414,22 @@ static int api_owned(lua_State* L) {
   int n = owned_now(ph, type, (int)index);
   if (n < 0) lua_pushnil(L);
   else lua_pushinteger(L, n);
+  return 1;
+}
+// hod.saved_equip(character, slot) -> item or nil (Dana's request, 2026-12-04): character 1..16's equipment slot 0..14 as
+// this machine's save holds it (0 an empty slot), any time, no player needed (the menus before a stage, where the
+// `menu` event names none; a host character's number is its `characters` data file's `id`); nil before the game
+// object is made. The live player's own slots stay `hod.get(p, "equip.N")`.
+static int api_saved_equip(lua_State* L) {
+  int isint = 0, isint2 = 0;
+  lua_Integer character = lua_tointegerx(L, 1, &isint), slot = lua_tointegerx(L, 2, &isint2);
+  if (!isint || character < 1 || character > 16) return luaL_error(L, "hod.saved_equip: character must be 1..16");
+  if (!isint2 || slot < 0 || slot > 14) return luaL_error(L, "hod.saved_equip: slot must be 0..14");
+  lm_charge(L, kGetCost);
+  uint8_t* base = game_read_base();
+  int64_t item = base && g_game.saved_equip ? g_game.saved_equip(base, (int)character, (int)slot) : -1;
+  if (item < 0) lua_pushnil(L);
+  else lua_pushinteger(L, (lua_Integer)item);
   return 1;
 }
 
@@ -551,10 +571,21 @@ m3ApiRawFunction(wapi_owned) {
   m3ApiGetArg(int32_t, wh);
   m3ApiGetArg(int32_t, kind);
   m3ApiGetArg(int32_t, index);
-  if (!wh) m3ApiTrap("hod.owned: the first argument must be a player");
   if (kind == -1 ? !(index >= 1 && index <= 0x208A) : !(kind >= 1 && kind <= 15 && index >= 0 && index <= 0xFFFF))
     m3ApiTrap("hod.owned: bad kind or index");
   if (!wm_pay(runtime, kGetCost * 2)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wh) m3ApiReturn(owned_now(0, kind, index));   // (p 0: this machine's save, no player; Dana's request 2026-12-04)
   uint64_t ph = wg_player(wh);
   m3ApiReturn(ph ? owned_now(ph, kind, index) : -1);
+}
+// saved_equip(character, slot) -> i32: the item in character 1..16's slot 0..14 in this machine's save; -1 nil
+m3ApiRawFunction(wapi_saved_equip) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, character);
+  m3ApiGetArg(int32_t, slot);
+  if (character < 1 || character > 16 || slot < 0 || slot > 14) m3ApiTrap("hod.saved_equip: character 1..16, slot 0..14");
+  if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint8_t* base = game_read_base();
+  int64_t item = base && g_game.saved_equip ? g_game.saved_equip(base, character, slot) : -1;
+  m3ApiReturn(item < 0 || item > 0x7FFFFFFF ? -1 : (int32_t)item);
 }

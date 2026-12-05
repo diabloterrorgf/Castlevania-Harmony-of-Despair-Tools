@@ -3,6 +3,16 @@
 What changed in each version of the HoD Level Editor and Mod Loader. The newest version is at the top; changes not
 in a release yet are under "Unreleased". The release package carries this file as CHANGELOG.txt.
 
+## Unreleased
+
+### Added
+
+- **Scripts can read a character's saved equipment and the save's items without a player** (asked by Dana; needs the HoD proxy that comes with these tools; compiled, not tried in the game yet). New `hod.saved_equip(character, slot)` gives the item in a character's equipment slot as this machine's save holds it, and `hod.owned(nil, item)` counts an item in this machine's save with no player. With them a mod can show the right text in the menus before a stage, where no player exists: the host Nathan's Attribute cards can show their pair with the equipped Action card there, as the compiled Nathan did, including right after the Action card is changed. WASM: `saved_equip(character, slot)`, and `owned` with player 0.
+
+### Fixed
+
+- **Scripts: `hod.cast_skill` objects face the way they are asked** (Dana's report; needs the HoD proxy that comes with these tools; compiled, not tried in the game yet). The game's skill factory takes its facing word (0 right, 1 left), but the proxy passed `dir` as 1 or -1, so every object it made faced left: Nathan's Pluto + Serpent second sub-weapon flew backwards whenever he faced right. `dir` is now turned into the game's word; scripts don't change.
+
 ## 0.7.3-SUPERALPHA (2026-12-04)
 
 ### Tested since 0.7.2

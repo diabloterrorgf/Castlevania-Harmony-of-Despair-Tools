@@ -57,6 +57,8 @@ HOD_IMPORTS = {
     "nearest_enemy": "i(FFF*)",
     # Familiars G3/G5/G11 (bh_strike.h): enemy hurt boxes, owned copies, a strike that re-aims at its target
     "enemy_boxes": "i(FFFFi*i)", "owned": "i(iii)", "strike_target": "i(iFFFFFiFiFiF)",
+    # Dana's request 2026-12-04 (bh_strike.h): a character's saved loadout word, no player needed
+    "saved_equip": "i(ii)",
     # DSS G6 (bh_history.h): a player's body n updates ago (x, y, frame, facing)
     "body_history": "i(ii*)",
     "menu_text": "i(*i*i)",

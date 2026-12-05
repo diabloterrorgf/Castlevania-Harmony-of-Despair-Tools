@@ -234,6 +234,10 @@ struct GameBridge {
   int (*music)(void* ctx, uint8_t* base, const char* cue);
   bool (*music_now)(uint8_t* base, char* out, size_t n);
   bool (*stage_name)(uint8_t* base, char* out, size_t n);
+  // Dana's request (2026-12-04, hod.saved_equip): a character's equipment slot word in this machine's save model (the
+  // loadout the equipment screens edit and the stage start loads: save + 0x28 + (character - 1) x 60 + 4 x slot);
+  // -1 when there is no game object yet
+  int64_t (*saved_equip)(uint8_t* base, int character, int slot);
 };
 enum SolidOp { SOLID_READ, SOLID_FILL, SOLID_CLEAR, SOLID_HELD };
 static GameBridge g_game;   // (set once at boot, before any hook runs; tests set their own)

@@ -3871,3 +3871,41 @@ queued only from a player's update (in a stage), never on Character Select; the 
   and 13. In the stage after (stage00_00) `hod.sound` of a VX_DEATH cue answered true twice: queueing on Character
   Select keeps the banks for the stage. Note: the confirm is the colour picker's A, not the list's. Not tried:
   `cue_ja` with the Japanese voice setting; online (each machine plays its own confirm).
+
+# Saved equipment and the save's items with no player: `hod.saved_equip`, `hod.owned(nil, ...)` (Dana's request, 2026-12-04; built, compiled, not tried in the game)
+
+- **Why:** the host Nathan's Attribute cards show their pair with the equipped Action card through `hod.item_text` /
+  `hod.menu_footer` (DSS gap 6 part 2). In a stage his script reads `equip.12` and the card counts off his player. On
+  the menus before a stage no player exists: the `menu` event for that equipment screen (screen 3) names none (his
+  v11 logs `menu screen 3 hands over nil nil`), so the rows kept whatever the last stage set, or the cards' own text
+  in a fresh start, and a change of Action card there never showed. The compiled nathan-dss feature (nathan.h E7/E8,
+  now `HOD_RETIRED_NATHAN`) read the save model at each query instead: the loadout at save + 0x28 + (character - 1) x
+  60 and the inventory bytes at + 0x3E8.
+- **`hod.saved_equip(character, slot) -> item or nil`** (WASM `saved_equip(character, slot) -> i32`, -1 nil):
+  character 1-16's slot 0-14 in this machine's save model (82224948's word; the equipment screens' commit 823EBCC8
+  and the setter 8245A400 both write it), a plain read as G5's (`gc::game_object`, no call), any time; 0 an empty
+  slot; nil (-1) before the game object is made. A bad character or slot raises (WASM traps). `GameBridge::saved_equip`
+  (features.h `behaviour_game_saved_equip`).
+- **`hod.owned(nil, item)` / `hod.owned(nil, kind, index)`**: this machine's save inventory with no player (the
+  inventory is one for every character); a player still has to be this machine's. WASM `owned(0, kind, index)` now
+  answers for the save instead of trapping.
+- **Use (the host Nathan's menus):** on each `menu` event with no player of his, `hod.saved_equip(id, 12)` (the Action
+  card) and `(id, 8)` (the B sub-weapon for Item Crash's cost), `id` = `hod.data("characters").nathan.id`, and
+  `hod.owned(nil, card)` for the pair level; the rows are set before the description and footer are drawn (the `menu`
+  event fires before the footer).
+- **Checks:** clang `-fsyntax-only` of hodproxy.cpp with the release build's flags (build.cmd) is clean; no test run
+  here (the tests weren't run on this machine). wasmcheck.py knows `saved_equip` `i(ii)`.
+
+# `hod.cast_skill`'s direction: the game's facing word (Dana's report, 2026-12-04; built, compiled, not tried in the game)
+
+- **Symptom:** Nathan v11's Pluto + Serpent makes its second sub-weapon with `hod.cast_skill{kind = "subweapon", index,
+  level, dir}`. Facing left it flew left; facing right it also flew left, with `dir` 1 and with 0 (0 is turned into
+  the player's facing, 1, by `cast_skill_now`).
+- **Cause:** the skill factory 82487EF8's r7 is the game's facing word, not a sign. The native cast 8244CA98 stores the
+  character's vt+648 answer at launcher +88 and 8246FB18 passes it as r7 (0 right, 1 left). The sub-weapon spawners
+  (82488250 by index) read it as non-zero = left: 8248B820 (axe) sets flag 2 only when it is 0 and picks its art by
+  `== 1`; 82529F28 stores (dir != 0) at +380, 8250E3B0 (Bible) at +388. `behaviour_game_cast_skill` passed the API's
+  1 / -1 unchanged, so every object faced left.
+- **Fix:** `behaviour_game_cast_skill` passes `r.dir < 0 ? 1 : 0`. The API is unchanged (1 right, -1 left, default the
+  player's facing). `hod.spawn_shot` (`behaviour_game_spawn_shot`) still passes its `dir` as it was: its users are
+  enemy kits' shot modules, which were not checked here and work as they are.

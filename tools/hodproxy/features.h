@@ -1881,7 +1881,13 @@ static uint32_t behaviour_game_cast_skill(void* c, uint8_t* b, uint32_t player, 
   uint32_t pos = block + (g_bh_spawn_slot.fetch_add(1) % 64) * 16;
   gc::wrf(b, pos, (float)r.x);
   gc::wrf(b, pos + 4, (float)r.y);
-  uint64_t args[8] = {r.kind, r.id, owner, pos, (uint64_t)(int64_t)r.dir, 0, r.level, 0}, r3 = 0;
+  // The factory's direction is the game's facing word, not a sign: the native cast (8244CA98) stores the character's
+  // vt+648 answer at launcher +88 and 8246FB18 hands it to the factory as r7 (0 right, 1 left); the spawners test it
+  // as non-zero = left (sub-weapons: 8248B820's flag 2 when it is 0, 82529F28 +380 / 8250E3B0 +388 = (dir != 0)).
+  // r.dir is the API's 1 right / -1 left: passed as it was, every cast faced left (Dana's report, 2026-12-04: Nathan's
+  // Pluto + Serpent second sub-weapon flew left whenever he faced right).
+  uint64_t facing = r.dir < 0 ? 1 : 0;
+  uint64_t args[8] = {r.kind, r.id, owner, pos, facing, 0, r.level, 0}, r3 = 0;
   if (!hub::call(c, b, kBhFnSkillFactory, args, 8, &r3)) return 0;
   return (uint32_t)r3 && (uint32_t)r3 != 0xFFFFFFFFu ? gc::entity_of(b, (uint32_t)r3) : 0;
 }
@@ -1911,6 +1917,7 @@ static int behaviour_game_object_kind(uint8_t* b, uint32_t object) {
 #include "charhost.h"
 
 static int behaviour_game_owned(uint8_t* b, int type, int index);   // (G5: beside the item events below)
+static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot);   // (beside behaviour_game_owned)
 static struct BehaviourGameInit {
   BehaviourGameInit() {
     bh::g_game = {&behaviour_game_call, &behaviour_game_field, &behaviour_game_set_mp, &behaviour_game_players,
@@ -1922,7 +1929,8 @@ static struct BehaviourGameInit {
                   &behaviour_game_enemy_sprite, &behaviour_game_shot_sprite, &behaviour_game_enemy_boxes,
                   &behaviour_game_owned, &behaviour_game_cast_skill, &behaviour_game_soul_orb,
                   &behaviour_game_object_kind, &behaviour_game_cell, &behaviour_game_camera,
-                  &behaviour_game_music, &behaviour_game_music_now, &behaviour_game_stage_name};
+                  &behaviour_game_music, &behaviour_game_music_now, &behaviour_game_stage_name,
+                  &behaviour_game_saved_equip};
   }
 } g_behaviour_game_init;
 
@@ -3457,6 +3465,16 @@ static int behaviour_game_owned(uint8_t* b, int type, int index) {
   }
   if (item >= 0x208B) return -1;   // (82224B48, the game's own count: a byte per id below 0x208B)
   return hubcore::rd8(b, game + gc::kSaveModel + gc::kSaveInventory + item) >> 4;
+}
+// hod.saved_equip (Dana's request, 2026-12-04): character 1..16's slot 0..14 in this machine's save model, a plain read
+// as behaviour_game_owned's: the loadout word 82224948 writes (save + 0x28 + (character - 1) x 60 + 4 x slot; the
+// equipment screens' commit 823EBCC8 and the setter 8245A400 both go through it, so a change on the menus before a
+// stage reads back at once). The compiled nathan-dss feature's E7/E8 read the same words (nathan.h save_equipment).
+// -1 no game object yet.
+static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot) {
+  uint32_t game = gc::game_object(b);
+  if (!game || character < 1 || character > 16 || slot < 0 || slot > 14) return -1;
+  return gc::rd(b, game + gc::kSaveModel + 0x28 + 60u * (uint32_t)(character - 1) + 4u * (uint32_t)slot);
 }
 // The character's vt+156 / vt+168 checks (dead / unable: every item path tests both first). A call that fails counts
 // as unable (the event is skipped; the game runs as before)
