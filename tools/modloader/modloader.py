@@ -561,16 +561,19 @@ def record_numbers(cfg, pk=None):
         pass
 
 
-def remap_saves(cfg, pk, bench_out=None):
+def remap_saves(cfg, pk, bench_out=None, root=None):
     """Each profile's save in this start's numbers (UUID piece C2, hodlib/saveremap.py, UUID_IDENTITY_DESIGN §6, D2;
     the game is closed): a backup and a note when something moved -> [note]. Raises PackError when a save can't be
     updated (never a start with a save read in the wrong numbers). pk: packages(cfg). bench_out: a {} that gets the
-    benched characters' rows per profile (charsave.mover's, for roster.txt: CHARACTER_ROSTER_DESIGN §7)."""
+    benched characters' rows per profile (charsave.mover's, for roster.txt: CHARACTER_ROSTER_DESIGN §7). root: another
+    folder of saves than the game's content folder (Start Instance n: the instance's own user folder, its own saves in
+    the numbers of the last Play; checked by that folder's store.lock only, since instance 1 runs meanwhile)."""
     from hodlib import charsave, itemslots, modstores, saveremap
-    found = saves(cfg)
+    found = saves(dict(cfg, content_root=root) if root else cfg)
     if not found:
         return []
-    record_numbers(cfg, pk)
+    if not root:
+        record_numbers(cfg, pk)
     try:
         cat = identity.Catalog.load(os.path.join(DATA, "identity.json"))
         kept = cat.other.get("numbers") if isinstance(cat.other.get("numbers"), dict) else {}
@@ -584,7 +587,7 @@ def remap_saves(cfg, pk, bench_out=None):
     at = seats.numbers() if seats is not None else {}
     own = dict(seats.owner) if seats is not None else {}
     bench = dict(seats.bench) if seats is not None else {}
-    root = cfg.get("content_root", "")
+    inst, root = bool(root), root or cfg.get("content_root", "")
     try:
         reg = itemslots.load_registry(HODMODS.slots_path)
         nums = saveremap.current_numbers(reg, other)
@@ -598,7 +601,7 @@ def remap_saves(cfg, pk, bench_out=None):
         # installs may play too, MOD_SAVE_DATA_DESIGN §1.6, §6.1; released before the launch)
         hook = charsave.mover(root, at, lambda u: own.get(u) or (cat.owner(u) if cat else None), name,
                               bench_now=bench, bench_out=bench_out)
-        with modstores.StoreLock(root):
+        with modstores.StoreLock(root, check_game=not inst):
             return saveremap.remap_all(found, nums, DATA, name, hooks=[hook, charsave.grant_hook(at),
                                                                       saveremap.former_numbers_hook(name=name)],
                                        aliases=reg.aliases)
@@ -1108,6 +1111,20 @@ def launch_instance(n):
         except (instances.InstanceError, OSError) as e:
             raise chapterpack.PackError("instance %s was not started: %s" % (n, e)) from None
         env = start_env(instances.start_env(_LAST_START["env"], int(n), folder, sets))
+        try:   # (the files mods make in official packages, named through the instance's own user folder; its own
+            # copy of the game mod data, whose mod saves are the instance's own)
+            env = instances.redirects_env(env, int(n), folder, cfg["content_root"])
+            env = instances.features_env(env, int(n), folder, cfg["content_root"])
+        except OSError as e:
+            raise chapterpack.PackError("instance %s was not started: its game mod files: %s" % (n, e)) from None
+        # (its own saves in this start's numbers, as Play's are: a moved item or a reseated character)
+        bench = {}
+        notes = remap_saves(cfg, packages(cfg), bench, root=os.path.join(folder, "user"))
+        try:   # (its roster.txt with its own benched characters' rows, never Play's: CHARACTER_ROSTER_DESIGN §7)
+            instances.roster_rows(folder, bench)
+        except OSError as e:
+            raise chapterpack.PackError("instance %s was not started: the character roster could not be written (%s)"
+                                        % (n, e)) from None
         if slot:
             vals, more = ONLINE.guest_values(int(n), slot, gamepaths.game_config_path(cfg["exe"]))
             steamtunnel.set_values(os.path.join(folder, "harmonyrecomp.toml"), vals)
@@ -1124,9 +1141,31 @@ def launch_instance(n):
         return {"msg": "starting instance %s as a local guest in your Steam room (%s; its window title ends with "
                        "\"Instance %s\"): use Search in its online menu to find the team" % (n, steamtunnel.VIP % slot, n),
                 "folder": folder, "address": steamtunnel.VIP % slot}
-    note = instances.online_note(cfg["exe"])
+    note = "; ".join([instances.online_note(cfg["exe"])] + notes).strip("; ")
     return {"msg": "starting instance %s (its window title ends with \"Instance %s\"; it joins instance 1's room by "
                    "its code, F6 > Online)%s" % (n, n, "; " + note if note else ""), "folder": folder}
+
+
+def copy_instance_saves(n):
+    """Settings > Instances' "Copy my saves to instance n": the player's saves and mod saves replace the instance's own
+    (its old ones kept in loader_data/instances/<n>/old-saves). Every game closed (a save being written is never
+    copied half)."""
+    from hodlib import modstores
+    cfg = config()
+    if not cfg.get("content_root"):
+        raise chapterpack.PackError("choose the game in Settings first")
+    p = _INSTANCES.get(int(n))
+    user = os.path.join(DATA, "instances", str(int(n)), "user")
+    if (p is not None and p.poll() is None) or modstores.game_running() or             (os.path.isdir(user) and modstores.lock_held(user)):
+        raise chapterpack.PackError("close the games first (Play's and the instances'): saves are copied only while "
+                                    "no game runs")
+    try:
+        r = instances.copy_saves(DATA, int(n), cfg["content_root"], time.strftime("%Y%m%d-%H%M%S"))
+    except (instances.InstanceError, OSError) as e:
+        raise chapterpack.PackError("your saves were not copied to instance %s: %s" % (n, e)) from None
+    return {"msg": "your saves and mod saves are now instance %s's (%d profile%s)%s" % (
+        n, len(r["profiles"]), "" if len(r["profiles"]) == 1 else "s",
+        "; its old ones are in %s" % r["backup"] if r["backup"] else ""), "backup": r["backup"]}
 
 
 def launch_game(pressed=None):
@@ -4532,7 +4571,7 @@ def browse(kind, initial=""):
 
 
 # ---------------------------------------------------------------- HTTP
-READ_ONLY_POSTS = {"/api/launch", "/api/launch_instance", "/api/instances", "/api/state", "/api/window", "/api/setup/detect", "/api/saves", "/api/saves/clear",
+READ_ONLY_POSTS = {"/api/launch", "/api/launch_instance", "/api/instances", "/api/instances/copy_saves", "/api/state", "/api/window", "/api/setup/detect", "/api/saves", "/api/saves/clear",
                    "/api/saves/clear_options", "/api/saves/clear_selected", "/api/list/current",   # (saves/clear: a chapter's save data, not what Start starts)
                    "/api/list/export", "/api/hodmods/check", "/api/hodmods/resources/status", "/api/reveal",
                    "/api/list/declined", "/api/stores/list", "/api/stores/view", "/api/stores/remove_note",
@@ -4845,6 +4884,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "result": launch_instance(int(req["n"]))})
         if path == "/api/instances":   # the instances' settings and this PC's output devices
             return self.send_json({"settings": instances.settings(_load), "devices": instances.audio_devices()})
+        if path == "/api/instances/copy_saves":   # Settings > Instances: the player's saves into instance n
+            return self.send_json({"ok": True, "result": copy_instance_saves(int(req["n"]))})
         if path == "/api/instances/save":
             try:
                 return self.send_json({"ok": True, "settings": instances.save_settings(_store, req)})

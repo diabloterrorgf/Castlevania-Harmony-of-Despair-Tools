@@ -2931,6 +2931,7 @@ For the host Nathan's DSS (compiled vs host inventory: `proof-nathan-host/K7C4_I
   both -1 = the game's own): the item's menu footer (823E4AB0) shows "LV. <lv>" left and "MP <mp>" right (the game's
   layout 1, as the compiled DSS cards; whole numbers 0-99999; nil hides that side; both nil: the game's own). The
   `menu` event for the screen still fires before the footer, so a row set in that handler shows the same frame.
+  The Martial Arts page, which has no footer, shows the row on its cost line (v0.32, at the end).
 - Both retained, any time, this machine's menus only (nothing is sent), the latest mod in load order that is on
   wins; false: the table is full (256 rows over the mods that are on; an off mod's rows are reused); the rows go with
   the mod record. The compiled DSS: `item_text(attribute card, pair_text_first + 10 a + c)` when the equipped Action
@@ -4515,3 +4516,47 @@ It is a boot diagnostic (the hook runs, on which thread), never evidence that on
   `behaviour_enemy_death_note`, called where the thunk asks the mod's `dying` answer (once per object's death). Logged on
   every machine that runs the enemy (host and guests).
 - A mod that wants its own evidence logs from its filtered `dying` / `death` handler (`hod.log`).
+
+# v0.32: script art in every stage, and `menu_footer` on the Martial Arts page (Gabriel Belmont report, 2026-12-06; proxy session for coordinator 14; Opus; built, not game-checked)
+
+Two reports from the Gabriel Belmont mod's author against 0.8.0 (`work/gabriel_report_1206/REPORT.md`). Both are
+generic: every mod gets them; nothing in the proxy names that mod.
+
+- **`hod.sprite` art loads again in every stage.** The proxy (`bh_art.h` `art_keep`) sent the game's skill-resource
+  preload once per resource manager (`[0x8291D920]`, "one per stage") and took a new manager address as the sign of a
+  new stage. The report shows no request after the second run's `stage_start`; most likely the same stage played twice
+  got the first run's manager address back [read from the code, not seen in a log], so the second run sent no request,
+  `hod.sprite_ready` stayed true from the first run and every `hod.draw` drew nothing (package art and game art alike).
+  The load state is now also keyed by the engine's stage number (`g_stage_gen`, bumped at every stage start and end):
+  a new stage starts the requests over (`art requested (attempt 1)` in the log after each `stage_start`), and
+  `sprite_ready` is false until the art is found in that stage. Nothing changes for mods.
+- **What the Martial Arts page draws [code, TU2 image]:** the page (book page type 20, built by the page factory
+  82417E48 through 823EC468; its object at page+0x9C) never calls the footer 823E4AB0, whose only callers are the five
+  footer screens (823E6340, 823EA0C8, 823F4090, 82434480, 8243A600). Its rows are set once when it is built
+  (823EC7A0 -> 823ECD20 -> 823ED2E0, the input row `hod.menu_text("martial.<art>")` writes); its update 823EC8C8
+  (vtable entry 3, each frame while the page is open) calls the cursor detail 823ED1C8 when the cursor moves. 823ED1C8
+  sets the cursor art's description on the widget at +0x58 (the item description 823C90C0, so `hod.item_text` already
+  works there) and a cost line on +0x5C: `"%s %d"` of text 0x100263 ("MP") and the art's cost (823CA298).
+- **`hod.menu_footer(item, lv, mp)` now shows on the Martial Arts page:** for the art under the cursor whose item has
+  a footer row, the cost line becomes `"<text 0x100269> <lv>  <text 0x100263> <mp>"` (the labels the footer screens'
+  layout 1 uses, through the game's text lookup 823DC188, so in the game's language; a nil side is left out). No row:
+  the game's own cost line. Written after 823ED1C8 and, when the cursor art's row changed since the last write, after
+  the page update, so a row set in a `menu` handler shows the same frame without moving the cursor; a row withdrawn
+  puts the game's line back (823ED1C8 called again). One widget, not the footer's two: a long label may not fit
+  (not measured).
+- **The `menu` event for screen "martial" now also fires every frame while the page is open** (before the page's
+  update 823EC8C8), besides once when it is built (823ED2E0). The spec already said handlers must not count on how
+  often it fires.
+- **The in-stage pause menu [settled 2026-12-06, game check]:** the START menu in a stage (Resume Game, Help &
+  Options, Achievements, Leaderboards, Download Content, Exit Game) has no Martial Arts page, and no `menu` event
+  fires while it is open; the Martial Arts page exists only in the lobby's menu before a mission (user, 2026-12-06).
+  Nothing to add for it. The text below is the reading from code before that check.
+  Before: no screen there calls the footer, so before this change no `menu` event fired
+  while it was open. Code that opens a book page of type 17 from a stage object (82399608: `ui+0x395 = 1`,
+  `ui+0x398 = 17`) suggests the pause menu is book page 17 (823ED5A8, update 823EDAA8), whose Martial Arts tab is
+  enabled by a count of owned arts (823ED898). If its Martial Arts list is the type-20 page above, the event and the
+  footer line now work there too; if it is drawn by page 17 itself, neither does yet. The game check decides; a
+  `menu` screen for page 17 is the next step if needed. [static only]
+- Code: `bh_art.h` (`Art::stage_for`, `art_keep`'s `stage`), `features.h` `behaviour_art_keep`,
+  `behaviour_martial_detail` / `behaviour_martial_update` / `behaviour_martial_cost` (hooks 823ED1C8, 823EC8C8;
+  `hubmasks.h` regenerated). No new imports.

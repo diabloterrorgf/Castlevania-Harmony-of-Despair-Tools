@@ -9,8 +9,12 @@ Per instance n (2-6), in loader_data/instances/<n>/:
                        its search finds rooms only through the room server (netplay_remote_port, SEARCH_PORTS).
                        The proxy reads and writes it in place of the exe folder's one (HOD_INSTANCE_DIR).
   user/                its --user_data_root: 0000000000000000 (the DLC, the installed chapters: one for all) is a
-                       junction to the player's content folder; the profile saves are its own (copied once from the
-                       player's, so the instance starts with the same unlocks).
+                       junction to the player's content folder; the profile saves and their mod saves (user/hodmods)
+                       are its own: copied once from the player's at its first start (the same unlocks), remapped to
+                       each start's item numbers as Play's are, replaced on request (Settings > Instances, Copy:
+                       copy_saves; the old ones go to old-saves/<stamp>).
+  features/            its own copy of the start's game mod data (HOD_FEATURE_DATA), written at each start: stores.txt's
+                       root is its user folder (its mod saves are kept there), roster.txt points through it.
   harmonyrecomp.log, hodproxy.log   its logs.
 Variables: HOD_INSTANCE=n (window title "... - Instance n"), HOD_INSTANCE_DIR, HOD_GAME_PORT=0 (the game socket on
 any free port: instance 1 holds 49000), HOD_PAD (own pads on), HOD_AUDIO_DEVICE (a device chosen for n).
@@ -210,14 +214,206 @@ def prepare(data_dir, n, exe, content_root, own_pads):
             r = subprocess.run(["cmd", "/c", "mklink", "/J", link, shared], capture_output=True, text=True)
             if r.returncode:
                 raise InstanceError("the DLC link for instance %d could not be made: %s" % (n, (r.stderr or r.stdout).strip()))
-    # the profile saves: copied once from the player's (the same unlocks); later starts keep the instance's own
-    for name in os.listdir(content_root) if os.path.isdir(content_root) else []:
-        src, dst = os.path.join(content_root, name), os.path.join(user, name)
-        if name == SHARED or not os.path.isdir(src) or not re.fullmatch(r"[0-9A-Fa-f]{16}", name):
-            continue
-        if not os.path.exists(dst) and os.path.isdir(os.path.join(src, TITLE_ID)):
-            shutil.copytree(os.path.join(src, TITLE_ID), os.path.join(dst, TITLE_ID))
+    # the profile saves and their mod saves: copied once from the player's (the same unlocks); later starts keep the
+    # instance's own (copy_saves replaces them on the player's request)
+    for xuid in profiles(content_root):
+        if not os.path.exists(os.path.join(user, xuid)):
+            _copy_profile(content_root, user, xuid)
     return folder
+
+
+# ---------------------------------------------------------------- the instance's saves and mod saves
+MOD_SAVES = "hodmods"                    # (<root>\hodmods: modstores.FOLDER, the mod saves next to the game saves)
+SAVES_RE = re.compile(r"^[0-9a-f]{32}-SAVES\Z")
+PROFILES_DIR = "_profiles"               # (<root>\hodmods\_profiles\<XUID>: numbers.json, characters.json...)
+CHARACTERS_DIR = "_characters"           # (<root>\hodmods\_characters\<XUID>: rows of characters whose mod isn't known)
+
+
+def profiles(content_root):
+    """The player's profile folders (16 hex, not the shared one) that hold the game's saves."""
+    if not os.path.isdir(content_root):
+        return []
+    return sorted(n for n in os.listdir(content_root)
+                  if n != SHARED and re.fullmatch(r"[0-9A-Fa-f]{16}", n)
+                  and os.path.isdir(os.path.join(content_root, n, TITLE_ID)))
+
+
+def _copy_profile(src_root, dst_root, xuid):
+    """One profile from src_root to dst_root (neither has the other's files afterwards in common): its game saves
+    (<xuid>\\58410A7A) and its mod saves (<root>\\hodmods\\<uuid32>-SAVES\\<xuid> with owner.json, and
+    _profiles\\<xuid>: the save's numbering record, which the start's save remap reads; _characters\\<xuid>: rows of
+    characters whose mod isn't known). Never the lock, the backups,
+    set-aside or debug stores. A copy that fails is taken out again whole (a later start copies it afresh)."""
+    made = []
+    try:
+        made.append(os.path.join(dst_root, xuid))
+        shutil.copytree(os.path.join(src_root, xuid, TITLE_ID), os.path.join(dst_root, xuid, TITLE_ID))
+        sb, db = os.path.join(src_root, MOD_SAVES), os.path.join(dst_root, MOD_SAVES)
+        if not os.path.isdir(sb):
+            return
+        for n in os.listdir(sb):   # (a mod save the destination has already, e.g. its game save folder removed by
+            # hand, is kept as it is: never replaced, never removed here)
+            s = os.path.join(sb, n)
+            if SAVES_RE.match(n) and os.path.isdir(os.path.join(s, xuid)) and \
+                    not os.path.exists(os.path.join(db, n, xuid)):
+                made.append(os.path.join(db, n, xuid))
+                shutil.copytree(os.path.join(s, xuid), made[-1])
+                if os.path.isfile(os.path.join(s, "owner.json")):
+                    shutil.copy2(os.path.join(s, "owner.json"), os.path.join(db, n, "owner.json"))
+        for d in (PROFILES_DIR, CHARACTERS_DIR):   # (and the rows of characters whose mod isn't known)
+            p = os.path.join(sb, d, xuid.upper())
+            if os.path.isdir(p) and not os.path.exists(os.path.join(db, d, xuid.upper())):
+                made.append(os.path.join(db, d, xuid.upper()))
+                shutil.copytree(p, made[-1])
+    except BaseException:
+        for m in made:
+            shutil.rmtree(m, ignore_errors=True)
+        raise
+
+
+def _profile_paths(root, xuid):
+    """Everything of one profile under a root: its game saves folder and its mod save folders."""
+    out = [os.path.join(root, xuid)] if os.path.isdir(os.path.join(root, xuid)) else []
+    b = os.path.join(root, MOD_SAVES)
+    if os.path.isdir(b):
+        out += [os.path.join(b, n, xuid) for n in os.listdir(b)
+                if SAVES_RE.match(n) and os.path.isdir(os.path.join(b, n, xuid))]
+        for d in (PROFILES_DIR, CHARACTERS_DIR):
+            if os.path.isdir(os.path.join(b, d, xuid.upper())):
+                out.append(os.path.join(b, d, xuid.upper()))
+    return out
+
+
+def copy_saves(data_dir, n, content_root, stamp):
+    """Settings > Instances' "Copy my saves": every profile of the player (game saves and mod saves) into instance n,
+    replacing the instance's own; its old ones are moved first to loader_data\\instances\\<n>\\old-saves\\<stamp>\\
+    (same layout). The caller checks that instance n's game is closed (its process, and the store.lock in the
+    instance's user\\hodmods that its game's HoD proxy holds). -> {"profiles": [xuid], "backup": folder or ""}"""
+    if not 2 <= n <= MAX:
+        raise InstanceError("instances are 2-%d (Play is instance 1)" % MAX)
+    xs = profiles(content_root)
+    if not xs:
+        raise InstanceError("there is no save to copy in %s: play once with Play first" % content_root)
+    folder = os.path.join(data_dir, "instances", str(n))
+    user = os.path.join(folder, "user")
+    backup, k = os.path.join(folder, "old-saves", stamp), 1
+    while os.path.exists(backup):   # (two copies in the same second: never into the earlier one's backup)
+        k += 1
+        backup = os.path.join(folder, "old-saves", "%s-%d" % (stamp, k))
+    moved, done = [], []   # ([(instance path, its place in the backup)], profiles copied)
+    try:
+        for x in xs:
+            for p in _profile_paths(user, x):
+                dst = os.path.join(backup, os.path.relpath(p, user))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.move(p, dst)
+                moved.append((p, dst))
+        os.makedirs(user, exist_ok=True)
+        for x in xs:
+            _copy_profile(content_root, user, x)   # (takes its own partial copy out when it fails)
+            done.append(x)
+    except BaseException as e:   # (the instance's own saves back as they were)
+        for x in done:
+            for p in _profile_paths(user, x):
+                shutil.rmtree(p, ignore_errors=True)
+        left = []
+        for p, dst in reversed(moved):
+            try:
+                if not os.path.exists(p):
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    shutil.move(dst, p)
+            except OSError:
+                left.append(dst)
+        if left and isinstance(e, OSError):   # (the copy's own error, and where the saves not put back are)
+            raise OSError("%s; the instance's own saves not put back are in %s" % (e, backup)) from e
+        raise
+    return {"profiles": xs, "backup": backup if moved else ""}
+
+
+# ---------------------------------------------------------------- the instance's game mod data
+FEATURES_DIR = "features"                # (loader_data\instances\<n>\features: the start's HOD_FEATURE_DATA, its own copy)
+FEATURE_VAR = "HOD_FEATURE_DATA"
+
+
+def features_env(env, n, folder, content_root):
+    """The instance's own copy of the start's game mod data folder (HOD_FEATURE_DATA), so its mod saves are its own:
+    behaviour\\stores.txt's root (the folder whose hodmods\\ keeps the mod saves; the HoD proxy keeps them only when it
+    is the game's own --user_data_root) becomes the instance's user folder, and roster.txt's paths are moved like the
+    redirect table's (redirects_env): its content root through the instance's own user folder, its files into the
+    copy. Its `rows` lines (Play's benched characters' progress) are left out: roster_rows() writes the instance's
+    own after its save remap. -> env with HOD_FEATURE_DATA = the copy (env unchanged without one). Written again at
+    each start."""
+    src = env.get(FEATURE_VAR)
+    if not src or not os.path.isdir(src):
+        return env
+    dst = os.path.join(folder, FEATURES_DIR)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    user = os.path.join(folder, "user")
+    st = os.path.join(dst, "behaviour", "stores.txt")
+    if os.path.isfile(st):
+        with open(st, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        for i, ln in enumerate(lines):
+            if ln.startswith("root ") and os.path.normcase(os.path.abspath(ln[5:])) == \
+                    os.path.normcase(os.path.abspath(content_root)):
+                lines[i] = "root %s" % user
+        _write_lf(st, lines)
+    ro = os.path.join(dst, "roster.txt")
+    if os.path.isfile(ro):
+        with open(ro, encoding="utf-8") as f:
+            lines = [ln for ln in f.read().splitlines() if not ln.startswith("rows ")]
+        src_pre = os.path.normcase(os.path.abspath(src)).rstrip("\\/") + os.sep
+        for i, ln in enumerate(lines):
+            if ln.startswith("root content "):
+                mine = _instance_content(ln[len("root content "):], folder, content_root)
+                if mine:
+                    lines[i] = "root content %s" % mine
+            elif "\t" in ln:
+                head, _, real = ln.rpartition("\t")
+                if os.path.normcase(os.path.abspath(real)).startswith(src_pre):
+                    lines[i] = "%s\t%s" % (head, os.path.join(dst, os.path.abspath(real)[len(src_pre):]))
+        _write_lf(ro, lines)
+    env = dict(env)
+    env[FEATURE_VAR] = dst
+    return env
+
+
+def roster_rows(folder, bench_rows):
+    """The instance's own benched characters' rows into its roster.txt copy (features_env's), as Play's start writes
+    its own (roster.write with the newest profile's): bench_rows is remap_saves' bench_out for the instance's saves.
+    A benched character the instance has no rows for gets no line (never Play's progress). -> the path, or None
+    without a roster this start."""
+    ro = os.path.join(folder, FEATURES_DIR, "roster.txt")
+    if not os.path.isfile(ro):
+        return None
+    from hodlib import roster
+    with open(ro, encoding="utf-8") as f:
+        lines = [ln for ln in f.read().splitlines() if not ln.startswith("rows ")]
+    newest = max((bench_rows or {}).values(), key=lambda v: v["mtime"], default={"rows": {}})
+    return roster.write(os.path.join(folder, FEATURES_DIR), lines, newest["rows"])
+
+
+def _write_lf(path, lines):
+    with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(path + ".tmp", path)
+
+
+def _instance_content(root, folder, content_root):
+    """A path under the player's shared content folder, as instance n's game names it (through its own user folder's
+    junction), or None for a path outside it."""
+    root = os.path.abspath(root)
+    shared = os.path.abspath(os.path.join(content_root, SHARED))
+    try:
+        rel = os.path.relpath(root, shared)
+    except ValueError:   # (another drive)
+        return None
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+        return None
+    mine = os.path.join(folder, "user", SHARED)
+    return mine if rel == os.curdir else os.path.join(mine, rel)
 
 
 def start_env(env, n, folder, sets):
@@ -234,6 +430,36 @@ def start_env(env, n, folder, sets):
     else:
         out.pop("HOD_AUDIO_DEVICE", None)
     return out
+
+
+def redirects_env(env, n, folder, content_root):
+    """Instance n's redirect table (HOD_REDIRECTS): the HoD proxy keys the files mods make in official packages
+    (`content:` lines: item slots' tables, a character's package files) by the path the game names. Play's game names
+    them under the player's content folder (the table's "root content"); an instance's game names the same files
+    through its own user folder's junction (<folder>/user/0000000000000000), a path the proxy never matched, so its game
+    read the stock tables and dropped every mod item from the equipment (Ender Belmont's report, 2026-12-06). A copy of
+    Play's table beside it (redirects-instance<n>.txt: the replacements stay in the table's folder) gets the instance's
+    root -> env with HOD_REDIRECTS pointing at the copy; env unchanged without a table, a content root or when the
+    content root lies outside the player's shared content folder."""
+    table = env.get("HOD_REDIRECTS")
+    if not table or not os.path.isfile(table):
+        return env
+    with open(table, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    at = next((i for i, ln in enumerate(lines) if ln.startswith("root content ")), None)
+    if at is None:
+        return env
+    mine = _instance_content(lines[at][len("root content "):], folder, content_root)
+    if not mine:
+        return env
+    lines[at] = "root content %s" % mine
+    out = os.path.join(os.path.dirname(table), "redirects-instance%d.txt" % n)
+    with open(out + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(out + ".tmp", out)
+    env = dict(env)
+    env["HOD_REDIRECTS"] = out
+    return env
 
 
 def start_cmd(cmd, folder):

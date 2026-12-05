@@ -218,12 +218,175 @@ def test_start():
         shutil.rmtree(tmp)
 
 
+def test_redirects():
+    print("-- the instance's redirect table")
+    tmp = tempfile.mkdtemp(prefix="hodinst_")
+    try:
+        content, folder = os.path.join(tmp, "content"), os.path.join(tmp, "loader_data", "instances", "2")
+        pkgs = os.path.join(content, I.SHARED, I.TITLE_ID, "00000002")
+        built = os.path.join(tmp, "loader_data", "hodmods", "built", "0123456789abcdef")
+        os.makedirs(built)
+        table = os.path.join(built, "redirects.txt")
+        open(table, "w", newline="\n").write("hodredirects 1\nroot game G:\\game\nroot content %s\n"
+                                              "content:dlc07/data/item/x.dat\t%s\\dlc07\\x.dat\n" % (pkgs, built))
+        env = {"HOD_REDIRECTS": table, "HOD_INSTANCE": "2"}
+        out = I.redirects_env(env, 2, folder, content)
+        copy = os.path.join(built, "redirects-instance2.txt")
+        check(out["HOD_REDIRECTS"] == copy and env["HOD_REDIRECTS"] == table, "a copy beside Play's table (Play's env unchanged)")
+        got = open(copy).read().splitlines()
+        want = os.path.join(folder, "user", I.SHARED, I.TITLE_ID, "00000002")
+        check(got[2] == "root content " + want, "its content root: through the instance's own user folder (%s)" % got[2])
+        check(got[:2] + got[3:] == open(table).read().splitlines()[:2] + open(table).read().splitlines()[3:],
+              "every other line as Play's")
+        check(I.redirects_env({"HOD_REDIRECTS": table}, 3, folder, content)["HOD_REDIRECTS"].endswith("redirects-instance3.txt"),
+              "one copy per instance")
+        check(I.redirects_env({}, 2, folder, content) == {}, "no table: unchanged")
+        plain = os.path.join(built, "plain.txt")
+        open(plain, "w").write("hodredirects 1\nroot game G:\\game\n")
+        check(I.redirects_env({"HOD_REDIRECTS": plain}, 2, folder, content)["HOD_REDIRECTS"] == plain,
+              "no content root (no official package file): unchanged")
+        other = os.path.join(built, "other.txt")
+        open(other, "w").write("hodredirects 1\nroot content %s\n" % os.path.join(tmp, "elsewhere"))
+        check(I.redirects_env({"HOD_REDIRECTS": other}, 2, folder, content)["HOD_REDIRECTS"] == other,
+              "a content root outside the shared content folder: unchanged")
+    finally:
+        shutil.rmtree(tmp)
+
+
+def _w(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", newline="\n") as f:
+        f.write(text)
+
+
+def _r(p):
+    with open(p) as f:
+        return f.read()
+
+
+def test_own_saves():
+    print("-- the instance's own saves and mod saves")
+    tmp = tempfile.mkdtemp(prefix="hodinst_")
+    try:
+        game, content, data = os.path.join(tmp, "game"), os.path.join(tmp, "content"), os.path.join(tmp, "loader_data")
+        exe = os.path.join(game, "harmonyrecomp.exe")
+        _w(os.path.join(game, "harmonyrecomp.toml"), 'netplay_name = "Me"\n')
+        open(exe, "wb").close()
+        x, u = "B13EBABEBABEBABE", "0123456789abcdef0123456789abcdef"
+        save = os.path.join(content, x, I.TITLE_ID, "00000001", "dchd_savedata", "savedata.dat")
+        _w(save, "main save")
+        hm = os.path.join(content, I.MOD_SAVES)
+        _w(os.path.join(hm, u + "-SAVES", x, "store.json"), "main store")
+        _w(os.path.join(hm, u + "-SAVES", "owner.json"), "{}")
+        _w(os.path.join(hm, u + "-SAVES", "debug", x, "store.json"), "debug store")
+        _w(os.path.join(hm, I.PROFILES_DIR, x, "numbers.json"), "numbers")
+        _w(os.path.join(hm, I.CHARACTERS_DIR, x, "character_rows.bin"), "fallback rows")
+        _w(os.path.join(hm, "store.lock"), "")
+        _w(os.path.join(hm, "_backups", "a.zip"), "zip")
+        f = I.prepare(data, 2, exe, content, False)
+        iu = os.path.join(f, "user")
+        ih = os.path.join(iu, I.MOD_SAVES)
+        check(_r(os.path.join(iu, x, I.TITLE_ID, "00000001", "dchd_savedata", "savedata.dat")) == "main save",
+              "first start: the save copied")
+        check(_r(os.path.join(ih, u + "-SAVES", x, "store.json")) == "main store" and
+              os.path.isfile(os.path.join(ih, u + "-SAVES", "owner.json")), "first start: the mod save copied")
+        check(_r(os.path.join(ih, I.PROFILES_DIR, x, "numbers.json")) == "numbers", "first start: the numbering record copied")
+        check(_r(os.path.join(ih, I.CHARACTERS_DIR, x, "character_rows.bin")) == "fallback rows",
+              "first start: the rows of characters whose mod isn't known copied")
+        check(os.path.join(ih, I.CHARACTERS_DIR, x) in I._profile_paths(iu, x), "Copy moves them aside too")
+        check(not any(os.path.exists(os.path.join(ih, n)) for n in ("store.lock", "_backups")) and
+              not os.path.exists(os.path.join(ih, u + "-SAVES", "debug")), "never the lock, backups or debug stores")
+        shutil.rmtree(os.path.join(iu, x))   # (its game save folder removed by hand: the mod saves stay)
+        _w(os.path.join(ih, u + "-SAVES", x, "store.json"), "instance store")
+        I.prepare(data, 2, exe, content, False)
+        check(os.path.isdir(os.path.join(iu, x)) and _r(os.path.join(ih, u + "-SAVES", x, "store.json")) == "instance store",
+              "game save folder removed by hand: copied again, the instance's mod save kept (never removed)")
+        I.prepare(data, 2, exe, content, False)
+        check(_r(os.path.join(ih, u + "-SAVES", x, "store.json")) == "instance store", "a later start keeps the instance's mod save")
+        r = I.copy_saves(data, 2, content, "20261206-0400")
+        check(r["profiles"] == [x] and _r(os.path.join(ih, u + "-SAVES", x, "store.json")) == "main store",
+              "Copy my saves: the instance's replaced by the player's")
+        old = os.path.join(f, "old-saves", "20261206-0400")
+        check(r["backup"] == old and _r(os.path.join(old, I.MOD_SAVES, u + "-SAVES", x, "store.json")) == "instance store"
+              and os.path.isfile(os.path.join(old, x, I.TITLE_ID, "00000001", "dchd_savedata", "savedata.dat")),
+              "its old saves and mod saves kept in old-saves/<stamp>")
+        r = I.copy_saves(data, 2, content, "20261206-0400")   # (again in the same second)
+        check(r["backup"] == old + "-2" and _r(os.path.join(old, I.MOD_SAVES, u + "-SAVES", x, "store.json")) ==
+              "instance store", "a second copy in the same second: its own backup, the first one's kept")
+        r = I.copy_saves(data, 3, content, "s3")   # (an instance that never started: no folder at all)
+        check(r["backup"] == "" and _r(os.path.join(data, "instances", "3", "user", I.MOD_SAVES, u + "-SAVES", x,
+                                                    "store.json")) == "main store", "copy to an instance never started")
+        y = "C0FFEEC0FFEEC0FF"   # (a second profile of the player's that instance 3 hasn't got)
+        _w(os.path.join(content, y, I.TITLE_ID, "00000001", "dchd_savedata", "savedata.dat"), "second save")
+        r = I.copy_saves(data, 3, content, "s3b")
+        check(r["profiles"] == sorted([x, y]) and os.path.isdir(os.path.join(data, "instances", "3", "user", y)),
+              "copy with a profile the instance hasn't got")
+        _w(os.path.join(ih, u + "-SAVES", x, "store.json"), "instance store 2")
+        real = I._copy_profile
+        I._copy_profile = lambda *a: (_ for _ in ()).throw(OSError("disk full"))
+        try:
+            I.copy_saves(data, 2, content, "fail")
+            check(False, "a failed copy raises")
+        except OSError:
+            check(_r(os.path.join(ih, u + "-SAVES", x, "store.json")) == "instance store 2",
+                  "a failed copy puts the instance's own saves back")
+        finally:
+            I._copy_profile = real
+        for bad in (1, 7):
+            try:
+                I.copy_saves(data, bad, content, "s")
+                check(False, "copy to %d refused" % bad)
+            except I.InstanceError:
+                check(True, "copy to %d refused" % bad)
+        # the game mod data: the instance's own copy, its mod saves kept in its own folder
+        feat = os.path.join(data, "hodmods", "features")
+        _w(os.path.join(feat, "behaviour", "stores.txt"), "format 1\nroot %s\ntools 0.8.1\n" % content)
+        _w(os.path.join(feat, "behaviour", "mod", "main.lua"), "-- lua")
+        pkgs = os.path.join(content, I.SHARED, I.TITLE_ID, "00000002")
+        ua, ub = "a" * 32, "b" * 32   # (two benched characters; Play has rows for both)
+        _w(os.path.join(feat, "roster.txt"), "roster 1\nroot content %s\nalias 12 u content:p/a.opd\t%s\n"
+           "bench 17 t %s m\nbench 18 t %s m\nrows %s %s\nrows %s %s\n"
+           % (pkgs, os.path.join(feat, "roster", "12", "a.opd"), ua, ub, ua, "11" * 290, ub, "22" * 290))
+        env = I.features_env({"HOD_FEATURE_DATA": feat, "X": "1"}, 2, f, content)
+        cp = os.path.join(f, I.FEATURES_DIR)
+        check(env["HOD_FEATURE_DATA"] == cp and env["X"] == "1", "HOD_FEATURE_DATA: the instance's copy")
+        check("root %s" % iu in _r(os.path.join(cp, "behaviour", "stores.txt")).splitlines(),
+              "stores.txt's root: the instance's user folder (its --user_data_root)")
+        check(_r(os.path.join(feat, "behaviour", "stores.txt")).splitlines()[1] == "root %s" % content, "Play's left as it was")
+        ro = _r(os.path.join(cp, "roster.txt")).splitlines()
+        check(ro[1] == "root content " + os.path.join(iu, I.SHARED, I.TITLE_ID, "00000002") and
+              ro[2].endswith("\t" + os.path.join(cp, "roster", "12", "a.opd")) and ro[3:] == [
+                  "bench 17 t %s m" % ua, "bench 18 t %s m" % ub],
+              "roster.txt: its content root and files moved, Play's rows left out, other lines kept (%s)" % ro)
+        # the instance's own benched rows (remap_saves' bench_out): the newest profile's; none for a character it
+        # has no rows for, never Play's
+        bench = {"OLD": {"mtime": 1, "rows": {ua: b"\x33" * 290, ub: b"\x33" * 290}},
+                 "NEW": {"mtime": 2, "rows": {ua: b"\x44" * 290}}}
+        check(I.roster_rows(f, bench) == os.path.join(cp, "roster.txt"), "roster_rows writes the copy")
+        ro = _r(os.path.join(cp, "roster.txt")).splitlines()
+        rows = [ln for ln in ro if ln.startswith("rows ")]
+        check(rows == ["rows %s %s" % (ua, "44" * 290)], "rows: the instance's newest profile's only (%s)" % rows)
+        check(ro[:5] == ["roster 1", "root content " + os.path.join(iu, I.SHARED, I.TITLE_ID, "00000002")] + ro[2:3]
+              + ["bench 17 t %s m" % ua, "bench 18 t %s m" % ub], "the other lines kept")
+        I.roster_rows(f, {})
+        check(not [ln for ln in _r(os.path.join(cp, "roster.txt")).splitlines() if ln.startswith("rows ")],
+              "no saves in the instance: no rows lines")
+        check("rows %s" % ua in _r(os.path.join(feat, "roster.txt")), "Play's roster.txt left as it was")
+        check(I.roster_rows(os.path.join(tmp, "nowhere"), bench) is None, "no roster this start: nothing written")
+        check(os.path.isfile(os.path.join(cp, "behaviour", "mod", "main.lua")), "the mods' files copied")
+        check(I.features_env({}, 2, f, content) == {}, "no game mod data: unchanged")
+    finally:
+        shutil.rmtree(tmp)
+
+
 def main():
     test_settings()
     test_devices()
     test_toml()
     test_prepare()
     test_start()
+    test_redirects()
+    test_own_saves()
     print("failures:", len(FAILS))
     return 1 if FAILS else 0
 

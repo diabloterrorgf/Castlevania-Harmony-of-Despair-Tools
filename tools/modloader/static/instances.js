@@ -69,5 +69,20 @@
   }
   box.onchange = save;
   pads.onchange = save;
+  // Copy my saves (and mod saves) to instance n: replaces that instance's own, which are kept in its old-saves folder
+  const copyBtn = $('btn-copy-saves'), copyN = $('su-copy-n'), copyMsg = $('su-copy-msg');
+  if (copyBtn && copyN && copyMsg) {
+    copyBtn.onclick = async () => {
+      const n = Number(copyN.value);
+      if (!confirm(`Replace instance ${n}'s saves and mod saves with a copy of yours? Its own are moved to its old-saves folder first.`)) return;
+      copyBtn.disabled = true;
+      copyMsg.textContent = '';
+      try {
+        const r = await api('/api/instances/copy_saves', { n });
+        copyMsg.textContent = r.result.msg;
+      } catch (e) { copyMsg.textContent = e.message; }
+      finally { copyBtn.disabled = false; }
+    };
+  }
   $('btn-settings').addEventListener('click', load);
 })();

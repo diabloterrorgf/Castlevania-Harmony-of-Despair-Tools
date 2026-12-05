@@ -101,6 +101,9 @@
     <label class="small opt"><input type="checkbox" id="su-own-pads"> Each instance plays with its own pad (instance n: the pad with player light n; uses the game's XInput pad mode)</label>
     <div id="su-instances"></div>
     <p id="su-inst-msg" class="muted small"></p>
+    <p class="muted small">Each instance keeps its own saves and mod saves: a copy of yours made at its first start. To start an instance again from yours, copy them over (its own are moved to loader_data\instances\&lt;n&gt;\old-saves first). Close the games first.</p>
+    <div class="row"><label for="su-copy-n">Copy my saves and mod saves to</label><select id="su-copy-n" title="The instance whose saves are replaced by a copy of yours"><option value="2">Instance 2</option><option value="3">Instance 3</option><option value="4">Instance 4</option><option value="5">Instance 5</option><option value="6">Instance 6</option></select><button type="button" id="btn-copy-saves" class="ghost">Copy</button></div>
+    <p id="su-copy-msg" class="muted small"></p>
     <h3>Open in Explorer</h3>
     <div class="row su-reveal" id="su-reveal">
       <button type="button" class="ghost" data-reveal="saves" title="The save played last, selected in its folder (its profile's other saves are next to it)">Save files</button>

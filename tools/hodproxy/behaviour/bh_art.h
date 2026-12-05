@@ -42,6 +42,7 @@ struct Art {
   int pkg;                 // the package that holds it (-1: a game file)
   char device[0x24];       // its mount name, once known
   bool mount_told;         // (the "not mounted" line is written)
+  uint32_t stage_for;      // the caller's stage number the load state above belongs to (0: the caller has none)
 };
 constexpr uint64_t kArtLateLookMs = 5000;   // how often art not found after the 4th request is looked for again
 constexpr uint32_t kFileManager = 0x8291D9E8;   // the file records (825B5568): count at +0, 0x34-byte records at +8
@@ -52,6 +53,7 @@ static bool art_check(Art& a, uint32_t last, bool layout_ok) {
   a.pkg = -1;
   a.device[0] = 0;
   a.mount_told = false;
+  a.stage_for = 0;
   std::wstring host;
   bool have = false;
 #ifdef HOD_FEATURE_REDIRECTS
@@ -157,10 +159,14 @@ static ArtRegistry art_registry(Art& a, uint8_t* b) {
 // it once a second after a request until it is found (at most 4 requests a stage: a request sent while the stage is
 // still loading can be dropped, Dana's KeepLoaded; one that got into the registry makes the next ones no-ops). Not
 // found after the 4th: logged once (with what the registry holds), then looked for every kArtLateLookMs for the rest of
-// the stage, since a busy stage's loader can still be reading it (OBJECT_HEAP.md section 12)
-static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t owner, float /*dt*/) {
+// the stage, since a busy stage's loader can still be reading it (OBJECT_HEAP.md section 12). stage (the caller's
+// stage number, bumped at every stage start and end; 0: none): a new one starts the load over even when the resource
+// manager's address is the last stage's (the Gabriel Belmont report, 2026-12-06: the same stage played twice got the
+// first run's manager address back, so the second run sent no request and drew nothing)
+static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t owner, float /*dt*/, uint32_t stage = 0) {
   if (!a.on.load(std::memory_order_relaxed)) return;
   AcquireSRWLockExclusive(&a.lock);
+  if (stage != a.stage_for) a.stage_for = stage, a.requested_for = a.found_for = 0;
   uint32_t manager = rd(b, kResourceManager);
   if (manager && a.found_for != manager) {
     uint64_t now = GetTickCount64();
