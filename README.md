@@ -43,8 +43,8 @@ How the tools find the game, and what Wrexxial's builds do to DLC packages:
 * **Enemy Maker** (http://localhost:8765/enemies while the editor runs): custom enemies and clones of existing ones.
   They need the HoD proxy (`dxgi.dll`). See `docs/research/ENEMY_DLLS.md` and `docs/research/ENEMY_AI.md`.
 * **Music**: import tracks and use them as a level's music (see the limits on music names below).
-* **Online**: installed levels show up in online lobbies; the extra names only note "DLC you don't have".
-  Both players need the HoD proxy for levels with custom enemies.
+* **Online**: lobbies only note a level's extra package names ("DLC you don't have"). There is no set-code or
+  online restriction for mods. Both players need the HoD proxy for levels with clones.
 * **Behaviour mods**: Lua and WebAssembly mods that change how enemies act. See `docs/HODMOD_REFERENCE_FOR_AI.md`.
 
 ## Screenshots
@@ -118,7 +118,7 @@ The short list. Every limit with its numbers is in
 | Enemy slots | 201 per stage load; 4,095 live objects |
 | Object memory | 63–92 KB per enemy from an 18.4 MB budget; the editor warns |
 | Custom enemies | 10 per level; only package 9, 10 or 17-20 |
-| Bosses | one of Dracula, Beelzebub, Legion or Ryukotsu (Origins) per stage |
+| Bosses | of the stock Dracula, Beelzebub, Legion and Ryukotsu (Origins), one per stage; Enemy Maker clones of them don't count |
 | Music names | unique in the game: one installed level per imported track |
 
 * Enemies notice players only in their own room.
