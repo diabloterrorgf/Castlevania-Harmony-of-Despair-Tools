@@ -61,8 +61,8 @@ from the Mod Loader (**▶ Start the game**) so they take effect. Most need the 
 | **Bigger sound and object memory** | Raises the sound memory (32 to 192 MiB, for longer music) and the object memory (32, 48 or 64 MiB, for busier stages). Experimental above 32 MiB of sound. |
 | **Hitbox overlay** | Draws attack boxes, hurtboxes and collision over the stage. F8 all, F5 hitboxes, F9 hurtboxes, F1 collision. For testing. |
 | **Voice language per character** | English or Japanese voices for each character, host characters and bosses. |
-| **Gamepad on message boxes** | A picks Yes and B picks No on the game's own message boxes, such as Exit Game. |
-| **Charlotte: Jonathan's leftover jump kick** | Switches on the jump kick left in Charlotte's code. After a double jump, hold Down and press Jump. |
+| **Gamepad on message boxes** | A picks Yes and B picks No on the message boxes the game pops up in its own window (ImGui boxes), such as Exit Game. Those boxes took only the mouse, and some gamepads could not answer them. Needs an XInput pad. |
+| **Charlotte: dive kick** | Gives Charlotte a dive kick, with frames of her own. After a double jump, hold Down and press Jump. |
 | **Yoko: the jump kick every character has** | The same jump kick for Yoko, with frames of her own. |
 | **Charlotte: triple jump** | Charlotte can jump twice in the air instead of once. Idea: Dana (danacrysalis). |
 
