@@ -1,0 +1,33 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-crystal-spell",
+ "uuid": "d2473f55-75eb-4cd9-b78b-aa615c69cd82",
+ "version": 1,
+ "title": "Example: crystal spell (drawing helpers)",
+ "summary": "Example for mod makers: whenever you cast, a textured 3D crystal spins above your head, a glowing ring turns round your feet and sparks rise, drawn with the drawing helper library (hoddraw.lua) and the mod's own textures. Visual only. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "options": [
+  {"id": "show", "label": "Show the spell", "choices": [{"value": "cast", "label": "When you cast"},
+   {"value": "always", "label": "Always (to look at it)"}], "default": "cast"}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [
+   {"id": "main", "lua": "files/behaviour/main.lua"},
+   {"id": "hoddraw", "lua": "files/behaviour/hoddraw.lua"}
+  ],
+  "data": {"options": {"computed": "options"}},
+  "assets": {"textures": [
+   {"id": "crystal", "png": "files/behaviour/crystal.png"},
+   {"id": "spark", "png": "files/behaviour/spark.png"}
+  ]}
+ }
+}

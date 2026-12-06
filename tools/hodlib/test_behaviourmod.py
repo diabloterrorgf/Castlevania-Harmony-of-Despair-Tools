@@ -125,7 +125,7 @@ def compile_key():
     check(len(bt.manifest_text(1, big)) <= bt.MANIFEST_MAX, "16 long never scripts alone fit")
 
 
-# work/behaviour_dev/wasm_test/purebad.c built (build_pure.cmd): exports ok (pure), imp (reaches hod.rand), grow
+# tools/hodproxy/tests/harness/wasm_test/purebad.c built (build_pure.cmd): exports ok (pure), imp (reaches hod.rand), grow
 PUREBAD = bytes.fromhex(
     "0061736d010000000111036000017c60037c7f7f017c60017c017c020c0103686f640472616e640000030504010102010405"
     "01700101010504010102020607017f014180280b071c04066d656d6f72790200026f6b000103696d7000020467726f770004"
@@ -297,7 +297,7 @@ def blocks():
         shutil.rmtree(tmp, ignore_errors=True)
 
     # (a whole .hodmod: the block, the Debug option the loader adds, the feature it implies)
-    man = {"format": "hodmod", "format_version": 1, "id": "rods", "version": 1, "title": "Rods",
+    man = {"format": "hodmod", "format_version": 1, "id": "rods", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "Rods",
            "needs": ["behaviour"], "behaviour": BLOCK,
            "builds": [{"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": False}]}
     data = hodmod.build_patch(man, FILES)
@@ -378,6 +378,54 @@ def enemies():
         [dict(plain, id="e%d" % i, slot=0x86000000 + i * 0x100000) for i in range(17)], {"a": 1}]
     for v in bad:
         check(refused(bt.parse_enemies, v), "parse_enemies refuses %s" % repr(v)[:90])
+    # spec v0.36: the dropped section 9 keys say where they live; touch is one field line
+    def msg(**k):
+        try:
+            bt.parse_enemies([dict(plain, **k)])
+        except bt.BehaviourError as ex:
+            return str(ex)
+        return ""
+    for key, word in [("stats", "enemy_kit.enemies.<module>.stats"), ("drops", "common_chance"), ("soul", "soul_chance"),
+                      ("compendium", "portrait.png"), ("sprites", "hod.enemy_sprite"), ("voice_bank", "VX_ENEMY_"),
+                      ("script", "filter = {enemy =")]:
+        m = msg(**{key: {}})
+        check(m.startswith("behaviour.enemies[0].%s: " % key) and word in m and m.endswith("(spec v0.36)"),
+              "%s refusal names where it lives: %r" % (key, m))
+    check("enemy_kit.enemies.DLL_ab123.stats" in msg(stats={}, module="DLL_ab123"),
+          "stats with a module names that module")
+    try:
+        bt.parse_assets({"textures": []})
+        check(False, "assets.textures is refused")
+    except bt.BehaviourError as ex:
+        check("one-frame .opd" in str(ex) and "{sprite, frame}" in str(ex) and "spec v0.36" in str(ex),
+              "textures refusal says what to do: %s" % ex)
+    check(refused(bt.parse_enemies, [dict(plain, id="s2", touch={"status": ["curse"]})], shots=[
+        {"id": "sh", "slot": "0x87A00000", "think": "beside", "touch": {"status": ["curse"]}}]),
+          "touch on a shot is refused")
+
+    def touch_lines(touch, **k):
+        x = bt.parse_enemies([dict(plain, touch=touch, **k)])[0]
+        return x["fields"], x
+    for st, mask in [(["poison"], 0x4000), (["curse"], 0x2000), (["stone"], 0x8000),
+                     (["poison", "curse", "stone"], 0xE000), (["stone", "poison"], 0xC000)]:
+        f, x = touch_lines({"status": st})
+        check(f == ["setup attributes or 0x%X" % mask] and x["own_fields"] == 0, "touch %s -> 0x%X: %r" % (st, mask, f))
+    f, x = touch_lines({"status": ["curse"]}, options={"poison_touch": True}, fields=["setup attributes or 0x1"])
+    check(f == ["setup attributes or 0x2000", "setup attributes or 0x4000", "setup attributes or 0x1"] and
+          x["own_fields"] == 1, "touch first, then the old option's line, then its own: %r" % f)
+    for bad_touch in [{"status": []}, {"status": ["poison", "poison"]}, {"status": ["fire"]}, {"status": "poison"},
+                      {"status": ["poison"], "elements": ["fire"]}, {}, [], "poison", None, {"status": [1]},
+                      {"status": ["poison", "curse", "stone", "poison"]}]:
+        check(refused(bt.parse_enemies, [dict(plain, touch=bad_touch)]), "touch %r is refused" % (bad_touch,))
+    own = ["setup attributes or 0x%X" % (1 << i) for i in range(31)]
+    check(not refused(bt.parse_enemies, [dict(plain, fields=own, touch={"status": ["poison"]})]),
+          "31 own lines + touch pass")
+    check(refused(bt.parse_enemies, [dict(plain, fields=own + ["setup attributes or 0x1"],
+                                          touch={"status": ["poison"]})]), "32 own lines + touch is refused")
+    t = bt.manifest_text(1, [("w", "lua")], enemies=bt.parse_enemies([dict(plain, touch={"status": ["stone"]})]),
+                         fields=True)
+    check("field plain setup attributes or 0x8000\n" in t,"touch is written as one field line: %r" % t)
+
     blk = dict(copy.deepcopy(BLOCK), enemies=[worm, cerb])
     b = bt.parse_block(blk, set(FILES), FAMS)
     check([x["id"] for x in b["enemies"]] == ["pworm", "cerbs"], "parse_block keeps the enemies")
@@ -886,7 +934,7 @@ def hodmod_side():
                                               "size": 150, "first": 0xA0, "rows": [{"row": 65}, {"row": 65}]}}
     pk = {"id": "rods", "title": "Rods", "built_package": 19, "uuid": "00000000-0000-4000-8000-00000000000a",
           "make": {"data/item/weaponset_dlc19.dat": recipe}}
-    m = {"format": "hodmod", "format_version": 1, "id": "rods", "version": 1, "title": "Rods",
+    m = {"format": "hodmod", "format_version": 1, "id": "rods", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "Rods",
          "uuid": "00000000-0000-4000-8000-00000000000b", "needs": ["behaviour", "packages"], "behaviour": bh,
          "packages": [pk]}
     if os.path.isfile(exe):
@@ -915,6 +963,18 @@ def hodmod_side():
         check(False, "a mod whose tables add 65 rows is refused when read")
     except hodmod.PatchError as e:
         check("more than the proxy's 64" in str(e), "65 rows: %s" % e)
+    # hod.grant_item: a .hodmod naming a data file `items` (the Mod Loader's, read as its declared items) is refused
+    # when read; a script naming grant_item is found (the Mod Loader's notice and saves backup)
+    for name in bt.LOADER_DATA:
+        try:
+            hodmod.Patch(hodmod.build_patch(dict(m, behaviour=dict(bh, data={name: "files/behaviour/x.json"})),
+                                            dict(lua, **{"files/behaviour/x.json": b"{}"})))
+            check(False, "a .hodmod's data file named %s is refused" % name)
+        except hodmod.PatchError as e:
+            check("the Mod Loader's own data file" in str(e), "a .hodmod's data file named %s: %s" % (name, e))
+    check(not bt.grants_items(p.m["behaviour"], p.files), "grants_items: a script without grant_item")
+    pg = hodmod.Patch(hodmod.build_patch(m, {"files/behaviour/rod.lua": LUA + b"\nhod.grant_item(nil, 1, 1)\n"}))
+    check(bt.grants_items(pg.m["behaviour"], pg.files), "grants_items: a script naming grant_item")
     if not os.path.isfile(exe):
         print("(no dev Wrexxial game here: check() was skipped)")
         return

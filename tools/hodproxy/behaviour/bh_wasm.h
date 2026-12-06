@@ -74,6 +74,16 @@ struct WasmHandler {   // one `on` registration (bh_api.h): sorted by (order, se
   uint32_t seq;        // the mod's registration order (Mod::reg_seq)
   void* fn;            // IM3Function from the module's table
   uint16_t net_tag;    // net (net_on): the message name's tag; 0 other events
+  uint8_t miss;        // cast / item_use / pickup (on_miss): the answer when it can't run (0 native, 1 handled, 2 refuse)
+};
+
+// A cast / item_use / pickup handler's declared miss (on_miss, hod_init only; parity 2d): as Lua's CastMissDecl
+// (bh_lua.h), append-only so a hook reads it without the mod's lock; no filter (WASM handlers have none)
+struct WasmMissDecl {
+  int32_t order;
+  uint32_t seq;
+  uint8_t miss;
+  uint8_t event;
 };
 
 struct WasmMod {
@@ -88,6 +98,8 @@ struct WasmMod {
   char last_error[160];
   WasmHandler handlers[kMaxWasmHandlers];
   int nhandlers;
+  WasmMissDecl misses[kMaxWasmHandlers];   // (entries written before nmisses publishes them; never changed after)
+  volatile LONG nmisses;
   bool reg_open;         // a stage_start handler of this module runs: `on` is open
   uint64_t event_mask;   // the events it has handlers for (a racy read: hooks' fast path)
   uint8_t cur_event;     // the event whose handler runs (bh_events.h ev_wasm_run), 0 none (hod.store_flush)

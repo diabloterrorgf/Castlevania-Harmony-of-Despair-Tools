@@ -77,7 +77,7 @@ def overlays(table_sha="0" * 64, text_sha=("0" * 64, "1" * 64), chest_sha=("0" *
 
 
 def manifest(ovs, **kw):
-    return dict({"format": "hodmod", "format_version": 1, "id": "glyph-files", "version": 1, "title": "t",
+    return dict({"format": "hodmod", "format_version": 1, "id": "glyph-files", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "t",
                  "needs": ["file-overlay", "table-edit"], "overlays": ovs}, **kw)
 
 
@@ -176,7 +176,7 @@ def art_overlays():
 
 
 def art_patch(ovs=None, feats=None, block=None, **kw):
-    m = dict({"format": "hodmod", "format_version": 1, "id": "glyph-art", "version": 1, "title": "t",
+    m = dict({"format": "hodmod", "format_version": 1, "id": "glyph-art", "uuid": "22222222-2222-4222-8222-222222222222", "version": 1, "title": "t",
               "needs": ["file-overlay", "resources", "ooe-convert", "refectio", "arma-custos"],
               "resources": block or ooe_block(), "overlays": art_overlays() if ovs is None else ovs,
               "features": FEATS if feats is None else feats}, **kw)

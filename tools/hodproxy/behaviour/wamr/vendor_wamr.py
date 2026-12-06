@@ -7,7 +7,7 @@ compiles them; the W2/W3 platform changes live in hod_wamr_platform.c, never in 
 
 From 2026-12-01 the release build (tools/hodproxy/build.cmd) builds the AOT tier from this copy, so a release worktree
 needs nothing outside git. A new WAMR version: change VERSION/SHA256, run this, rebuild wamrc (build_wamrc.cmd) with
-the same version (aotcache.py's RUNTIME names it), and run the AOT suites (work/behaviour_dev/run_aot_all.sh)."""
+the same version (aotcache.py's RUNTIME names it), and run the AOT suites (tools/hodproxy/tests/harness/run_aot_all.sh)."""
 import hashlib
 import os
 import shutil

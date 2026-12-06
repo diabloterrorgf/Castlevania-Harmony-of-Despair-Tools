@@ -34,8 +34,12 @@
 //     on Character Select, as the game's own voice for characters 1-9 (features.h behaviour_select_voice, 823DC320).
 //   - hod.facing(p, dir) (owner): ctrl+592 (both templates' ctrl entry 15 writes it); hod.is_replay(): true inside a
 //     display handler; p.atk (bh_game_api.h): the game's attack value of the weapon in equipment slot 0.
-// Not in this build (spec v0.23, owed): hurt_react (refused: host:simon's TryHurt compiles its kind table into a
-// switch); Soma's free motion ids (its module sets ids all through 133-239); WASM state events (state_enter etc.).
+//   - hurt_react (spec v0.44): TryHurt's own setState(26-30) on this machine's player (charhost.h's setState thunk, by
+//     the call's return address) asks the mod's hurt_react handlers (Lua: (p, kind, native, from) -> {state = ...} or
+//     nil), then its `hurt` rules (the entry's "hurt" list and hod.hurt_rule; the first match wins); an answer replaces
+//     the reaction before the game stores it. Death (31) is never asked about. char_hurt_react.
+// Not in this build (spec v0.23, owed): Soma's free motion ids (its module sets ids all through 133-239); WASM state
+// events (state_enter etc.).
 #pragma once
 #include <atomic>
 #include <cmath>
@@ -369,6 +373,96 @@ static bool char_record_check(int seat, uint32_t r4, uint32_t r7, uint32_t r8, u
     if (known) out->motion = mo;
   }
   return true;
+}
+
+// --- hurt_react (spec v0.44) -------------------------------------------------------------------------------------------
+// Whether the seat's character wants TryHurt's reactions (its `hurt` rules, or a Lua hurt_react handler of its mod):
+// the set-up installs the setState thunk for it (charhost.h held_install)
+static bool char_hurt_wanted(int seat) {
+  LoadedMod* m = nullptr;
+  HostChar* c = char_of_seat(seat, &m);
+  if (!c || m->mod.off.load() || char_seat_off(seat)) return false;
+  return c->nhurt > 0 || (m->lua && (m->lua->event_mask & (1ull << EV_HURT_REACT)));
+}
+// The rules' answer for a reaction (kind 1-13, native 26-30, from: the state being left): a base state, 0 none
+static int char_hurt_rules(const HostChar& c, int kind, int native, int from) {
+  for (int k = 0; k < c.nhurt; k++) {
+    const CharHurt& h = c.hurt[k];
+    bool hit = h.native ? h.native == native : kind >= 1 && kind <= 13 && (h.kinds & (1u << kind));
+    if (hit && (!h.from || h.from == from) && h.to > 0) return h.to;
+  }
+  return 0;
+}
+struct HurtReactAsk {        // (hurt_react's run: the filter's player and the handlers' first answer)
+  uint64_t h;
+  const HostChar* c;
+  int answer;           // (a base state, 0 none yet)
+  int bad;              // (a refused answer: its state number 0-62, 63 a name or another shape; -1 none)
+};
+static bool hurt_react_match(lua_State* L, void* ud) { return player_filter(L, ((const HurtReactAsk*)ud)->h); }
+// A handler's result (inside its protected call): nil keeps asking; {state = id | n} names a state of the character
+static void hurt_react_read(lua_State* L, void* ud) {
+  HurtReactAsk* q = (HurtReactAsk*)ud;
+  if (q->answer || lua_isnil(L, -1)) return;   // (the first handler's answer wins; the rest still run)
+  int st = 0;
+  if (lua_istable(L, -1)) {
+    lua_getfield(L, -1, "state");
+    bool num = lua_isinteger(L, -1);
+    lua_Integer v = num ? lua_tointeger(L, -1) : 0;
+    st = lua_type(L, -1) == LUA_TSTRING || num ? char_state_target(L, *q->c, lua_gettop(L)) : 0;
+    const charhost::Template* t = char_template(*q->c);
+    if (st && t && st == t->death) st = 0;
+    if (!st) q->bad = num && v >= 0 && v < 63 ? (int)v : 63;
+    lua_pop(L, 1);
+  } else {
+    q->bad = 63;
+  }
+  q->answer = st;
+}
+// TryHurt picked reaction `native` (26-30) for hurt kind `kind` (ctrl+692) while this machine's host player guest was
+// in state `from` (charhost.h's setState thunk, under a GameScope): the state to go to instead, or 0 (the native one).
+// The mod's Lua hurt_react handlers answer first (synchronously, under its lock; busy or stopped: the rules answer that
+// hit, one log line per mod); then the `hurt` rules. A refused answer (not one of the character's states, or death)
+// keeps the native reaction, logged once per (character, state)
+static int char_hurt_react(uint32_t guest, int32_t index, int seat, int kind, int native, int from) {
+  LoadedMod* m = nullptr;
+  HostChar* c = char_of_seat(seat, &m);
+  if (!c || !ev_ready() || m->mod.off.load() || char_seat_off(seat)) return 0;
+  HurtReactAsk q{0, c, 0, -1};
+  if (m->lua && (m->lua->event_mask & (1ull << EV_HURT_REACT))) {
+    PlayerSlot* ps = ev_player(guest, index);
+    bool ran = false;
+    if (ps) {
+      q.h = ps->h;
+      OwnerScope scope(index, 1, true);
+      if (ev_lock(m, EV_HURT_REACT, WAIT_OWNER_UPDATE)) {
+        ev_note(EV_HURT_REACT);
+        EmitArg a[4];
+        a[0].t = EmitArg::HANDLE, a[0].h = ps->h;
+        a[1].t = EmitArg::INT, a[1].i = kind;
+        a[2].t = EmitArg::INT, a[2].i = native;
+        char_state_arg(m->lua, *c, from, &a[3], m->lua->char_id_refs[c - m->mod.chars]);
+        lm_emit_run(m->lua, EV_HURT_REACT, a, 4, hurt_react_match, nullptr, &q, -1, hurt_react_read);
+        modlock_release(m->mod.lock);
+        ran = true;
+      }
+    }
+    if (!ran && !c->hurt_busy_said.exchange(true))
+      mod_log(m->mod, "hurt_react: the mod was busy at a hit on character %s: its hurt rules answered (logged once)", c->name);
+    if (q.bad >= 0) {
+      uint64_t bit = 1ull << q.bad;
+      if (!(c->hurt_bad_said.fetch_or(bit) & bit)) {
+        if (q.bad < 63) mod_log(m->mod, "hurt_react: state %d is death or not one of character %s's states: the native "
+                                        "reaction is kept (logged once per state)", q.bad, c->name);
+        else mod_log(m->mod, "hurt_react: an answer that names none of character %s's states (or is not nil or {state = "
+                             "id | n}): the native reaction is kept (logged once)", c->name);
+      }
+      return 0;
+    }
+    if (q.answer) return q.answer;
+    if (m->mod.off.load()) return 0;   // (a handler stopped the mod: no rules either)
+  }
+  return char_hurt_rules(*c, kind, native, from);
 }
 
 // --- the held record (Dana's request 7c; spec "Dana's requests 2 and 7" D) -------------------------------------------

@@ -40,7 +40,8 @@ def waiting():
 
 def main():
     saved = {k: getattr(ml, k) for k in ("config", "game_running", "_pkg_in_use", "_hodmod_packages_sync",
-                                         "_pkg_snapshot", "check_installed", "launch_game", "LOCK", "WAIT_NOTE")}
+                                         "_pkg_snapshot", "check_installed", "launch_game", "LOCK", "WAIT_NOTE",
+                                         "EDITOR_CHANGED")}
     real_launch = ml.launch_game
     calls = []
     hit = threading.Event()
@@ -54,6 +55,7 @@ def main():
     note = lambda: os.path.isfile(ml.WAIT_NOTE)   # noqa: E731
     try:
         ml.WAIT_NOTE = os.path.join(tmp, "start_wait.json")   # (never the real loader_data's)
+        ml.EDITOR_CHANGED = os.path.join(tmp, "editor_changed.json")
         ml.LOCK = threading.Lock()
         ml.config = lambda: {"exe": r"C:\nowhere\harmonyrecomp.exe", "content_root": r"C:\nowhere"}
         ml.game_running = lambda: False
@@ -228,13 +230,39 @@ def main():
             f.write("{broken")
         check(ml.wait_left_over() and not note() and "HoD Tools closed" in ml.LAUNCH["msg"],
               "a broken note is still told and removed")
+
+        # 13. a change in the Level Editor (its own process: the stamp file) drops a start pressed before it, not one
+        # pressed after it
+        check(ml._editor_change_since(0) == "", "no editor stamp: nothing changed")
+        n = len(calls)
+        ml.launch_game = fake_launch
+        ml._wait_arm(time.time() - 5)
+        ml.note_editor_change("a level was installed")
+        ml._start_after_build("done", "")
+        time.sleep(0.3)
+        check(len(calls) == n and not waiting() and ml.LAUNCH["state"] == "error" and
+              "a level was installed in the Level Editor" in ml.LAUNCH["msg"] and "press Start again" in ml.LAUNCH["msg"],
+              "an editor change after the press drops the waiting start and says so (%s)" % ml.LAUNCH["msg"])
+        check(not note(), "...and leaves no note")
+        hit.clear()
+        time.sleep(0.05)   # (a press after the stamp)
+        ml._wait_arm()
+        ml._start_after_build("done", "")
+        hit.wait(5)
+        time.sleep(0.1)
+        check(len(calls) == n + 1, "an editor change before the press: the waiting start goes ahead")
+        with open(ml.EDITOR_CHANGED, "w", encoding="utf-8") as f:
+            f.write("{broken")
+        check(ml._editor_change_since(0) == "", "a broken stamp drops nothing")
+        os.remove(ml.EDITOR_CHANGED)
     finally:   # (no waiting start left, and its threads done, before the real launch and LOCK come back)
         ml._wait_cancel()
         time.sleep(0.3)
         for k, v in saved.items():
             setattr(ml, k, v)
-        if os.path.isfile(os.path.join(tmp, "start_wait.json")):
-            os.remove(os.path.join(tmp, "start_wait.json"))
+        for leftover in ("start_wait.json", "editor_changed.json", "editor_changed.json.tmp"):
+            if os.path.isfile(os.path.join(tmp, leftover)):
+                os.remove(os.path.join(tmp, leftover))
         os.rmdir(tmp)
     print("\n%s" % ("all passed" if not FAILS else "%d FAILED" % len(FAILS)))
     return 1 if FAILS else 0

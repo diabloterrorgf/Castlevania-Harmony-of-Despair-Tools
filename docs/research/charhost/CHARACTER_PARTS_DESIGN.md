@@ -176,8 +176,9 @@ update / exit, +4 the ctrl). So the slot table *is* the dispatch: putting B's st
 run B's code for that state. No new hook is needed.
 
 What a borrowed state still depends on, by a scan of every state's handlers in all 12 modules (depth 3):
-- **Ctrl fields B's own code sets.** Simon's state 23 enter reads ctrl+0x260 (0: plain whip, motion 187; 1-5: motion
-  239 plus a weapon call; 6: does nothing). Soma's ctrl holds 6 there, so the borrowed swing did nothing until the
+- **Ctrl fields B's own code sets.** Simon's state 23 enter reads ctrl+0x260, the attack kind, not a whip level (0: whip swing, motion 187; 1-5: motion
+  239 plus a weapon call, 2-5 being sub-weapon throws; 6: not attacking, does nothing). Simon's whip level isn't stored:
+  `8244D4E8` recomputes it from his summed sub-weapon mastery levels (`work/simon_whip_1206/FINDINGS.md`). Soma's ctrl holds 6 there, so the borrowed swing did nothing until the
   field was set (§9.2). Each borrowed state needs a list of such fields and values.
 - **The ctrl tail past 840 bytes:** Jonathan, Julius and Richter 23-25 use 0x348; Richter 37-39 use 0x349/0x34A. A
   frame with an 840-byte ctrl needs a bigger one (the frame clone's factory size).
@@ -187,7 +188,7 @@ What a borrowed state still depends on, by a scan of every state's handlers in a
   38 ↔ 39, and 23 → 23 combos. On A these land in A's states, so they need a remap while in a borrowed slot. The
   frame clone's setState is already hooked per seat (held rules), so the remap can live there.
 - **Resources B's init loads:** weapon art, weapon rows, shot classes, sounds. These were not probed: Simon's
-  levels 1-5 make a weapon object, the plain whip doesn't.
+  attack kinds 1-5 (sub-weapon throws) make a weapon object, the plain whip swing doesn't.
 - **Motions:** B's motion ids must exist in A's motion table and art. charbuild's remap already handles this for
   bodies.
 - **No private vtable entries and no ctrl tail use** (the scan doesn't count ordinary ctrl fields or resources, so

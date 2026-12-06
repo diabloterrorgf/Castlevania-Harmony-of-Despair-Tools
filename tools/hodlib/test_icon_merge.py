@@ -203,9 +203,9 @@ def merge_tests(tmp):
 
 # ------------------------------------------------------------------------------------------------ the manifest
 def manifest_tests():
-    m = {"format": "hodmod", "format_version": 1, "id": "icons", "version": 1,
+    m = {"format": "hodmod", "format_version": 1, "id": "icons", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1,
          "needs": ["item-slots", "file-overlay", "sprite-edit", "table-edit"],
-         "item_slots": [{"id": "pot", "kind": "consumable", "tested_index": 64, "blank": True,
+         "item_slots": [{"id": "pot", "uuid": "22222222-2222-4222-8222-222222222222", "kind": "consumable", "tested_index": 64, "blank": True,
                          "set": [[0x34, "u16", {"icon": "card"}]], "text": {"en": ["Pot", "A pot."]}}],
          "overlays": [{"id": "card-icon", "target": SUB, "expect_sha256": "0" * 64, "sha256": "1" * 64,
                        "build": {"kind": "item-icon-art", "output": "icon00_sub.dds",

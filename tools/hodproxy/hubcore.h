@@ -14,8 +14,11 @@
 // 0x823C5470 / 0x823C54F0) under the lock, so game code runs inside it; and 82388720 calls 823C5098 holding a game
 // critical section (obj+0xB0, entered at 0x82388AB4 when obj+0xCC is set). A callback taking such a section while
 // another thread holds it in 82388720 would deadlock; none was found, and Dana's core runs this lock for every mod.
-// Since 2026-11-30 (COLLISION_LOCK_ANALYSIS.md §6): a state lock taken inside it is taken with lock_for (bounded), and
-// the wait for this lock itself is bounded too (collision_locked), so no cycle through it can hang the game.
+// Since 2026-11-30 (COLLISION_LOCK_ANALYSIS.md §6) the wait for this lock itself is bounded (collision_locked: 20 ms,
+// then the fallback lock), so no cycle through it can hang the game. The state locks taken inside it are plain SRW
+// acquires, safe only because each is a leaf (memory only, no game call, no other lock: work/collision_lock_1206/
+// FINDINGS.md 2026-12-06). A lock taken inside it must stay a leaf, or be a try or bounded wait (lock_for is here for
+// one that isn't).
 #pragma once
 
 namespace hubcore {

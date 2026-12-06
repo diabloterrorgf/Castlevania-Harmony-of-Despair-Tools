@@ -104,7 +104,11 @@ static std::string host_name(int obj, uint32_t off) {
 static const char* const kFnNames[GF_COUNT] = {"recover", "add_mastery", "skill_power", "int_total", "hearts",
                                                "floor_push", "wall_left", "wall_right", "spawn_event", "ceiling_push",
                                                "item_row", "weapon_atk", "has_status", "cure_status", "equip",
-                                               "weapon_base_atk", "drain_hp", "clear_shots"};
+                                               "weapon_base_atk", "drain_hp", "clear_shots", "martial", "grant_item", "hurt_self"};
+// hod.grant_item's fake inventory: a count per item id (0 at each test's start), the game's clamps (0..9) applied at
+// the drain; hod.owned reads it (an id, or a type and index the mod declared in its `items` data)
+static std::map<int, int> g_inv;
+static LoadedMod* g_mod;
 static bool mock_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, const double* f1, uint64_t* r3,
                       double* f1_out) {
   char args[160] = "";
@@ -120,6 +124,13 @@ static bool mock_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, cons
     case GF_RECOVER: fset("hp", fnum("hp", 0) + (f1 ? *f1 : 0), 0); return true;
     case GF_HEARTS: fset("mp", fnum("mp", 0) + (f1 ? *f1 : 0), 0); return true;
     case GF_DRAIN_HP: fset("hp", std::fmax(1, fnum("hp", 0) - (f1 ? *f1 : 0)), 0); return true;
+    case GF_HURT_SELF: {   // (the game's damage, roughly: whole HP; at least 1 left unless lethal; no DEF here)
+      double hp = fnum("hp", 0), left = hp - std::floor(f1 ? *f1 : 0);
+      if (n < 2 || !((uint32_t)a[1] & kHurtLethal)) left = std::fmax(left, std::fmin(hp, 1));
+      fset("hp", left, 0);
+      if (r3) *r3 = 0;
+      return true;
+    }
     case GF_FLOOR_PUSH: return r3 && (*r3 = (uint32_t)(int32_t)fnum("floor_push", 0), true);
     case GF_CEILING_PUSH: return r3 && (*r3 = (uint32_t)(int32_t)fnum("ceiling_push", 0), true);
     case GF_WALL_LEFT: return r3 && (*r3 = (uint32_t)(int32_t)fnum("wall_left", 0), true);
@@ -130,8 +141,22 @@ static bool mock_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, cons
     case GF_SKILL_POWER: return f1_out && (*f1_out = fnum("skill_power", 100), true);
     case GF_HAS_STATUS: return r3 && (*r3 = n > 1 ? (uint32_t)fnum(("status." + std::to_string(a[1])).c_str(), 0) : 0, true);
     case GF_EQUIP: return r3 && (*r3 = 1, true);
+    case GF_GRANT_ITEM: {
+      if (n < 4) return false;
+      int id = (int)a[2], change = (int32_t)(uint32_t)a[3], have = g_inv[id];
+      int now = change > 0 ? (std::min)(9, have + change) : (std::max)(0, have + change);
+      g_inv[id] = now;
+      call_note("grant_item %d %+d -> %d", id, now - have, now);
+      return r3 && (*r3 = now != have, true);
+    }
     default: if (r3) *r3 = 0; return true;
   }
+}
+static int mock_owned(uint8_t*, int type, int index) {
+  if (type == -1) return index >= 1 && index <= 0x208A ? g_inv[index] : -1;
+  for (int i = 0; g_mod && i < g_mod->mod.ngrants; i++)
+    if (g_mod->mod.grants[i].type == type && g_mod->mod.grants[i].index == index) return g_inv[g_mod->mod.grants[i].id];
+  return type >= 1 && type <= 15 && index >= 0 ? 0 : -1;
 }
 static bool mock_field(uint8_t*, uint32_t g, int field, double* out) {
   if (g != kGuest) return false;
@@ -234,6 +259,7 @@ int main(int argc, char** argv) {
   g_game = {};
   g_game.call = &mock_call;
   g_game.field = &mock_field;
+  g_game.owned = &mock_owned;
   g_game.player_tmpl = &mock_tmpl;
   g_game.set_mp = &mock_set_mp;
   g_game.players = &mock_players;
@@ -266,6 +292,7 @@ int main(int argc, char** argv) {
       name = rest;
       reset_engine();
       fields_reset();
+      g_inv.clear(), g_mod = nullptr;
       AcquireSRWLockExclusive(&g_lk);
       g_lines.clear(), g_calls.clear();
       ReleaseSRWLockExclusive(&g_lk);
@@ -277,6 +304,7 @@ int main(int argc, char** argv) {
       m = nullptr;
       for (int i = 0; i < g_nmods; i++)
         if (!strcmp(g_mods[i]->mod.id, modid.c_str())) m = g_mods[i];
+      g_mod = m;
       bool on = m && !m->mod.off.load();
       printf("loaded %d\n", on ? 1 : 0);
       flush("load", modid.c_str());

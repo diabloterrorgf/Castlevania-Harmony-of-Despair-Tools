@@ -73,3 +73,12 @@ Older status blocks: `ENEMY_MAKER_HISTORY.md`.
 - ~~The Dead Warrior's own glide cuts `jump 48` to 28-46 px.~~ 2026-11-30: its skid writes vy = 0; engine keeps the
   jump's vy (hodai_exe.h Services::vy_keep, vykeep_test.py); the proxy's kVyKeep fill passed in game 2026-11-30 (runner 3, 50af83d).
 - ~~Native-Linux process matching in procs.py doesn't work.~~ Done 2026-11-30 (unit test; not run on real Linux).
+
+## Status block replaced 2026-12-06 (kept word for word)
+
+**Status 2026-12-05:** every kind is built offline (variants, clones, base-game copies, enemies made from scratch: M1-M5, own art, AI,
+attack box, own shots, own sounds incl. a sound per shot, the boss setting). Packages 9, 10 and 17-99 are usable (`SAFE_PACKAGES`; ENEMY_DLLS.md "Kill counts").
+Newest: ROM art and sound for from-scratch enemies (822d85d, 828b96d, part 2): Enemy Maker "From a ROM…", Mod Loader prompt, examples/rom_enemies,
+reviewed; FROM_SCRATCH_ENEMY_DESIGN.md "As built". Game check PASS 2026-12-05 (game-test-results.md; it found and fixed pack_needs).
+Owed in game: `enemy_maker_scripts/owed-game-tests.md` items 233-238 (boss, own sounds, attack-box hit, packages), 207, 226/230/231.
+History: `ENEMY_MAKER_HISTORY.md` (older status blocks, struck-through done items).

@@ -69,5 +69,5 @@ start in the `cast` event itself or in `cast_fire` (both come in the same frame)
 
 ## Checked
 
-Offline only: `work/behaviour_dev/test_bh_castfire.cpp` loads this script in the engine, casts the row (the claim
+Offline only: `tools/hodproxy/tests/harness/test_bh_castfire.cpp` loads this script in the engine, casts the row (the claim
 answers it), sends `cast_fire` and runs 70 updates without an error. Not run in the game yet.

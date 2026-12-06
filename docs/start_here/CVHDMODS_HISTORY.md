@@ -125,3 +125,15 @@ the last shipped version's powers, never more (reference 11.2; `modloader/test_f
 - None blocking. To decide after tests:
   - whether the triple jump or kick mod uses `hod.input.hold_for` (v0.21's name for `combo`) (a lone air jump up to one frame late);
   - whether Nathan's CotM card icon moves to the 0.5.2 icon route (cell 80, as Dana did).
+
+## Old "Next" plan from the start-here file (moved 2026-12-06 by the old-version clean-up)
+
+Verdict: steps (1) and (2) are built (behaviour mods ship; Refectio and Arma Custos were remade as behaviour mods,
+`docs/research/behaviour_api/MODDING_NOTES.md`); step (3)'s ports are moot for shipping since Dana's mods no longer
+ship (2026-12-02); Charlotte's mods are scripts (v7/v6). The measurements are carried in `KNOWN_BUGS.md`.
+
+- **Next:** (1) the `behaviour` block, parser and loader parts; (2) proof on Refectio and Arma Custos in Lua, then one
+  glyph in WASM; (3) Shield Rod, CotM enemies, Familiars (the icon-merge acceptance), Nathan, Charlotte. Today's
+  `.hodmod`s keep shipping until each new version is checked side by side.
+- Still to measure once the engine runs: budgets with Nathan-sized scripts and 6 players, engine-wide caps, stack
+  headroom, the hazard kill-byte lock, enemy AI online, call overlap.

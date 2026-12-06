@@ -14,7 +14,7 @@ first.
 **Status (2026-12-05, checked on HEAD):**
 - Dana's five mods no longer ship (2026-12-02): `tools/dana_mods/`, never packaged; fixes go to Dana as pull requests. Ports shipped in 0.5.0-0.5.2-SUPERALPHA.
 - Behaviour API spec v0.2-v0.30 settled (v0.21 done 2026-11-29); engine is the HoD proxy session's (`HOD_PROXY_START_HERE.md`).
-- Next here: the `.hodmod` `behaviour` block, parser and loader parts (icon merge included); 2026-12-05 build check under v0.21 lists what is still to build.
+- The `.hodmod` `behaviour` block, parser and loader parts are built and shipping (behaviour mods since 0.5.4/0.6.0); the 2026-12-05 build check under v0.21 lists what is still to build. The old "Next" plan is in `CVHDMODS_HISTORY.md` (moved 2026-12-06).
 - History (older status, open questions): `CVHDMODS_HISTORY.md`.
 
 ## Decisions (user)
@@ -52,16 +52,15 @@ engine." Icon sheets: "make sure the new LUA/WebAssembly version can and does it
   `behaviour` block (scripts, data, checks, state rules, motions, icons, claims), its parser and checks in
   `tools/hodlib/hodmod.py`, the loader's start-build parts (rows, the icon and frame merge of v0.21 G into the
   loader-owned `hod-icons` package, `behaviour/icons.json`), build-time checks, `hodmod test`, the author docs.
-- **Next:** (1) the `behaviour` block, parser and loader parts; (2) proof on Refectio and Arma Custos in Lua, then one
-  glyph in WASM; (3) Shield Rod, CotM enemies, Familiars (the icon-merge acceptance), Nathan, Charlotte. Today's
-  `.hodmod`s keep shipping until each new version is checked side by side.
-- Still to measure once the engine runs: budgets with Nathan-sized scripts and 6 players, engine-wide caps, stack
-  headroom, the hazard kill-byte lock, enemy AI online, call overlap.
+- **Open:** the measurements once listed here (budgets with large scripts and 6 players, engine-wide caps, stack
+  headroom, the hazard kill-byte lock, enemy AI online, call overlap) are carried in
+  `docs/research/proxy_notes/KNOWN_BUGS.md` "Not re-checked" (2026-12-06). The old step plan is in the history file.
 
 ## Notes and side files
 - CVHDmods working notes, copied from the side-notes folder: `docs/research/cvhdmods_notes/`. That covers:
-  - changelog text for 0.5.0 and pending, known bugs, the Catacombs mod enemies, Nathan's DSS numbers and sounds;
-  - the 0.5.0 "Nathan can't install" investigation (`RELEASE_050_NATHAN_MISSING.md`);
+  - pending changelog text, the Catacombs mod enemies, Nathan's DSS numbers and sounds;
+  - the 0.5.0 changelog draft, known bugs and "Nathan can't install" investigation were retired 2026-12-06: their
+    verdicts and facts are in `docs/research/proxy_notes/KNOWN_BUGS_HISTORY.md`;
   - the 2026-11-23 overnight notes.
 - Not copied: `NATHAN_DSS_HEADERS/` (2.2 MB of headers generated from Dana's assets; remade by the tools).
 - Side-notes folder (other sessions' notes too):

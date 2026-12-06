@@ -612,28 +612,30 @@ def import_any(data, allow_native=False):
     """Share import of a share pack or of a .hodchapter's level (chapter_level). As import_pack; the result's
     "notes" list says when the level came from a .hodchapter (its game files are not used)."""
     inner = chapter_level(data)
-    fallback = None
+    fallback, legacy = None, False
     if inner is not None:   # (a .hodchapter: its manifest's uuid is the level's; one without: from its pack hash)
-        fallback = _chapter_uuid(data)
-    res = import_pack(data if inner is None else inner, allow_native=allow_native, fallback_uuid=fallback)
+        fallback, legacy = _chapter_uuid(data)
+    res = import_pack(data if inner is None else inner, allow_native=allow_native, fallback_uuid=fallback,
+                      fallback_legacy=legacy)
     res["notes"] = [] if inner is None else [CHAPTER_NOTE]
     return res
 
 
 def _chapter_uuid(data):
-    """The level uuid a .hodchapter (bytes) names in its manifest, else v5(NS_HOD, "hodchapter/<pack_sha256>")."""
+    """(the level uuid a .hodchapter (bytes) names in its manifest, False), else (v5(NS_HOD,
+    "hodchapter/<pack_sha256>"), True: a pack made before uuids, legacy)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             m = safejson.loads(z.read("manifest.json"))
         if isinstance(m, dict) and identity.is_uuid(m.get("uuid")):
-            return identity.parse(m["uuid"])
+            return identity.parse(m["uuid"]), False
     except Exception:  # noqa: BLE001  (a damaged manifest: the pack hash still names it)
         pass
     from modloader import modlist   # (the pack hash every PC computes alike)
-    return identity.migrate_hodchapter(modlist.pack_hash(data))
+    return identity.migrate_hodchapter(modlist.pack_hash(data)), True
 
 
-def import_pack(data, allow_native=False, fallback_uuid=None):
+def import_pack(data, allow_native=False, fallback_uuid=None, fallback_legacy=False):
     """Unpack a share pack; returns {"project": new name, "renamed": [...], "skipped": [...]}. Raises
     NativeCodeQuestion before writing anything when it would bring enemy modules and allow_native is false.
 
@@ -946,6 +948,12 @@ def import_pack(data, allow_native=False, fallback_uuid=None):
     project["id"] = uuid.uuid4().hex   # (its installs here: the level keeps its uuid, which says what it is)
     # (its uuid: its own, else the pack's, else one from the project file's hash: every importer of this pack agrees;
     # the editor asks "is this a copy?" when this PC has a level with that uuid already)
+    # (a pack made before uuids, its level without one too: still imported, legacy, given its migration uuid; the
+    # editor warns, user 2026-12-06 "Warn for now". fallback_legacy: a .hodchapter's, import_any)
+    no_uuid = []
+    if not level_uuid(project) and (fallback_legacy if fallback_uuid else not identity.is_uuid(man.get("uuid"))):
+        no_uuid.append(identity.no_uuid_note('The %s of the level "%s"' % (
+            ".hodchapter" if fallback_uuid else "share pack", name)))
     if not fallback_uuid:
         fallback_uuid = (identity.parse(man["uuid"]) if identity.is_uuid(man.get("uuid")) else
                          identity.migrate_hodlevel(hashlib.sha256(z.read("project.json")).hexdigest()))
@@ -964,4 +972,4 @@ def import_pack(data, allow_native=False, fallback_uuid=None):
     for cue, _ in previews:
         if not music.make_preview(cue):
             skipped.append("a preview of music %s (it plays in the game; it can't be listened to in the editor)" % cue)
-    return {"project": new, "renamed": renamed, "skipped": skipped}
+    return {"project": new, "renamed": renamed, "skipped": skipped, "no_uuid": no_uuid}

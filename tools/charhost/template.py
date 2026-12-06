@@ -1279,8 +1279,15 @@ def _check_equipment(v, t):
     seen = set()
     for k, b in enumerate(bits):
         where = "equipment bits[%d]" % k
-        if not v.keys(where, b, ("table", "magic", "version", "size", "offset", "test", "rows", "sha256"), ("sprites",)):
+        if not v.keys(where, b, ("table", "magic", "version", "size", "offset", "test", "rows", "sha256"),
+                      ("sprites", "skip")):
             continue
+        if "skip" in b:   # (rows the seat must not open, design §12l: not counted in rows)
+            s = b["skip"]
+            if (not isinstance(s, list) or not 1 <= len(s) <= 64 or len(set(map(str, s))) != len(s) or
+                    any(not isinstance(k, int) or isinstance(k, bool) or not 0 <= k <= 65535 for k in s)):
+                v.err(where + " skip", "a list of 1-64 distinct row numbers 0-65535 (rows left closed; not counted "
+                                       "in rows)")
         if "sprites" in b and (b["sprites"] is not True or "/weaponset" not in str(b["table"]) or
                                [b["magic"], b["version"], b["size"], num(b["offset"])] != list(WEAPON_ROW[:4])):
             v.err(where + " sprites", "true, on a weapon table only (its rows also get the template character's sprite "
@@ -1386,7 +1393,7 @@ def equipment(t):
     "bits": [...]}; "seat_sprites" is the sprite ids the seat's copy of the row gets (the template's "seat_sprites", else
     "sprites");
     "slot" is the template character's own sprite slot (module character_id); a bits entry with "sprites" is a weapon
-    table whose opened rows also get that slot's sprite ids in the seat's slot."""
+    table whose opened rows also get that slot's sprite ids in the seat's slot; "skip" lists rows left closed (§12l)."""
     e = t.get("equipment")
     if e is None:
         return None

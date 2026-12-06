@@ -23,7 +23,8 @@
   const chest = (...items) => ({ name: 'treasureBox', x: 96, y: 96, params: hex8(0) + hex8(0) + hex8(0) + hex8(0) + items.map((v) => hex8(v) + hex8(500)).join('') + hex8(0) });
   const wordsOf = (g) => [4, 6, 8].map((k) => parseInt(String(g.params).slice(k * 8, k * 8 + 8), 16)).filter((v) => Number.isFinite(v));
   const REF = 'b13f8b09-daa8-535d-96e0-7649388a674e', ARMA = 'c58f9173-ee07-5a2e-a167-3384b99ca4fb';   // (Refectio, Arma Custos: itemslots.SEED)
-  const TIME_LIMIT = 'time-limit';
+  const TIME_LIMIT = 'time-limit';   // (Custom time limit until 2026-12-06: now part of Enhanced Level Editor Features)
+  const ELEF = '0269e513-dc78-5ec0-896b-21ec5404af07';
   for (let k = 0; k < 200 && !S.ready; k++) await sleep(100);
   const realConfirm = window.confirm;
   window.confirm = () => true;
@@ -45,7 +46,7 @@
     const ch = d.normal.gimmicks[d.normal.gimmicks.length - 1];
     ok('open: Refectio\'s word is rewritten to this PC\'s number, with the map', n >= 0 && n !== 77 && wordsOf(ch)[0] === (9 << 16 | n), [n, ch.params]);
     ok('open: legacy needs_hodmods ids become needs_mods UUIDs (D5)', !d.needs_hodmods && Array.isArray(d.needs_mods) &&
-       d.needs_mods.length === 1 && uuidOf(d.needs_mods[0].uuid) && /time limit/i.test(d.needs_mods[0].name), [d.needs_hodmods, d.needs_mods]);
+       d.needs_mods.length === 1 && d.needs_mods[0].uuid === ELEF && /Enhanced Level Editor/.test(d.needs_mods[0].name), [d.needs_hodmods, d.needs_mods]);
 
     // in the editor: a new chest with Arma Custos' number now (no map entry yet); a save gives it its UUID, and the
     // editor keeps the map the server made

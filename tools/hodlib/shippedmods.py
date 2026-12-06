@@ -21,7 +21,7 @@ no record (an older tools folder, the suites' own folders) every file there is t
 import json
 import os
 
-from . import aotcache, charseats, cotmkit, hodmod, playerhost
+from . import aotcache, charseats, cotmkit, hodmod, musiczones, playerhost, stagetime
 
 RECORD = "shipped.json"
 FORMAT = 1
@@ -45,6 +45,20 @@ FORMER = {
     "shield-rod": {"uuid": "f1e44835-7d51-5ac2-8150-fc467dbe4b53", "version": 7, "privileged": []},
 }
 DANA_AUTHOR = "Dana (danacrysalis)"
+
+# Built-in game mods folded into another (the user, 2026-12-06): Custom time limit and Music zones are part of Enhanced
+# Level Editor Features. A copy of one (left in the tools' folder by an older tools version, or added by a player) is
+# left out quietly, and adding one says where it went; chapters and lists that name them mean that mod
+# (levelrefs.FOLDED_IDS / FOLDED_UUIDS).
+FOLDED = {stagetime.LEGACY_ID: {"uuid": stagetime.LEGACY_UUID, "into": stagetime.MOD_ID},
+          musiczones.LEGACY_ID: {"uuid": musiczones.LEGACY_UUID, "into": musiczones.MOD_ID}}
+FOLDED_INTO = "Enhanced Level Editor Features"
+
+
+def is_folded(mod_id, uuid):
+    """A built-in game mod folded into another (FOLDED), by its id and uuid."""
+    e = FOLDED.get(mod_id)
+    return bool(e) and e["uuid"] == uuid
 
 
 def is_former(mod_id, uuid):

@@ -12,7 +12,7 @@ small push (below).
 | `wasm-host/` | `wasm-host` | a WASM host character on seat 13 (Simon's template, as `proof-nathan-host/smoke`): character_spawn, `character`, `grounded`, `get_num` of a host field, `native_off`, `motion_map`, `mute_native_voice`, `set` velocity.x, state_enter / state_exit / land |
 | `wasm-enemy/` | `zz-wasm-enemy` | a WASM mod's own enemy and shot (stage 3): `think` (with `decl_id`, `kind`, `get_num`), `enemy_move`, `enemy_shot`, `dying`, and the shot's `shot_think` with `shot_owner` and `shot_end`. It needs cloned modules, so it ships as a test .hodmod: `tools/make_test_wasm_enemy_mod.py` |
 
-`build.cmd` builds the three `main.wasm` files (they are committed). Offline, `work/behaviour_dev` loads them on the
+`build.cmd` builds the three `main.wasm` files (they are committed). Offline, `tools/hodproxy/tests/harness` loads them on the
 mocks: `test_bh_events` (`test_wasm_parity_proof`), `test_bh_char` (`test_wasm_host_proof`) and `test_bh_game`
 (`test_wasm_enemy_proof`, with the behaviour.txt the Mod Loader writes for zz-wasm-enemy).
 
@@ -87,5 +87,5 @@ Run 1 (runner 26, 2026-12-03, before the art fix): every line up to the kill pas
 could not be hurt (its clone looked for `data\enemy\DLL_FCbat\p_FCbat.opd` in the level's package), so `dying` was
 not reached. Rerun with a mod built after that fix (the kit then has `DLL_ZzWsm/sprites/DLL_ZzWsm/p_FCbat.opd`).
 
-Not covered here (owed, offline-tested only): net delivery (needs two machines); `subweapon_cost` and
-`character_off`, which the engine never emits.
+Not covered here (owed, offline-tested only): net delivery (needs two machines); `character_off`, which the
+engine never emits (`subweapon_cost` is built since v0.35; its game check is in the spec).

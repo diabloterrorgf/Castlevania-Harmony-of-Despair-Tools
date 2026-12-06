@@ -121,7 +121,7 @@ struct ModStore {
   int32_t mod_r;              // R: the mod's own version (behaviour.txt mod_version; 0 none), stamped on every write
   int32_t stamp;              // S: the stamp of the file the last load used (0: none, or a new store)
   bool newer_mod;             // S > R at the last load: read-only for the start (v0.24)
-  bool said_newer, said_refused;   // (the two log lines, once per start)
+  bool said_newer, said_refused, said_replay;   // (the log lines, once per start)
 };
 
 struct StoreGlobal {
@@ -1164,6 +1164,18 @@ static bool store_refused_newer(Mod& m) {
   if (!st->said_refused) {
     st->said_refused = true;
     mod_log(m, "store: write refused (newer mod version)");
+  }
+  return true;
+}
+
+// A write refused because the caller is a display handler (hod.is_replay(): a remote copy's replay never writes this
+// machine's save; spec v0.22 E): true, and the start's one line
+static bool store_refused_replay(Mod& m, bool replay) {
+  ModStore* st = m.store;
+  if (!replay || !st) return false;
+  if (!st->said_replay) {
+    st->said_replay = true;
+    mod_log(m, "store: write refused (is_replay)");
   }
   return true;
 }

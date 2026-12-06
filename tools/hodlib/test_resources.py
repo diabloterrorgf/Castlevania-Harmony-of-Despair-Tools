@@ -812,7 +812,7 @@ def run(tmp):
     check(resources.delete_all(root, "test-mod") == 1 and not os.path.isdir(r.folder), "deleting the mod deletes its files")
 
     # 5. a .hodmod with resources
-    man = {"format": "hodmod", "format_version": 1, "id": "res-test", "version": 1, "title": "Resources test",
+    man = {"format": "hodmod", "format_version": 1, "id": "res-test", "uuid": "00000010-0000-4000-8000-000000000010", "version": 1, "title": "Resources test",
            "needs": ["resources"], "resources": block}
     pt = hodmod.Patch(hodmod.build_patch(man))
     check(pt.m["resources"] == block and pt.m["groups"] == [], "a .hodmod with only resources reads")
@@ -860,7 +860,7 @@ def run(tmp):
     check(("root content " + os.path.abspath(dlc_root)) in dl and len(row) == 1 and
           row[0].startswith("content:9CF52007DLC/data/stage/stage00_03_set_hard.dat	") and
           ":" not in os.path.splitdrive(row[0].split("	")[1])[1], "the table has a content: row (no colon in the built path)")
-    raises(lambda: hodmod.build_patch({"format": "hodmod", "format_version": 1, "id": "d", "needs": ["file-overlay"],
+    raises(lambda: hodmod.build_patch({"format": "hodmod", "format_version": 1, "id": "d", "uuid": "00000011-0000-4000-8000-000000000011", "needs": ["file-overlay"],
                                        "overlays": [{"id": "o", "file": "files/x", "target": "dlc:02/data/stage/x.dat",
                                                      "expect_sha256": "0" * 64, "sha256": "1" * 64}]}, {"files/x": b"z"}),
            hodmod.PatchError, "a carried file can't replace an official DLC file", "table-edit")

@@ -26,7 +26,7 @@ estimate. **(unverified)** means I looked and couldn't settle it.
 ## 1. Where we are today (facts from this checkout)
 
 - **wasm3**, pinned to main `28ecb9af` (`tools/hodproxy/behaviour/wasm3/PATCHES.md`). It is compiled as C by
-  `work/behaviour_dev/build_proxy.cmd` with the portable clang 20.1.8 (`toolchain/clang+llvm-20.1.8-x86_64-pc-windows-msvc`).
+  `tools/hodproxy/tests/harness/build_proxy.cmd` with the portable clang 20.1.8 (`toolchain/clang+llvm-20.1.8-x86_64-pc-windows-msvc`).
   It is linked statically into `dxgi.dll` with `-static`, `libcmt` and `/OPT:REF`. Flags are in `behaviour/vendor/flags.txt`:
   no guarded memory (software bounds checks, no `__try`), no thread-locals, gas metering on, and every post-MVP
   proposal off.
@@ -38,7 +38,7 @@ estimate. **(unverified)** means I looked and couldn't settle it.
   traps to "gas budget spent" or "time guard". A separate validator `wasm_precheck` (`bh_wasmcheck.h`) runs first.
   It was fuzzed with 180,000 mutants (spec, H5 notes).
 - **Sizes:** release `tools/bin/hodproxy/dxgi.dll` (no behaviour engine) is 963,584 bytes. The dev proxy with Lua 5.4
-  and wasm3 (`work/behaviour_dev/out/speed_atk_proxy/dxgi.dll`) is 1,790,976 bytes.
+  and wasm3 (`tools/hodproxy/tests/harness/out/speed_atk_proxy/dxgi.dll`) is 1,790,976 bytes.
 - `check_proxy.ps1` checks each build: TLS directory exactly 8 bytes (from the C runtime), only listed imports added,
   no `SetConsoleCtrlHandler` and no `AddVectored*`. Every proxy build gets a boot check in game. Memory rule: no
   `thread_local` in our code (thread_local plus a 66 KB DllMain crashed the game at boot).
@@ -474,7 +474,7 @@ x86-64. The benchmark mod (§6 B5) is the real answer.
 - w2c2 README (https://github.com/turbolent/w2c2), WAVM README, WABT README
 - This checkout: `RESEARCH_WASM_RUNTIME.md`, `BEHAVIOUR_API_SPEC.md` (§2, §8, v0.4-v0.6, v0.14-v0.16, v0.21 H, CH-4),
   `COMPILED_MODS_TO_LUA_PLAN.md` (§2, §5), `tools/hodproxy/behaviour/wasm3/PATCHES.md`, `vendor/flags.txt`, `bh_wasm.h`,
-  `work/behaviour_dev/build_proxy.cmd`, `check_proxy.ps1`
+  `tools/hodproxy/tests/harness/build_proxy.cmd`, `check_proxy.ps1`
 
 ## 9. C1 and the offline benchmark: results and verdict (2026-12-01, Opus; the user OK'd the WAMR download)
 
@@ -592,7 +592,7 @@ Report: side-session-notes `local_b0e9c068...\runner17\b5_report.txt`.
   install; git-ignored and skipped by `make_package.py` / `build_exe.py`). Pruned at each Start: entries unused for 30
   days and their files, and cache files no entry names that are that old (a dev proxy's gas copies).
 - **Tools:** `tools\bin\wamr\hodwasmprep.exe` + `wamrc.exe` (where the release will put them: not placed yet), else the
-  dev builds (`work\behaviour_dev\out\hodwasmprep.exe`, `work\wamr_build_2.4.6\wamrc.exe`).
+  dev builds (`tools\hodproxy\tests\harness\out\hodwasmprep.exe`, `work\wamr_build_2.4.6\wamrc.exe`).
 - **Install refusal:** `hodmod.Patch` refuses a `.hodmod` holding any `.aot`, `.o`, `.dll` or `.exe` entry, any case:
   "patch holds native code: ...". Game modules too (user 2026-12-01: no game .dll is distributed): player, enemy and
   shot modules are made on the player's PC from their own DLC (modpackage `make` kinds), never carried; only a test
@@ -614,10 +614,10 @@ Report: side-session-notes `local_b0e9c068...\runner17\b5_report.txt`.
 
 The next release ships C2 + C3 (scripts ready; no release built, no version bump):
 - **Proxy:** `tools/hodproxy/build.cmd` builds with `HOD_WASM_AOT=1` and WAMR's AOT runtime (`behaviour/wamr/build_wamr.cmd`,
-  the W2/W3 platform file, the flags of §6 Stage C), the same as `work/behaviour_dev/build_proxy_aot.cmd`. WAMR's
+  the W2/W3 platform file, the flags of §6 Stage C), the same as `tools/hodproxy/tests/harness/build_proxy_aot.cmd`. WAMR's
   runtime files are vendored unchanged in `behaviour/wamr/src` (`vendor_wamr.py`: 68 files, 1.5 MB, from the tarball
   with the sha256 of §9), so a release worktree needs nothing outside git; `__FILE__` maps to `wamr`. `build.cmd
-  [out] [objects]` builds elsewhere for checks. `work/behaviour_dev/check_release_proxy.ps1`: TLS 8 bytes, exports
+  [out] [objects]` builds elsewhere for checks. `tools/hodproxy/tests/harness/check_release_proxy.ps1`: TLS 8 bytes, exports
   unchanged, one import beyond the plain engine build (`GetSystemInfo`), no `AddVectored*` / console handler, no
   `.CRT$XC` in the 29 WAMR objects, leakcheck clean. +109 KB (1,944,576 bytes vs 1,835,520).
 - **Tools:** `tools/bin/wamr/` (aotcache.py's first choice; in a package `HoD Editor Files\tools\bin\wamr`) gets
@@ -698,7 +698,7 @@ P2 costs little, so the P2 writer should build the pool tier-aware from the star
   (wasm-ld's `__stack_pointer`, exported as `__hod_sp`); a module with no such global traps on every store. A data
   segment inside the window is refused.
 - `hodwasmprep [--pure]` runs the pass as a command (the Mod Loader's prep). The differential test
-  (`test_wasminject.py`, C side `work/behaviour_dev/test_bh_inject.cpp`): 26 dev modules plus 10,000 fuzz mutants,
+  (`test_wasminject.py`, C side `tools/hodproxy/tests/harness/test_bh_inject.cpp`): 26 dev modules plus 10,000 fuzz mutants,
   3,545 accepted by the precheck, all 7,090 outputs byte-identical between C and Python, the same refusals, and the
   precheck accepts every output.
 
@@ -915,7 +915,7 @@ test_wasmcheck 191, test_wasminject 20,748, test_aotcache 55; the release proxy 
   the function is off: the default every frame until the drain turns the mod off); with `native` there is no answer,
   nothing is written, and the shot goes on by its own update along the last velocity (the path's tangent).
 
-**The hit-flags census (§15.2), a dev-only build:** `work/behaviour_dev/build_proxy_hitcensus.cmd` (the dev AOT proxy
+**The hit-flags census (§15.2), a dev-only build:** `tools/hodproxy/tests/harness/build_proxy_hitcensus.cmd` (the dev AOT proxy
 plus `-DHOD_HIT_CENSUS=1`) -> `out/proxy_hitcensus/dxgi.dll`. Feature `hitcensus`, implied in that build (always on):
 at 823C4EC8 (order 11, inside the request guard) each distinct tuple (query flags +4, entry flags +4, mode r5, the
 game's answer, and per side the owner (+20) and source (+16) objects' vtable and +8 word through the handle table) goes
@@ -1124,7 +1124,7 @@ mostly call the host 0.88x (slower).
 
 | Script | Runs | Spends its time on | Decision |
 | --- | --- | --- | --- |
-| `hitbox-overlay` `hitbox_overlay.lua` (358 lines) | once a frame, only while shown | up to 500 quads of vertex math in Lua tables, `hod.collision_boxes` / `hod.cell_runs` / `hod.cell_mask` results, ~130 per-letter `hod.draw` calls, one `hod.draw_quads` of ~2000 vertex tables | **Kept in Lua.** Measured offline (`work/behaviour_dev/bench_overlay`, the host calls stubbed): about 0.2 ms a frame of its own Lua-side work on a busy screen (100 boxes, 400 runs; 1.2 % of a 60 fps frame; up to about 0.3 ms with shape cells, which the bench leaves out), only while the debug overlay is on; the real host cost of its draws was not measured and gets no speedup compiled (0.88x). A port would save an estimated 100-170 us of a debug tool. Its debug-view calls have been WASM imports since e0e3618 (Lua/WASM parity, the user's "All calls should be available in both lua and wasm"), so a port is possible now, but still not worth it; if a profile in game ever shows the overlay costing frames, the cheaper fix is a flat vertex buffer for `hod.draw_quads` and one text call. |
+| `hitbox-overlay` `hitbox_overlay.lua` (358 lines) | once a frame, only while shown | up to 500 quads of vertex math in Lua tables, `hod.collision_boxes` / `hod.cell_runs` / `hod.cell_mask` results, ~130 per-letter `hod.draw` calls, one `hod.draw_quads` of ~2000 vertex tables | **Kept in Lua.** Measured offline (`tools/hodproxy/tests/harness/bench_overlay`, the host calls stubbed): about 0.2 ms a frame of its own Lua-side work on a busy screen (100 boxes, 400 runs; 1.2 % of a 60 fps frame; up to about 0.3 ms with shape cells, which the bench leaves out), only while the debug overlay is on; the real host cost of its draws was not measured and gets no speedup compiled (0.88x). A port would save an estimated 100-170 us of a debug tool. Its debug-view calls have been WASM imports since e0e3618 (Lua/WASM parity, the user's "All calls should be available in both lua and wasm"), so a port is possible now, but still not worth it; if a profile in game ever shows the overlay costing frames, the cheaper fix is a flat vertex buffer for `hod.draw_quads` and one text call. |
 | `music-zones` `music_zones.lua` | each local player's update | a point-in-rectangle scan over the stage's few zones, `hod.music` on a change | Kept: trivial work, host calls. |
 | `jump-boots`, `speed-boots` (shipped inside `collision-shapes`) | item events; a per-player `frame` handler while boosted | `hod.modifier` / `hod.withdraw`, one `hod.body_override` a frame | Kept: per-event, host calls. |
 | `inventory-example` `inventory_item.lua` | item events | `hod.modifier` | Kept: per-event. |

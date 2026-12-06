@@ -49,16 +49,24 @@ ok("the tracks, in order, each once", musiczones.cues([Z, dict(Z, cue="B"), Z]) 
 ok("a project's zones", musiczones.project_zones({"music_zones": [Z, 5]}) == [Z] and musiczones.project_zones(None) == [])
 
 # ---------------------------------------------------------------- the built-in mod
-m, files = make_hodmods.music_zones()
+# (part of Enhanced Level Editor Features since 2026-12-06: the manifest around a stand-in Jump Boots icon, as
+# test_collshapes; the old music-zones.hodmod is no longer built or shipped)
+ICON = {"id": "jump-boots-icon", "target": "data/gimmick/icon/icon00_item.dds",
+        "build": {"kind": "item-icon-art", "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS, "output": "icon00_item.dds"},
+        "expect_sha256": "0" * 64, "sha256": "1" * 64}
+files = dict(make_hodmods.jump_boots_files(), **make_hodmods.music_zones_files())
+m = make_hodmods.stamp_uuids(make_hodmods.collision_shapes_manifest(ICON))
 p = hodmod.parse_manifest(m, names=list(files))
-ok("the mod parses: behaviour, a computed data file", p["needs"] == ["behaviour"] and
-   p["behaviour"]["data"] == [{"name": "zones", "computed": "music-zones"}])
-built = os.path.join(TOOLS, "modloader", "mods", "music-zones.hodmod")
+ok("the mod parses: behaviour, the music-zones script, a computed data file", "behaviour" in p["needs"] and
+   p["behaviour"]["data"] == [{"name": "zones", "computed": "music-zones"}] and m["id"] == musiczones.MOD_ID
+   and {"id": "music-zones", "lua": make_hodmods.MUSIC_ZONES_SCRIPT} in m["behaviour"]["scripts"])
+built = os.path.join(TOOLS, "modloader", "mods", "collision-shapes.hodmod")
 bp = hodmod.Patch(built)
 ok("its built file matches the maker", bp.m["behaviour"] == p["behaviour"] and bp.m["version"] == m["version"]
    and bp.files.get(make_hodmods.MUSIC_ZONES_SCRIPT) == files[make_hodmods.MUSIC_ZONES_SCRIPT])
 shipped = json.load(open(os.path.join(TOOLS, "modloader", "mods", "shipped.json"), encoding="utf-8"))
-ok("it ships", "music-zones" in json.dumps(shipped))
+ok("the old mod no longer ships", "music-zones" not in shipped["mods"] and
+   not os.path.exists(os.path.join(TOOLS, "modloader", "mods", "music-zones.hodmod")))
 try:
     hodmod.parse_manifest(dict(m, behaviour=dict(m["behaviour"], data={"zones": {"computed": "nope"}})), names=list(files))
     ok("an unknown computed id is refused", False)
@@ -90,7 +98,7 @@ finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
 # ---------------------------------------------------------------- the Mod Loader's data file
-mod = {"id": "music-zones", "title": "Music zones", "chosen": {}, "check": {"plan": {"features": ["behaviour"]}}, "patch": bp}
+mod = {"id": "collision-shapes", "title": "Enhanced Level Editor Features", "chosen": {}, "check": {"plan": {"features": ["behaviour"]}}, "patch": bp}
 try:
     hodmods.Mods.music_zones = {"stages": {"stage31_99": [Z]}}
     bm = hodmods.Mods.behaviour_mods([mod])
@@ -108,7 +116,8 @@ try:
     ok("none installed: an empty list", json.loads(data["zones"]) == {"stages": {}}, data)
 finally:
     hodmods.Mods.music_zones = None
-ok("the loader can name the mod a chapter needs", chapterpack.needable("music-zones") == "Music zones")
+ok("the loader can name the mod a chapter needs", chapterpack.needable("music-zones").startswith("Enhanced Level Editor Features")
+   and chapterpack.needable(musiczones.MOD_ID) == "Enhanced Level Editor Features")
 
 # ---------------------------------------------------------------- a level's build and its chapter
 scratch = tempfile.mkdtemp(prefix="musiczones_")
@@ -117,7 +126,7 @@ try:
     lvl.update(package=31, chapter=31, stage="stage31_99", name="zz_musiczones_test", id="zzmusiczones")
     zones = [dict(Z, cue="BGM_1_B1"), dict(Z, x=0, cue="BGM_DLC01_05")]
     r = build_package.build(dict(lvl, music_zones=zones), install=False, out_dir=os.path.join(scratch, "a"))
-    ok("a level with zones: the package needs the mod and carries them", r.get("needs_hodmods") == ["music-zones"]
+    ok("a level with zones: the package needs the mod and carries them", r.get("needs_hodmods") == ["collision-shapes"]
        and r.get("music_zones") == zones, (r.get("needs_hodmods"), r.get("music_zones")))
     ep = os.path.join(r["path"], "editor_project.json")
     if os.path.isfile(ep):
@@ -138,10 +147,17 @@ try:
     chapterpack.export_package(r["path"], hdr, pk, man)
     info = chapterpack.read_manifest(pk)
     ok("its .hodchapter carries the zones and needs the mod", info["music_zones"] == zones and
-       info["needs_hodmods"] == ["music-zones"], (info["music_zones"], info["needs_hodmods"]))
+       info["needs_hodmods"] == ["collision-shapes"], (info["music_zones"], info["needs_hodmods"]))
     chapterpack.export_package(r["path"], hdr, pk, dict(man, needs_hodmods=[]))
     info = chapterpack.read_manifest(pk)
-    ok("zones with the need left out still need the mod", info["needs_hodmods"] == ["music-zones"], info["needs_hodmods"])
+    ok("zones with the need left out still need the mod", info["needs_hodmods"] == ["collision-shapes"], info["needs_hodmods"])
+    # (a chapter made before 2026-12-06 names the old game mod by id and uuid: Enhanced Level Editor Features, no re-save)
+    from hodlib import levelrefs
+    chapterpack.export_package(r["path"], hdr, pk, dict(man, needs_hodmods=["music-zones"], needs_mods=[
+        {"uuid": musiczones.LEGACY_UUID, "name": "Music zones"}]))
+    info = chapterpack.read_manifest(pk)
+    ok("an old chapter that needs music-zones: Enhanced Level Editor Features", info["needs_hodmods"] ==
+       ["collision-shapes"] and [e["uuid"] for e in info["needs_mods"]] == [levelrefs.ELEF_UUID], info)
     chapterpack.export_package(r["path"], hdr, pk, dict(man, music_zones="junk", needs_hodmods=[]))
     info = chapterpack.read_manifest(pk)
     ok("junk zones are none", info["music_zones"] == [] and info["needs_hodmods"] == [], info)

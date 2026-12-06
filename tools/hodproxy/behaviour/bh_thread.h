@@ -13,7 +13,6 @@ struct Mod;
 
 struct ThreadState {
   Mod* held_mod;          // the one mod lock this worker holds (v0.6 A: at most one at a time)
-  int game_cs;            // game critical sections held (v0.6 A; counted by the import-thunk hooks)
   int collision_lock;     // the hub's collision lock depth (hubcore)
   int engine_held;        // engine leaf locks / reader counts held right now (v0.16 rule 1; debug asserts)
   int owner_scope;        // player index of the update running on this worker (v0.9/v0.10), -1 = none
@@ -31,7 +30,8 @@ struct ThreadState {
 };
 
 static DWORD g_tls = TLS_OUT_OF_INDEXES;
-static ThreadState g_broken_ts = {nullptr, 1, 0, 0, -1, 0, false, 0.0, true, nullptr, nullptr};
+// (designated: a field added or removed above can't shift the others)
+static ThreadState g_broken_ts = {.held_mod = nullptr, .owner_scope = -1, .broken = true};
 
 // Once, at boot, before any worker can reach the engine (the proxy's own start is single-threaded)
 static bool thread_init() {
@@ -49,7 +49,7 @@ static ThreadState* ts() {
       SetLastError(err);
       return &g_broken_ts;
     }
-    t = new (p) ThreadState{nullptr, 0, 0, 0, -1, 0, false, 0.0, false, nullptr, nullptr};
+    t = new (p) ThreadState{.held_mod = nullptr, .owner_scope = -1};
     TlsSetValue(g_tls, t);
   }
   SetLastError(err);

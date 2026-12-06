@@ -38,7 +38,7 @@ def raises(fn, text=""):
 
 
 # ---------------------------------------------------------------- the mod and the format
-m = make_hodmods.survival_arena()
+m = make_hodmods.stamp_uuids(make_hodmods.survival_arena())
 p = hodmod.parse_manifest(m)
 ok("the mod parses with a survival_arena block and no groups", p["survival_arena"] == {"families": ["wrexxial"]}
    and not p["groups"] and p["stage_time"] is None)

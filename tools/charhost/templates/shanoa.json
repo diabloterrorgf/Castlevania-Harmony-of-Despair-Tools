@@ -294,9 +294,12 @@
     "size": 150,
     "offset": "0x38",
     "test": "0x20",
-    "rows": 4,
+    "rows": 3,
     "sha256": "5e16c45739fee354e9c3e11eae4508a58faf8769da0a84ff1814c8b01a0a2c1b",
-    "sprites": true
+    "sprites": true,
+    "skip": [
+     15
+    ]
    },
    {
     "table": "dlc:04/data/item/weaponset_dlc04.dat",
@@ -1527,7 +1530,7 @@
    "writable": false,
    "tag": "code",
    "answerable": false,
-   "note": "the same 13 bytes as Simon's, Soma's and Charlotte's (kinds 1-2 26, 3-4 27, 5-10 28, 11-12 30, 13 29). Read-only: the recompiler turns TryHurt's table into a switch",
+   "note": "the same 13 bytes as Simon's, Soma's and Charlotte's (kinds 1-2 26, 3-4 27, 5-10 28, 11-12 30, 13 29). Read-only: the recompiler turns TryHurt's table into a switch. The reaction is chosen at TryHurt's setState call instead (events.hurt_react).",
    "side_effects": []
   },
   {
@@ -1724,7 +1727,7 @@
    ]
   },
   "hurt_react": {
-   "supported": false,
+   "supported": true,
    "hooks": [
     "enter_26",
     "enter_27",
@@ -1732,7 +1735,7 @@
     "enter_29",
     "enter_30"
    ],
-   "why": "the reaction is chosen in TryHurt rva 0x1A748, called directly from 21 places (not replaceable by SetFunction) with its kind table compiled into a switch: hod.hurt_rule and a hurt_react answer are refused at load for host:shanoa; the native reaction's state enter is still a state_enter"
+   "via": "TryHurt's own setState call (ctrl vtable entry 86, its return address TryHurt+0x58): the engine's setState thunk swaps the reaction (26-30) for the mod's answer before it is stored; death (31) passes (spec v0.44 hurt_react)"
   },
   "state_enter": {
    "supported": true

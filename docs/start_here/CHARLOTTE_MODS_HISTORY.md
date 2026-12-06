@@ -63,3 +63,13 @@ research notes it points to.
      - Stop your server.
 
   Use the editor's Play: never `run-game.ps1`, and never `play_chapter.py` without `--launch`. Those start the game
+
+## Status block replaced 2026-12-06 (kept word for word)
+
+**Status (2026-12-05, Behaviour API follow-up A):**
+- Both mods are behaviour scripts now, no code or memory patches: `charlotte-triple-jump` v7 (`air_jumps add 1`), `charlotte-jump-kick` v6 (`can_kick add 1` plus the generic `"motions"` block for actions 45/46). Scripts in `tools/modloader/builtin/charlotte-*`.
+- Game-checked 2026-12-05 side by side with the patched v5 / v4: CM1-CM5 PASS (versions 7 / 6 mark v0.6.0 tested); CM6, a
+  remote Charlotte on a second machine, owed. Design, differences, results: BEHAVIOUR_API_SPEC.md "Base-module motions". Offline test: `tools/modloader/test_charlotte_mods.py`.
+- Sections 3-4 below describe the old patches (kept for the side-by-side runs from git); the helpers in `charlotte_mods/`
+  (`check_triple.py`, `neg_triple.py`, `apply_triple.py`, `wait_apply.py`) work only on a checkout from before this change.
+- History (2026-11-22 handover note and state): `CHARLOTTE_MODS_HISTORY.md`.

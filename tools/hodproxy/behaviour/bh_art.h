@@ -163,7 +163,9 @@ static ArtRegistry art_registry(Art& a, uint8_t* b) {
 // stage number, bumped at every stage start and end; 0: none): a new one starts the load over even when the resource
 // manager's address is the last stage's (the Gabriel Belmont report, 2026-12-06: the same stage played twice got the
 // first run's manager address back, so the second run sent no request and drew nothing)
-static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t owner, float /*dt*/, uint32_t stage = 0) {
+// body: the sprite instance the lookup copies (a player's body sprite *(owner +0x2C) in a stage; a menu's own sprite
+// instance on the menus, hod.menu_draw)
+static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t body, float /*dt*/, uint32_t stage = 0) {
   if (!a.on.load(std::memory_order_relaxed)) return;
   AcquireSRWLockExclusive(&a.lock);
   if (stage != a.stage_for) a.stage_for = stage, a.requested_for = a.found_for = 0;
@@ -173,7 +175,7 @@ static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t owner, float /*dt*/
     if (a.requested_for != manager) {
       art_request(a, ctx, b);
     } else if (now - a.since_ms >= (a.gave_up ? kArtLateLookMs : 1000)) {
-      if (art_resource(a, ctx, b, rd(b, owner + 0x2C))) {
+      if (art_resource(a, ctx, b, body)) {
         a.found_for = manager;
         if (a.late_logged)
           logf("%s: art %s found %u s into the stage", a.id, a.rel, (unsigned)((now - a.stage_ms) / 1000));
@@ -199,9 +201,11 @@ static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t owner, float /*dt*/
 // one frame on a scratch copy (scr: a kScrBytes guest block) of the sprite instance `body`, its resource swapped for
 // res (0: the instance's own, a body sprite's frames: Familiars G1), pivot at the frame origin; depth (NaN: the
 // instance's own) is kept at or above the instance's own, list (0xFF: the instance's own) only raises the instance's
-// own render list (Familiars G2); palette_row (-1: row 0) is the instance's palette row byte +0x55 (the compiled
-// Nathan's layer_sprite). The game's draw skips a frame past the resource's count (823D1660). Returns the draw's
-// packet (its 4 vertices at +424), or 0
+// own render list (Familiars G2); list | kListAbsolute (hod.draw's layer, v0.47) sets the list exactly, lower than the
+// instance's too, and depth as given (NaN: the instance's own); palette_row (-1: row 0) is the instance's palette row
+// byte +0x55 (the compiled Nathan's layer_sprite). The game's draw skips a frame past the resource's count (823D1660).
+// Returns the draw's packet (its 4 vertices at +424), or 0
+static const uint32_t kListAbsolute = 0x100;
 static uint32_t copy_draw(void* ctx, uint8_t* b, uint32_t scr, uint32_t body, uint32_t res, uint32_t frame, float x,
                           float y, float sx, float sy, float opacity, bool additive, float rotation = 0, bool flip = false,
                           uint32_t rgb = 0xFFFFFF, int16_t pivot_x = 0, int16_t pivot_y = 0, float depth = NAN,
@@ -228,8 +232,14 @@ static uint32_t copy_draw(void* ctx, uint8_t* b, uint32_t scr, uint32_t body, ui
   wrf(b, spr + 48, 0);
   wrf(b, spr + 52, 0);
   wrf(b, spr + 56, rotation);
-  if (std::isfinite(depth) && depth > rdf(b, spr + 0x60)) wrf(b, spr + 0x60, depth);   // (the draw's depth, f32)
-  if (list != 0xFF && rd(b, spr + 0x78) < list) wr(b, spr + 0x78, list);   // (its render list, familiars.h's rule)
+  if (list != 0xFF && (list & kListAbsolute)) {   // (layer, v0.47: exactly that list and depth; [guess] a list 0 / 2
+    //  draw made inside the characters pass's build lands on that list: the game check decides)
+    if (std::isfinite(depth)) wrf(b, spr + 0x60, depth);
+    wr(b, spr + 0x78, list & 0xFF);
+  } else {
+    if (std::isfinite(depth) && depth > rdf(b, spr + 0x60)) wrf(b, spr + 0x60, depth);   // (the draw's depth, f32)
+    if (list != 0xFF && rd(b, spr + 0x78) < list) wr(b, spr + 0x78, list);   // (its render list, familiars.h's rule)
+  }
   // (823D2648 copies r8 to each vertex, RRGGBBAA: the blend shader takes its opacity from the low byte; r7 2 = mirrored)
   uint32_t alpha = (uint32_t)std::lround(255 * std::clamp(opacity, 0.0f, 1.0f));
   uint64_t args[7] = {spr, frame, (uint32_t)(int32_t)rx, (uint32_t)(int32_t)ry, flip ? 2u : 0u, (rgb & 0xFFFFFF) << 8 | alpha, 0},

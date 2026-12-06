@@ -4697,3 +4697,23 @@ Kit work/mi_kit (HEAD tools 4ef9bc1e, proxy 8d8df416 md5 62e7b3fe), copy game_mi
 
 - State: games, kit Mod Loader, pads stopped by their own PIDs; game_mi's proxy, the kit's code, mods and saves
   restored; lock released.
+
+## 2026-12-06 04:33-04:50 KST - Instance roster rows: an instance's benched character gets its own rows (2319b365, 0.8.1 max-review MAJOR; user OK 2026-12-06 "Run the game check on it")
+- Setup: copy `recomps\wrexxial\game_mi` + kit `work\mi_kit` with main's Mod Loader code (2319b365's), release proxy md5
+  909112a77da5373d9f91bd63d0f953d0, two ViGEm pads (own pads), no window focus. Mods: pad-message-box,
+  collision-shapes and the six roster test characters charhost-ros1..6 (ros1-4 seated 12-15, ros5 and ros6 benched 17,
+  18). ros5's stored rows (`character_rows.bin`, `work\game_testing\ros_check.py rows`): Play's with mastery word 0 =
+  0x111, instance 2's (written after its first start) 0x222. Instance 2's profile removed first.
+
+| Check | Result | Notes |
+|---|---|---|
+| Play's roster.txt | **PASS** | `bench 17` ros5, `bench 18` ros6, `rows` ros5 mastery 0x111 |
+| Instance 2, first start | **PASS** | its saves copied from Play's; its roster.txt copy has `rows` ros5 0x111 (a copy of yours at its first start) |
+| Instance 2, next start with its own rows | **PASS** | its roster.txt: `rows` ros5 **0x222**; Play's still 0x111 (before the fix the copy kept Play's 0x111) |
+| Swap in instance 2's game | **PASS** | Single Player > Change Characters, cursor on id 12, RB: `roster: seat 12: 10000200-... -> 50000200-...` (ros5); the save model's seat 12 rows read **mastery 0x222** (the instance's own), nonzero bytes 2 |
+
+- Found (test tool, not fixed): `tools\dump_guest.py` reads a second game instance as zeros. The instance's guest memory
+  is at 0x400000000, not 0x100000000 (VirtualQueryEx), and `read_guest` calls ReadProcessMemory without argtypes.
+  `work\game_testing\rosmem.py <pid> <base> <seats>` reads it.
+- State: games, pads and the kit Mod Loader stopped by their own PIDs (`mictl.py stop-all`); game_mi's proxy, user
+  hodmods and main save, the kit's code, mods and instance 2's profile restored; lock released.

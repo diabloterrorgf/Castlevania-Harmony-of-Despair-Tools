@@ -62,6 +62,14 @@ def legacy_allowed():
     return LEGACY_NAMES
 
 
+def no_uuid_note(what, many=False):
+    """The warning shown where the player sees it (the Mod Loader, the editor, the Music tab) for a thing that still
+    loads without a uuid, through the legacy path (user 2026-12-06: "Warn for now"). `what`: 'The music pack "X"', ...;
+    many: `what` names more than one."""
+    return ("%s %s no uuid: a later release may stop loading %s. To fix %s, re-save, or run `identity.py --migrate`"
+            % ((what, "have", "them", "them") if many else (what, "has", "it", "it")))
+
+
 def _legacy(what):
     if not LEGACY_NAMES:
         raise IdentityError("%s has no uuid: it was made for an older version (files without UUIDs were read until %s)"

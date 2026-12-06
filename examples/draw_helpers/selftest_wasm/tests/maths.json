@@ -1,0 +1,159 @@
+{
+ "name": "the drawing helpers' maths (C)",
+ "steps": [
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS maths ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS projection ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS culling ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS normals ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS sort ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS subdivision ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS budget ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS particles ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS 2D shapes ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS engine ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS heavy orb ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS heavy particles ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS heavy spell ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "cost heavy spell "
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  }
+ ]
+}

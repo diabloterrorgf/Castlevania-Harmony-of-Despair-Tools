@@ -3,7 +3,7 @@
 Fake tools (small Python scripts standing in for hodwasmprep and wamrc) cover the cache: the index key changes on every
 input, a second start reuses the .aot, a tampered .aot is compiled again or (when the compile fails) dropped so the
 script runs on wasm3 with a log line, pruning, the installer's native-code refusal and the Mod Loader's Start hook.
-With the dev tools built (work/behaviour_dev/out/hodwasmprep.exe, work/wamr_build_2.4.6/wamrc.exe) one real module is
+With the dev tools built (tools/hodproxy/tests/harness/out/hodwasmprep.exe, work/wamr_build_2.4.6/wamrc.exe) one real module is
 also compiled end to end. The proxy's own check of a tampered .aot (wasm3 + one log line) is test_bh_aottest's.
 usage: py -3 -I test_aotcache.py
 """
@@ -317,7 +317,7 @@ def test_start_hook(tmp):
 def test_real_tools(tmp):
     t = aotcache.find_tools()
     root = os.path.abspath(os.path.join(TOOLS, ".."))
-    mod = os.path.join(root, "work", "behaviour_dev", "out", "rulemod.wasm")
+    mod = os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "rulemod.wasm")
     if not t or not os.path.isfile(mod):
         print("(dev hodwasmprep / wamrc or rulemod.wasm not built: the real compile skipped)")
         return
@@ -331,8 +331,8 @@ def test_real_tools(tmp):
         ok = (os.path.getsize(aot) > 100 and open(aot + ".fnv").read().strip() == fnv and
               "%016x" % aotcache.fnv64(open(aot, "rb").read()) == fnv)
     check(ok, "real tools: rulemod.wasm prepped and compiled, its .aot.fnv right (%s)" % ("; ".join(logs) or "no log"))
-    pm = os.path.join(root, "work", "behaviour_dev", "out", "puremod.wasm")   # (build_pure.cmd)
-    dev_prep = os.path.join(root, "work", "behaviour_dev", "out", "hodwasmprep.exe")   # (build_prep.cmd: --pure; a
+    pm = os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "puremod.wasm")   # (build_pure.cmd)
+    dev_prep = os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "hodwasmprep.exe")   # (build_prep.cmd: --pure; a
     if os.path.isfile(pm) and os.path.isfile(dev_prep):                               #  release's tools\bin one
         from hodlib import wasminject                                                 #  may predate it)
         lines = aotcache.prepare(cache, [("p", "puremod", pm, True)], logs.append, ([dev_prep], t[1]))

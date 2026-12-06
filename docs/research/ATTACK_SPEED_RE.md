@@ -2,7 +2,7 @@
 
 **Status:** read from the recompiled code only (Wrexxial v0.6.0 `generated/Default` = exe, `generated/dllsimon`, plus
 spot checks in `dllsoma`, `dllalucard`, `dllcharlotte`). No game run. Constants read from
-`work/re/default_image.bin` (exe, base 0x82000000) and `work/behaviour_dev/out/simon_image.bin` (Simon, base
+`work/re/default_image.bin` (exe, base 0x82000000) and `tools/hodproxy/tests/harness/out/simon_image.bin` (Simon, base
 0x835A0000). Tags as in `charhost/SIMON_TEMPLATE_RE.md` (in git history since H8; deleted in the working tree):
 **[code]**, **[data]**, **[inferred]**, **[not traced]**.
 

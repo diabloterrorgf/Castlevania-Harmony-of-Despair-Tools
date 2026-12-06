@@ -798,6 +798,37 @@ puts no package device in front.
 - **Owed (game):** a Julius host with its own whip shows its own art on the whip hold and the Magnes swing; a stock
   Julius in the same game still shows his chain.
 
+### 12l. A Shanoa host's opened base Confodere has no art (2026-12-06, Opus; found by the Character Viewer; built the same day)
+
+- **Built 2026-12-06 (Proxy follow-ups session, Opus):** the plan below as written. `recipes.py` table-bits `"skip"`
+  (1-64 distinct row positions; a skipped row must exist and match, else refused as another table version);
+  `template.py` checks it on a `bits` entry; `equipment.bits_overlays` passes it on; `charviewer.custom_weapons` leaves
+  skipped rows out of the opened list; `shanoa.json` base weaponset `"skip": [15]`, `"rows": 3`. Tests: test_recipes
+  (skip), test_equipment `test_shanoa_skip` (the game's table: rows 121, 133, 134 opened, 15 closed, its sprite slot
+  untouched), test_charviewer (the viewer's opened rows). The test mod `charhost-shanoa13` rebuilt. Game check owed:
+  `work/charviewer_1206/CHECKLIST.md` case 11.
+
+- **The gap.** Shanoa's template opens her base `weaponset.dat` rows for the seat (`bits` with `"sprites": true`):
+  rows 15 (Confodere), 121, 133 and 134 [data]. Only row 15 has sprites: Shanoa's slot holds 0xFFFFFF0B, which the
+  `copy` puts in the seat's slot [data]. A host seat is not id 2 or 6, so `8246CA28` asks for `wp/p_wp0b.opd` [code].
+  A base row lies in no DLC table's index range (`8246D800`), so that path is the base game's (§12j) [code]. The base
+  game has only `p_rap0b.opd` (Shanoa's own name for it), not `p_wp0b.opd` [data]. The package's `host-weapon-art`
+  copy `p_wp0b.opd` is not looked at for a base row: it serves only the package's own row (151 in the test mod).
+  Her DLC 4 rows (137, 138) have no sprites [data], and Alucard's template opens no weapon table, so this is the only
+  such row. So it is a packaging bug, not only a viewer one. What the game does with a missing weapon .opd (nothing
+  drawn, a stall or a crash) is not known [guess]. With the `own_weapon` patches the seat's Confodere code also
+  follows the package row, so base 15 on the seat matches none of those compares and takes the generic pair (73 with
+  X, 79 with Y, as for any glyph without its own case) [code: the patch rvas, SHANOA_TEMPLATE_RE.md].
+- **Plan (not built; it changes a recipe kind).** `table-bits` gains an optional `"skip": [row, ...]`: rows left alone
+  even when the mask matches, and not counted in `expect_rows`. The template's `bits` entry carries it (shanoa.json's
+  base weaponset: `"skip": [15]`, rows 3), `template._check` checks it, and `equipment.bits_overlays` passes it on.
+  The seat keeps its Confodere through the package's own row (the def's weapon and equip_1). Rebuild the Shanoa test
+  mods, then run `test_charhost*` / `test_recipes`. Not chosen: a copy of 0xFFFFFFFF (an invisible Confodere you can
+  still equip), or carrying a base-path `p_wp0b.opd` (the loader never adds files to the install).
+- **Owed (game), once built or as a check of the gap now:** a Shanoa host equips the base Confodere (15). Before the
+  fix: note what happens (no art, stall or crash). After the fix: the seat can't equip it, and its own row 151 swings
+  with `p_wp0b.opd`. Listed in `work/charviewer_1206/CHECKLIST.md` case 11.
+
 ## 13. Changes other files need (owners decide; not edited here)
 
 - `BEHAVIOUR_API_SPEC.md`: §5 above as v0.23 (H0); §10 and v0.3 D are replaced by it.

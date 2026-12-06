@@ -53,7 +53,9 @@ function renderList() {
   $('mp-drafts').innerHTML = M.state.drafts.map((d) => `<li data-id="${d.id}" class="${M.cur && M.cur.id === d.id ? 'active' : ''}">` +
     `${esc(d.title)}<span class="sub">${d.tracks.length} track${d.tracks.length === 1 ? '' : 's'}${d.converted_from ? ' · converted' : ''}</span></li>`).join('') ||
     '<li class="muted small">No packs yet.</li>';
-  $('mp-exports').innerHTML = M.state.exports.map((x) => `<li><a href="${esc(x.url)}" title="Download (${(x.bytes / 1e6).toFixed(1)} MB)">${esc(x.file)}</a></li>`).join('') ||
+  // (an exported pack made before uuids: still loads, legacy; its warning under it, user 2026-12-06 "Warn for now")
+  $('mp-exports').innerHTML = M.state.exports.map((x) => `<li><a href="${esc(x.url)}" title="Download (${(x.bytes / 1e6).toFixed(1)} MB)">${esc(x.file)}</a>` +
+    (x.no_uuid ? `<span class="no-uuid">⚠ ${esc(x.no_uuid)}</span>` : '') + '</li>').join('') ||
     '<li class="muted">None yet.</li>';
   const have = new Set(M.cur ? M.cur.tracks.map((t) => t.cue.toLowerCase()) : []);
   const picked = $('mp-lib').value;

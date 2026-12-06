@@ -295,6 +295,36 @@ def test_mods(read):
           "the two test characters' weapon indexes differ and are pinned to no other mod")
 
 
+def test_shanoa_skip(read):
+    """Shanoa's base weaponset bits skip row 15 (design §12l): a seat would ask the base game for wp/p_wp0b.opd, which
+    doesn't exist; the seat keeps Confodere through its package's own row."""
+    print("-- Shanoa's base Confodere stays closed for a seat (skip [15])")
+    t = T.load("shanoa")
+    b = next(x for x in T.equipment(t)["bits"] if x["table"] == "data/player/weaponset.dat")
+    check(b.get("skip") == [15] and b["rows"] == 3, "the template: skip [15], 3 rows counted")
+    bad = copy.deepcopy(t)
+    e = next(x for x in bad["equipment"]["bits"] if x["table"] == "data/player/weaponset.dat")
+    check(not T.validate(t), "the template with skip validates")
+    for s in ([], [15, 15], ["15"], [True], 15, [70000]):
+        e["skip"] = s
+        errs = T.validate(bad)
+        check(any("skip" in x for x in errs), "the template check refuses skip %r %s" % (s, errs[:1]))
+    if read is None or read("data/player/weaponset.dat") is None:
+        print("skip  the overlay on the game's table (no game files)")
+        return
+    cu = "5" * 32
+    ov = [o for o in E.bits_overlays(t, cu, 13, read) if o["target"] == "data/player/weaponset.dat"]
+    check(len(ov) == 1 and ov[0]["build"]["params"].get("skip") == [15], "the overlay carries skip [15]")
+    params = dict(ov[0]["build"]["params"], set=T.seat_bit(13),
+                  copy=dict(ov[0]["build"]["params"]["copy"], index=12))
+    made = recipes.run("table-bits", recipes.parse("table-bits", params), read, read("data/player/weaponset.dat"))
+    opened = [k for k in range(u32(made, 8)) if u32(made, 16 + k * 150 + 0x38) & T.seat_bit(13)]
+    row15 = 16 + 15 * 150
+    check(opened == [121, 133, 134] and u32(made, row15 + 0x54 + 4 * 12) == u32(read("data/player/weaponset.dat"),
+                                                                                 row15 + 0x54 + 4 * 12),
+          "seat 13: rows 121, 133, 134 opened; base 15 closed, its sprite slot untouched %r" % opened)
+
+
 def main():
     read = reader()
     test_schema()
@@ -302,6 +332,7 @@ def main():
     test_copy(read)
     test_package()
     test_mods(read)
+    test_shanoa_skip(read)
     print("\n%s" % ("ALL PASS" if not FAILS else "%d FAILED:\n  %s" % (len(FAILS), "\n  ".join(FAILS))))
     return 1 if FAILS else 0
 

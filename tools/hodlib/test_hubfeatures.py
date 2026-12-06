@@ -40,7 +40,7 @@ CUSTOS = {"glyph_index": 9, "seconds": 60, "str_level1": 10, "str_max": 25, "mis
 
 
 def manifest(feats, needs=None):
-    return {"format": "hodmod", "format_version": 1, "id": "glyph-test", "version": 1, "title": "Glyph test",
+    return {"format": "hodmod", "format_version": 1, "id": "glyph-test", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "Glyph test",
             "summary": "test only", "needs": needs or [f["id"] for f in feats], "features": feats}
 
 

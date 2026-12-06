@@ -22,6 +22,33 @@ from cdpshot import WS, EDGE  # noqa: E402
 from modloader.test_charviewer_page import free_port, wait_for, PY  # noqa: E402
 
 SETTINGS = os.path.join(HERE, "loader_data", "instances.json")
+REAL_INSTANCES = os.path.join(HERE, "loader_data", "instances")
+
+# The suite's loader never touches this PC's data: it runs through this launcher, with its data folder in a temp
+# folder and no game chosen (config() empty), so "Copy my saves" is refused whatever paths.json says here.
+LAUNCHER = '''import os, sys
+sys.path.insert(0, %(tools)r)
+from modloader import modloader as ml
+ml.DATA = %(data)r
+ml.config = lambda: {}
+ml.WAIT_NOTE = os.path.join(ml.DATA, "start_wait.json")   # (computed at import from the real DATA: wait_left_over)
+ml.ONLINE.data_dir = ml.DATA                              # (restore_when_closed's backup and settings)
+sys.argv = ["modloader.py", "--no-browser", "--port", %(port)r]
+ml.main()
+'''
+
+
+def snapshot(folder):
+    """Every file and folder under `folder` with its size and mtime (None when it isn't there)."""
+    if not os.path.isdir(folder):
+        return None
+    out = []
+    for d, ds, fs in os.walk(folder):
+        for n in sorted(ds + fs):
+            p = os.path.join(d, n)
+            st = os.stat(p)
+            out.append((os.path.relpath(p, folder), st.st_size, st.st_mtime_ns))
+    return sorted(out)
 
 SUITE = r"""
 (async () => {
@@ -83,7 +110,7 @@ SUITE = r"""
     window.confirm = () => true;
     cb.click();
     for (let i = 0; i < 50 && !cm.textContent; i++) await sleep(100);
-    ok('Yes asks the loader and shows its answer (no game set here: refused)', /choose the game|close the games|no save/i.test(cm.textContent), cm.textContent);
+    ok('Yes asks the loader and shows its answer (no game set here: refused)', /choose the game in Settings first/i.test(cm.textContent), cm.textContent);
     window.confirm = conf;
   }
   $('dlg-setup').close();
@@ -98,14 +125,18 @@ def main():
     proc = edge = None
     profile = tempfile.mkdtemp(prefix="hodinst-suite-")
     before = open(SETTINGS, "rb").read() if os.path.isfile(SETTINGS) else None
+    real_before = snapshot(REAL_INSTANCES)
+    data = tempfile.mkdtemp(prefix="hodinst-data-")
+    launcher = os.path.join(data, "launch_loader.py")
+    with open(launcher, "w", encoding="utf-8") as f:
+        f.write(LAUNCHER % {"tools": TOOLS, "data": os.path.join(data, "loader_data"), "port": str(lp)})
 
     def check(c, w):
         print(("ok   " if c else "FAIL ") + w)
         if not c:
             fails.append(w)
     try:
-        proc = subprocess.Popen([PY, os.path.join(TOOLS, "modloader", "modloader.py"), "--no-browser", "--port", str(lp)],
-                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen([PY, launcher], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         base = "http://127.0.0.1:%d" % lp
         page = wait_for(base + "/")
         check(page is not None and b'id="btn-play-more"' in page and b"/instances.js" in page, "the page has the arrow and instances.js")
@@ -149,6 +180,8 @@ def main():
             except Exception:  # noqa: BLE001
                 proc.kill()
         shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(data, ignore_errors=True)
+        check(snapshot(REAL_INSTANCES) == real_before, "this PC's loader_data/instances is left unchanged")
         if before is None:
             if os.path.isfile(SETTINGS):
                 os.remove(SETTINGS)

@@ -775,18 +775,18 @@ function soundCheck(installed) {
 // The banner above the panes while the content in use needs more sound memory than is free, with a button that turns
 // the Bigger sound and object memory game mod on at the size it needs (or sets it to that size).
 // Custom time limit (hodlib/stagetime.py, docs/research/TIME_LIMIT.md): chapters with their own stage time limit need
-// the game mod Custom time limit, which the Mod Loader runs while the game runs. installed: the chapters in the game
-// now (not the plan). -> {over: such chapters and the mod off, by: their titles, on, fixable: it can be turned on here,
-// blocked: it can't go in on this game, name}.
-const TL_ID = 'time-limit';
+// the game mod Enhanced Level Editor Features (until 2026-12-06 its own game mod, Custom time limit), which the Mod
+// Loader runs while the game runs. installed: the chapters in the game now (not the plan). -> {over: such chapters and
+// the mod off, by: their titles, on, fixable: it can be turned on here, blocked: it can't go in on this game, name}.
+const TL_ID = 'collision-shapes';
 function timeCheck(installed) {
   const H = installed ? L.hmBase : L.hm;
   if (!H || !L.state) return { over: false, by: [] };
   const ids = installed ? Object.keys(L.base || {}) : L.plan.map((x) => x.id);
-  const by = ids.map((id) => modOf(id)).filter((m) => m && m.ok && (m.needs_hodmods || []).includes(TL_ID)).map((m) => m.title || m.id);
+  const by = ids.map((id) => modOf(id)).filter((m) => m && m.ok && +m.time_limit > 0).map((m) => m.title || m.id);
   const hm = hmOf(TL_ID), blocked = !!hm && (hm.status === 'incompatible' || !!hm.broken);
   const on = !!H.on[TL_ID] && !!hm && !blocked;
-  return { over: by.length > 0 && !on, by, on, fixable: !!hm && !blocked, blocked, name: (hm && hm.title) || 'Custom time limit' };
+  return { over: by.length > 0 && !on, by, on, fixable: !!hm && !blocked, blocked, name: (hm && hm.title) || 'Enhanced Level Editor Features' };
 }
 // The banner above the panes while chapters in use have their own time limit and the game mod is off, with a button
 // that turns it on.
@@ -803,7 +803,7 @@ function renderTimeBanner(t) {
   const btn = $('tl-fix');
   if (btn) btn.onclick = () => timeFix();
 }
-// Turn the Custom time limit game mod on: installed at once when nothing else is planned, else planned with the rest
+// Turn the game mod that sets time limits on: installed at once when nothing else is planned, else planned with the rest
 // (Install). -> 'installed', 'planned', or false (not done).
 async function timeFix() {
   const t = timeCheck();
@@ -885,7 +885,7 @@ function renderMusic() {   // music packs: their own list, installed straight aw
       m.installed ? `installed as ${esc(m.installed.folder)}` : 'not installed'].filter(Boolean).join(' · ') +
       (m.installed && m.installed.changed ? ' · <span class="warn" title="The pack was made again (e.g. the loop or volume of its tracks edited in the Music tab and exported again). The game still has the copy installed before: Update puts the new one in.">⚠ changed since it was installed: Update puts the new version in the game</span>' : '')
       : esc(m.error || 'cannot read') + (m.orphan || m.exists ? '' : ' (file missing)');
-    const heap = musicHeapNote(m) + soundtrackNote(m, i) + ((m.used_by || []).length ? `<span class="meta">Used by: ${esc(m.used_by.join(', '))}</span>` : '');
+    const heap = noUuidLines(m) + musicHeapNote(m) + soundtrackNote(m, i) +((m.used_by || []).length ? `<span class="meta">Used by: ${esc(m.used_by.join(', '))}</span>` : '');
     const acts = m.orphan ? `<button class="ghost" data-music="out" data-i="${i}">Take out</button>`
       : (m.installed ? (m.installed.changed ? `<button class="ghost" data-music="in" data-i="${i}" ${m.ok && L.state.configured ? '' : 'disabled'} title="Install the pack's new version in place of the old one">Update</button>` : '') +
         `<button class="ghost" data-music="out" data-i="${i}">Take out</button>`
@@ -1044,6 +1044,11 @@ function fallbackLine(m) {
     `⚠ At the game's last start its scripts stopped and its character played on the host's own moves` +
     (m.fallback.why ? ` (${esc(m.fallback.why)})` : '') + '.</span>';
 }
+// A chapter or music pack that still loads without a uuid (legacy, user 2026-12-06 "Warn for now"): the
+// server's no_uuid notes (identity.no_uuid_note), one line each.
+function noUuidLines(x) {
+  return (x && x.no_uuid || []).map((n) => `<span class="meta warn no-uuid">⚠ ${esc(n)}</span>`).join('');
+}
 function renderMods(inPlan) {
   const ul = $('mods');
   ul.innerHTML = '';
@@ -1097,7 +1102,7 @@ function renderMods(inPlan) {
                          chapterHeapNote(m),
                          madeWith(m.made_with), esc(m.path.split(/[\\/]/).pop())].filter(Boolean).join(' · ')
       : esc(m.error || 'cannot read') + (m.exists ? '' : ' (file missing)');
-    li.innerHTML = `<span class="title">${esc(m.title || '?')}</span>${where}<span class="meta">${meta}</span>${m.ok ? romNeedLine(m) : ''}`;
+    li.innerHTML = `<span class="title">${esc(m.title || '?')}</span>${where}<span class="meta">${meta}</span>${m.ok ? romNeedLine(m) + noUuidLines(m) : ''}`;
     ul.appendChild(li);
   }
   $('drop-hint').classList.toggle('hidden', L.state.mods.length > 0 || hmList().some((g) => !g.builtin));
@@ -1205,10 +1210,17 @@ $('pkgs').addEventListener('focusout', () => setTimeout(() => { if (L.stale && !
 // Built-in game mods a chapter needs (needs_hodmods: Extended collision for half and quarter blocks): the game starts
 // only with them on.
 const NEEDED_HODMODS = new Map([['collision-shapes', 'Enhanced Level Editor Features'], ['hidden-warp', 'Enhanced Level Editor Features'],
-                                ['time-limit', 'Custom time limit']]);
-const NEED_MOD = { 'hidden-warp': 'collision-shapes' };   // (a feature a chapter needs -> the built-in game mod that runs it)
+                                ['time-limit', 'Enhanced Level Editor Features'], ['music-zones', 'Enhanced Level Editor Features']]);
+// (a feature a chapter needs -> the built-in game mod that runs it; "time-limit" and "music-zones" were game mods of their
+// own until 2026-12-06, folded into Enhanced Level Editor Features: chapters installed before name them)
+const NEED_MOD = { 'hidden-warp': 'collision-shapes', 'time-limit': 'collision-shapes', 'music-zones': 'collision-shapes' };
 function hodmodNeedNote(m) {
-  return (m.needs_hodmods || []).map((need) => {
+  const seen = new Set();   // (one note per game mod: an old chapter may name it by more than one id)
+  return (m.needs_hodmods || []).filter((need) => {
+    const id = NEED_MOD[need] || need;
+    if (seen.has(id)) return false;
+    seen.add(id); return true;
+  }).map((need) => {
     const id = NEED_MOD[need] || need;
     const builtin = hmList().find((x) => x.id === id && x.builtin);   // (any of the tools' own game mods can be needed: a game mod's enemies)
     if (!NEEDED_HODMODS.has(need) && !builtin) return `<span class="warn">needs a game mod this Mod Loader does not have (${esc(id)}): update the tools</span>`;
@@ -1216,12 +1228,13 @@ function hodmodNeedNote(m) {
       on = !!(L.hm && L.hm.on[id]) && !!mod && mod.builtin && mod.status !== 'incompatible',   // (on, built in, and it fits this game)
       name = esc((mod && mod.title) || NEEDED_HODMODS.get(need));
     const tl = +m.time_limit > 0 ? `${Math.floor(m.time_limit / 60)}:${String(m.time_limit % 60).padStart(2, '0')}` : '';
-    const why = need === 'collision-shapes' ? 'This level uses half or quarter collision blocks, which only the game mod ' + name + ' runs.'
-      : need === 'hidden-warp' ? 'This level has hidden warp mirrors, which only the game mod ' + name + ' hides.'
-      : id === 'time-limit' ? `This level has its own stage time limit${tl ? ` (${tl} instead of 30:00)` : ''}, which only the game mod ${name} sets (keep the Mod Loader open while you play).`
+    const elef = id === 'collision-shapes', extras = [];   // (Enhanced Level Editor Features: what the level uses of it)
+    if (elef && tl) extras.push(`its own stage time limit (${tl} instead of 30:00; keep the Mod Loader open while you play)`);
+    if (elef && (m.music_zones || []).length) extras.push('music zones');
+    const why = elef ? `This level uses the level editor's extras (${extras.length ? extras.join(', ') + ', or ' : ''}half or quarter collision blocks, hidden warp mirrors, boss rules), which only the game mod ${name} runs.`
       : 'This level uses things that come from the game mod ' + name + ' (its enemies or items).';
     return `<span class="${on ? '' : 'warn'}" title="${why} The game starts only with it on (Game mods).">` +
-      `${on ? '✓' : '⚠'} needs the game mod ${name}${id === 'time-limit' && tl ? ` (time limit ${tl})` : ''}${on ? '' : ': turn it on in Game mods'}</span>`;
+      `${on ? '✓' : '⚠'} needs the game mod ${name}${elef && tl ? ` (time limit ${tl})` : ''}${on ? '' : ': turn it on in Game mods'}</span>`;
   }).join(' · ');
 }
 // Tiles or a far background drawn from the player's own GBA / DS ROM (hodlib/romtiles.py): the chapter carries only
@@ -1365,7 +1378,7 @@ async function runInstall() {
   try { r = await installNow(); } finally { L.installing = false; }
   // (chapters went in whose music or voices need more sound memory than is free: asked, so it is never missed)
   if (r.ok && r.chapters) await soundAsk('installed', 'Cancel leaves it as it is.');
-  // (chapters went in with their own time limit while the Custom time limit game mod is off: asked too)
+  // (chapters went in with their own time limit while the game mod that sets it is off: asked too)
   if (r.ok && r.chapters) await timeAsk('installed', 'Cancel leaves it off.');
   return r;
 }
@@ -1395,9 +1408,10 @@ async function installNow() {
   if (pr.length) { status('Install waits: ' + pr.join('; '), true); return { ok: false }; }
   // Mods that change the game's program code, carry a warning or back up the saves: said first, then asked.
   const warned = hc.filter((c) => c.kind === 'hm-on').map((c) => hmOf(c.id) || { title: c.id })
-    .filter((m) => m.code || m.warning || (m.backup || []).includes('saves'));
+    .filter((m) => m.code || m.warning || m.grants_items || (m.backup || []).includes('saves'));
   const why = (m) => [m.warning,
     m.code && "It changes the game's program code while it runs: a mistake in a mod like this can make the game crash or misbehave.",
+    m.grants_items && 'This mod can add or remove items in your save.',
     (m.backup || []).includes('saves') && "Your saves are backed up first (in the Mod Loader's folder: loader_data, save_backups)."]
     .filter(Boolean).map((t) => '• ' + t).join('\n');
   if (warned.length && !confirm(warned.map((m) => `${m.title}:\n${why(m)}`).join('\n\n') +
@@ -1854,7 +1868,7 @@ $('btn-play').onclick = async () => {
     try { f = await soundAsk('start', 'Cancel starts the game without it.'); } finally { $('btn-play').disabled = false; }
     if (f === 'planned') { status('The installed content needs more sound memory than the game has, and your plan fixes that: click Install, then start the game', true); return; }
     if (f === false) return;   // (turning it on failed: said in the status line)
-    // (chapters with their own time limit and the Custom time limit game mod off: the start would be refused)
+    // (chapters with their own time limit and the game mod that sets it off: the start would be refused)
     $('btn-play').disabled = true;
     try { f = await timeAsk('start', 'Cancel tries the start without it (it will be refused).'); } finally { $('btn-play').disabled = false; }
     if (f === 'planned') { status('Chapters in the game have their own time limit, and your plan turns on the game mod for it: click Install, then start the game', true); return; }

@@ -974,7 +974,9 @@ static int handle_field_get(lua_State* L, uint64_t h, const char* key, size_t n,
 // (CO_CURE: Familiars G6, index the status; CO_EQUIP: DSS G2, index the slot, points the item id)
 // (CO_DRAIN: hod.drain_hp, amount the HP; CO_CLEAR: hod.clear_enemy_shots, amount the radius, index / points dx / dy)
 // (CO_STATUS: hod.add_status, index the status, amount the seconds (0: the game's own time))
-enum CharOp : uint8_t { CO_HEAL = 0, CO_MASTERY, CO_MP, CO_CURE, CO_EQUIP, CO_DRAIN, CO_CLEAR, CO_STATUS };
+// (CO_GRANT: hod.grant_item, index the item id, points the change -9..9)
+// (CO_HURT: hod.hurt_self, amount the damage, index the opts (kHurtReaction ...), points the element bits)
+enum CharOp : uint8_t { CO_HEAL = 0, CO_MASTERY, CO_MP, CO_CURE, CO_EQUIP, CO_DRAIN, CO_CLEAR, CO_STATUS, CO_GRANT, CO_HURT };
 // hod.add_status: 8244DCA0's add path (flag 1) is the one the game's incoming damage (8244BF10) calls for a hit's status
 // bits; f1 there is the hit's amount, read only by stone's sign test, so a positive 1 as a hit. Inside, the game's own
 // checks: the component's vt+168 / vt+156 refusals, the armour ability 38 + status (immunity), stone's ground and state
@@ -1042,6 +1044,9 @@ static void char_action_run(Mod& m, int owner, void* payload, bool run) {
   } else if (a.op == CO_CLEAR) {
     uint64_t args[4] = {g, (uint64_t)(uint32_t)a.amount, (uint64_t)(uint32_t)a.index, (uint64_t)(uint32_t)a.points};
     game_call(GF_CLEAR_SHOTS, args, 4);
+  } else if (a.op == CO_HURT) {   // (the game's incoming damage; its result shows in the hurt / hit events and HP)
+    uint64_t args[3] = {g, (uint64_t)(uint32_t)a.index, (uint64_t)(uint32_t)a.points};
+    game_call(GF_HURT_SELF, args, 3, &a.amount);
   } else if (a.op == CO_MP) {
     uint64_t args[4] = {g, 0, 0, 1};   // (no popup source, muted: shieldrod.h's leech)
     game_call(GF_HEARTS, args, 4, &a.amount);
@@ -1059,6 +1064,23 @@ static void char_action_run(Mod& m, int owner, void* payload, bool run) {
       if (!(k & (k - 1)))   // (the first time, then at each power of two)
         mod_log(m, "hod.equip: item %d not equipped in slot %d (%s; %u time(s) this run)", (int)a.points, (int)a.index,
                 asked ? "the game refused it: not owned, not that slot's kind, or not this character's" :
+                        "no game call here, or no character id 1-15", (unsigned)k);
+    }
+  } else if (a.op == CO_GRANT) {   // (the chest's give or the consumable's take, by the bridge; a refusal is logged)
+    double id = 0;
+    uint64_t r3 = 0;
+    bool asked = game_field(g, PF_CHARACTER, &id) && id >= 1 && id <= 15;
+    if (asked) {
+      uint64_t args[4] = {g, (uint64_t)id, (uint64_t)(uint32_t)a.index, (uint64_t)(uint32_t)a.points};
+      asked = game_call(GF_GRANT_ITEM, args, 4, nullptr, &r3);
+    }
+    if (!asked || !(r3 & 0xFF)) {
+      static std::atomic<uint32_t> refused{0};
+      uint32_t k = refused.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (!(k & (k - 1)))   // (the first time, then at each power of two)
+        mod_log(m, "hod.grant_item: item %d change %+d not made (%s; %u time(s) this run)", (int)a.index, (int)a.points,
+                asked ? (a.points > 0 ? "already full, or the game holds none of it (its maximum is 0)" :
+                                        "none owned to take") :
                         "no game call here, or no character id 1-15", (unsigned)k);
     }
   } else {
@@ -1132,6 +1154,109 @@ static int api_drain_hp(lua_State* L) {
   return 1;
 }
 
+// hod.hurt_self (spec "v0.46: hod.hurt_self"): queued for p's drain like drain_hp, where the proxy calls the game's
+// incoming damage with no attacker (features.h behaviour_hurt_self). Two guards against loops: inside the hurt / hit /
+// death handlers of a self-hurt (the mark on this thread) the call answers false, logged once per power of two; and
+// at most kHurtSelfPerUpdate asks per player per frame are queued (more answer false)
+static const int kHurtSelfPerUpdate = 4;
+static std::atomic<uint64_t> g_hurt_rate[kOwnerGlobal];   // (frame number << 8 | asks this frame)
+static std::atomic<uint32_t> g_hurt_loop_refused{0};
+static bool hurt_self_put(Mod& m, const CharAction& a, bool pending) {
+  if (self_hurt_on()) {
+    uint32_t k = g_hurt_loop_refused.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (!(k & (k - 1)))   // (the first time, then at each power of two)
+      mod_log(m, "hod.hurt_self: refused inside the hurt / hit / death handlers of a self-hurt (a loop guard; %u "
+                 "time(s) this run)", (unsigned)k);
+    return false;
+  }
+  int32_t owner = -1;
+  if (!player_guest(a.player, &owner) || owner < 0 || owner >= kOwnerGlobal) return false;
+  const uint64_t f = g_frame_no.load(std::memory_order_relaxed);
+  uint64_t cur = g_hurt_rate[owner].load(std::memory_order_relaxed), next;
+  do {
+    uint64_t n = (cur >> 8) == f ? (cur & 0xFF) : 0;
+    if (n >= (uint64_t)kHurtSelfPerUpdate) return false;
+    next = f << 8 | (n + 1);
+  } while (!g_hurt_rate[owner].compare_exchange_weak(cur, next, std::memory_order_relaxed));
+  return char_action_put(m, a, pending);
+}
+// opts.elements: a mask of element bits (0x1FE0) or a table of element names; a status bit or name, or an unknown
+// name, raises (statuses are hod.add_status's)
+static uint32_t hurt_elements_arg(lua_State* L, int idx, const char* fn) {
+  idx = lua_absindex(L, idx);
+  int isint = 0;
+  lua_Integer v = lua_tointegerx(L, idx, &isint);
+  if (isint) {
+    if (v < 0 || ((uint64_t)v & ~(uint64_t)kElementMask))
+      luaL_error(L, "%s: elements must be element bits (0x1FE0) or element names", fn);
+    return (uint32_t)v;
+  }
+  if (lua_type(L, idx) != LUA_TTABLE) luaL_error(L, "%s: elements must be a table of element names or a mask", fn);
+  uint32_t bits = 0;
+  lua_Integer n = (lua_Integer)lua_rawlen(L, idx);
+  for (lua_Integer i = 1; i <= n && i <= 32; i++) {
+    uint32_t bit = 0;
+    if (lua_rawgeti(L, idx, i) == LUA_TSTRING)
+      for (const auto& e : kElementBits)
+        if (!strcmp(lua_tostring(L, -1), e.name)) bit = e.bit;
+    lua_pop(L, 1);
+    if (!bit || (bit & ~kElementMask))
+      luaL_error(L, "%s: elements[%d] is not an element name (slash ... dark; statuses are hod.add_status's)", fn, (int)i);
+    bits |= bit;
+  }
+  return bits;
+}
+// hod.hurt_self(p, amount [, opts]) -> bool: p's HP lowered through the game's own damage path at p's drain (the
+// number, and with reaction the flinch, knock-back, i-frames, DEF and armour abilities; the hurt / hit events with
+// source == p). opts: {reaction = true, lethal = false, elements = names or mask, from = "front" | "back"}; the
+// earlier form (p, amount [, reaction [, lethal]]) too. This machine's live player only; false when not queued
+static int api_hurt_self(lua_State* L) {
+  const char* fn = "hod.hurt_self";
+  CharAction a = {};
+  a.op = CO_HURT;
+  if (!(a.player = lm_to_handle(L, 1, K_PLAYER))) return luaL_error(L, "%s: the first argument must be a player", fn);
+  int isnum = 0;
+  a.amount = lua_tonumberx(L, 2, &isnum);
+  if (!isnum || !(a.amount >= 1 && a.amount <= 1e6)) return luaL_error(L, "%s: amount must be a number from 1 to 1e6", fn);
+  bool reaction = true, lethal = false, back = false;
+  uint32_t elements = 0;
+  auto flag = [&](int idx, const char* what, bool* out) {
+    if (lua_isnoneornil(L, idx)) return;
+    if (!lua_isboolean(L, idx)) luaL_error(L, "%s: %s must be true or false", fn, what);
+    *out = lua_toboolean(L, idx) != 0;
+  };
+  if (lua_type(L, 3) == LUA_TTABLE) {
+    lua_getfield(L, 3, "reaction");
+    flag(-1, "opts.reaction", &reaction);
+    lua_getfield(L, 3, "lethal");
+    flag(-1, "opts.lethal", &lethal);
+    if (lua_getfield(L, 3, "elements") != LUA_TNIL) elements = hurt_elements_arg(L, -1, fn);
+    if (lua_getfield(L, 3, "from") != LUA_TNIL) {
+      const char* f = lua_tostring(L, -1);
+      if (lua_type(L, -1) != LUA_TSTRING || (strcmp(f, "front") && strcmp(f, "back")))
+        return luaL_error(L, "%s: opts.from must be \"front\" or \"back\"", fn);
+      back = !strcmp(f, "back");
+    }
+    lua_pop(L, 4);
+  } else if (!lua_isnoneornil(L, 3) || !lua_isnoneornil(L, 4)) {   // (the earlier form: reaction, lethal)
+    flag(3, "reaction", &reaction);
+    flag(4, "lethal", &lethal);
+  }
+  if (lethal && !reaction) return luaL_error(L, "%s: lethal needs reaction", fn);
+  a.index = (int32_t)((reaction ? kHurtReaction : 0) | (lethal ? kHurtLethal : 0) | (back ? kHurtFromBack : 0));
+  a.points = (int32_t)elements;
+  lm_charge(L, kGameCallCost);
+  LuaMod* lm = lm_of(L);
+  bool ok = false;
+  if (lm->cur_event != EV_DISPLAY) {   // (a replay: a remote copy's state, never this machine's player)
+    bh_engine_enter(L);
+    ok = hurt_self_put(*lm->mod, a, true);
+    bh_engine_leave(L);
+  }
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
 // hod.clear_enemy_shots(p, radius [, dx, dy]) -> bool (DSS step 4, Jupiter + Unicorn's holy barrier): at p's drain,
 // every enemy shot within radius (1-256 px) of p's position + (dx, dy) (each -256..256) is ended as the compiled
 // barrier ends them (its +0x17 byte); this machine's live player only
@@ -1173,6 +1298,85 @@ static int api_equip(lua_State* L) {
   a.points = int_arg(L, 3, 0, kMaxItemId, fn, "item");
   lm_charge(L, kGameCallCost * 3);
   lua_pushboolean(L, char_action_queue(L, a));
+  return 1;
+}
+
+// --- hod.grant_item (spec v0.41): gives or takes a mod's declared items through the game's own inventory calls -------
+// The declared items are the Mod Loader's `items` data file ({local name: {kind, type, index, id, cast, uuid}}, the
+// block's behaviour.items with this start's numbers; a mod's own data can't use the name). Read at each load and
+// reload, after the data is parsed (bh_loader.h load_runtimes). Never refuses the mod: `items` is also read by scripts
+// (hod.data), and a file of an older Mod Loader or a test may lack `type` / `index`; an entry of another shape is simply
+// not grantable (grant_item then raises "not one of this mod's behaviour.items"). Past kMaxGrants entries: the first ones.
+static bool grants_config(Mod& m, char* why, size_t whyn) {
+  (void)why, (void)whyn;
+  m.ngrants = 0;
+  const DataSet* ds = m.data;
+  int f = ds ? ds_file(ds, "items", 5) : -1;
+  if (f < 0) return true;   // (no `items` file: the mod declares no items and grants nothing)
+  uint32_t root = ds->files[f].root;
+  if (dn_type(ds->nodes[root]) != DT_OBJ) return true;
+  const DNode& r = ds->nodes[root];
+  for (uint32_t k = 0; k < r.u.b && m.ngrants < kMaxGrants; k++) {
+    uint32_t e = ds->kids[r.u.a + k];
+    uint32_t kn = 0;
+    const char* key = ds_str(ds, ds->nodes[e].key, &kn);
+    static const char* const kKeys[3] = {"type", "index", "id"};
+    // (type 0: `hodtools test`'s offline numbers, items without a kind: modtest.py _block; the Mod Loader writes 1-15)
+    static const int64_t kLo[3] = {0, 0, 1}, kHi[3] = {kItemKindMax, 0xFFFF, kMaxItemId};
+    (void)key;
+    int64_t v[3] = {};
+    bool good = true;
+    for (int i = 0; i < 3 && good; i++) {
+      uint32_t x = dn_type(ds->nodes[e]) == DT_OBJ ? ds_obj_get(ds, e, kKeys[i], strlen(kKeys[i])) : kNoNode;
+      good = x != kNoNode && dn_type(ds->nodes[x]) == DT_INT && ds->nodes[x].i >= kLo[i] && ds->nodes[x].i <= kHi[i];
+      if (good) v[i] = ds->nodes[x].i;
+    }
+    if (!good) continue;   // (not grantable; the mod still loads)
+    m.grants[m.ngrants++] = {(uint16_t)v[2], (uint16_t)v[1], (uint8_t)v[0]};
+  }
+  return true;
+}
+// The declared entry for an item id (type < 0) or a type and index; null when the mod did not declare it
+static const Grant* grant_find(const Mod& m, int type, int index) {
+  for (int i = 0; i < m.ngrants; i++)
+    if (type < 0 ? m.grants[i].id == index : m.grants[i].type == type && m.grants[i].index == index) return &m.grants[i];
+  return nullptr;
+}
+// The checks both runtimes share: null and *err on a call that raises (traps)
+static const char kGrantUndeclared[] = "the item is not one of this mod's behaviour.items",
+                  kGrantNotHeld[] = "money and hearts (kinds 1 and 2) are not inventory items";
+static const Grant* grant_check(const Mod& m, int type, int index, const char** err) {
+  const Grant* gr = grant_find(m, type, index);
+  if (!gr) *err = kGrantUndeclared;
+  else if (gr->type == 1 || gr->type == 2) *err = kGrantNotHeld, gr = nullptr;
+  return gr;
+}
+//   hod.grant_item(p, item, change) / hod.grant_item(p, kind, index, change) -> bool: change -9..9 (above 0 gives, below
+//   0 takes, clamped by the game to 0..its maximum; 0 does nothing: false); queued for p's drain (this machine's live
+//   player: true), as hod.equip
+static int api_grant_item(lua_State* L) {
+  const char* fn = "hod.grant_item";
+  CharAction a = {};
+  a.op = CO_GRANT;
+  if (!(a.player = lm_to_handle(L, 1, K_PLAYER))) return luaL_error(L, "%s: the first argument must be a player", fn);
+  int type = -1, index = 0, at = 3;
+  if (lua_gettop(L) >= 4) {   // (p, kind, index, change)
+    if (!(type = item_kind_of(L, 2))) return luaL_error(L, "%s: kind must be 1..15 or a name in hod.item_kinds", fn);
+    index = int_arg(L, 3, 0, 0xFFFF, fn, "index");
+    at = 4;
+  } else {   // (p, item id, change)
+    index = int_arg(L, 2, 1, kMaxItemId, fn, "item");
+  }
+  a.points = int_arg(L, at, -9, 9, fn, "change");
+  const char* err = nullptr;
+  const Grant* gr = grant_check(*lm_of(L)->mod, type, index, &err);
+  if (!gr) {
+    if (type < 0) return luaL_error(L, "%s: item %d: %s", fn, index, err);
+    return luaL_error(L, "%s: kind %d index %d: %s", fn, type, index, err);
+  }
+  a.index = gr->id;
+  lm_charge(L, kGameCallCost * 4);
+  lua_pushboolean(L, a.points != 0 && char_action_queue(L, a));
   return 1;
 }
 
@@ -1231,6 +1435,136 @@ static int api_players(lua_State* L) {
     lua_rawseti(L, -2, (lua_Integer)i + 1);
   }
   return 1;
+}
+
+// --- v0.45 small calls ------------------------------------------------------------------------------------------------
+//   hod.actors{kind = "enemy" | "shot" | "actor" | "player", max = 96} -> {h, ...} (possibly empty), or nil with no
+//     stage: the live objects of that kind in the game's own handle table (features.h behaviour_game_actors), each as
+//     the handle its object events give it (an object whose spawn event is still queued gets the handle that event will
+//     carry). Also the objects made while the stage loaded, before stage_start. A read: any handler, any time. The
+//     order is the game's table's and differs between machines: never keep machines in step by it or by the count.
+//   hod.preload_shot(category, id) -> true / false / nil: the game's per-request shot preload 8248A690 for this stage
+//     (category 0-11, the skill factory's kinds: a number, or a cast kind name of hod.cast_kinds turned into it as
+//     hod.cast_skill does; id 0..0xFFFF). Asynchronous: hod.cast_skill / hod.spawn_shot may still answer nil for a few
+//     frames. true: asked (or already asked this stage by this mod: once per stage); false: 16 different asks this
+//     stage already (logged once); nil: no stage, or no game call possible now (outside a hook that runs game code).
+// WASM: actors(i32 kind (1 player, 2 enemy, 3 actor, 4 shot), i32* dst, i32 cap 0-96) -> i32 the count written, -1 no
+//   stage (a bad kind or cap traps); preload_shot(i32 category 0-11, i32 id 0..0xFFFF) -> i32 1 asked / 0 cap / -1 not
+//   now (out of range traps).
+static const int kMaxActors = 96;
+// actors' phase 2: the game's table read, a handle per object (-1 no stage); *walked the entries read (the charge)
+static int actors_now(Kind k, uint64_t* out, int max, uint32_t* walked) {
+  uint32_t g[kMaxActors];
+  int n = game_actors((int)k, g, max, walked), m = 0;
+  for (int i = 0; i < n; i++) {
+    // (the early mark: a spawn event still queued for it adopts this handle instead of taking it for a lost remove's;
+    //  every listed kind gets spawn and remove events. A player's handle is adopted by its spawn anyway)
+    uint64_t h = k == K_PLAYER ? obj_get(g[i], k) : obj_get_early(g[i], k);
+    if (h) out[m++] = h;   // (0: the registry is full: left out)
+  }
+  return n < 0 ? -1 : m;
+}
+static int api_actors(lua_State* L) {
+  const char* fn = "hod.actors";
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_pushnil(L);
+  while (lua_next(L, 1)) {   // (only known names: a typo is an error)
+    const char* k = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : nullptr;
+    bool known = k && (!strcmp(k, "kind") || !strcmp(k, "max"));
+    lua_pop(L, 1);
+    if (!known) return luaL_error(L, "%s: unknown field '%s'", fn, k ? k : "?");
+  }
+  lua_getfield(L, 1, "kind");
+  Kind k = lua_type(L, -1) == LUA_TSTRING ? obj_kind_of_name(lua_tostring(L, -1)) : K_NONE;
+  lua_pop(L, 1);
+  if (k == K_NONE) return luaL_error(L, "%s: kind must be \"enemy\", \"shot\", \"actor\" or \"player\"", fn);
+  lua_Integer max = 0;
+  if (!opt_int(L, 1, "max", kMaxActors, 1, kMaxActors, &max)) return luaL_error(L, "%s: max must be a whole number 1-96", fn);
+  lm_charge(L, kGameCallCost);
+  uint64_t h[kMaxActors];
+  uint32_t walked = 0;
+  bh_engine_enter(L);
+  int n = actors_now(k, h, (int)max, &walked);
+  bh_engine_leave(L);
+  lm_charge(L, walked / 256);
+  if (n < 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_createtable(L, n, 0);
+  for (int i = 0; i < n; i++) {
+    lm_push_handle(L, h[i]);
+    lua_rawseti(L, -2, (lua_Integer)i + 1);
+  }
+  return 1;
+}
+m3ApiRawFunction(wapi_actors) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, kind);
+  m3ApiGetArgMem(int32_t*, dst);
+  m3ApiGetArg(int32_t, cap);
+  if (kind < K_PLAYER || kind > K_SHOT) m3ApiTrap("hod.actors: kind 1 player, 2 enemy, 3 actor or 4 shot");
+  if (cap < 0 || cap > kMaxActors) m3ApiTrap("hod.actors: cap 0-96");
+  m3ApiCheckMem(dst, (size_t)cap * 4);
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint64_t h[kMaxActors];
+  uint32_t walked = 0;
+  int n = actors_now((Kind)kind, h, cap, &walked);
+  if (!wm_pay(runtime, walked / 256)) m3ApiTrap(wm_pay_trap(runtime));
+  for (int i = 0; i < n; i++) {
+    int32_t w = wasm_handle(h[i]);
+    memcpy(dst + i, &w, 4);
+  }
+  m3ApiReturn(n);
+}
+
+// preload_shot's phase 2 (under the mod's lock: m.preloads): 1 asked (or already this stage), 0 the 16 taken, -1 not now
+static int preload_shot_now(Mod& m, uint32_t category, uint32_t id) {
+  char stage[8];
+  if (!game_stage_name(stage, sizeof stage)) return -1;
+  uint32_t gen = g_stage_gen.load(std::memory_order_relaxed), key = category << 16 | id;
+  ModPreloads& p = m.preloads;
+  if (p.gen != gen) p.gen = gen, p.n = 0;
+  for (int i = 0; i < p.n; i++)
+    if (p.key[i] == key) return 1;
+  if (p.n >= kMaxModPreloads) {
+    if (!p.cap_said) p.cap_said = true, mod_log(m, "hod.preload_shot: 16 shots asked this stage: no more until the next");
+    return 0;
+  }
+  int r = game_shot_preload(category, id);
+  if (r != 1) return -1;
+  p.key[p.n++] = key;
+  return 1;
+}
+static int api_preload_shot(lua_State* L) {
+  const char* fn = "hod.preload_shot";
+  int category = -1;
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    int ck = cast_kind_of(L, 1);
+    category = ck ? game_skill_kind(ck) : -1;
+  } else {
+    int isint = 0;
+    lua_Integer v = lua_tointegerx(L, 1, &isint);
+    if (isint && v >= 0 && v <= (lua_Integer)kMaxShotCategory) category = (int)v;
+  }
+  if (category < 0) return luaL_error(L, "%s: category must be 0-11 or a cast kind name of hod.cast_kinds", fn);
+  int isint = 0;
+  lua_Integer id = lua_tointegerx(L, 2, &isint);
+  if (!isint || id < 0 || id > (lua_Integer)kMaxShotId) return luaL_error(L, "%s: id must be a whole number 0..0xFFFF", fn);
+  lm_charge(L, kGameCallCost);
+  int r = preload_shot_now(*lm_of(L)->mod, (uint32_t)category, (uint32_t)id);
+  if (r < 0) lua_pushnil(L);
+  else lua_pushboolean(L, r);
+  return 1;
+}
+m3ApiRawFunction(wapi_preload_shot) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, category);
+  m3ApiGetArg(int32_t, id);
+  if (category < 0 || category > (int32_t)kMaxShotCategory) m3ApiTrap("hod.preload_shot: category 0-11");
+  if (id < 0 || id > (int32_t)kMaxShotId) m3ApiTrap("hod.preload_shot: id 0..0xFFFF");
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  m3ApiReturn(preload_shot_now(*((WasmMod*)m3_GetUserData(runtime))->mod, (uint32_t)category, (uint32_t)id));
 }
 
 // Phase 2 of spend_mp: p's own live local player, in its own update, with the MP
@@ -1457,6 +1791,30 @@ m3ApiRawFunction(wapi_drain_hp) {
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
   m3ApiReturn(char_action_put(*wm->mod, a, false) ? 1 : 0);
 }
+// hurt_self(p, f64 amount, i32 opts, i32 elements) -> i32: 1 queued, 0 not (a remote copy, a dead player, a stale
+// handle, a replay, the loop guard or the per-update cap). opts bit 0 reaction, 1 lethal, 2 from back; another bit,
+// lethal without reaction, elements outside 0x1FE0 or an amount outside 1-1e6 trap
+m3ApiRawFunction(wapi_hurt_self) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(double, amount);
+  m3ApiGetArg(int32_t, opts);
+  m3ApiGetArg(int32_t, elements);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  CharAction a = {};
+  a.op = CO_HURT;
+  a.amount = amount;
+  if (!(amount >= 1 && amount <= 1e6)) m3ApiTrap("hod.hurt_self: amount must be from 1 to 1e6");
+  if ((uint32_t)opts & ~kHurtOpts) m3ApiTrap("hod.hurt_self: opts has bits other than reaction, lethal and from back");
+  if (((uint32_t)opts & kHurtLethal) && !((uint32_t)opts & kHurtReaction)) m3ApiTrap("hod.hurt_self: lethal needs reaction");
+  if ((uint32_t)elements & ~kElementMask) m3ApiTrap("hod.hurt_self: elements must be element bits (0x1FE0)");
+  if (!wh) m3ApiTrap("hod.hurt_self: the first argument must be a player");
+  a.index = opts, a.points = elements;
+  if (!(a.player = wg_player(wh))) m3ApiReturn(0);   // (stale)
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (wm->cur_event == EV_DISPLAY) m3ApiReturn(0);   // (a replay)
+  m3ApiReturn(hurt_self_put(*wm->mod, a, false) ? 1 : 0);
+}
 m3ApiRawFunction(wapi_clear_enemy_shots) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
@@ -1513,6 +1871,33 @@ m3ApiRawFunction(wapi_equip) {
   if (!(a.player = wg_player(wh))) m3ApiReturn(0);
   if (!wm_pay(runtime, kGameCallCost * 3)) m3ApiTrap(wm_pay_trap(runtime));
   m3ApiReturn(char_action_put(*wm->mod, a, false) ? 1 : 0);
+}
+
+// grant_item(p, kind, index, change) -> i32: kind 1-15 and its index, or kind -1 and the item id; change -9..9.
+// 1 queued (deferred to p's drain, as Lua's), 0 not (a change of 0, stale, a remote copy, dead); traps where Lua raises
+m3ApiRawFunction(wapi_grant_item) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(int32_t, kind);
+  m3ApiGetArg(int32_t, index);
+  m3ApiGetArg(int32_t, change);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (kind == -1 ? !(index >= 1 && index <= kMaxItemId) : !(kind >= 1 && kind <= kItemKindMax && index >= 0 && index <= 0xFFFF))
+    m3ApiTrap("hod.grant_item: bad kind or index");
+  if (change < -9 || change > 9) m3ApiTrap("hod.grant_item: change -9..9");
+  const char* err = nullptr;
+  const Grant* gr = grant_check(*wm->mod, kind == -1 ? -1 : kind, index, &err);
+  if (!gr)
+    m3ApiTrap(err == kGrantUndeclared ? "hod.grant_item: the item is not one of this mod's behaviour.items"
+                                      : "hod.grant_item: money and hearts (kinds 1 and 2) are not inventory items");
+  if (!wh) m3ApiTrap("hod.grant_item: the first argument must be a player");
+  CharAction a = {};
+  a.op = CO_GRANT;
+  a.index = gr->id;
+  a.points = change;
+  if (!(a.player = wg_player(wh))) m3ApiReturn(0);
+  if (!wm_pay(runtime, kGameCallCost * 4)) m3ApiTrap(wm_pay_trap(runtime));
+  m3ApiReturn(change != 0 && char_action_put(*wm->mod, a, false) ? 1 : 0);
 }
 
 m3ApiRawFunction(wapi_skill_power) {

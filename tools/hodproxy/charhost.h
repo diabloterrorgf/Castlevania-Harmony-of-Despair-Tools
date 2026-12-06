@@ -45,6 +45,7 @@ using namespace ::charhost;
 
 static const uint32_t kCtrlAt = 0x924, kBodyAt = 88, kJumpAt = 0x88, kLocalAt = 556, kStateAt = 572, kPrevAt = 576,
                       kNextAt = 580, kNextArgAt = 588, kInputEntry = 271, kVelAt = 336;
+static const uint32_t kHurtKindAt = 692;   // (ctrl: the hit's hurt kind 1-13, TryHurt's `lwz r11,692(r11)`; 0 no hit)
 static const int kMaxHostPlayers = 16;
 
 struct SeatClone {         // a seat's clone, checked once (under g_lk)
@@ -68,6 +69,7 @@ struct SeatClone {         // a seat's clone, checked once (under g_lk)
   uint32_t reinstalls;     // the per-update check: how often the word read stock again and was re-installed
   int nborrow;             // borrowed moves (spec v0.31) whose donor object the last set-up put in a slot
   volatile LONG remap_said;   // the setState thunk's first borrow remap logged
+  volatile LONG hurt_said;    // the setState thunk's first TryHurt call since the last install logged (hurt_react)
 };
 // ctrl vtable entry 86, setState(r3 ctrl, r4 state, r5 arg): both templates' stock code, word for word (no immediates
 // that move with the base): `if (0 < r4 < 54) { ctrl+580 = r4; ctrl+588 = r5 }`
@@ -238,17 +240,19 @@ static bool seat_check(uint8_t* b, int s, uint32_t ctrl, const Template& t, char
   return true;
 }
 
-// `held` rules: point the clone's setState word (ctrl vtable entry 86) at the thunk when the seat's character has rules
-// and the word holds the stock code (at every set-up); each outcome is logged once until it changes
+// `held` rules, borrow remaps and hurt_react: point the clone's setState word (ctrl vtable entry 86) at the thunk when
+// the seat's character has any of them and the word holds the stock code (at every set-up); each outcome is logged
+// once until it changes
 static void held_install(uint8_t* b, int seat, const Template& t, SeatClone& sc) {
   bh::CharHeld hr[bh::kMaxCharHeld];
   int nh = bh::char_held(seat, hr, bh::kMaxCharHeld), declared = bh::char_held_declared(seat);
   int nr = bh::char_borrow_remaps(seat);   // (v0.31: a borrowed move's remap runs in the same thunk)
+  bool hurt = bh::char_hurt_wanted(seat);   // (spec v0.44: TryHurt's reaction is chosen in the same thunk)
   uint32_t word = sc.base + t.vtable_rva + 4u * kSetStateEntry, fn = hubcore::rd(b, word),
            th = hub::thunk("behaviour", "char_setstate");
-  if (nh <= 0 && nr <= 0) {
+  if (nh <= 0 && nr <= 0 && !hurt) {
     if (declared && sc.held_said != 3)
-      sc.held_said = 3, logf("behaviour: seat %d: held rules: none now (the mod is off): setState word left", seat);
+      sc.held_said = 3, logf("behaviour: seat %d: setState rules: none now (the mod is off): setState word left", seat);
     return;
   }
   if (th && fn == th && sc.setstate_stock) return;   // (installed, and this image's stock function known)
@@ -260,18 +264,34 @@ static void held_install(uint8_t* b, int seat, const Template& t, SeatClone& sc)
     uint32_t back = hubcore::rd(b, word);   // (the install line shows what is there)
     for (auto& r : sc.refusal_said) InterlockedExchange(&r, 0);
     InterlockedExchange(&sc.first_call_said, 0);
+    InterlockedExchange(&sc.hurt_said, 0);
     sc.held_said = 1, sc.word_said = 0;
-    logf("behaviour: seat %d: held rules: %d, setState word %08X -> thunk %08X (read back %08X, stock %08X)%s%s", seat, nh,
-         (unsigned)word, (unsigned)th, (unsigned)back, (unsigned)fn,
-         landed ? "" : ": the WRITE DID NOT LAND (page protection): held rules can't run",
+    logf("behaviour: seat %d: setState rules: %d held, hurt_react %s, setState word %08X -> thunk %08X (read back %08X, "
+         "stock %08X)%s%s", seat, nh, hurt ? "on" : "off", (unsigned)word, (unsigned)th, (unsigned)back, (unsigned)fn,
+         landed ? "" : ": the WRITE DID NOT LAND (page protection): setState rules can't run",
          sc.start_ok ? "" : ", no start-motion function: a bare motion write");
     if (nr > 0) logf("behaviour: borrow: seat %d: %d remap(s) through the setState thunk", seat, nr);
   } else if (sc.held_said != 2) {
     sc.held_said = 2;
-    logf("behaviour: seat %d: the setState word is %08X, not host %s's%s: held rules off", seat, (unsigned)fn, t.name,
-         th ? "" : " (no thunk)");
+    logf("behaviour: seat %d: the setState word is %08X, not host %s's%s: setState rules (held, remaps, hurt_react) off",
+         seat, (unsigned)fn, t.name, th ? "" : " (no thunk)");
   }
 }
+// hurt_react (spec v0.44): is lr the return address of TryHurt's one setState call (TryHurt + kTryHurtRet) in template
+// t's code? The recompiled bctrl sets ctx.lr to the module's own address (recomp_base: the id thunk relies on the same,
+// gc::lr), and a clone at clone_base might report its own; TryHurt's plain or TU2 start (kBaseTu2) in either. Only the
+// seat clones' setState words point at the thunk, so a base-game player's TryHurt never gets here
+static bool tryhurt_call(const Template& t, uint32_t clone_base, uint32_t lr) {
+  uint32_t rva[2] = {t.tryhurt.rva, 0};
+  int ti = (int)(&t - ::charhost::kTemplates);
+  for (int k = 0; k < ::charhost::kNumBaseTu2; k++)
+    if (::charhost::kBaseTu2[k].tmpl == ti) rva[1] = ::charhost::kBaseTu2[k].tryhurt.rva;
+  for (uint32_t r : rva)
+    if (r && (lr == t.recomp_base + r + ::charhost::kTryHurtRet || (clone_base && lr == clone_base + r + ::charhost::kTryHurtRet)))
+      return true;
+  return false;
+}
+
 // The setState word points at the thunk (the release check and the thunk run only then). Checked at every update of
 // the seat's local player, as the voice word is: a word that reads the stock function again (the module image written
 // again after the set-up) while the seat has rules is re-installed and logged (the first time, then at each power of
@@ -284,7 +304,7 @@ static bool held_on(uint8_t* b, int seat, const Template& t) {
   uint32_t cur = hubcore::rd(b, word);
   if (cur == th) return true;
   bh::CharHeld hr[bh::kMaxCharHeld];
-  if (bh::char_held(seat, hr, bh::kMaxCharHeld) <= 0 && bh::char_borrow_remaps(seat) <= 0)
+  if (bh::char_held(seat, hr, bh::kMaxCharHeld) <= 0 && bh::char_borrow_remaps(seat) <= 0 && !bh::char_hurt_wanted(seat))
     return false;   // (no rules now: the word is left as it is)
   if (cur == sc.setstate_stock) {
     hubcore::wr_image(b, word, th);
@@ -293,6 +313,7 @@ static bool held_on(uint8_t* b, int seat, const Template& t) {
     if (!(n & (n - 1))) {   // (the thunk's first-call and refusal lines anew only with a logged re-install: no per-frame lines)
       for (auto& r : sc.refusal_said) InterlockedExchange(&r, 0);
       InterlockedExchange(&sc.first_call_said, 0);
+      InterlockedExchange(&sc.hurt_said, 0);
       logf("behaviour: seat %d: setState word %08X reads %08X (stock), not thunk %08X: re-installed (read back %08X; "
            "%u time(s) for this image)", seat, (unsigned)word, (unsigned)cur, (unsigned)th, (unsigned)back, (unsigned)n);
     }
@@ -300,7 +321,7 @@ static bool held_on(uint8_t* b, int seat, const Template& t) {
   }
   if (sc.word_said != cur) {
     sc.word_said = cur;
-    logf("behaviour: seat %d: setState word %08X reads %08X, neither thunk %08X nor stock %08X: held rules off", seat,
+    logf("behaviour: seat %d: setState word %08X reads %08X, neither thunk %08X nor stock %08X: setState rules off", seat,
          (unsigned)word, (unsigned)cur, (unsigned)th, (unsigned)sc.setstate_stock);
   }
   return false;
@@ -1293,11 +1314,44 @@ static void charhost_thunk_borrow_exit(void* c, uint8_t* b) {
 // ctrl+7/+8, the motion timers; as Dana's hook does), else a bare ctrl+584 write; then its speed, as hod.play_motion.
 // Anything else is the stock function; the first refusal per rule since the install (in the rule's state, asked for its
 // release) logs one line naming what did not match
+// hurt_react (spec v0.44): TryHurt's own call (its return address, chg::tryhurt_call) with a reaction (26-30) on this
+// machine's player asks the mod (bh::char_hurt_react: its hurt_react handlers, then its `hurt` rules); an answer
+// replaces the state before the stock function stores it, and the held rules and borrow remaps are skipped for it.
+// Death (31, the same call) and a remote copy's call (it takes the owner's state) pass through
+static int charhost_hurt_react(void* c, uint8_t* b, uint32_t ctrl, int seat, int32_t st) {
+  const ::charhost::Template* t = bh::char_seat_template(seat);
+  chg::SeatClone& sc = chg::g_seat[seat - 12];
+  uint32_t lr = (uint32_t)gc::lr(c);
+  if (!t || !chg::tryhurt_call(*t, sc.base, lr) || !bh::char_hurt_wanted(seat)) return 0;
+  chg::HostPlayer hp{};
+  bool have = false;
+  AcquireSRWLockShared(&chg::g_lk);
+  if (chg::HostPlayer* p = chg::player_by_ctrl(b, ctrl)) hp = *p, have = true;
+  ReleaseSRWLockShared(&chg::g_lk);
+  int kind = (int)gc::rd(b, ctrl + chg::kHurtKindAt), from = (int)gc::rd(b, ctrl + chg::kStateAt), to = 0;
+  if (have) {
+    bh::GameScope scope(c, b);
+    to = bh::char_hurt_react(hp.entity, hp.index, seat, kind, (int)st, from);
+  }
+  if (to <= 0 || to >= 54) to = 0;
+  if (!InterlockedExchange(&sc.hurt_said, 1))   // (which lr a clone reports: the game check reads this line)
+    logf("behaviour: seat %d: hurt_react: setState(%d) from TryHurt (lr %08X = %s + 0x%X), kind %d, from state %d -> %d%s",
+         seat, (int)st, (unsigned)lr, lr - t->recomp_base < 0x100000 ? "module" : "clone",
+         (unsigned)(lr - (lr - t->recomp_base < 0x100000 ? t->recomp_base : sc.base)), kind, from, to ? to : (int)st,
+         have ? (to ? "" : " (no answer: the native reaction)") : " (no player record: the native reaction)");
+  return to;
+}
 static void charhost_thunk_setstate(void* c, uint8_t* b) {
   uint32_t ctrl = (uint32_t)reg(c, 3);
   int32_t st = (int32_t)reg(c, 4);
   int seat = ctrl && hubcore::block_ok(b, ctrl + chg::kCtrlProbeAt, 4) ? chg::character_id(b, ctrl) : -1;
   uint32_t stock = seat >= 12 && seat <= 15 ? chg::g_seat[seat - 12].setstate_stock : 0;   // (kept per image check)
+  int hurt_to = stock && st >= 26 && st <= 30 && charhost_local(b, ctrl) ? charhost_hurt_react(c, b, ctrl, seat, st) : 0;
+  if (hurt_to > 0) {   // (the mod's reaction: straight to the stock function, as TryHurt's own call would be)
+    uint64_t args[3] = {ctrl, (uint64_t)(uint32_t)hurt_to, (uint32_t)reg(c, 5)};
+    hub::call(c, b, stock, args, 3);
+    return;
+  }
   int nremap = stock ? bh::char_borrow_remaps(seat) : 0;
   if (nremap > 0 && st > 0) {   // (v0.31: in a borrowed move's state, the donor's own state ids become the mod's targets)
     int cur = (int)gc::rd(b, ctrl + chg::kStateAt), to = bh::char_borrow_remap(seat, cur, st);
@@ -1316,11 +1370,12 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
     if (!InterlockedExchange(&sc.first_call_said, 1)) {
       uint32_t off = sc.input_off, input = off ? gc::rd(b, ctrl + off) : 0;
       logf("behaviour: seat %d: setState thunk's first call since the install: ctrl %08X, state %d -> %d, motion %d, "
-           "held %08X, local %d, rules %d", seat, (unsigned)ctrl, (int)gc::rd(b, ctrl + chg::kStateAt), (int)st,
-           (int)gc::rd(b, ctrl + ::charhost::kMotionAt), (unsigned)(input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0),
-           local ? 1 : 0, nh);
+           "held %08X, local %d, rules %d, lr %08X (clone base %08X)", seat, (unsigned)ctrl,
+           (int)gc::rd(b, ctrl + chg::kStateAt), (int)st, (int)gc::rd(b, ctrl + ::charhost::kMotionAt),
+           (unsigned)(input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0), local ? 1 : 0, nh,
+           (unsigned)gc::lr(c), (unsigned)sc.base);
     }
-    int ex = !stock ? 0 : !local && got < 0 ? 1 : nh <= 0 && nremap <= 0 ? 2 : -1;
+    int ex = !stock ? 0 : !local && got < 0 ? 1 : nh <= 0 && nremap <= 0 && !bh::char_hurt_wanted(seat) ? 2 : -1;
     if (ex >= 0 && !InterlockedExchange(&sc.exit_said[ex], 1))
       logf("behaviour: seat %d: setState thunk: %s", seat,
            ex == 0 ? "no stock function known for this seat: a bare state write"
@@ -1394,4 +1449,10 @@ static void charhost_thunk_command(void* c, uint8_t* b) {
   if (!base) return;   // (cannot happen: the word points here only on a checked seat)
   uint64_t args[4] = {ctrl, (uint64_t)(uint32_t)cmd, type_at, art_at};
   hub::call(c, b, base + t->command.rva, args, 4);
+}
+// The martial-art launcher's view of the same answer (features.h behaviour_martial_find): a host seat's `commands`
+// entry for cmd, as charhost_thunk_command answers it; false: none (the stock query answers)
+static bool behaviour_martial_host(uint8_t* b, uint32_t ctrl, int32_t cmd, int32_t* ty, int32_t* art) {
+  int seat = ctrl ? chg::character_id(b, ctrl) : -1;
+  return seat >= 12 && seat <= 15 && bh::char_seat_template(seat) && bh::char_command(seat, cmd, ty, art);
 }

@@ -66,7 +66,7 @@ def plain_via_proxy(tmp, exe):
     open(os.path.join(gd, "data", "player", "other.def"), "wb").write(b"other")
     builtin = os.path.join(tmp, "mods")
     os.makedirs(builtin)
-    m = {"format": "hodmod", "format_version": 1, "id": "defmod", "title": "Def mod", "needs": ["file-overlay", "table-edit"],
+    m = {"format": "hodmod", "format_version": 1, "uuid": "44444444-4444-4444-8444-444444444444", "id": "defmod", "title": "Def mod", "needs": ["file-overlay", "table-edit"],
          "overlays": [{"id": "d", "target": "data/player/x.def", "expect_sha256": sha(stock), "sha256": sha(changed),
                        "build": {"kind": "def-field", "params": {"record": 0, "size": 0x30, "offset": 0x2C, "type": "u16",
                                                                  "expect": 0, "value": 0x6FFF}}}]}

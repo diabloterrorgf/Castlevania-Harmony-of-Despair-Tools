@@ -29,7 +29,8 @@ static const double kWaitHitMs = 0.25, kWaitOtherMs = 2.0, kWaitUpdateTotalMs = 
 
 // How long this worker may wait right now for a hook of class c
 static double wait_budget_ms(ThreadState* t, WaitClass c) {
-  if (t->broken || t->game_cs > 0 || t->collision_lock > 0 || c == WAIT_TRY) return 0;
+  if (t->broken || t->collision_lock > 0 || c == WAIT_TRY) return 0;   // (game critical sections: not counted,
+                                                                       //  spec "Native critical sections")
   if (c == WAIT_HIT) return kWaitHitMs;
   if (c == WAIT_OWNER_UPDATE && t->in_owner_update) {
     double left = kWaitUpdateTotalMs - t->update_wait_ms;

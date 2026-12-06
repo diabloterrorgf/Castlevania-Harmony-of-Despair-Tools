@@ -59,6 +59,7 @@ static const int kFirstBenchId = 17, kLastBenchId = 31;   // (the roster's bench
 // host characters' load steps (bh_character.h)
 static bool char_line_init(HostChar& c, char* why, size_t whyn);
 static bool char_config(Mod& m, char* why, size_t whyn);
+static void menu_palette_drop(const Mod* mod);   // (bh_menupal.h)
 static bool char_check_declared(Mod& m, char* why, size_t whyn);   // the mod index of each host seat 12-15 (-1: none)
 static const int kMaxScripts = 16;                 // per mod (spec §1)
 static const size_t kLuaMaxBytes = 1u << 20;       // a .lua file (spec §1)
@@ -728,8 +729,11 @@ static void loaded_free(LoadedMod* lm) {
   loaded_close(lm);
   menu_text_drop(&lm->mod);   // (bh_menutext.h: its retained rows)
   menu_items_drop(&lm->mod);   // (bh_menuitems.h: the same)
+  menu_draws_drop(&lm->mod);   // (bh_menudraw.h: the same)
+  menu_palette_drop(&lm->mod);   // (bh_menupal.h: its seats' rows)
   wclip_clear(0, &lm->mod);   // (bh_weaponclip.h: its players' clips)
   anchor_clear(0, &lm->mod);   // (bh_anchor.h: its anchors)
+  hurtbox_clear(0, &lm->mod);   // (bh_hurtbox.h: its hurt boxes)
   isup_clear(0, &lm->mod);   // (bh_inputsup.h: its masks)
   solid_clear(&lm->mod);   // (bh_solid.h: its solid cells)
   base_motion_drop(&lm->mod);   // (bh_basemotions.h: its motion lines)
@@ -988,6 +992,8 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       ok = false;
     }
   }
+  // hod.grant_item's declared items: the Mod Loader's `items` data file (bh_game_api.h grants_config)
+  if (ok && !grants_config(lm->mod, why, whyn)) ok = false;
   // host characters: the `characters` data entry of each (slot order, native_off, move, commands), before any script
   if (ok && lm->mod.nchars && !char_config(lm->mod, why, whyn)) ok = false;
   // Lua: every script's text, then one load (the first script is the entry)
@@ -1013,6 +1019,9 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       if (!memcmp(buf + j, "body_override", 13)) lm->mod.rules.wants_body = true;
     if (lua_names(buf, len, "strike")) g_wants_strikes.store(true);   // (bh_strike.h: their hooks at boot)
     if (lua_names(buf, len, "guard_box")) g_wants_guard.store(true);
+    if (lua_names(buf, len, "hurtbox")) g_wants_hurtbox.store(true);   // (bh_hurtbox.h: the box 0 row)
+    if (lua_names(buf, len, "hurtbox") && lua_names(buf, len, "touch"))
+      g_wants_colview.store(true);   // (hod.hurtbox's touch boxes read the collision capture: colview.h's rows)
     if (lua_names(buf, len, "nearest_enemy")) g_wants_targets.store(true);
     if (lua_names(buf, len, "collision_boxes")) g_wants_colview.store(true);   // (bh_debugview.h: colview.h's rows)
     if (lua_names(buf, len, "enemy_boxes") || (lua_names(buf, len, "strike") && lua_names(buf, len, "target")))
@@ -1020,7 +1029,9 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
     if (lua_names(buf, len, "body_sprite")) g_wants_body_art.store(true);   // (bh_draw_api.h: the owner-draw hook)
     if (lua_names(buf, len, "body_history")) g_wants_history.store(true);   // (bh_history.h: the updates record)
     if (lua_names(buf, len, "weapon_clip")) g_wants_wclip.store(true);   // (bh_weaponclip.h: the clip hooks)
+    if (lua_names(buf, len, "menu_palette")) g_wants_menupal.store(true);   // (bh_menupal.h: the palette lookup hook)
     if (lua_names(buf, len, "item_use") || lua_names(buf, len, "pickup")) g_wants_items.store(true);   // (features.h)
+    if (lua_names(buf, len, "hurt_self")) g_wants_self_hurt.store(true);   // (features.h: the HP clamp hook)
     nlua++;
   }
   if (ok && nlua) {

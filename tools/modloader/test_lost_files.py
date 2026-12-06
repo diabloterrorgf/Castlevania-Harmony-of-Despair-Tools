@@ -50,7 +50,7 @@ def mods_dir(tmp):
     d = os.path.join(tmp, "mods")
     if not os.path.isdir(d):
         os.makedirs(d)
-        m = {"format": "hodmod", "format_version": 1, "id": "defmod", "title": "Def mod",
+        m = {"format": "hodmod", "format_version": 1, "uuid": "44444444-4444-4444-8444-444444444444", "id": "defmod", "title": "Def mod",
              "needs": ["file-overlay", "table-edit"],
              "overlays": [{"id": "d", "target": T, "expect_sha256": sha(STOCK), "sha256": sha(CHANGED),
                            "build": {"kind": "def-field", "params": {"record": 0, "size": 0x30, "offset": 0x2C,

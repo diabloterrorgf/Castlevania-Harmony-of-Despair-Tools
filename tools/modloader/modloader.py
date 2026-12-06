@@ -54,6 +54,7 @@ from hodlib import apprun, chapterpack, customenemies, dlcdiag, gamepaths, hodmo
 from hodlib.stage import StageDef  # noqa: E402
 from hodlib import survivalarena  # noqa: E402
 from hodlib import kinds  # noqa: E402  (engine kinds: spec v0.28)
+from hodlib import levelrefs  # noqa: E402  (game mods folded into another: folded_id)
 from hodlib import bossrules  # noqa: E402  (the boss_rules kind's rows from the installed chapters)
 from hodlib import enemypaths  # noqa: E402  (the enemy_paths kind's patrol paths from the installed chapters)
 from hodlib import roster  # noqa: E402  (the character roster's roster.txt: CHARACTER_ROSTER_DESIGN §7)
@@ -705,6 +706,7 @@ def chapter_needs(pkgs, feats, on_ids, builtin, kind_mods=(), on_uuids=None):
         for h in hs if isinstance(hs, list) else []:
             if not isinstance(h, str):
                 continue
+            h = levelrefs.folded_id(h)   # ("time-limit", "music-zones": Enhanced Level Editor Features since 2026-12-06)
             wanted.add(h)
             if kinds.NEED_ALIASES.get(h, h) in kind_mods:
                 h = kinds.NEED_ALIASES.get(h, h)
@@ -1246,7 +1248,9 @@ def launch_game(pressed=None):
         # (keep the loader open only for mods it puts in while the game runs: values for game modules or their code
         # libraries, at each stage start; a mod that goes in as the game starts needs nothing more from it)
         stay = [m["title"] for m in act if m["check"]["plan"].get("modules") or m["check"]["plan"].get("early_lib")
-                or m["check"]["plan"].get("stage_time") or m["check"]["plan"].get("survival_arena")]
+                or (m["check"]["plan"].get("stage_time") and getattr(HODMODS.session, "stage_limits", True))
+                or m["check"]["plan"].get("survival_arena")]   # (stage_time: only while a chapter has its own time
+        # limit; Enhanced Level Editor Features carries it for every start since 2026-12-06)
         _launch_set(state="starting", alert=loud, msg="starting the game: your chapters are checked once it reaches its main menu" +
                     (" (game mods: %s%s)" % (", ".join(m["title"] for m in act),
                                              "; keep the Mod Loader open while you play: it puts %s in as stages load"
@@ -1477,6 +1481,7 @@ def state(running=None, sync=True):
         try:
             info.update(chapterpack.read_manifest(m["path"]))
             info["ok"] = True
+            info["no_uuid"] = chapterpack.no_uuid_notes(info)   # (legacy: a warning, user 2026-12-06)
         except Exception as e:  # noqa: BLE001  (a damaged or missing file shows as such in the list)
             info.update(ok=False, error=str(e), title=info.get("title") or os.path.basename(m.get("path", "?")))
         info["exists"] = os.path.exists(m.get("path", ""))
@@ -2364,6 +2369,8 @@ def music_state(cfg, pk):
                 "converted_from": e.get("converted_from") or ""}
         try:
             m = _music_manifest(e["path"])
+            if m.get("no_uuid"):   # (made before UUIDs: still loads, legacy, user 2026-12-06 "Warn for now")
+                info["no_uuid"] = [identity.no_uuid_note('The music pack "%s"' % m.get("title", ""))]
             if m.get("soundtrack"):   # (made from the player's own game: the made copy's tracks once it is there)
                 info["soundtrack"] = _soundtrack_state(e, m)
                 if info["soundtrack"]["made"]:
@@ -3222,6 +3229,7 @@ def check_list(path, add=False):
         if identity.is_uuid(m.get("uuid")):
             by_mod_uuid.setdefault(identity.parse(m["uuid"]), m)
     gms, on, opts = [], [], {}
+    fold_on = []   # (the mods that game mods the list names were folded into: on after the list's own, below)
 
     def needs_files(r, m, g, before=""):
         """A mod that needs files from the player's own games first: the Import runs its gear's file step (loader.js
@@ -3243,6 +3251,26 @@ def check_list(path, add=False):
 
     for g in lst["game_mods"]:
         r = {"title": g["title"], "id": g["id"], "version": g["version"], "options": g["options"]}
+        # (Custom time limit, Music zones: part of Enhanced Level Editor Features since 2026-12-06. A list from older
+        # tools that names one means that mod: on, as it is set here)
+        into = levelrefs.FOLDED_UUIDS.get(identity.parse(g["uuid"])) if identity.is_uuid(g.get("uuid")) else None
+        into = by_mod_uuid.get(into) if into else by_id.get(levelrefs.FOLDED_IDS[g["id"]]) \
+            if not g.get("uuid") and g["id"] in levelrefs.FOLDED_IDS else False
+        if into is not False:
+            if into and into["status"] == "incompatible":
+                r.update(status="unusable", local=into["id"], why="it is part of %s now, which can't be on in your "
+                         "game: %s" % (into["title"], into["reason"]))
+            elif into and into["status"] in ("needs-files", hodmods.playerhost.STATUS):
+                r.update(status="unusable", local=into["id"], why="it is part of %s now, which %s" % (
+                    into["title"], into["reason"]))
+            elif into:
+                fold_on.append(into)
+                r.update(status="have", local=into["id"], why="part of %s now" % into["title"])
+            else:
+                r.update(status="missing", why="it is part of Enhanced Level Editor Features now, which your tools "
+                         "don't have")
+            gms.append(r)
+            continue
         # (the player's version of it: by its uuid when the list gives one, whatever its id is here; the same id with
         # another uuid is another mod. An older list's entry: by id, as before: C3)
         m = by_hash.get(g["sha256"])
@@ -3282,6 +3310,10 @@ def check_list(path, add=False):
                 "uuid and hash" if g.get("uuid") else "hash",
                 "; yours named %s is another mod" % g["id"] if clash else ""))
         gms.append(r)
+    for m in fold_on:   # (a mod the list's folded entries name: on, set as it is here, unless the list set it already)
+        if m["id"] not in on:
+            on.append(m["id"])
+            opts[m["id"]] = m["patch"].option_values(m.get("chosen"))
     for m in hm:   # ("I don't have them" counts until the mod's files are there)
         if m["status"] != "needs-files":
             _DECLINED.discard(m["id"])
@@ -3663,6 +3695,37 @@ START_WAIT_MAX = 180 * 60   # (a start left waiting longer than this is dropped:
 WAIT_NOTE = os.path.join(DATA, "start_wait.json")   # (written while a start waits for a build, removed when the wait
 #                                                     ends: one left at the next open means HoD Tools closed while it
 #                                                     waited, and the page says so: wait_left_over)
+
+
+EDITOR_CHANGED = os.path.join(DATA, "editor_changed.json")   # (written by the Level Editor, its own process, when it
+#                                                             changes what the game gets: a Start that waits for a build
+#                                                             and was pressed before it is dropped, as a change in the
+#                                                             Mod Loader's own page drops it)
+
+
+def note_editor_change(what):
+    """Called from the Level Editor's process (it imports this module, but its LOCK and _WAIT are not the Mod
+    Loader's): what it changed, said on the page ("a level was installed"), with the time, for _editor_change_since."""
+    try:
+        os.makedirs(os.path.dirname(EDITOR_CHANGED), exist_ok=True)
+        tmp = EDITOR_CHANGED + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"time": time.time(), "what": str(what)}, f)
+        os.replace(tmp, EDITOR_CHANGED)
+    except OSError:   # (only this call-off is lost: the waiting start goes ahead as before)
+        pass
+
+
+def _editor_change_since(pressed):
+    """What the Level Editor changed after a Start pressed at `pressed` (note_editor_change), or ""."""
+    try:
+        with open(EDITOR_CHANGED, encoding="utf-8") as f:
+            v = json.load(f)
+        if isinstance(v, dict) and float(v.get("time") or 0) > float(pressed or 0):
+            return str(v.get("what") or "a change")
+    except (OSError, ValueError, TypeError):
+        pass
+    return ""
 
 
 def _wait_note(pressed):
@@ -4263,6 +4326,9 @@ def _start_after_build(state, msg):
                     return drop("a build it waited for failed (%s)" % msg)
                 if game_running():
                     return drop("the game was started another way while Start waited for a build")
+                edited = _editor_change_since(pressed)
+                if edited:
+                    return drop("%s in the Level Editor while Start waited for a build: press Start again" % edited)
                 if time.time() - pressed > START_WAIT_MAX:
                     return drop("Start waited more than %d minutes for a build: press Start again" % (START_WAIT_MAX // 60))
                 launch_game(pressed)
@@ -4613,10 +4679,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if url.path == "/api/state":
                 with _WAIT_LOCK:   # (the start waiting before the look: a press during the slow look is its own)
-                    waited = _WAIT["token"]
+                    waited, pressed = _WAIT["token"], _WAIT["pressed"]
                 running = game_running()   # (slow: outside the lock)
                 if running and waited is not None:   # (started another way while a start waited for a build: dropped)
                     _wait_cancel(waited, why="the game was started another way")
+                elif waited is not None:   # (the Level Editor changed what the game gets since the press: dropped)
+                    edited = _editor_change_since(pressed)
+                    if edited:
+                        _wait_cancel(waited, why="%s in the Level Editor (press Start again)" % edited)
                 with LOCK:   # not while a change is renaming the files this reads
                     st = state(running)
                 return self.send_json(st)

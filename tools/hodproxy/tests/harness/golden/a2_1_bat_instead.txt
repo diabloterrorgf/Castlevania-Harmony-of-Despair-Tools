@@ -1,0 +1,61 @@
+-- made
+copies+0x0 1236 fnv=4F39E586355CE775
+copies+0x1C 4 7F000010
+copies+0x8 4 7F000020
+obj+0x0 4 00380000
+-- s2
+call +0x10008
+obj+0x1DC 4 00004100
+obj+0x229 1 01
+obj+0x268 1 01
+obj+0x269 1 01
+obj+0x26A 1 01
+obj+0x26B 1 01
+obj+0x23C 4 41400000
+obj+0x240 4 00000000
+obj+0x244 4 C2080000
+obj+0x248 4 C1000000
+obj+0x24C 4 C1600000
+obj+0x250 4 41000000
+obj+0x44A0 4 00024012
+obj+0x44A4 4 00000000
+obj+0x254 4 C1600000
+sprite+0x66 1 01
+-- think 1 (first)
+obj+0x1DC 4 00004100
+obj+0x229 1 01
+obj+0x268 1 01
+obj+0x269 1 01
+obj+0x26A 1 01
+obj+0x26B 1 01
+obj+0x23C 4 41400000
+obj+0x240 4 00000000
+obj+0x244 4 C2080000
+obj+0x248 4 C1000000
+obj+0x24C 4 C1600000
+obj+0x250 4 41000000
+obj+0x44A0 4 00024012
+obj+0x44A4 4 00000000
+obj+0x254 4 C1600000
+sprite+0x66 1 01
+event think
+sprite+0xC4 8 1011121314151617
+-- think 2
+event think
+sprite+0xC4 8 1112131415161718
+-- think 3
+event think
+sprite+0xC4 8 1213141516171819
+-- think 4 (death start, sequence 1/3)
+obj+0x229 1 00
+event dying
+event think
+sprite+0xC4 8 131415161718191A
+-- think 5 (sequence 2/3)
+event think
+sprite+0xC4 8 1415161718191A1B
+-- think 6 (sequence 3/3)
+event think
+sprite+0xC4 8 15161718191A1B1C
+-- think 7 (dying, after)
+call +0x117E8

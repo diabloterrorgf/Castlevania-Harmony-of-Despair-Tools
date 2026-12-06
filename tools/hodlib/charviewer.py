@@ -10,7 +10,7 @@ GET  /characters                       the page (editor/static/charviewer.html)
 GET  /api/charview/list                {characters: [{key, name, kind, host, mod, ok, why}]}
 GET  /api/charview/data?key=           the character's data model (hod-charview/1, design section 5)
 GET  /api/charview/sheet?key=          its body art's frames as one PNG (frames indexed as in the data)
-GET  /api/charview/weapons?key=       {key, weapons: [{index, name, class, package, se, art}]} (base characters; design 9.1)
+GET  /api/charview/weapons?key=       {key, weapons: [{index, name, class, package, se, art, swing, note?}]} (design 9.1; a host character: its package row and opened rows)
 GET  /api/charview/weapon?key=&index=&n=     sprite n of that weapon: {weapon, sprite, frames, anims} (box 0 role "weapon")
 GET  /api/charview/weaponsheet?key=&index=&n=   its frames as one PNG
 GET  /api/charview/sound?key=&bank=&cue=   one cue's first wave as WAV (bank "@voice": the module's voice bank, "@se": SE_Presets, or a mod's sound asset id)
@@ -349,15 +349,34 @@ def _weapon_names():
         return {}
 
 
+def swing_picks(wm, index, cls, left=False):
+    """What an attack state's enter starts for weapon `index` of class `cls` (the scan's weapon_motions: the
+    index's own case first, else the class's; left: in the second hand, the "left" rule where the scan has one):
+    [{motion, recovery?, then?}] (several: one of), or []."""
+    if left and (wm or {}).get("left"):
+        wm = wm["left"]
+    for classes, picks in (wm or {}).get("index", {}).get(str(index), []):
+        if cls in classes:
+            return picks
+    return (wm or {}).get("class", {}).get(str(cls), [])
+
+
 def weapons(key):
-    """[{index, name, class, package, se: {id, cue}, art: [{sprite, path, ok}]}] of the weapons base character `key`
-    may equip (the record's mask has its bit), from the base table and the installed packages' tables."""
+    """[{index, name, class, package, se: {id, cue}, art: [{sprite, path, ok, src}], swing: {state: picks}}] of the
+    weapons base character `key` may equip (the record's mask has its bit), from the base table and the installed
+    packages' tables; swing: what states 23-25 start for it (swing_picks); swing_left: the same in the second hand,
+    for a character whose scan has a left-hand rule. A "mod:" key: the host character's own (custom_weapons)."""
+    if str(key).startswith("mod:"):
+        return custom_weapons(custom_record(key))
     cid = BASE_IDS.get(key)
     if not cid:
         return []
     from hodlib import gamesounds
     names, out, nxt = _weapon_names(), [], 0
-    rule = (((states_table()["characters"].get(key) or {}).get("scan") or {}).get("swing_se")) or {}   # ({}: not read: plays)
+    info = states_table()["characters"].get(key) or {}
+    rule = ((info.get("scan") or {}).get("swing_se")) or {}   # ({}: not read: plays)
+    wms = {str(s["id"]): s["scan"]["weapon_motions"] for s in info.get("states", [])
+           if (s.get("scan") or {}).get("weapon_motions")}
     for pack, first, b in _weapon_tables():
         n = struct.unpack_from(">I", b, 8)[0]
         base = nxt if first is None else first
@@ -371,16 +390,252 @@ def weapons(key):
                 continue
             cls = struct.unpack_from(">I", b, r + W_CLASS)[0]
             word = struct.unpack_from(">I", b, r + W_SPRITES + 4 * (cid - 1))[0]
-            sprites = [(word >> s) & 0xFF for s in (0, 8, 16, 24) if (word >> s) & 0xFF != 0xFF]
+            sprites = _sprite_ids(word)
             se = struct.unpack_from(">H", b, r + W_SE)[0]
             plays = rule.get("plays") in ("all", None) or (rule.get("plays") == "except" and idx not in rule.get("except", []))
             art = []
             for sp in sprites:
                 rel = weapon_art_path(cid, cls, sp)
-                art.append({"sprite": sp, "path": rel, "ok": bool(_game_path(pack, rel))})
+                art.append({"sprite": sp, "path": rel, "ok": bool(_game_path(pack, rel)), "src": {"game": [pack, rel]}})
             out.append({"index": idx, "name": names.get(idx, "weapon #%d" % idx), "class": cls, "package": pack or 0,
                         "se": {"id": se, "cue": gamesounds.name_of(se) if se else "", "plays": bool(se and plays)},
-                        "art": art})
+                        "art": art, "swing": {sid: swing_picks(wm, idx, cls) for sid, wm in wms.items()}})
+            if any(wm.get("left") for wm in wms.values()):
+                out[-1]["swing_left"] = {sid: swing_picks(wm, idx, cls, True) for sid, wm in wms.items()}
+    return out
+
+
+def _wms(host):
+    """{state id: weapon_motions} of a base character's attack states (the module scan's)."""
+    info = states_table()["characters"].get(host) or {}
+    return {str(s["id"]): s["scan"]["weapon_motions"] for s in info.get("states", [])
+            if (s.get("scan") or {}).get("weapon_motions")}
+
+
+def _num_of(v):
+    return int(v, 0) if isinstance(v, str) else int(v)
+
+
+def _sprite_ids(word):
+    """A weapon row's sprite word as sprite ids, low byte first, 0xFF (none) left out, each id once."""
+    out = []
+    for s in (0, 8, 16, 24):
+        v = (word >> s) & 0xFF
+        if v != 0xFF and v not in out:
+            out.append(v)
+    return out
+
+
+def _dlc_path(path):
+    """(pack or None, data path) of a template's or overlay's "[dlc:NN/]data/..." path."""
+    m = re.match(r"^dlc:(\d+)/(.*)\Z", path)
+    return (int(m.group(1)), m.group(2)) if m else (None, path)
+
+
+def _game_string(group, index, lang="en"):
+    """The game's own string (data/text/textres_<lang>.txrc group/index), or None."""
+    from hodlib import items
+    text = _cached(("gametext", lang), lambda: items._text(os.path.join(_library().GAME_DATA, "data", "text",
+                                                                         "textres_%s.txrc" % lang)), keep=48)
+    try:
+        v = text[group][index]
+    except (TypeError, IndexError):
+        return None
+    return v.replace("\n", " ") if v and v != "NO_DATA" else None
+
+
+def _package_text(pkg, k):
+    """Weapon text index k's name in a package's own English text bank (its text-bank recipe: group 0's strings in
+    order), or None."""
+    for path, e in sorted(((pkg.get("make") or {}) if isinstance(pkg.get("make"), dict) else {}).items()):
+        if not (isinstance(e, dict) and e.get("kind") == "text-bank" and (e.get("params") or {}).get("lang") == "en"):
+            continue
+        strings = e["params"].get("strings")
+        g0 = [x[1] for x in (strings if isinstance(strings, list) else [])
+              if isinstance(x, list) and len(x) == 2 and x[0] == 0 and isinstance(x[1], dict)]
+        if k < len(g0):
+            src = g0[k]
+            if isinstance(src.get("text"), str):
+                return src["text"].replace("\n", " ")
+            if isinstance(src.get("game"), list) and len(src["game"]) == 2:
+                return _game_string(*src["game"])
+    return None
+
+
+def _table_record(pack, rel, row):
+    """The raw WEPN record `row` (W_SIZE bytes, offsets as W_*) of an installed weapon table, or None."""
+    p = _game_path(pack, rel)
+    if not p:
+        return None
+    with open(p, "rb") as f:
+        b = f.read()
+    r = W_HEAD + W_SIZE * row
+    return b[r:r + W_SIZE] if r + W_SIZE <= len(b) else None
+
+
+def _seat_art(mod, pkg, seat, cls, sprites, host_art, pack):
+    """[{sprite, path, ok, src, from}] of a host seat's weapon sprites in package `pkg` (pack: its number): the path the
+    exe asks a host seat for (weapon_art_path; design 9.1) and where its file comes from: the mod's carried files
+    (files/packages/<id>/...), else the package's host-weapon-art copy of the template's art ({published name: (pack,
+    game path)}), else not there."""
+    names = set(_mod_names(mod["src"]))
+    out = []
+    for sp in sprites:
+        rel = weapon_art_path(seat, cls, sp)
+        carried = "files/packages/%s/%s" % (pkg.get("id"), rel)
+        hit = next((n for n in names if n.lower() == carried.lower()), None)
+        if hit:
+            out.append({"sprite": sp, "path": rel, "ok": True, "src": {"mod": hit}, "from": "the mod's own file"})
+            continue
+        g = host_art.get(posixpath.basename(rel).lower())
+        if g:
+            ok = bool(_game_path(*g))
+            out.append({"sprite": sp, "path": rel, "ok": ok, "src": {"game": list(g)},
+                        "from": "the game's %s%s (host-weapon-art)" % ("dlc:%02d/" % g[0] if g[0] else "", g[1])})
+            continue
+        out.append({"sprite": sp, "path": rel, "ok": False, "src": None,
+                    "from": "not in package %d (neither carried nor copied)" % pack})
+    return out
+
+
+def custom_weapons(mod):
+    """The weapons a custom host character may equip, as weapons() lists them (design 9.1): its package's own weapon
+    row (a table-row recipe from {"host": template}: recipes._host_table_row's copy of the template's starting weapon,
+    the seat's bit, the sprites in the seat's slot) and its utility rows, then the official rows a weapon-table
+    table-bits overlay opens for its seat (the template character's rows, with that character's sprite ids copied into
+    the seat's slot when the overlay has "copy"). class and swing SE are the template row's; swing: the host's
+    weapon_motions (the seat runs a copy of the host's module), for the package row by the template weapon's index
+    where the template's own_weapon patches point the module's index compares at the package's row."""
+    from hodlib import gamesounds
+    m, host = mod["manifest"], mod["host"]
+    uuid = str(mod["entry"].get("character", "")).lower()
+    me = next((c for c in m.get("characters") or [] if isinstance(c, dict) and str(c.get("uuid", "")).lower() == uuid),
+              {})
+    seat = me.get("seat") if type(me.get("seat")) is int else None
+    try:
+        t = template(host)
+    except OSError:
+        return []
+    tw = (t.get("equipment") or {}).get("weapon")
+    if not seat or not tw:
+        return []
+    t_index, t_row = _num_of(tw["index"]), _num_of(tw["row"])
+    own_weapon = any(p.get("value") == "package_weapon_index" for p in t.get("patches") or [])
+    wms = _wms(host)
+    two = any(wm.get("left") for wm in wms.values())
+    rule = ((states_table()["characters"].get(host) or {}).get("scan") or {}).get("swing_se") or {}
+    names = _weapon_names()
+
+    def code_index(idx):
+        """The index the module's compares see for weapon idx: with own_weapon patches, the package row's index
+        stands where the template weapon's stood (and the template weapon's own index matches nothing)."""
+        if own_weapon:
+            return t_index if idx == pkg_first else (-1 if idx == t_index else idx)
+        return idx
+
+    def swing_of(idx, cls, left=False):
+        return {sid: swing_picks(wm, code_index(idx), cls, left) for sid, wm in wms.items()}
+
+    def row_of(idx, rec, name, package, art, note):
+        cls = struct.unpack_from(">I", rec, W_CLASS)[0]
+        se = struct.unpack_from(">H", rec, W_SE)[0]
+        plays = rule.get("plays") in ("all", None) or (rule.get("plays") == "except" and code_index(idx) not in
+                                                       rule.get("except", []))
+        w = {"index": idx, "name": name, "class": cls, "package": package or 0,
+             "se": {"id": se, "cue": gamesounds.name_of(se) if se else "", "plays": bool(se and plays)},
+             "art": art(cls), "swing": swing_of(idx, cls), "note": note}
+        if code_index(idx) != idx:
+            w["code_index"] = code_index(idx)
+        if two:
+            w["swing_left"] = swing_of(idx, cls, True)
+        return w
+
+    out, pkg_first = [], None
+    t_pack, t_rel = _dlc_path(tw["from"])
+    t_rec = _table_record(t_pack, t_rel, t_row)
+    for pkg in m.get("packages") or []:
+        make = pkg.get("make") if isinstance(pkg, dict) else None
+        if not isinstance(make, dict):
+            continue
+        host_art = {}
+        for path, e in make.items():
+            if isinstance(e, dict) and e.get("kind") == "host-weapon-art" and \
+                    (e.get("params") or {}).get("host") == host and (tw.get("art") or {}).get("files"):
+                a = tw["art"]
+                pub = a.get("publish") or {}
+                renamed = {v.lower() for v in pub.values()}
+                fp, folder = _dlc_path(a["folder"])
+                for n in a["files"]:
+                    if n.lower() not in renamed:
+                        host_art[n.lower()] = (fp, folder + n)
+                for n, g in pub.items():
+                    host_art[n.lower()] = (fp, folder + g)
+        for path, e in sorted(make.items()):
+            pm = re.match(r"^data/item/weaponset_dlc(\d+)\.dat\Z", path, re.I)
+            prm = e.get("params") if isinstance(e, dict) else None
+            if not (pm and isinstance(prm, dict) and e.get("kind") == "table-row" and
+                    (prm.get("from") or {}).get("host") == host and type(prm.get("first")) is int):
+                continue
+            pack, first = int(pm.group(1)), prm["first"]
+            pkg_first = first
+            if t_rec is None:
+                out.append({"index": first, "name": "weapon #%d" % first, "class": None, "package": pack,
+                            "se": {"id": 0, "cue": "", "plays": False}, "art": [], "swing": {},
+                            "note": "the template's weapon table %s is not installed" % tw["from"]})
+                continue
+            word = prm["sprites"] if type(prm.get("sprites")) is int else \
+                _num_of(tw.get("seat_sprites", tw["sprites"]))
+            name = _package_text(pkg, 0) or names.get(t_index) or "weapon #%d" % first
+            out.append(row_of(first, t_rec, name, pack,
+                              lambda cls, w=word, pk=pkg, pa=pack, ha=host_art: _seat_art(mod, pk, seat, cls,
+                                                                                          _sprite_ids(w), ha, pa),
+                              "the mod's own row: a copy of %s's starting weapon (%s, index %d)" % (
+                                  host, names.get(t_index, "weapon #%d" % t_index), t_index)))
+            for k in range(1, min(prm["utility"], 31) + 1 if type(prm.get("utility")) is int else 1):
+                idx = first + k
+                out.append({"index": idx, "name": _package_text(pkg, k) or "weapon #%d" % idx, "class": None,
+                            "package": pack, "se": {"id": 0, "cue": "", "plays": False}, "art": [], "swing": {},
+                            "note": "a utility row (no attack, stats or sprites)"})
+    # the official rows the seat's weapon-table overlays open (equipment.bits_overlays)
+    opened = []
+    for o in m.get("overlays") or []:
+        b = (o or {}).get("build") if isinstance(o, dict) else None
+        prm = (b or {}).get("params") if isinstance(b, dict) else None
+        if not (isinstance(prm, dict) and b.get("kind") == "table-bits" and prm.get("magic") == "WEPN" and
+                str((prm.get("set") or {}).get("character", "")).lower() == uuid and type(prm.get("test")) is int):
+            continue
+        opened.append((_dlc_path(o.get("target", "")), prm))
+    if opened:
+        for pack, first, tb in _weapon_tables():
+            rel = "data/player/weaponset.dat" if pack is None else "data/item/weaponset_dlc%02d.dat" % pack
+            prm = next((q for (pk, rl), q in opened if pk == pack and rl.lower() == rel), None)
+            if prm is None:
+                continue
+            mask_at = _num_of(prm.get("offset", 56)) - 4   # (recipes count a row from 16 + k x size, W_* from 0x14)
+            cp = prm.get("copy") if isinstance(prm.get("copy"), dict) else None
+            skip = {k for k in prm.get("skip") or () if type(k) is int}   # (rows the overlay leaves closed, §12l)
+            n = struct.unpack_from(">I", tb, 8)[0]
+            for i in range(n):
+                r = W_HEAD + W_SIZE * i
+                if r + W_SIZE > len(tb):
+                    break
+                rec = tb[r:r + W_SIZE]
+                if i in skip or not struct.unpack_from(">I", rec, mask_at)[0] & prm["test"]:
+                    continue
+                idx = (first or 0) + i
+                word = struct.unpack_from(">I", rec, _num_of(cp["from"]) - 4)[0] if cp else \
+                    struct.unpack_from(">I", rec, W_SPRITES + 4 * (seat - 1))[0]
+
+                def art(cls, w=word, pk=pack):
+                    out_a = []
+                    for sp in _sprite_ids(w):
+                        rp = weapon_art_path(seat, cls, sp)
+                        out_a.append({"sprite": sp, "path": rp, "ok": bool(_game_path(pk, rp)),
+                                      "src": {"game": [pk, rp]}, "from": "the game's own files"})
+                    return out_a
+                out.append(row_of(idx, rec, names.get(idx, "weapon #%d" % idx), pack, art,
+                                  "%s's row, opened for the seat by the mod's overlay%s" % (
+                                      host, "" if cp else " (sprite ids: the seat's slot as the table has it)")))
     return out
 
 
@@ -391,14 +646,23 @@ def weapon_data(key, index, n):
     if w is None or not 0 <= n < len(w["art"]):
         raise ViewError("no such weapon for this character")
     a = w["art"][n]
-    p = _game_path(w["package"] or None, a["path"])
-    if not p:
-        raise ViewError("the weapon's art %s is not in the game's files" % a["path"])
-    st = os.stat(p)
+    src = a.get("src") or {}
+    if "mod" in src:   # (a host character's carried weapon art)
+        mod = custom_record(key)
+        stamp, p = mod["stamp"], None
+    else:
+        pk, rel = src.get("game") or [w["package"] or None, a["path"]]
+        p = _game_path(pk, rel)
+        if not p:
+            raise ViewError("the weapon's art %s is not in the game's files" % rel)
+        stamp = os.stat(p).st_mtime
 
     def make():
-        from hodlib.sprites import Sprite
-        sp = Sprite(p)
+        if p is None:
+            sp, _missing = _modview()._sprite(mod["src"], src["mod"])
+        else:
+            from hodlib.sprites import Sprite
+            sp = Sprite(p)
         anims = [(i, x) for i, x in enumerate(sp.opd.anims)]
         png, frames, sheet_anims = _sheet_data(sp, anims)
         for f in frames:
@@ -407,7 +671,7 @@ def weapon_data(key, index, n):
         out_anims = [{"index": i, "name": _anim_name(x), "keys": sheet_anims[str(i)]["keys"] if str(i) in sheet_anims
                       else [], "ticks": sheet_anims[str(i)]["len"] if str(i) in sheet_anims else 0} for i, x in anims]
         return {"weapon": w, "sprite": a, "frames": frames, "anims": out_anims}, png
-    return _cached(("weapon", key, index, n, st.st_mtime), make, keep=12)
+    return _cached(("weapon", key, index, n, stamp), make, keep=12)
 
 
 def _sound_choices(ids, cue_of):
@@ -416,7 +680,7 @@ def _sound_choices(ids, cue_of):
 
 def code_sounds(scan, voices):
     """The page's form of a state's scanned sounds (charviewer_states.json "scan"): [{kind, bank, when ("enter" or
-    "during"), choices: [{id, cue, params?}], pick?, chance?, computed?, via?}]."""
+    "during"), choices: [{id, cue, params? (by), note? (cases)}], pick?, by?, chance?, computed?, via?}]."""
     from hodlib import gamesounds
     out = []
     for x in (scan or {}).get("sounds", []):
@@ -432,6 +696,10 @@ def code_sounds(scan, voices):
             s["choices"] = [dict(c, params=x["by"][str(c["id"])]) for c in _sound_choices(
                 sorted(int(v) for v in x["by"]), cue_of)]
             s["by"] = "the soul, spell or item id of the attack"
+        elif "cases" in x:   # (one id per condition the code reads; scan_charview._partner_voice and field lists)
+            s["choices"] = [dict(c, note=w) for c, (i, w) in zip(_sound_choices([i for i, w in x["cases"]], cue_of),
+                                                                  x["cases"])]
+            s["by"] = x.get("cases_by", "the module's state")
         else:
             s["choices"], s["computed"] = [], x.get("computed", "the module's code")
         for k in ("chance", "via"):
@@ -460,8 +728,8 @@ def _base_states(key, t, image, mtab, voices):
             st["motions"] += new
             st["scanned"] = new
         st["code_sounds"] = code_sounds(sc, voices)
-        if sc.get("class_motions"):
-            st["class_motions"] = sc["class_motions"]
+        if sc.get("weapon_motions"):
+            st["weapon_motions"] = sc["weapon_motions"]
     for sid, n in nat.items():
         sid = int(sid)
         st = by_id.setdefault(sid, {"id": sid, "name": n.get("name", ""), "kind": "native", "motions": [],
@@ -640,11 +908,29 @@ def _modview():
     return modview
 
 
-def _mod_targets(m):
-    """{game data path (lower case): the mod file a package recipe puts there} of a manifest."""
+def _mod_names(src):
+    """The file names in a mod (its zip's), or [] when it can't be opened."""
+    try:
+        return _modview()._open(src).namelist()
+    except Exception:   # (an unreadable or unlisted mod: nothing carried)
+        return []
+
+
+def _mod_targets(m, names=()):
+    """{game data path (lower case): the mod file that puts it there} of a manifest: each package's own files
+    (files/packages/<id>/<path>, modpackage.assemble; names: the mod's file names) and the older list form of "make"
+    ([{path, from}]). The dict form of "make" (recipes that build files from the game's) carries no mod file."""
     out = {}
     for pkg in m.get("packages") or []:
-        for e in (pkg.get("make") or []) if isinstance(pkg, dict) else []:
+        if not isinstance(pkg, dict):
+            continue
+        if isinstance(pkg.get("id"), str):
+            prefix = "files/packages/%s/" % pkg["id"]
+            for n in names:
+                if n.startswith(prefix) and not n.endswith("/") and len(n) > len(prefix):
+                    out.setdefault(n[len(prefix):].lower(), n)
+        make = pkg.get("make")
+        for e in make if isinstance(make, list) else []:
             if isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("from"), str):
                 out[e["path"].lower()] = e["from"]
     return out
@@ -743,7 +1029,7 @@ def _mod_sound(mod, bank_id, cue):
     snd = next((s for s in ((b.get("assets") or {}).get("sounds") or []) if isinstance(s, dict) and s.get("id") == bank_id), None)
     if not snd or not isinstance(snd.get("bank"), str):
         raise ViewError("no such sound bank in the mod")
-    targets = _mod_targets(mod["manifest"])
+    targets = _mod_targets(mod["manifest"], _mod_names(mod["src"]))
     xsb_path = snd["bank"] if snd["bank"].lower().endswith(".xsb") else snd["bank"].rsplit(".", 1)[0] + ".xsb"
     f = targets.get(xsb_path.lower())
     if not f:
@@ -864,7 +1150,7 @@ def _custom_model(mod):
 def _custom_art(mod, host):
     """(Sprite, where) of a custom character's body art: the opd a package recipe puts under data/opd/player/, drawn
     with the mod's pages (the game's as a fallback, modview._sprite); else the host's own body art."""
-    for path, f in sorted(_mod_targets(mod["manifest"]).items()):
+    for path, f in sorted(_mod_targets(mod["manifest"], _mod_names(mod["src"])).items()):
         if path.startswith("data/opd/player/") and path.endswith(".opd"):
             try:
                 sp, missing = _modview()._sprite(mod["src"], f)

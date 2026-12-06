@@ -249,9 +249,41 @@ def test_held():
            "held refused: a named motion its motions file lacks", "no_such_motion", errors=(B.BehaviourError,))
 
 
+def test_hurt():
+    print("-- behaviourmod: a host entry's hurt rules (spec v0.44 hurt_react)")
+    import make_hodmods
+    from hodlib import behaviourmod as B
+    t = B.host_template("simon")
+    good = [{"kind": [5, 6, 7], "state": "stagger"}, {"kind": "any", "from": 1, "state": 28},
+            {"native": 30, "from": "dash", "state": "big-fall"}, {"kind": 13, "state": 26}]
+    check(B.check_hurt(good, t) == good, "four rules: kind lists, any, native, from (names checked by the proxy)")
+    check(B.check_hurt(good[:1], t, ["stagger"], True) == good[:1], "a name in the entry's states")
+    check(B.check_hurt([], t) == [], "none: an empty list (the default)")
+    for what, rule in (("death", {"kind": 5, "state": 31}), ("kind 0", {"kind": 0, "state": 28}),
+                       ("kind 14", {"kind": [5, 14], "state": 28}), ("native 25", {"native": 25, "state": 28}),
+                       ("native 31", {"native": 31, "state": 28}), ("kind and native", {"kind": 5, "native": 28, "state": 28}),
+                       ("neither", {"state": 28}), ("no state", {"kind": 5}), ("state 54", {"kind": 5, "state": 54}),
+                       ("an empty kind list", {"kind": [], "state": 28}), ("another key", {"kind": 5, "state": 28, "x": 1}),
+                       ("a bad id", {"kind": 5, "state": "Bad Id"}), ("a bool kind", {"kind": True, "state": 28})):
+        raises(lambda: B.check_hurt([rule], t), "hurt refused: %s" % what, "hurt", errors=(B.BehaviourError,))
+    raises(lambda: B.check_hurt([{"kind": 5, "state": "nope"}], t, ["stagger"], True),
+           "hurt refused: a name not in the entry's states", "hurt", errors=(B.BehaviourError,))
+    raises(lambda: B.check_hurt([good[3]] * 9, t), "hurt refused: more than 8", "hurt", errors=(B.BehaviourError,))
+    block, files = make_hodmods.nathan_host_behaviour(make_hodmods.nathan_host_uuid())
+    plain = B.parse_block({k: v for k, v in block.items() if k != "items"}, set(files), ["wrexxial"])
+    check("hurt" not in dict(B.host_keys(plain["characters"]["nathan"])),
+          "an entry without hurt rules: no \"hurt\" key in the engine's data (the same data as before)")
+    withh = copy.deepcopy({k: v for k, v in block.items() if k != "items"})
+    withh["characters"]["nathan"]["hurt"] = [{"kind": "any", "state": 28}]
+    parsed = B.parse_block(withh, set(files), ["wrexxial"])
+    check(dict(B.host_keys(parsed["characters"]["nathan"]))["hurt"] == [{"kind": "any", "state": 28}],
+          "an entry with hurt rules passes them in the characters data")
+
+
 def main():
     test_schema()
     test_held()
+    test_hurt()
     test_kind()
     test_package()
     read = reader()

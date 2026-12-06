@@ -69,6 +69,28 @@ cn = levelrefs.clean_needs([{"uuid": CS.upper(), "name": " a  b ", "features": [
                             {"uuid": "nope"}, "x", {"uuid": CS}])
 ok("needs_mods cleaned (bad entries and repeats out)", cn == [{"uuid": CS, "name": "a b", "features": ["hidden-warp"]}], cn)
 ok("no needs_mods: None (a file from before UUIDs)", levelrefs.clean_needs(None) is None)
+# (Custom time limit and Music zones, folded into Enhanced Level Editor Features 2026-12-06: old ids and uuids mean it)
+from hodlib import musiczones, stagetime  # noqa: E402
+NOW = {k: v for k, v in MODS.items() if k != TL}   # (no time-limit mod here any more)
+refs, unknown = levelrefs.needs_refs(["time-limit", "music-zones"], NOW)
+ok("folded: old ids are Enhanced Level Editor Features, whole", refs == [{"uuid": CS, "name": MODS[CS]["title"]}]
+   and not unknown, (refs, unknown))
+refs, _ = levelrefs.needs_refs(["hidden-warp", "time-limit"], NOW)
+ok("... with a feature of it too: whole and the feature", refs[0].get("whole") is True and refs[0]["features"] == ["hidden-warp"]
+   and levelrefs.needs_ids(refs, NOW) == ["collision-shapes", "hidden-warp"], refs)
+ok("... a mod that still has the id keeps it (an older tools folder)", levelrefs.needs_refs(["time-limit"], MODS)[0][0]["uuid"] == TL)
+E = levelrefs.ELEF_UUID
+cn = levelrefs.clean_needs([{"uuid": stagetime.LEGACY_UUID, "name": "Custom time limit"},
+                            {"uuid": musiczones.LEGACY_UUID.upper(), "name": "Music zones"}])
+ok("folded: old uuids are Enhanced Level Editor Features, once", cn == [{"uuid": E, "name": "Enhanced Level Editor Features"}], cn)
+cn = levelrefs.clean_needs([{"uuid": E, "name": "ELEF", "features": ["hidden-warp"]}, {"uuid": stagetime.LEGACY_UUID}])
+ok("... beside a features-only entry of it: that entry is whole", cn == [{"uuid": E, "name": "ELEF", "features": ["hidden-warp"],
+                                                                         "whole": True}], cn)
+real = levelrefs.builtin_mods()
+if E in real:
+    ok("... the ids this loader matches", levelrefs.needs_ids(levelrefs.clean_needs([{"uuid": stagetime.LEGACY_UUID}])) ==
+       ["collision-shapes"])
+ok("the old mods' files are gone from the tools", not ({"time-limit", "music-zones"} & {v["id"] for v in real.values()}), real)
 
 p = {"needs_hodmods": ["collision-shapes", "zz-nobody"]}
 ok("legacy needs_hodmods on a saved level: upgraded", levelrefs.upgrade_needs(p, MODS) and
@@ -276,8 +298,8 @@ try:
     ok("... the built level holds the new word", any(x.get("params") == words(0, 0, 0, 0, w("glyph", 44), 1000, 0)
                                                      for x in built["normal"]["gimmicks"]))
     ok("... the caller's level is not changed", chest["params"] == words(0, 0, 0, 0, w("glyph", 40), 1000, 0))
-    ok("... needs: ids for this loader, uuids beside them", "glyphs" in r["needs_hodmods"] and "time-limit" in r["needs_hodmods"]
-       and {by["glyphs"], by["time-limit"]} <= {x["uuid"] for x in r["needs_mods"]}, (r["needs_hodmods"], r["needs_mods"]))
+    ok("... needs: ids for this loader, uuids beside them", "glyphs" in r["needs_hodmods"] and "collision-shapes" in r["needs_hodmods"]
+       and {by["glyphs"], by["collision-shapes"]} <= {x["uuid"] for x in r["needs_mods"]}, (r["needs_hodmods"], r["needs_mods"]))
     hdr = os.path.join(r["path"], r["content_id"] + ".header")
     man = {"title": "zz", "titles": {}, "author": "", "preferred_chapter": 0, "package": 31, "stage": r["stage"],
            "map": r["stage"].replace("stage", "map", 1), "music": [], "editor_id": "zzlevelrefs", "music_packs": [],

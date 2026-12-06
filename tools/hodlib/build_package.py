@@ -615,10 +615,10 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
     why = mod_boss_problem(project)
     if why:
         raise ValueError(why)
-    # The level's own time limit (Level settings > Custom time limit): set in the game by the Custom time limit game
-    # mod as its stage starts, so its chapter needs that mod (raises ValueError for a limit out of range).
+    # The level's own time limit (Level settings > Custom time limit): set in the game by Enhanced Level Editor Features
+    # as its stage starts, so its chapter needs that mod (raises ValueError for a limit out of range).
     time_limit = stagetime.project_seconds(project)
-    # Music zones (places that change the music as a player walks in): run by the Music zones game mod's script.
+    # Music zones (places that change the music as a player walks in): run by Enhanced Level Editor Features' script.
     zones = musiczones.project_zones(project, strict=True)
     if zones:
         project["music_zones"] = zones

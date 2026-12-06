@@ -50,16 +50,23 @@ HOD_IMPORTS = {
     "debug_fields": "i(i*i)", "debug_hooks": "i(*i*i)", "debug_stats": "i(*i)", "debug_mark": "i(*i)",
     "debug_measure": "F(*i)", "debug_net": "i(i)",
     "on": "i(*iii)", "deferred": "i(i)", "claim_skill": "i(iiiFii)", "damage_rule": "i(iiiiFiFi)",
-    "attack_rule": "i(iiiFi)", "modifier": "i(iiiFFFi)", "set_modifier": "i(iFF)", "modifier_limits": "i(iFF)", "drain_hp": "i(iF)", "clear_enemy_shots": "i(iiii)", "withdraw": "i(i)",
+    "attack_rule": "i(iiiFi)", "modifier": "i(iiiFFFi)", "set_modifier": "i(iFF)", "modifier_limits": "i(iFF)", "drain_hp": "i(iF)", "clear_enemy_shots": "i(iiii)", "hurt_self": "i(iFii)", "withdraw": "i(i)",
     "rule_uses": "i(i)", "body_override": "i(iii*i)", "body_override_palette": "i(iii*i*i)",
     "body_override_tint": "i(iii*i*i*iF)",
+    # option keys (v0.47): attack scale, modifier round, a claim's host character; damage_rule_ex, draw layers
+    "attack_rule_ex": "i(iiFiFi)", "modifier_round": "i(ii)", "claim_skill_character": "i(i*i)",
+    "damage_rule_ex": "i(iiiiFiFiiF)", "draw_layer": "i(iiFFFFFFiiFi)", "draw_quads_layer": "i(ii*iiFi)",
     "get_num": "F(i*i)", "heal": "i(iF)",
     "add_mastery": "i(iiii)", "equip": "i(iii)", "skill_power": "F(iiii)", "sprite": "i(*i)", "sprite_ready": "i(i)",
     "frame_rect": "i(ii*)", "draw": "i(iiFFFFFFii)", "draw_quads": "i(ii*ii)", "players": "i(*i)",
     "spend_mp": "i(iF)", "restore_mp": "i(iF)", "floor_push": "F(FF)", "wall": "i(FF)", "stage_size": "i(*)", "camera": "i(*)",
     "bytes_len": "i(*i)", "bytes_read": "i(*ii*i)", "sound": "i(*iFF)", "sound_bank": "i(*i*i)", "music": "i(*i)", "music_now": "i(*i)", "voice_language": "i(*ii)", "stage": "i(*i)",
+    # v0.45 small calls (bh_sound.h, bh_game_api.h): sound handles, the live objects of a kind, a run-time shot preload
+    "sound_play": "i(*iFF)", "stop_sound": "i(i)", "sound_playing": "i(i)", "actors": "i(i*i)", "preload_shot": "i(ii)",
     "net_send": "i(i*ii)", "strike": "i(iFFFFFiFiFi)", "strike_touched": "i(i)", "guard_box": "i(i*)",
     "nearest_enemy": "i(FFF*)",
+    # hod.hurtbox (bh_hurtbox.h): a player's box 0 replaced or grown (mode 0 / 1), the crouch box NaN for none
+    "hurtbox": "i(iiFFFFFFFF)", "hurtbox_touch": "i(iFFFFiF)",
     # Familiars G3/G5/G11 (bh_strike.h): enemy hurt boxes, owned copies, a strike that re-aims at its target
     "enemy_boxes": "i(FFFFi*i)", "owned": "i(iii)", "strike_target": "i(iFFFFFiFiFiF)",
     # Dana's request 2026-12-04 (bh_strike.h): a character's saved loadout word, no player needed
@@ -70,6 +77,13 @@ HOD_IMPORTS = {
     "weapon_clip": "i(iii)",
     "anchor": "i(iFFF)",
     "item_text": "i(ii)",
+    "item_name": "i(ii)",
+    "item_name_text": "i(i*i)",
+    "menu_value": "i(*iiii)",
+    "grant_item": "i(iiii)",   # (hod.grant_item: kind -1 and the item id, or a kind and index; change -9..9)
+    "menu_draw": "i(i*iiiFFiiFFFFiF)",
+    "menu_draw_clear": "i(i)",
+    "menu_palette": "i(ii*i)",
     "menu_footer": "i(iii)",
     "input_suppress": "i(iii)",
     "input_history": "i(i*i)",
@@ -100,6 +114,8 @@ HOD_IMPORTS = {
     "store_flush": "i()", "store_size": "i(*)", "store_writable": "i()",
     # host characters (spec v0.23 C; bh_character_api.h)
     "hod_state": "i(*iiiii)", "set_state": "i(i*ii)", "play_motion": "i(i*i)", "facing": "i(ii)", "is_replay": "i()",
+    # Lua/WASM parity 2c and 2d (bh_draw_api.h, bh_api.h): hod.draw's pivot_x / pivot_y; hod.on's miss=
+    "draw_pivot": "i(iiFFFFFFiiFii*iii)", "on_miss": "i(*iiii)",
 }
 
 I32, I64, F32, F64 = 0x7F, 0x7E, 0x7D, 0x7C

@@ -53,9 +53,9 @@ refused(lambda: behaviourmod.manifest_text(1, [("m", "lua")], item_rows=[(13, i)
 BUILDS = [{"name": b, "family": "wrexxial", "tested": True}
           for b in (make_hodmods.WREXXIAL_060, make_hodmods.WREXXIAL_060_SETUP)]
 m = {"format": "hodmod", "format_version": 1, "id": "pots", "version": 1, "needs": ["item-slots", "behaviour"],
-     "builds": BUILDS,
-     "item_slots": [dict(make_hodmods.JUMP_BOOTS_ITEM, id="pot"),
-                    {"id": "gl", "kind": "glyph", "tested_index": 8, "blank": True, "text": {"en": ["G", "g"]}}],
+     "uuid": "33333333-3333-4333-8333-333333333333", "builds": BUILDS,
+     "item_slots": [dict(make_hodmods.JUMP_BOOTS_ITEM, id="pot", uuid="44444444-4444-4444-8444-444444444444"),
+                    {"id": "gl", "uuid": "55555555-5555-4555-8555-555555555555", "kind": "glyph", "tested_index": 8, "blank": True, "text": {"en": ["G", "g"]}}],
      "behaviour": {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"]}}
 files = {"files/behaviour/main.lua": b"-- a test script\n"}
 p = hodmod.Patch(hodmod.build_patch(m, files))

@@ -428,7 +428,7 @@ little-endian at `out_ptr`, used then allowed; bounds-checked; returns 1).
 - "Give once": check a key, give the item, set the key. Both land in the same game commit, so a crash before the save
   loses both and the item is given again: fine. **Don't `flush()` such a key**: then a crash keeps the key but loses
   the item.
-- A count the game must agree with (item copies) belongs in the game's save; read it with `hod.save_slot`, don't
+- A count the game must agree with (item copies) belongs in the game's save; read it with `hod.saved_equip` / `hod.owned(nil, ...)`, don't
   mirror it in the store.
 - Kills of a mod's enemy online: the enemy runs on the host; the host's enemy script sends `hod.net` to the killer's
   machine, whose own script counts it in its store.

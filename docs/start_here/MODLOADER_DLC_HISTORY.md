@@ -157,3 +157,13 @@ music remembering, character ids 12-16, ...). Code: `tools/hodlib/saveclear.py` 
   character starts with default equipment (others and Axe Armor unchanged); the mod item is gone from the inventory
   and its equip slot; the enemy list's count for a custom enemy is 0; the mod's store starts fresh. Steps:
   side-session-notes `clear_save_options_game_check_2026-11-30.md`.
+
+## Status block replaced 2026-12-06 (kept word for word)
+
+**Status (HEAD 2026-12-05):** DLC names/codes (DLC-0..10), the launch check and page layout are done and in game-tested
+releases (0.4.0-ALPHA on). Later loader work (no in-place file writes, kinds, Clear Save Data Options, Steam Online,
+behaviour mods, ROM-art sources incl. Dawn of Sorrow / Portrait of Ruin, the Art & Sounds page `/artbrowser`:
+`hodlib/artbrowse.py`, ROM_ART_RECIPES.md 20) is logged in CHANGELOG.md; per-feature detail
+and its owed game checks are in the history file (sections 8-10 there); a game-test row lists each check's result.
+Steam Online: the game test on one PC (Windows Sandbox with a second Steam account, `work/steam_sandbox/README.md`)
+PASS 2026-12-05; the two-PC test is still owed (findings in that game-test-results.md section).

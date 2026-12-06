@@ -169,6 +169,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import uuid
@@ -527,21 +528,48 @@ NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")   # (an output's name: a plain f
 _CODE_HASH = None
 
 
+def source_code_hash(here=None):
+    """-> (the sha256 of the converters' source files (CODE_FILES, beside this one), whether every file was there)."""
+    h = hashlib.sha256()
+    here = here or os.path.dirname(os.path.abspath(__file__))
+    complete = True
+    for name in CODE_FILES:
+        h.update(name.encode() + b"\0")
+        try:
+            with open(os.path.join(here, name), "rb") as f:
+                h.update(f.read())
+        except OSError:   # (a file missing from a broken install: a key of its own, and the run fails anyway)
+            h.update(b"missing")
+            complete = False
+        h.update(b"\0")
+    return h.hexdigest(), complete
+
+
+CODE_HASH_FILE = "code_hash.txt"
+
+
+def _stamped_code_hash():
+    """The code hash the compiled program was built with (tools/build_exe.py writes it to code_hash.txt next to
+    hodtools.exe, and make_package ships it: the converters' .py files are compiled into the exe there), or None."""
+    for d in {os.path.dirname(os.path.abspath(x)) for x in (sys.executable, sys.argv[0] if sys.argv else "") if x}:
+        try:
+            with open(os.path.join(d, CODE_HASH_FILE), encoding="ascii") as f:
+                v = f.read().strip()
+        except (OSError, ValueError):
+            continue
+        if re.fullmatch(r"[0-9a-f]{64}", v):
+            return v
+    return None
+
+
 def code_hash():
-    """The sha256 of the converters' source files (CODE_FILES, beside this one), read once per start."""
+    """The sha256 of the converters' source files (CODE_FILES, beside this one), read once per start. In the compiled
+    program, which has no .py files, the hash of the sources it was built from (code_hash.txt): the cache key then
+    changes with every build whose converters changed, not only when VERSION is raised."""
     global _CODE_HASH
     if _CODE_HASH is None:
-        h = hashlib.sha256()
-        here = os.path.dirname(os.path.abspath(__file__))
-        for name in CODE_FILES:
-            h.update(name.encode() + b"\0")
-            try:
-                with open(os.path.join(here, name), "rb") as f:
-                    h.update(f.read())
-            except OSError:   # (a file missing from a broken install: a key of its own, and the run fails anyway)
-                h.update(b"missing")
-            h.update(b"\0")
-        _CODE_HASH = h.hexdigest()
+        h, complete = source_code_hash()
+        _CODE_HASH = h if complete else (_stamped_code_hash() or h)
     return _CODE_HASH
 
 

@@ -43,7 +43,9 @@ struct EmitArg {
 typedef bool (*EmitMatchFn)(lua_State* L, void* ud);
 // The strings an event argument may be (EmitArg::STR, i = the index): kept in each Lua state's registry from its start,
 // keyed by these pointers, so pushing one allocates nothing (bh_api.h emit_push); WASM gets the index
-static const char* const kEmitStrings[] = {"loaded", "button", "pickup"};   // (store's reason, v0.22 D; item_use's how)
+static const char* const kEmitStrings[] = {"loaded", "button", "pickup",   // (store's reason, v0.22 D; item_use's how)
+                                           "weapon", "subweapon", "strike", "shot", "enemy", "player", "hazard",
+                                           "other"};   // (hurtbox_touch's kind, bh_hurtbox.h: from index 3)
 
 static const int kDeferCap = 256, kNotifyCap = 256;   // per (mod, owner)
 static const int kOwnerGlobal = 16, kDeferOwners = 17;

@@ -4,9 +4,10 @@ A .hodchapter is a zip:
   manifest.json      {"format": 1, "title", "titles", "author", "preferred_chapter", "package", "stage", "map",
                       "music": [cue, ...], "created", "editor_id", "uuid" (the level's; absent before uuids),
                       "needs_hodmods": [game mod id, ...],
-                      "time_limit": seconds (optional: the level's own limit, needs "time-limit"; stagetime.py),
+                      "time_limit": seconds (optional: the level's own limit, needs "collision-shapes", before
+                      2026-12-06 "time-limit"; stagetime.py),
                       "music_zones": [{"x", "y", "w", "h", "cue"}] (optional: places that change the music, needs
-                      "music-zones"; musiczones.py),
+                      "collision-shapes", before 2026-12-06 "music-zones"; musiczones.py),
                       "needs_object_heap_mib": MiB (optional: a busy level's object memory, needs "sound-heap" at
                       least that big; objheap.py),
                       "boss_rules": [{"kind": "tag"|"need", "x", "y", "name"}] (optional: Target tags at the start and
@@ -72,9 +73,10 @@ NEEDABLE_HODMODS = {"collision-shapes": "Enhanced Level Editor Features",   # (E
                     # (a feature id of that mod, written by levels built 2026-11-29/30: an alias of collision-shapes
                     # now, which new builds write instead; HIDDEN_WARP_ALIAS)
                     "hidden-warp": "Enhanced Level Editor Features (hidden warp mirrors)",
-                    "time-limit": "Custom time limit",
-                    "music-zones": "Music zones"}
-HIDDEN_WARP_ALIAS = {"hidden-warp": "collision-shapes"}   # (needs_hodmods ids that mean another mod's id)
+                    # (the game mods Custom time limit and Music zones, folded into it 2026-12-06: aliases too)
+                    "time-limit": "Enhanced Level Editor Features (time limit)",
+                    "music-zones": "Enhanced Level Editor Features (music zones)"}
+from .kinds import NEED_ALIASES as HIDDEN_WARP_ALIAS  # noqa: E402  (needs_hodmods ids that mean another mod's id)
 HODMOD_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}\Z")   # (a game mod's id, as hodmod.ID_RE)
 SHAPE_ROW_KEYS = ("room", "code", "mod", "shape")
 
@@ -314,6 +316,19 @@ def _safe_name(n):
     return not (n.startswith("/") or "" in parts[:-1] or ".." in parts or "." in parts or BACKSLASH in n or ":" in n)
 
 
+def no_uuid_notes(man):
+    """The warnings for a chapter (read_manifest's result) that still loads without UUIDs, through the legacy path
+    (user 2026-12-06 "Warn for now"): the level itself without a uuid, game mods it needs named by id only."""
+    t = man.get("title") or "?"
+    out = []
+    if not man.get("uuid"):
+        out.append(identity.no_uuid_note('The chapter "%s"' % t))
+    if man.get("legacy_needs"):
+        out.append(identity.no_uuid_note('The game mods the chapter "%s" needs (%s)' % (
+            t, ", ".join(man.get("needs_hodmods") or [])), many=True))
+    return out
+
+
 def read_manifest(path_or_bytes):
     """The manifest of a .hodchapter (validated); raises PackError for anything malformed."""
     try:
@@ -435,14 +450,15 @@ def _read_manifest(path_or_bytes):
                 raise PackError("its manifest names the game mods it needs by id only (needs_hodmods): it was made for an "
                                 "older version; export the chapter again from the editor")
             refs, _ = levelrefs.needs_refs(out["needs_hodmods"])
+            out["legacy_needs"] = True   # (the Mod Loader warns: no_uuid_notes; not written into mod.json, install)
         out["needs_mods"] = refs or []
         out["item_slots"] = levelrefs.clean_map(m.get("item_slots"))
-        # (the level's own time limit, seconds: set by the Custom time limit game mod as its stage starts; a chapter
+        # (the level's own time limit, seconds: set by Enhanced Level Editor Features as its stage starts; a chapter
         # carrying one always needs that mod, whatever its list says)
         out["time_limit"] = stagetime.manifest_seconds(m)
         if out["time_limit"] and stagetime.MOD_ID not in out["needs_hodmods"]:
             out["needs_hodmods"] = sorted(out["needs_hodmods"] + [stagetime.MOD_ID])
-        # (places that change the music: the Music zones game mod's script switches the track as a player walks in; a
+        # (places that change the music: Enhanced Level Editor Features' script switches the track as a player walks in; a
         # chapter carrying zones always needs that mod)
         out["music_zones"] = musiczones.clean_zones(m.get("music_zones"))
         if out["music_zones"] and musiczones.MOD_ID not in out["needs_hodmods"]:
@@ -450,7 +466,8 @@ def _read_manifest(path_or_bytes):
         # (the object memory a busy level needs, MiB: the Bigger sound and object memory game mod at least that size;
         # 0 for the game's own 24, or a size this tool's mod doesn't offer)
         # (custom collision shapes: the stage's table, resolved by the Mod Loader against the mods that are on; its
-        # mods are in needs_mods/needs_hodmods. "hidden-warp" is an alias of collision-shapes)
+        # mods are in needs_mods/needs_hodmods. "hidden-warp", "time-limit" and "music-zones" are aliases of
+        # collision-shapes: kinds.NEED_ALIASES)
         out["collision_shapes"] = clean_shape_table(m.get("collision_shapes"))
         # (Target tags and enemies that must be beaten, by placement: the boss_rules kind, which Enhanced Level Editor
         # Features turns on; a chapter carrying rows always needs that mod)
@@ -661,7 +678,8 @@ def install(pack_path, content_dir, headers_dir, pkg, chapter, title_prefix="HoD
         if not m.get("uuid"):   # (a pack from before uuids: v5 of its pack hash, the same on every PC)
             from modloader import modlist
             m = dict(m, uuid=identity.migrate_hodchapter(modlist.pack_hash(pack_path)))
-        info = dict(m, installed_package=pkg, installed_chapter=chapter, installed_stage=new_stage,
+        info = dict({k: v for k, v in m.items() if k != "legacy_needs"}, installed_package=pkg,
+                    installed_chapter=chapter, installed_stage=new_stage,
                     source=os.path.abspath(pack_path), installed=time.strftime("%Y-%m-%d %H:%M:%S"), **(extra or {}))
         with open(os.path.join(dst, "mod.json"), "w", encoding="utf-8") as f:
             json.dump(info, f, indent=1, ensure_ascii=False)

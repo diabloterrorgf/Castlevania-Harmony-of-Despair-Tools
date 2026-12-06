@@ -1,0 +1,6 @@
+# Files whose exact bytes tests compare: no line-ending conversion on checkout (a Windows clone with
+# core.autocrlf=true would otherwise turn them into CRLF and fail the engine tests in tools/hodproxy/tests/harness).
+/tools/hodproxy/tests/harness/golden/** -text
+/tools/hodproxy/behaviour/bh_enemy_templates.h text eol=lf
+/tools/enemyhost/catalogue.json text eol=lf
+/tools/enemyhost/templates/*.json text eol=lf

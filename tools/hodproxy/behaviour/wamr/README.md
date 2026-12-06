@@ -3,7 +3,7 @@
 WAMR 2.4.6's AOT runtime in the proxy, behind two flags:
 
 - **compile time** `HOD_WASM_AOT=1`: the release `tools\hodproxy\build.cmd` (from 2026-12-01, in-game B5 met) and the dev
-  builds (`work\behaviour_dev\build_proxy_aot.cmd`, `build_aot.cmd`, `proof-bench\offline\engine_aot.cmd`). All build
+  builds (`tools\hodproxy\tests\harness\build_proxy_aot.cmd`, `build_aot.cmd`, `proof-bench\offline\engine_aot.cmd`). All build
   WAMR from `src` (its AOT runtime files, unchanged, vendored by `vendor_wamr.py` from the checked tarball);
 - **run time** `HOD_WASM_AOT_DIR=<folder>`: unset, every module runs on wasm3 as before. The Mod Loader's Start sets it
   when it compiled a script (`tools\hodlib\aotcache.py`, with `tools\bin\wamr`'s hodwasmprep + wamrc).
@@ -11,7 +11,7 @@ WAMR 2.4.6's AOT runtime in the proxy, behind two flags:
 Release packaging: `build_wamrc.cmd` builds `wamrc.exe` (C1's recipe, `wamrc_shims.cmake`, `__FILE__` trimmed so it
 passes `leakcheck.py`) into `work\wamr_build_2.4.6`; `tools\build_exe.py` builds `hodwasmprep.exe` and copies both, with
 the license notices, into `tools\bin\wamr`; `make_package.py` refuses a package without them. Release proxy checks:
-`work\behaviour_dev\check_release_proxy.ps1`.
+`tools\hodproxy\tests\harness\check_release_proxy.ps1`.
 
 wasm3 stays the default and the fallback. How a module moves to the compiled tier, the imports bridge, gas, memory and
 stack: the header of `..\bh_wasm_aot.h`. The gas pass: `..\bh_wasminject.h`.
@@ -31,13 +31,13 @@ stack: the header of `..\bh_wasm_aot.h`. The gas pass: `..\bh_wasminject.h`.
 
 Either way gives the same key (FNV-1a 64 of the gas copy):
 
-1. `hodwasmprep.exe main.wasm <folder>` (built by `work\behaviour_dev\build_aot.cmd`), then `py -3 make_aot.py <folder>`;
+1. `hodwasmprep.exe main.wasm <folder>` (built by `tools\hodproxy\tests\harness\build_aot.cmd`), then `py -3 make_aot.py <folder>`;
 2. or run the dev proxy once with `HOD_WASM_AOT_DIR=<folder>`: a module with no `.aot` yet writes its gas copy there
    (`<key>.wasm`) and runs on wasm3; then `make_aot.py <folder>` and run again.
 
 The proxy logs one line per module: `AOT (dev): compiled tier (key ...)` or `AOT (dev): <why> (key ...); runs on wasm3`.
 
-## Tests (offline, `work\behaviour_dev`)
+## Tests (offline, `tools\hodproxy\tests\harness`)
 
 - `sh run_aot_all.sh`: every WASM suite on wasm3, then on the AOT build without and with the flag (a dump pass,
   `make_aot.py`, the compiled pass); each suite's checks must pass on both tiers.

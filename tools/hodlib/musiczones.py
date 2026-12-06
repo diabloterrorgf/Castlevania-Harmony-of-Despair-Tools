@@ -1,4 +1,5 @@
-"""Music zones: places in a level that change the music when a player walks in (the Music zones game mod).
+"""Music zones: places in a level that change the music when a player walks in (part of the Enhanced Level Editor
+Features game mod; until 2026-12-06 its own game mod, Music zones).
 
 Research: docs/research/MUSIC_SWITCH.md. A level's zones are rectangles in stage pixels, each with a track's cue name
 (any track the game has: a stage's, a boss's, a music pack's, or the level's own imported music). The level keeps them
@@ -7,7 +8,7 @@ shape):
 
     [{"x": 256, "y": 192, "w": 512, "h": 384, "cue": "BGM_DLC01_05"}, ...]    x, y, w, h: whole pixels
 
-A chapter with zones needs the built-in game mod "music-zones" (a Lua behaviour mod). At each start the Mod Loader
+A chapter with zones needs the built-in game mod MOD_ID (its Lua behaviour script). At each start the Mod Loader
 writes its data file "zones" (behaviour.data {"computed": "music-zones"}, hodmod.BEHAVIOUR_COMPUTED) from the
 installed chapters: {"stages": {stage name: [zone, ...]}}. In the game, when one of this machine's players enters a
 zone, its script asks the HoD proxy's hod.music(cue): the game's own switch, which does nothing when that track is
@@ -17,7 +18,11 @@ import json
 import os
 import re
 
-MOD_ID = "music-zones"               # the built-in game mod (tools/modloader/mods/music-zones.hodmod)
+MOD_ID = "collision-shapes"          # the built-in game mod that runs them: Enhanced Level Editor Features
+# (until 2026-12-06 the game mod "music-zones", Music zones: folded into it; the old id and uuid mean MOD_ID:
+# kinds.NEED_ALIASES, levelrefs.FOLDED_UUIDS)
+LEGACY_ID = "music-zones"
+LEGACY_UUID = "1970ea17-e4ed-4613-9a06-ca0bbf80bea5"
 COMPUTED = "music-zones"             # its behaviour data file's {"computed": ...} id
 MAX_ZONES = 64                       # per level
 MAX_PX = 0x4000                      # (a stage is at most 255 x 255 cells of 16 px: 4080 px; the game's y field has 14 bits)

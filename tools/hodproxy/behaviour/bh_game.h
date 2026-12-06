@@ -52,8 +52,42 @@ enum GameFn : uint8_t {
   GF_CLEAR_SHOTS,    // (DSS step 4) args: player object, radius, dx, dy (pixels): every enemy shot (entity flags 0x10, not
                      //  2 / 4) within radius of the player's +0x8D4 / +0x8D8 + (dx, dy) gets its +0x17 byte set (the
                      //  compiled Jupiter + Unicorn holy barrier) -> r3 the count
+  GF_MARTIAL,        // (v0.39, the martial-art launcher) args: player object, op, art. The command path of features.h
+                     //  behaviour_martial: op 0 -> r3 the command index that answers art (< 0: -1 no commands, -2 not
+                     //  this character's art, -3 not usable, -4 a request pending), f1 the art's cost; op 1 (the input
+                     //  hook only) also places the request through ctrl entry 89 -> r3 1 placed / 0 not
+  GF_GRANT_ITEM,     // (hod.grant_item) args: player object, character id 1-15, item id, change -9..9 (as an int32): the
+                     //  chest's give 82459050 (clamped to 823C9800's maximum) or the consumable's take 82459188, then
+                     //  8245ABE8; a take to 0 unequips the item (features.h behaviour_grant_item) -> r3 1 changed, 0 not
+                     //  (full, nothing to take, or a maximum of 0); this machine's player only
+  GF_HURT_SELF,      // (hod.hurt_self, spec "v0.46: hod.hurt_self") args: player object, opts (kHurtReaction /
+                     //  kHurtLethal / kHurtFromBack), element bits (kElementMask only); f1 = the amount: the game's
+                     //  incoming damage 8244BF10 with no attacker, as the stage hazards (8244BB88, reaction) and the
+                     //  poison tick (8244DF80, no reaction) call it; the mark below is set around the call. r3: its
+                     //  answer (0 applied, < 0 refused); false: not called (not this machine's player, no guest block,
+                     //  a non-lethal reaction hit without the HP clamp hook). This machine's player only
   GF_COUNT
 };
+// hod.hurt_self's opts (GF_HURT_SELF args[1]; WASM hurt_self's opts are the same bits)
+constexpr uint32_t kHurtReaction = 1, kHurtLethal = 2, kHurtFromBack = 4, kHurtOpts = 7;
+// The self-hurt mark: set by the proxy (features.h behaviour_hurt_self) on the game thread around its 8244BF10 call,
+// read by the incoming-damage hook (source = the player itself), the HP clamp hook (non-lethal) and hod.hurt_self's
+// loop guard. A plain static (never thread_local): readers compare tid with their own thread, so a hit on another
+// thread during the call is never taken for the self-hurt
+struct SelfHurtMark {
+  volatile DWORD tid;   // 0: not set
+  uint32_t player;      // the player object
+  bool lethal;
+};
+static SelfHurtMark g_self_hurt;
+// The mark names this thread (and, when p != 0, that player)
+static bool self_hurt_on(uint32_t p = 0) {
+  return g_self_hurt.tid && g_self_hurt.tid == GetCurrentThreadId() && (!p || g_self_hurt.player == p);
+}
+// hod.hurt_self's HP clamp hook (features.h behaviour_self_hp on 8244E268) is installed: set by its hub `when` at
+// boot. Without it a non-lethal reaction hit could kill, so GF_HURT_SELF refuses those
+static std::atomic<bool> g_self_hp_on{false};
+static std::atomic<bool> g_wants_self_hurt{false};   // (set at load: a mod names or imports hurt_self; the clamp hook)
 
 enum PlayerField : uint8_t {
   PF_HP = 0,     // stats +4
@@ -254,6 +288,22 @@ struct GameBridge {
   // loadout the equipment screens edit and the stage start loads: save + 0x28 + (character - 1) x 60 + 4 x slot);
   // -1 when there is no game object yet
   int64_t (*saved_equip)(uint8_t* base, int character, int slot);
+  // v0.45 small calls. Sound handles (bh_sound.h): sound_h is `sound` that also writes the game's cue handle
+  // ((gen << 16) | slot; 0xFFFFFFFF none) to *gh whenever the cue was played (also when the answer is 0 because the
+  // bank check couldn't be made); stop_sound: the game's stop by handle 82591AB8(gh, 0) -> 1 sent, -1 no call now;
+  // sound_alive: 82591BF0(gh) -> 1 still playing, 0 not (its generation-checked state), -1 no call now
+  int (*sound_h)(void* ctx, uint8_t* base, const char* cue, double x, double y, uint32_t* gh);
+  int (*stop_sound)(void* ctx, uint8_t* base, uint32_t gh);
+  int (*sound_alive)(void* ctx, uint8_t* base, uint32_t gh);
+  // hod.actors (bh_game_api.h): the live objects of one Kind in the game's own handle table (entity manager +0xAC /
+  // +0xB0; an entry counts when its handle's low 16 bits are its index and its object's +4 is that handle), plain guest
+  // reads; their game objects into out (at most max), *walked the entries read. -1: no stage
+  int (*actors)(uint8_t* base, int kind, uint32_t* out, int max, uint32_t* walked);
+  // hod.preload_shot (bh_game_api.h): the game's per-request shot preload 8248A690(category, id): 1 asked, -1 no call now
+  int (*shot_preload)(void* ctx, uint8_t* base, uint32_t category, uint32_t id);
+  // hod.hurtbox (bh_hurtbox.h): the player hurt box registration's call site (the guest words at 8244ADEC / 8244ADF0)
+  // is the known code (checked once, then remembered); false: the row leaves box 0 alone and the call gives nil
+  bool (*hurtbox_site)(uint8_t* base);
 };
 enum SolidOp { SOLID_READ, SOLID_FILL, SOLID_CLEAR, SOLID_HELD };
 static GameBridge g_game;   // (set once at boot, before any hook runs; tests set their own)
@@ -262,6 +312,8 @@ static std::atomic<uint8_t*> g_game_base{nullptr};
 // The stage generation: features.h's per-stage tables (handled launchers, draw bounds) and the deferred queues drop
 // entries of another one (bumped by bh_events.h at stage_start and stage_end)
 static std::atomic<uint32_t> g_stage_gen{1};
+// A stage runs (true from stage_start to stage_end; bh_events.h): hod.menu_palette's rows are for the menus only
+static std::atomic<bool> g_stage_live{false};
 // The stage frame mark (bumped by bh_events.h ev_frame_mark; the draw lists tell frames apart by it)
 static std::atomic<uint32_t> g_frame_no{0};
 
@@ -299,13 +351,40 @@ static bool game_call(GameFn fn, const uint64_t* args, int n, const double* f1_i
   return ok;
 }
 
-// The game's sound cue at (x, y) (82239218): 1 played, 0 not loaded, -1 no call now (no scope, no bridge)
-static int game_sound(const char* cue, double x, double y) {
+// The game's sound cue at (x, y) (82239218): 1 played, 0 not loaded, -1 no call now (no scope, no bridge). gh: the
+// game's cue handle when it was played (0xFFFFFFFF none; a bridge without sound_h gives none)
+static int game_sound(const char* cue, double x, double y, uint32_t* gh = nullptr) {
   ThreadState* t = ts();
-  if (!g_game.sound || !t->game_ctx || !t->game_base || t->broken) return -1;
+  if (gh) *gh = 0xFFFFFFFFu;
+  if ((!g_game.sound && !g_game.sound_h) || !t->game_ctx || !t->game_base || t->broken) return -1;
   void* ctx = t->game_ctx;
   t->game_ctx = nullptr;   // (as game_call)
-  int r = g_game.sound(ctx, t->game_base, cue, x, y);
+  uint32_t none = 0xFFFFFFFFu;
+  int r = g_game.sound_h ? g_game.sound_h(ctx, t->game_base, cue, x, y, gh ? gh : &none)
+                         : g_game.sound(ctx, t->game_base, cue, x, y);
+  t->game_ctx = ctx;
+  return r;
+}
+// The game's stop (82591AB8) and still-playing test (82591BF0) of a cue handle; as game_sound, a game call on this
+// worker's scope: -1 without one (or without the bridge's function)
+static int game_sound_op(int (*fn)(void*, uint8_t*, uint32_t), uint32_t gh) {
+  ThreadState* t = ts();
+  if (!fn || gh == 0xFFFFFFFFu || !t->game_ctx || !t->game_base || t->broken) return -1;
+  void* ctx = t->game_ctx;
+  t->game_ctx = nullptr;   // (as game_call)
+  int r = fn(ctx, t->game_base, gh);
+  t->game_ctx = ctx;
+  return r;
+}
+static int game_stop_sound(uint32_t gh) { return game_sound_op(g_game.stop_sound, gh); }
+static int game_sound_alive(uint32_t gh) { return game_sound_op(g_game.sound_alive, gh); }
+// The game's shot preload (8248A690) for (category, id): 1 asked, -1 no call now (as game_sound)
+static int game_shot_preload(uint32_t category, uint32_t id) {
+  ThreadState* t = ts();
+  if (!g_game.shot_preload || !t->game_ctx || !t->game_base || t->broken) return -1;
+  void* ctx = t->game_ctx;
+  t->game_ctx = nullptr;   // (as game_call)
+  int r = g_game.shot_preload(ctx, t->game_base, category, id);
   t->game_ctx = ctx;
   return r;
 }
@@ -363,6 +442,12 @@ static int game_hooks(int tmpl, int8_t* st, int n) {   // (hod.debug.hooks; 0 wi
 static bool game_camera(double* r) {
   uint8_t* base = game_read_base();
   return base && g_game.camera && g_game.camera(base, r);
+}
+// hod.actors: the live game objects of one Kind (plain reads); -1 no stage (or no bridge)
+static int game_actors(int kind, uint32_t* out, int max, uint32_t* walked) {
+  uint8_t* base = game_read_base();
+  *walked = 0;
+  return base && g_game.actors ? g_game.actors(base, kind, out, max, walked) : -1;
 }
 
 // A declared enemy's stand-in: its declaration (-1: not one), fields and writes (no scope needed: plain reads/writes)
@@ -499,7 +584,8 @@ static bool game_host_wr(uint32_t player, int obj, uint32_t off, int type, doubl
 // launcher's own conversion before the skill factory (824881C8: kind - 1 into the byte table 0x821DF3A0), and the same
 // number is the factory's kind (82487EF8), the skill power's (82533878: each kind its set file's rows) and the
 // mastery's (8245D008, which takes only 1, 3, 6 and 7). Cast kind 10 (martial arts) gets no launcher (8246C4B0) and
-// factory kind 5 makes nothing: its power works, a cast_skill of it makes no object.
+// factory kind 5 makes nothing: its power works. A cast_skill of it makes no object: since v0.39 it is a state
+// request through the command path instead (GF_MARTIAL, bh_skill_api.h martial_cast).
 static int game_skill_kind(int32_t cast_kind) {
   static const int8_t kGameKind[12] = {-1, 10 /* weapon */, 1 /* subweapon */, 0 /* soul */, 2 /* dark magic */,
                                        8 /* spell */, 3 /* glyph */, 6 /* spirit */, 7 /* beast */,

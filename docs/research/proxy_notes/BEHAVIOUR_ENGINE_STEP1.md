@@ -1,7 +1,7 @@
 # Behaviour engine, step 1 (HoD-proxy session, 2026-11-25)
 
 Commit **682dcb1** (local, main): `tools/hodproxy/behaviour/`, compiled in only with `-DHOD_FEATURE_BEHAVIOUR=1`
-(dev builds: `work/behaviour_dev/build_proxy.cmd`), run only when `HOD_BEHAVIOUR` is set. With it set, the proxy logs
+(dev builds: `tools/hodproxy/tests/harness/build_proxy.cmd`), run only when `HOD_BEHAVIOUR` is set. With it set, the proxy logs
 `behaviour: engine api 1 (Lua 5.4.9, wasm3 28ecb9af), N cycles/ms` and
 `behaviour: self-check passed (Lua ok, WebAssembly ok)`. Not boot-checked in the game yet (needs the user's OK).
 
@@ -20,7 +20,7 @@ Commit **682dcb1** (local, main): `tools/hodproxy/behaviour/`, compiled in only 
 | Lua entries: count hook /1000, stops re-raised past pcall, 3 time stops in 10 s, nested entries, curated libs, require at load | bh_lua.h | §7, v0.10-v0.17 |
 | WASM: gas armed before compile, all compiled at load, any trap fatal, memory.grow to the mod's room, no nested entry | bh_wasm.h | §8, v0.13-v0.16 |
 
-Tests (`work/behaviour_dev`): core 53, Lua 57, WebAssembly 19: all pass. The dev DLL adds no static TLS and no
+Tests (`tools/hodproxy/tests/harness`): core 53, Lua 57, WebAssembly 19: all pass. The dev DLL adds no static TLS and no
 exception or console handler imports (checked with llvm-readobj against the release DLL).
 
 ## Spec points that don't hold against the code (please amend)

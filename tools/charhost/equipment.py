@@ -133,6 +133,8 @@ def bits_overlays(t, character, seat, read, prefix="equip-bits"):
         params = {"magic": b["magic"], "version": b["version"], "size": b["size"], "offset": b["offset"],
                   "type": "u32", "test": b["test"], "set": {"character": character, "as": "bit"},
                   "expect_rows": b["rows"]}
+        if b.get("skip"):   # (rows the seat keeps closed: Shanoa's base Confodere, whose art a seat can't find, §12l)
+            params["skip"] = list(b["skip"])
         tested = dict(params, set=T.seat_bit(seat))
         if b.get("sprites"):   # (a weapon table: the template character's sprite ids also in the seat's slot)
             cp = {"from": T.sprite_offset(_equipment(t)["weapon"]["slot"]), "base": T.WEAPON_ROW[4]}

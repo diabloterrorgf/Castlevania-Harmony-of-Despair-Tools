@@ -66,8 +66,8 @@ def sha(b):
 
 # =========================================================================== synthetic: the loader's rules
 def base_manifest(**kw):
-    m = {"format": "hodmod", "format_version": 1, "id": "char-test", "version": 1, "title": "t",
-         "needs": ["packages"], "packages": [{"id": "c", "title": "C", "built_package": 17}]}
+    m = {"format": "hodmod", "format_version": 1, "id": "char-test", "uuid": "00000002-0000-4000-8000-000000000002", "version": 1, "title": "t",
+         "needs": ["packages"], "packages": [{"id": "c", "title": "C", "built_package": 17, "uuid": "aaaaaaaa-0000-4000-8000-000000000002"}]}
     m.update(kw)
     return m
 
@@ -82,9 +82,9 @@ def overlay(target="data/enemy/enemyparam.dat", **kw):
 def synthetic(tmp):
     files = {"files/packages/c/data/item/x.dat": b"x"}   # (the module made on the PC: a .hodmod carries no .dll)
     pm = {"dll": "data/player/dllTest12.dll", "guest": "data/player/dlltest12.dll"}
-    char_pkg = [{"id": "c", "title": "C", "built_package": 17, "player_module": pm,
+    char_pkg = [{"id": "c", "uuid": "aaaaaaaa-0000-4000-8000-000000000002", "title": "C", "built_package": 17, "player_module": pm,
                  "make": {"data/player/dllTest12.dll": {"kind": "nathan-module", "params": {}}}}]
-    plain_pkg = [{"id": "c", "title": "C", "built_package": 17}]
+    plain_pkg = [{"id": "c", "uuid": "aaaaaaaa-0000-4000-8000-000000000002", "title": "C", "built_package": 17}]
     needs = ["packages", "file-overlay", "table-edit", "card-icon"]
     feats = [{"id": "card-icon", "families": ["wrexxial"], "settings": {"character": 12}}]
     p = hodmod.Patch(hodmod.build_patch(base_manifest(needs=needs, packages=char_pkg, overlays=[overlay()],
@@ -114,7 +114,7 @@ def synthetic(tmp):
     raises(lambda: hodmod.build_patch(base_manifest(needs=needs, packages=char_pkg, overlays=[
         overlay(enabled_if="dlc.07=gone")]), files), "a dlc condition other than installed/absent is refused",
         "dlc.<NN>=installed|absent")
-    raises(lambda: hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "g", "needs": ["code-patch"],
+    raises(lambda: hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "g", "uuid": "00000003-0000-4000-8000-000000000003", "needs": ["code-patch"],
                                           "groups": [dict(grp[0], enabled_if="dlc.02=installed")]}),
            "a group can't name a DLC", "only overlays may")
 
@@ -140,12 +140,12 @@ def synthetic(tmp):
           "a package made from Simon's files without his DLC installed is refused (%s)" % res["reason"])
 
     # base text banks are a text-add target now (the Tackle, D14); a numbered bank outside its package is not
-    tp = hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "t", "needs": ["file-overlay", "table-edit"],
+    tp = hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "t", "uuid": "00000004-0000-4000-8000-000000000004", "needs": ["file-overlay", "table-edit"],
                                 "overlays": [{"id": "t", "target": "data/text/textres_en.txrc", "build": {
                                     "kind": "text-add", "params": {"lang": "en", "strings": [[13, 166, "Tackle"]]}},
                                     "expect_sha256": "0" * 64, "sha256": "1" * 64}]})
     check(tp["overlays"][0]["target"] == "data/text/textres_en.txrc", "text-add on a base text bank")
-    raises(lambda: hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "t",
+    raises(lambda: hodmod.parse_manifest({"format": "hodmod", "format_version": 1, "id": "t", "uuid": "00000005-0000-4000-8000-000000000005",
                                           "needs": ["file-overlay", "table-edit"], "overlays": [dict(
                                               tp["overlays"][0], target="data/text/textres_de.txrc", build={
                                                   "kind": "text-add", "params": {"lang": "en", "strings": [[13, 1, "x"]]}},

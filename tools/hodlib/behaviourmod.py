@@ -37,7 +37,7 @@ not in those tables (spec v0.9, v0.10, v0.12; the decisions: BEHAVIOUR_API_SPEC.
 "assets" (spec §1): ids for the game paths the scripts load, written as the data file "assets" ({"sprites": {id:
 {"path", "names"}}, "sounds": {id: {"xsb", "xwb"}}}, read with hod.data("assets")): sprites "data/....opd" (at most
 16, the proxy's hod.sprite rules), sound banks "data/sound/<name>.xsb" (+ "wave", default the same name's .xwb; at
-most 4, hod.sound_bank's). "textures" is refused until the API has a call for them.
+most 4, hod.sound_bank's). "textures" is refused: a texture is a one-frame .opd sprite (spec v0.36).
 
 "characters" (spec §10, CHARACTER_SLOTS_DESIGN.md): {local name: a character reference (charseats.py: the mod's own
 character's uuid, or another mod's with "tested")}, written per start as the data file "characters" ({name: {"uuid",
@@ -50,8 +50,11 @@ template's command query, check_commands), "states" (its script-state ids, at mo
 "native_off" (the template's groups), "move" (the template's movement fields, range-checked), "voice_bank" (a sound
 asset id), "held" (spec v0.29: hold-to-continue rules on native states, check_held) and "select_voice" ({"bank": a
 sound asset id, "cue": a cue of that bank, optional "cue_ja" for the game's Japanese voices}: played when the character
-is confirmed on Character Select, as the game's own select voices; the bank counts as one of the block's 4), and
-"borrow" (spec v0.31: other characters' native states in its last script slots, check_borrow).
+is confirmed on Character Select, as the game's own select voices; the bank counts as one of the block's 4),
+"borrow" (spec v0.31: other characters' native states in its last script slots, check_borrow), "menu_palettes"
+({"<costume 0-7>": a row 0-255 of its body's palette bank}: the row its body sprite uses in the menus, as
+hod.menu_palette) and "hurt" (spec v0.44 hurt_react: the hurt reaction TryHurt picks sent to one of its
+states instead, check_hurt).
 Its data file entry gets those keys too, and behaviour.txt a character line.
 
 "enemies" (COTM_ENEMIES_BEHAVIOUR_PLAN parts A, C, F, G): the mod's enemies, each a clone of a DLC enemy module at its
@@ -156,10 +159,14 @@ BANK_PATH_RE = re.compile(r"^data/sound/([A-Za-z0-9_]{1,40})\.(xsb|xwb)\Z")   # 
 MAX_CHARACTERS = 16                                  # (character references in one block)
 MAX_HOSTS = 4                                        # (host characters in one block: the seats, spec v0.23 B)
 HOST_KEYS = ("host", "scripts", "motions", "commands", "states", "native_off", "move",
-             "voice_bank", "held", "select_voice", "borrow")   # (a host entry's own keys)
+             "voice_bank", "held", "select_voice", "borrow", "menu_palettes", "hurt")   # (a host entry's own keys)
+MENU_COSTUMES, MENU_ROWS = 8, 256                    # (menu_palettes: bh_menupal.h kMenuPalCostumes, a .col's rows)
+OPTIONAL_HOST_KEYS = ("borrow", "menu_palettes", "hurt")   # (left out of the engine's data when empty: host_keys)
 SELECT_VOICE_KEYS = ("bank", "cue", "cue_ja")        # (select_voice: bh_character_api.h char_select_voice)
 CUE_RE = re.compile(r"^[A-Za-z0-9_]{1,63}\Z")        # (a cue name: bh_sound.h sound_name_ok, kCueMax)
 MAX_HELD = 4                                         # (a host entry's held rules: bh_mod.h kMaxCharHeld)
+MAX_HURT = 8                                         # (a host entry's hurt rules: bh_mod.h kMaxCharHurt, spec v0.44)
+HURT_KEYS = ("kind", "native", "from", "state")      # (a hurt rule: bh_character_api.h char_hurt_parse)
 HELD_KEYS = ("state", "release", "swing", "motion", "button")
 HELD_OPTIONAL = ("phase",)   # (a held rule's phase field, spec v0.29 addendum: {"field", "held", "release"})
 MAX_COMMANDS, MAX_COMMAND, MAX_ART = 32, 63, 4095    # (a commands file: bh_mod.h kMaxCharCommands, bh_character_api.h)
@@ -184,9 +191,23 @@ CATALOGUE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 CATALOGUE_SCHEMA = "hod-enemy-catalogue/1"
 FIELDS_MARK = b"hodfields 1"   # (in a HoD proxy build that reads field lines; without it the old option lines are
 #                                written and a mod with its own "fields" can't be on)
-ENEMY_KEYS = {"id", "slot", "module", "think", "base", "options", "preload_shots", "fields"}
+ENEMY_KEYS = {"id", "slot", "module", "think", "base", "options", "preload_shots", "fields", "touch"}
 SHOT_KEYS = {"id", "slot", "module", "think", "base", "path"}
-ENEMY_LATER = {"stats", "drops", "soul", "compendium", "sprites", "voice_bank", "script", "touch"}
+# Spec section 9's enemy keys that are dropped (spec v0.36): each says where the thing lives now. %(kit)s is the enemy kit's
+# entry of the enemy's module ("enemy_kit.enemies.DLL_ab123", or "enemy_kit.enemies.<module>" without a "module").
+ENEMY_MOVED = {
+    "stats": "an enemy's stats are its enemy kit's (%(kit)s.stats: hp, attack, defense, points, resist)",
+    "drops": "an enemy's drops are its enemy kit's stats (%(kit)s.stats: common, rare, common_chance, rare_chance)",
+    "soul": "an enemy's soul is its enemy kit's stats (%(kit)s.stats: soul, the soul item's global index, soul_chance)",
+    "compendium": "an enemy's Compendium entry is its enemy kit's title, desc and portrait.png (%(kit)s)",
+    "sprites": "an enemy's art is its enemy kit's (enemy_kit.files sprites/..., or an art recipe); scripts change the "
+               "picture with hod.enemy_sprite",
+    "voice_bank": "an enemy's sound bank is its enemy kit's voice (%(kit)s.voice, VX_ENEMY_<name>); a script plays "
+                  "another bank with hod.sound on an assets.sounds id",
+    "script": "every script of the mod gets its enemies' events; pick this one with hod.on(\"think\", fn, "
+              "{filter = {enemy = \"<id>\"}})",
+}
+TOUCH_STATUS = {"poison": 0x4000, "curse": 0x2000, "stone": 0x8000}   # (the proxy's kElementBits status part, 0xE000)
 MAX_PRELOADS, MAX_SHOT_CATEGORY, MAX_SHOT_ID = 4, 11, 0xFFFF   # (kMaxPreloads, kMaxShotCategory, kMaxShotId)
 FLAG_OPTIONS = ("poison_touch", "no_collision_dying", "no_corpses", "own_shots_only")
 ENEMY_OPTIONS = FLAG_OPTIONS + ("floor_walker", "hide_layers", "bank")
@@ -498,6 +519,18 @@ def _module_slot(e, w, shot, kit_slots):
     return kit_slots[mod]
 
 
+def _touch_mask(v, w):
+    """An enemy's "touch": {"status": ["poison" | "curse" | "stone", ...]} (spec v0.36) -> the attack attribute bits."""
+    st = v.get("status") if isinstance(v, dict) and set(v) == {"status"} else None
+    if (not isinstance(st, list) or not 1 <= len(st) <= 3 or len(set(map(str, st))) != len(st) or
+            any(not isinstance(x, str) or x not in TOUCH_STATUS for x in st)):
+        raise BehaviourError("%s: {\"status\": [1-3 different names of poison, curse, stone]}" % w)
+    mask = 0
+    for x in st:
+        mask |= TOUCH_STATUS[x]
+    return mask
+
+
 def parse_enemies(v, what="behaviour.enemies", shots=None, kit_slots=None):
     """The block's "enemies" and "shots" -> [{"id", "slot", "instead", "shot", "options": [(name, value)],
     "preload": [(category, id)], "fields": [tail], "own_fields": n, "translated": [old option names]}] in order (the
@@ -517,9 +550,12 @@ def parse_enemies(v, what="behaviour.enemies", shots=None, kit_slots=None):
                                                                                      "preload_shots"))
         if shot and "fields" in e:
             raise BehaviourError("%s.fields: field lines are for enemies (shots get recipes and reads, spec v0.30)" % w)
-        later = sorted(set(e) & ENEMY_LATER)
-        if later:
-            raise BehaviourError("%s.%s: not supported by these tools yet (update the tools)" % (w, later[0]))
+        if shot and "touch" in e:
+            raise BehaviourError("%s.touch: touch is for enemies" % w)
+        moved = [k for k in ENEMY_MOVED if k in e]
+        if moved and not shot:
+            kit = "enemy_kit.enemies.%s" % (e["module"] if isinstance(e.get("module"), str) else "<module>")
+            raise BehaviourError("%s.%s: %s (spec v0.36)" % (w, moved[0], ENEMY_MOVED[moved[0]] % {"kit": kit}))
         extra = sorted(set(e) - (SHOT_KEYS if shot else ENEMY_KEYS))
         if extra:
             raise BehaviourError("%s: unknown key %s" % (w, extra[0]))
@@ -581,8 +617,12 @@ def parse_enemies(v, what="behaviour.enemies", shots=None, kit_slots=None):
                 w, " or ".join(templates("enemy"))))
         old = {n: v for n, v in lines}
         translated = [n for n in FIELD_OPTIONS if n in old]
-        fields = [parse_field(t, "enemy", base, "%s: option %s's field line" % (w, n))
-                  for n in translated for t in old_option_fields(n, old[n])]
+        fields = []
+        if "touch" in e:
+            mask = _touch_mask(e["touch"], w + ".touch")
+            fields.append(parse_field("setup attributes or 0x%X" % mask, "enemy", base, "%s.touch" % w))
+        fields += [parse_field(t, "enemy", base, "%s: option %s's field line" % (w, n))
+                   for n in translated for t in old_option_fields(n, old[n])]
         own = e.get("fields", [])
         if not isinstance(own, list):
             raise BehaviourError("%s.fields: a list of field lines (\"<moment> <name> <op> [<value>]\")" % w)
@@ -979,7 +1019,9 @@ def parse_assets(v, what="behaviour.assets"):
     if not isinstance(v, dict):
         raise BehaviourError("%s: {sprites, sounds}" % what)
     if "textures" in v:
-        raise BehaviourError("%s.textures: not supported by these tools yet (the API has no texture call)" % what)
+        raise BehaviourError("%s.textures: a texture is drawn as a sprite: make it a one-frame .opd (an Enemy Maker or "
+                             "package art recipe) and list it under assets.sprites; draw_quads takes source = "
+                             "{sprite, frame} (spec v0.36)" % what)
     extra = sorted(set(v) - {"sprites", "sounds"})
     if extra:
         raise BehaviourError("%s: unknown key %s" % (what, extra[0]))
@@ -1136,6 +1178,52 @@ def _host(r, w, scripts, data, sounds):
         sv = dict(sv)
     out["select_voice"] = sv
     out["borrow"] = check_borrow(r.get("borrow", []), t, r["host"], out["states"], "%s.borrow" % w)   # (spec v0.31)
+    mp = r.get("menu_palettes")
+    if mp is not None:
+        if not isinstance(mp, dict) or any(
+                not isinstance(k, str) or len(k) != 1 or not "0" <= k < str(MENU_COSTUMES) or isinstance(v, bool) or
+                not isinstance(v, int) or not 0 <= v < MENU_ROWS for k, v in mp.items()):
+            raise BehaviourError("%s.menu_palettes: {\"<costume 0-%d>\": a palette row 0-%d, ...}" % (
+                w, MENU_COSTUMES - 1, MENU_ROWS - 1))
+        mp = dict(mp) or None
+    out["menu_palettes"] = mp
+    out["hurt"] = check_hurt(r.get("hurt", []), t, out["states"] + [b["name"] for b in out["borrow"]],
+                             bool(out["states"]), "%s.hurt" % w)   # (spec v0.44)
+    return out
+
+
+def check_hurt(v, t, names=(), names_known=False, what="hurt"):
+    """A host entry's "hurt" rules (spec v0.44 hurt_react, as the proxy's char_hurt_parse reads them) -> the list: at
+    most MAX_HURT, each {"kind": a hurt kind 1-13, a list of those or "any" (or "native": TryHurt's reaction 26-30; one
+    of the two), optional "from": a state, "state": a state}. A state is a script-state or borrowed move's id (one of
+    names when names_known: the entry lists its "states"; else the proxy checks it once the scripts load) or a native
+    state number 1 up to the template's count (not death for "state"). Raises BehaviourError."""
+    st = t["states"]
+    count, death = st["count"], st["death"]
+    shape = ("%s: a list of at most %d rules {\"kind\": 1-13, a list of those or \"any\" (or \"native\": 26-30), "
+             "optional \"from\": a state, \"state\": a script state's id or a native state number 1-%d (not death)}" % (
+                 what, MAX_HURT, count - 1))
+    if not isinstance(v, list) or len(v) > MAX_HURT:
+        raise BehaviourError(shape)
+
+    def whole(x, lo, hi):
+        return isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi
+
+    def state(x, to):
+        if isinstance(x, str):
+            return bool(ID_RE.match(x)) and (not names_known or x in names)
+        return whole(x, 1, count - 1) and not (to and x == death)
+
+    def kind(x):
+        if isinstance(x, list):
+            return 1 <= len(x) <= 13 and all(whole(k, 1, 13) for k in x)
+        return x == "any" or whole(x, 1, 13)
+    out = []
+    for k, r in enumerate(v):
+        ok = isinstance(r, dict) and not set(r) - set(HURT_KEYS) and ("kind" in r) != ("native" in r) and             ("kind" not in r or kind(r["kind"])) and ("native" not in r or whole(r["native"], 26, 30)) and             "state" in r and state(r["state"], True) and ("from" not in r or state(r["from"], False))
+        if not ok:
+            raise BehaviourError("%s (rule %d)" % (shape, k + 1))
+        out.append({key: (list(r[key]) if isinstance(r[key], list) else r[key]) for key in HURT_KEYS if key in r})
     return out
 
 
@@ -1316,9 +1404,9 @@ def parse_characters(v, what="behaviour.characters", scripts=(), data=(), sounds
 
 def host_keys(ref):
     """[(key, value)] of a host entry's own keys for the engine's characters data: every HOST_KEYS key (None when the
-    entry lacks it), except "borrow" (spec v0.31), which is left out unless the entry has borrowed moves, so a mod
-    without them gives the same data as before v0.31."""
-    return [(k, ref.get(k)) for k in HOST_KEYS if k != "borrow" or ref.get("borrow")]
+    entry lacks it), except "borrow" (spec v0.31), "menu_palettes" and "hurt" (spec v0.44), which are left out
+    unless the entry has them, so a mod without them gives the same data as before."""
+    return [(k, ref.get(k)) for k in HOST_KEYS if k not in OPTIONAL_HOST_KEYS or ref.get(k)]
 
 
 def host_names(block):
@@ -1412,6 +1500,15 @@ def motion_clashes(mods, refused=()):
         for t, a, _n in lines:
             owner[(t, a)] = mid
     return out
+
+
+GRANT_NAME = b"grant_item"   # (hod.grant_item: a Lua name or a WASM import that changes the player's save inventory)
+
+
+def grants_items(block, files):
+    """True when one of a parsed block's scripts names grant_item (a Lua call or a WASM import, a plain byte scan as
+    the proxy's lua_names): the Mod Loader says the mod can add or remove items in the save and backs the saves up."""
+    return any(GRANT_NAME in (files.get(s["file"]) or b"") for s in (block or {}).get("scripts") or [])
 
 
 def data_names(block, items=False):
@@ -1766,10 +1863,10 @@ def loader_data(block):
         if block.get("characters_data") is None:
             raise BehaviourError("the characters' seats of this start are missing (a check without seats)")
         # (a host entry without a commands or motions file, or a select_voice, has no such key: the proxy reads a null
-        # as a bad name; no borrowed moves: no "borrow", the entry as before spec v0.31)
+        # as a bad name; no borrowed moves: no "borrow", the entry as before spec v0.31; no menu_palettes: none)
         out[CHARACTERS_DATA] = {k: {a: x for a, x in e.items()
                                     if not (a in ("commands", "motions", "select_voice") and x is None)
-                                    and not (a == "borrow" and not x)}
+                                    and not (a in ("borrow", "menu_palettes") and not x)}
                                 if isinstance(e, dict) else e for k, e in block["characters_data"].items()}
     return out
 

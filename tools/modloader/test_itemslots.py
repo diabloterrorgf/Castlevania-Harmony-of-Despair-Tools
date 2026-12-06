@@ -133,6 +133,16 @@ def parsed(*items, mod="glyphs"):
     return out
 
 
+def stamp(m):
+    """A .hodmod manifest with the uuids a mod needs: the mod's (MU) and each item_slots entry's (IU), when missing."""
+    m = dict(m)
+    m.setdefault("uuid", MU(m["id"]))
+    if isinstance(m.get("item_slots"), list):
+        m["item_slots"] = [dict(it, uuid=IU(m["id"], it["id"], it["kind"])) if "uuid" not in it else it
+                           for it in m["item_slots"]]
+    return m
+
+
 def W(mid, items):
     """A wanted entry of assign: (mod uuid, mod id, items)."""
     return MU(mid), mid, items
@@ -839,7 +849,7 @@ def mod(mid, items, chest=None, settings=None, behaviour=None, files=None, **kw)
         m["needs"].append("behaviour")
         m["behaviour"] = behaviour
     m.update(kw)
-    return hodmod.Patch(hodmod.build_patch(m, files or {}))
+    return hodmod.Patch(hodmod.build_patch(stamp(m), files or {}))
 
 
 def chest_overlay(read, add, tested_add):
@@ -862,7 +872,7 @@ def test_patch():
     tmp = tempfile.mkdtemp(prefix="islots_")
     try:
         st, gd, root = stack_of(tmp)
-        ov = chest_overlay(st.get, [[9, {"item": "refectio"}, 30]], [[9, 8, 30]])
+        ov = chest_overlay(st.get, [[9, {"item": REFECTIO}, 30]], [[9, 8, 30]])
         p = mod("glyphs", [glyph("refectio")], chest=ov)
         check(p.m["overlays"][0]["raw_params"]["add"][0][1] == {"item": identity.migrate_item(
             p.uuid, "glyph", "refectio")} and
@@ -880,7 +890,7 @@ def test_patch():
         made = out["dlc:01/data/stage/stage00_04_set.dat"]
         check((9, 12) in chest_items(made) and (9, 8) not in chest_items(made) and not notes,
               "the chest gets this start's 12; made with the tested 8 first, it matched: no note (%s)" % notes)
-        bad = chest_overlay(st.get, [[9, {"item": "refectio"}, 30]], [[9, 8, 31]])
+        bad = chest_overlay(st.get, [[9, {"item": REFECTIO}, 30]], [[9, 8, 31]])
         p2 = mod("glyphs", [glyph("refectio")], chest=bad)
         notes = []
         hodmod._overlays(p2, p2.option_values(None), gd, hodmod.Stack(gd, None, root), None, notes, resolve=resolve)
@@ -894,9 +904,9 @@ def test_patch():
         final_tested = recipes.run("chest-items", p2nd, st.get, mid_tested, st.get(tgt))
         second = {"id": "chest2", "target": tgt, "expect_sha256": sha(mid_tested), "sha256": sha(final_tested),
                   "build": {"kind": "chest-items", "params": {"style": 4, "expect_chests": 1, "add": [[6, 3, 10]]}}}
-        p3 = hodmod.Patch(hodmod.build_patch({"format": "hodmod", "format_version": 1, "id": "glyphs", "version": 1,
+        p3 = hodmod.Patch(hodmod.build_patch(stamp({"format": "hodmod", "format_version": 1, "id": "glyphs", "version": 1,
                                               "needs": ["item-slots", "file-overlay", "table-edit"],
-                                              "item_slots": [glyph("refectio")], "overlays": [ov, second]}, {}))
+                                              "item_slots": [glyph("refectio")], "overlays": [ov, second]}), {}))
         notes = []
         out, _ = hodmod._overlays(p3, p3.option_values(None), gd, hodmod.Stack(gd, None, root), None, notes,
                                   resolve=resolve)
@@ -904,16 +914,16 @@ def test_patch():
         check(not notes and (9, 12) in got and (6, 3) in got and (9, 8) not in got,
               "a second overlay on the file checks against the tested chain: no note, 12 served (%s)" % notes)
         raises(lambda: mod("glyphs", [glyph("refectio")], chest=dict(ov, build={"kind": "chest-items", "params": {
-            "style": 4, "expect_chests": 1, "add": [[9, {"item": "other/x", "kind": "glyph"}, 30]]}})),
+            "style": 4, "expect_chests": 1, "add": [[9, {"item": IU("other", "x"), "kind": "glyph"}, 30]]}})),
             "a foreign reference in a recipe without tested", "tested")
-        raises(lambda: hodmod.Patch(hodmod.build_patch({"format": "hodmod", "format_version": 1, "id": "x", "version": 1,
-                                                        "needs": ["file-overlay"], "item_slots": [glyph("a")]}, {})),
+        raises(lambda: hodmod.Patch(hodmod.build_patch(stamp({"format": "hodmod", "format_version": 1, "id": "x", "version": 1,
+                                                        "needs": ["file-overlay"], "item_slots": [glyph("a")]}), {})),
                "items without item-slots in needs", "item-slots")
         # behaviour rows and the items data file
         lua = b"local IT = hod.data('items')\n"
         bh = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"],
-              "rows": [{"item": "refectio", "default": "refuse"}],
-              "items": {"refectio": {"item": "refectio"}, "luminatio": {"item": "glyphs/refectio", "kind": "glyph"}}}
+              "rows": [{"item": REFECTIO, "default": "refuse"}],
+              "items": {"refectio": {"item": REFECTIO}, "luminatio": {"item": REFECTIO, "kind": "glyph"}}}
         pb = mod("glyphs", [glyph("refectio")], behaviour=bh, files={"files/behaviour/main.lua": lua})
         check(pb.m["behaviour"]["rows"] == [(6, 8, False)], "a row by item: glyph cast kind 6, probed at 8")
         raises(lambda: mod("glyphs", [glyph("refectio")], behaviour=dict(bh, rows=[{"item": {"bogus": 1}}]),
@@ -923,8 +933,8 @@ def test_patch():
                "a data file named items", "the Mod Loader's")
         raises(lambda: mod("glyphs", [{"id": "pot", "kind": "consumable", "tested_index": 70, "blank": True,
                                        "text": {"en": ["P", "p"]}}],
-                           behaviour=dict(bh, rows=[{"item": "pot"}], items=None) if False else
-                           {k: v for k, v in dict(bh, rows=[{"item": "pot"}]).items() if k != "items"},
+                           behaviour=dict(bh, rows=[{"item": IU("glyphs", "pot", "consumable")}], items=None) if False else
+                           {k: v for k, v in dict(bh, rows=[{"item": IU("glyphs", "pot", "consumable")}]).items() if k != "items"},
                            files={"files/behaviour/main.lua": lua}), "a row for a consumable", "no cast kind")
         exe = os.path.join(REPO, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
         if os.path.isfile(exe):
@@ -965,7 +975,7 @@ def test_scan():
                                                                            glyph("third-glyph", 9)])):
             m = {"format": "hodmod", "format_version": 1, "id": mid, "version": 1, "title": mid.title(),
                  "needs": ["item-slots"], "item_slots": items}
-            open(os.path.join(mods_dir, mid + ".hodmod"), "wb").write(hodmod.build_patch(m, {}))
+            open(os.path.join(mods_dir, mid + ".hodmod"), "wb").write(hodmod.build_patch(stamp(m), {}))
         store = {"hodmods.json": {"alpha": {"enabled": True, "order": 0}, "beta": {"enabled": True, "order": 1}}}
         data = os.path.join(tmp, "data")
         m = hodmods.Mods(mods_dir, data, lambda n, d: store.get(n, d), lambda n, v: store.__setitem__(n, v),
@@ -1034,13 +1044,13 @@ def test_scan():
                   "needs": ["item-slots", "file-overlay", "table-edit"], "item_slots": [glyph("first-glyph", 8)],
                   "overlays": [{"id": "c", "target": "dlc:01/data/stage/stage99_99_set.dat", "expect_sha256": "0" * 64,
                                 "sha256": "1" * 64, "build": {"kind": "chest-items", "params": {
-                                    "style": 4, "expect_chests": 1, "add": [[9, {"item": "first-glyph"}, 5]]}}}]}
-        open(os.path.join(mods_dir, "alpha.hodmod"), "wb").write(hodmod.build_patch(broken, {}))
+                                    "style": 4, "expect_chests": 1, "add": [[9, {"item": A1}, 5]]}}}]}
+        open(os.path.join(mods_dir, "alpha.hodmod"), "wb").write(hodmod.build_patch(stamp(broken), {}))
         user = {"format": "hodmod", "format_version": 1, "id": "delta", "version": 1, "title": "Delta",
                 "needs": ["file-overlay", "table-edit"],
-                "overlays": [chest_overlay(st.get, [[9, {"item": "alpha/first-glyph", "kind": "glyph", "tested": 8}, 5]],
+                "overlays": [chest_overlay(st.get, [[9, {"item": A1, "kind": "glyph", "tested": 8}, 5]],
                                            [[9, 8, 5]])]}
-        open(os.path.join(mods_dir, "delta.hodmod"), "wb").write(hodmod.build_patch(user, {}))
+        open(os.path.join(mods_dir, "delta.hodmod"), "wb").write(hodmod.build_patch(stamp(user), {}))
         store["hodmods.json"] = {"alpha": {"enabled": True, "order": 0}, "beta": {"enabled": True, "order": 1},
                                  "delta": {"enabled": True, "order": 2}}
         mods, stack = m.scan({"exe": exe, "content_root": tmp})
@@ -1075,7 +1085,7 @@ def test_scan():
         fox = {"format": "hodmod", "format_version": 1, "id": "fox", "version": 1, "title": "Fox",
                "needs": ["item-slots"], "item_slots": [card("fox-card", 125, chars=[
                    {"character": OTHERC, "name": "Other", "tested": 13}])]}
-        open(os.path.join(mods_dir, "fox.hodmod"), "wb").write(hodmod.build_patch(fox, {}))
+        open(os.path.join(mods_dir, "fox.hodmod"), "wb").write(hodmod.build_patch(stamp(fox), {}))
         store["hodmods.json"]["fox"] = {"enabled": True, "order": 4}
         mods, stack = m.scan({"exe": exe, "content_root": tmp})
         by = {x["id"]: x for x in mods}

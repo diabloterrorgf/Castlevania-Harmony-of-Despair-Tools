@@ -5,14 +5,14 @@ rem tier, plus the proxy's own WAMR platform layer (hod_wamr_platform.c: W2 + W3
 rem files (TLS, sockets, files). The dev builds call it and, from 2026-12-01, the release tools\hodproxy\build.cmd.
 rem   build_wamr.cmd <WAMR source root> <output folder>
 rem Defaults: src (WAMR 2.4.6's AOT runtime files, unchanged, vendored by vendor_wamr.py) and
-rem work\behaviour_dev\out\wamr_objs. __FILE__ maps to "wamr" (WAMR's asserts and logs name their files: a shipped
+rem tools\hodproxy\tests\harness\out\wamr_objs. __FILE__ maps to "wamr" (WAMR's asserts and logs name their files: a shipped
 rem dxgi.dll never carries this PC's folders, leakcheck.py).
 setlocal
 set ROOT=%~dp0..\..\..\..\
 set W=%~1
 if "%W%"=="" set W=%~dp0src
 set O=%~2
-if "%O%"=="" set O=%ROOT%work\behaviour_dev\out\wamr_objs
+if "%O%"=="" set O=%ROOT%tools\hodproxy\tests\harness\out\wamr_objs
 if not exist "%W%\core\iwasm\aot\aot_runtime.c" (echo build_wamr: no WAMR source at %W% & exit /b 1)
 call "%ROOT%tools\vsenv.cmd" >nul 2>nul
 where ml64 >nul 2>nul || (echo build_wamr: no ml64 ^(VS build tools^) & exit /b 1)

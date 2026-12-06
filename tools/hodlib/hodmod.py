@@ -26,7 +26,7 @@ Manifest, format 1:
    "touches": [...], "requires": [...], "conflicts": [...],     (requires, conflicts: mod ids, legacy: read only
                without depends / conflicts_with)
    "uuid": "...",     (the mod's identity, what code keys it by; each item_slots and packages entry has one too. A mod
-               without it was made before UUIDs: migrated, the next release only. See "identity" below parse_manifest)
+               without it was made before UUIDs and is refused since 2026-12-06. See "identity" below parse_manifest)
    "depends": [{"uuid", "name", "min_version"}], "conflicts_with": [{"uuid", "name"}],     (other mods, by UUID)
    "loader":{"max_stages": 46, "max_packages": 63, "shared_chapters": true},     (parsed and kept, but the Mod Loader
                uses none of them; it never gives two chapters one number, whatever shared_chapters says)
@@ -79,7 +79,7 @@ Manifest, format 1:
                  "data": {name: file},
                  "bins": {name: file}, "rows": [{"kind", "index", "default"}], "assets": {...}, "characters": {name: {"character": ...}},
                  "enemies": [...], "shots": [...], "families": [...]}
-               (needs "behaviour": scripts for the HoD proxy's behaviour engine, any mod may have them; groundwork,
+               (needs "behaviour": scripts for the HoD proxy's behaviour engine, any mod may have them;
                 hodlib/behaviourmod.py; the loader adds the option behaviour-debug, the Debug switch. The skill rows
                 the mod adds (its item_slots items, its overlays' and packages' item tables) are found by the loader
                 and pre-claimed: "rows" lists only rows that work natively or that it can't see. .wasm files pass
@@ -283,7 +283,7 @@ CAPABILITIES = {
     "packages": "installs the mod's own content packages (new items, text, sprites) the way chapters are installed, "
                 "under package numbers the Mod Loader picks",
     "behaviour": "runs the mod's scripts (Lua or WebAssembly) in the HoD proxy's behaviour engine, where they can use "
-                 "only its API (groundwork: not in the released proxy yet)",
+                 "only its API (needs a HoD proxy with the behaviour engine)",
     "item-slots": "adds items (glyphs, spells, souls, weapons, armour and more) by name: the Mod Loader gives each one a "
                   "free number at every start and makes their tables and text (hodlib/itemslots.py)",
 }
@@ -352,7 +352,7 @@ SHARED_FEATURES = ("card-icon",)
 # "package-text" -> {"package": n, "text_bank": the text-id bank byte of package n, << 24} for the mod's one package
 # (chapterpack.text_bank: its text banks' ids are text_bank | group << 16 | index).
 # "music-zones" -> {"stages": {stage name: [zone, ...]}}: the installed chapters' music zones (hodlib/musiczones.py),
-# for the Music zones game mod.
+# for Enhanced Level Editor Features' music-zones script (until 2026-12-06 the Music zones game mod).
 # "options" -> {option id: chosen value}: the mod's own options as the player chose them (any behaviour mod; the
 # per-mod Debug switch left out), e.g. the Hitbox overlay's keys.
 BEHAVIOUR_COMPUTED = ("package-text", "music-zones", "options")
@@ -1551,8 +1551,8 @@ def kit_builds(m):
 
 def parse_manifest(m, names=(), frozen=None):
     """The manifest checked and normalised (bytes as bytes, numbers as ints); raises PatchError. frozen: {entry path:
-    uuid}, the migration UUIDs the Mod Loader's catalog froze for this file (a mod without "uuid": "" the mod,
-    "item/<kind>/<id>", "package/<id>"), used before A1's v5 rules so they hold once LEGACY_NAMES is off."""
+    uuid}, the migration UUIDs the Mod Loader's catalog froze for an item or package without its own uuid (a mod
+    without a top-level "uuid" is refused: "item/<kind>/<id>", "package/<id>" are no longer reached)."""
     if not isinstance(m, dict) or m.get("format") != FORMAT:
         raise PatchError("not a .hodmod manifest")
     if m.get("format_version") != FORMAT_VERSION:
@@ -1577,10 +1577,11 @@ def parse_manifest(m, names=(), frozen=None):
     has_uuid = m.get("uuid") is not None
     if has_uuid:
         p["uuid"], p["uuid_from"] = _idn(identity.parse, m["uuid"], "uuid"), "stored"
-    elif frozen and frozen.get(""):
-        p["uuid"], p["uuid_from"] = frozen[""], "frozen"
-    else:   # (made before UUIDs: legacy, the next release only, §12 D5)
-        p["uuid"], p["uuid_from"] = _idn(identity.migrate_hodmod, p["id"], p["author"]), "migrated"
+    else:   # (made before UUIDs: not read since 2026-12-06; the author writes the UUID in, identity.py --migrate)
+        raise PatchError("mod %s has no uuid: a .hodmod without a \"uuid\" no longer loads (it was made for an older "
+                         "version of the tools). Add one to hodmod.json: `identity.py --migrate <file>` prints the "
+                         "uuid the old rules gave it (the mod keeps its identity), `identity.py --mint` makes a new "
+                         "one" % identity._show(p["id"]))
     p["made_with"] = version.read_made_with(m.get("made_with"))   # (None for mods from before it was written)
     p["online"] = m.get("online", "same-set")
     if p["online"] not in ("same-set", "local-only", "safe"):

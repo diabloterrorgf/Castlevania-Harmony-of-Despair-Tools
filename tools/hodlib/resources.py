@@ -37,7 +37,7 @@ of its body (PRG and CHR, the iNES header not counted, dumps.NesRom), and its ga
 gives a known release by that body (NES-CV1-USA ...); its files are taken by {offset, size} in the body. A PC-98 hard-disk image (pc98-hdi) has no game code: its accept
 entries are told apart by their files' sha256 alone; their game_code is the name the recipes use for the game
 (romart/romsound "PC98-RUSTY"), and "folder" (optional) is where that release keeps the game on the disk: every path
-of the variant, its checks' and the files' "get", is under it (Rusty's Japanese disk has RUSTY\, the English one the
+of the variant, its checks' and the files' "get", is under it (Rusty's Japanese disk has RUSTY\\, the English one the
 root). A DxLib game's folder (dxlib-game: the player picks its .exe) has no game code either: its accept entries are
 told apart by their files' sha256 (the program, say), their game_code is the recipes' name for the game
 (romart "RKS-STEAM"), and a path goes on into the game's archives ("data/graphic/player.dat/player00.bmp",

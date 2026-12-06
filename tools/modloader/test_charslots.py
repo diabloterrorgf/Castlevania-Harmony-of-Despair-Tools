@@ -116,7 +116,7 @@ def test_block():
     m = manifest("hero", [char(U(1))])
     del m["uuid"]
     del m["packages"][0]["uuid"]
-    raises(lambda: patch(m), "a mod without a uuid has no characters", "has a uuid")
+    raises(lambda: patch(m), "a mod without a uuid has no characters", "has no uuid")
     raises(lambda: patch({"format": "hodmod", "format_version": 1, "id": "x", "uuid": U(5), "needs": ["card-icon"],
                           "characters": [char(U(1))]}), "characters without packages", "needs packages")
     raises(lambda: patch(manifest("hero", [char(U(1), slot=13)])), "an unknown key", "'slot'")

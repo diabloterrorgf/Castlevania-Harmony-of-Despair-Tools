@@ -311,6 +311,36 @@ def bundled_licenses():
         raise SystemExit("license files not found for: %s" % ", ".join(missing))
 
 
+def ship_steam_dll(tools):
+    """Put Valve's steam_api64.dll (SDK redistributable_bin\\win64) in tools/modloader/steam/, where steamapi.find_dll
+    looks. The SDK Access Agreement 1.1(b) allows distributing the redistributable_bin files with our software.
+    Source: steamworks_sdk_165.zip in the repo root (gitignored), else a copy in tools/modloader/loader_data/steam."""
+    import io
+    name = "steam_api64.dll"
+    data = None
+    sdk = os.path.join(ROOT, "steamworks_sdk_165.zip")
+    if os.path.isfile(sdk):
+        try:
+            with zipfile.ZipFile(sdk) as z:
+                data = z.read("sdk/redistributable_bin/win64/" + name)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            data = None
+    if data is None:
+        p = os.path.join(TOOLS, "modloader", "loader_data", "steam", name)
+        if os.path.isfile(p):
+            with open(p, "rb") as f:
+                data = f.read()
+    if not data or data[:2] != b"MZ":
+        raise SystemExit("steam_api64.dll not found: put steamworks_sdk_165.zip in the repo root (the Online button needs it)")
+    out = os.path.join(tools, "modloader", "steam")
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, name), "wb") as f:
+        f.write(data)
+    with io.open(os.path.join(out, "README.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("steam_api64.dll is Valve's Steamworks SDK redistributable (SDK 1.65), shipped under the Steamworks SDK\n"
+                "Access Agreement. The Mod Loader's Online button uses it to play over Steam. It is unchanged.\n")
+
+
 def main():
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
@@ -349,6 +379,7 @@ def main():
         sys.path.insert(0, TOOLS)
     from hodlib import proxyrelease   # (the HoD proxy it ships holds no mod-specific code: HOD_RETIRED_NATHAN, user
     proxyrelease.check_file(os.path.join(tools, "bin", "hodproxy", "dxgi.dll"))   # 2026-12-01)
+    ship_steam_dll(tools)   # (the Steam tunnel's Online button needs it; Valve's SDK agreement 1.1(b), user 2026-12-06)
     dana = proxyrelease.dana_files(tools, TOOLS)
     if compiled:   # (the program's own module list, from Nuitka's report: tools/build_exe.py)
         if "modules" not in built:

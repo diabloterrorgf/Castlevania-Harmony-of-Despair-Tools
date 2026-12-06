@@ -151,26 +151,61 @@ def test_scan():
         for s in ch["states"]:
             for x in (s.get("scan") or {}).get("sounds", []):
                 check(x.get("kind") in ("se", "voice") and x.get("in") in ("enter", "update", "swing")
-                      and sum(f in x for f in ("id", "ids", "by", "computed")) == 1, "%s state %s sound %r" % (k, s["id"], x))
+                      and sum(f in x for f in ("id", "ids", "by", "cases", "computed")) == 1, "%s state %s sound %r" % (k, s["id"], x))
+                check("computed" not in x, "%s state %s: a sound left computed %r" % (k, s["id"], x))
     st = {s["id"]: s for s in d["characters"]["soma"]["states"]}
-    cm = st[23]["scan"]["class_motions"]
-    check(cm["2"] == [97, 101] and cm["9"] == [145] and cm["17"] == [187, 191] and cm["18"] == [139],
-          "Soma's ground attack by weapon class (the RE doc's table) %r" % cm)
+    pk = lambda m, r=None: [dict({"motion": m}, **({"recovery": r} if r else {}))]   # noqa: E731
+    cm = st[23]["scan"]["weapon_motions"]["class"]
+    check(cm["2"] == pk(97, 101) and cm["9"] == pk(145) and cm["17"] == pk(187, 191) and cm["18"] == pk(139)
+          and cm["10"] == pk(163, 167), "Soma's ground attack by weapon class (the RE doc's table) %r" % cm)
+    check(st[23]["scan"]["weapon_motions"]["index"]["67"] == [[[12], [{"motion": 2, "then": "0x119C0"}]]],
+          "Soma's Throwing Sickle (67): the thrown weapon's set-up %r" % st[23]["scan"]["weapon_motions"]["index"].get("67"))
+    al = {s["id"]: s for s in d["characters"]["alucard"]["states"]}
+    aw = al[23]["scan"]["weapon_motions"]
+    check(aw["class"]["4"] == pk(121, 125) and aw["class"]["17"] == pk(163, 167)
+          and aw["index"]["75"][0][1] == pk(73, 77) and aw["index"]["115"] == [[[3, 4, 5, 6, 7, 8, 11, 15],
+                                                                                 [{"motion": 223, "recovery": 125, "then": "0x1C9E8"}]]],
+          "Alucard's ground swing: sword 121/125, else 163/167, index cases %r" % aw)
+    check(C.swing_picks(aw, 75, 20) == pk(73, 77) and C.swing_picks(aw, 16, 4) == pk(121, 125)
+          and C.swing_picks(aw, 57, 10) == [{"motion": 215, "then": "0x12098"}] and C.swing_picks(aw, 52, 10) == pk(163, 167)
+          and C.swing_picks(None, 1, 1) == [], "swing_picks: the index's case, else the class's")
+    check([g["motion"] for g in al[25]["scan"]["weapon_motions"]["class"]["4"]] == [123, 124, 130],
+          "Alucard's air sword swing: 123, or 124/130 (helper 0x12AC8)")
     sk = st[22]["scan"]["sounds"]
     check({"kind": "voice", "in": "enter", "id": 3} in [{k: x[k] for k in ("kind", "in", "id") if k in x} for x in sk],
           "Soma's jump kick voice 3 (entry 287 answers 3) %r" % sk)
+    # the code's sound picks (design 9.2): the Dual Crush voices, constant params of entry 279, far constants
+    snd = lambda k, sid: [x for x in d["characters"][k]["states"] if x["id"] == sid][0]["scan"]["sounds"]   # noqa: E731
+    for k in ("soma", "alucard", "simon", "axearmor"):
+        c34 = [x for x in snd(k, 34) if "cases" in x]
+        own = {"soma": 82, "alucard": 83}.get(k)
+        ids = [i for i, w in c34[0]["cases"]] if c34 else []
+        check(28 in ids and 29 in ids and 82 + (k == "soma") in ids and (own is None or own not in ids),
+              "%s Dual Crush start voice: partner names 82+, else 28/29 %r" % (k, ids))
+        c36 = [x for x in snd(k, 36) if "cases" in x]
+        check(c36 and [i for i, w in c36[0]["cases"]] == [18, 19, 20, 21, 22, 23, 24, 25, 27]
+              and "0x29C" in c36[0]["cases_by"], "%s Dual Crush voices by ctrl+0x29C %r" % (k, c36))
+    check({"kind": "voice", "in": "enter", "id": 36, "entry": 279, "attack_kind": 10, "param": 4} in snd("jonathan", 37),
+          "Jonathan's command special 1: entry 279 (10, 4) = voice 36 %r" % snd("jonathan", 37))
+    check({"kind": "se", "in": "update", "id": 1} in snd("julius", 41), "Julius 41: SE 1 (li r4 27 back) %r" % snd("julius", 41))
+    check(any(x.get("attack_kind") == 6 and x.get("by") == {"32": [0], "33": [1], "34": [2], "35": [3]}
+              for x in snd("shanoa", 23)), "Shanoa's ground attack voice by glyph (entry 279 kind 6) %r" % snd("shanoa", 23))
     check(d["characters"]["soma"]["scan"]["swing_se"] == {"plays": "except", "except": [17, 67, 69, 71, 72, 76]}
           and d["characters"]["maria"]["scan"]["swing_se"] == {"plays": "none"}, "swing SE rules (entry 263)")
     # the page's form
     voices = {1: "VX_A", 2: "VX_B", 3: "VX_C"}
     out = C.code_sounds({"sounds": [{"kind": "voice", "in": "enter", "ids": [1, 2], "pick": "rand%2", "chance": 30},
                                     {"kind": "voice", "in": "update", "by": {"3": [5, 6]}},
-                                    {"kind": "se", "in": "enter", "computed": "the module's code"}]}, voices)
+                                    {"kind": "se", "in": "enter", "computed": "the module's code"},
+                                    {"kind": "voice", "in": "enter", "cases": [[1, "partner Soma"], [3, "else"]],
+                                     "cases_by": "the partner"}]}, voices)
     check(out[0]["choices"] == [{"id": 1, "cue": "VX_A"}, {"id": 2, "cue": "VX_B"}] and out[0]["chance"] == 30
           and out[0]["when"] == "enter" and out[0]["bank"] == "@voice", "code_sounds random list %r" % out[0])
     check(out[1]["when"] == "during" and out[1]["choices"] == [{"id": 3, "cue": "VX_C", "params": [5, 6]}],
           "code_sounds by param %r" % out[1])
     check(out[2]["bank"] == "@se" and out[2]["choices"] == [] and out[2]["computed"], "code_sounds computed %r" % out[2])
+    check(out[3]["choices"] == [{"id": 1, "cue": "VX_A", "note": "partner Soma"}, {"id": 3, "cue": "VX_C", "note": "else"}]
+          and out[3]["by"] == "the partner", "code_sounds cases %r" % out[3])
 
 
 def test_weapons():
@@ -178,7 +213,9 @@ def test_weapons():
           and C.weapon_art_path(2, 8, 0x1A) == "data/opd/weapon/ar/P_ARSW1A.OPD"
           and C.weapon_art_path(6, 19, 11) == "data/opd/weapon/wp/p_rap0b.opd"
           and C.weapon_art_path(1, 9, 103) == "data/opd/weapon/wp/p_wp67.opd", "weapon art paths (exe 8246CA28)")
-    check(C.weapons("nobody") == [] and C.weapons("mod:x") == [], "no weapons for unknown / custom keys")
+    check(C.weapons("nobody") == [], "no weapons for an unknown key")
+    check(C._sprite_ids(0xFFADADAD) == [0xAD] and C._sprite_ids(0xFFA07679) == [0x79, 0x76, 0xA0],
+          "sprite ids: low byte first, each once")
     ws = C.weapons("soma")
     if not ws:
         print("skip: weapons (the game's files are not set up)")
@@ -204,7 +241,11 @@ def test_weapons():
     st = {s["id"]: s for s in d["states"]}
     check(any(c["cue"] == "SE_PL_JUMP_KICK" for x in st[22]["code_sounds"] for c in x["choices"]),
           "Soma's jump kick SE resolved %r" % st[22]["code_sounds"])
-    check(st[23].get("class_motions", {}).get("9") == [145], "Soma's class motions in the page data")
+    check(st[23].get("weapon_motions", {}).get("class", {}).get("9") == [{"motion": 145}], "Soma's weapon motions in the page data")
+    check(by[0]["swing"]["23"] == [{"motion": 145}], "Death Scythe's ground swing %r" % by[0].get("swing"))
+    aw = {w["index"]: w for w in C.weapons("alucard")}
+    if 75 in aw and aw[75]["class"] == 20:
+        check(aw[75]["swing"]["23"] == [{"motion": 73, "recovery": 77}], "Alucard's Tonfa (75) %r" % aw[75]["swing"])
 
 
 def test_sheet(sp):
@@ -296,11 +337,32 @@ def test_custom():
                            "assets": {"sounds": [{"id": "voice", "bank": "data/sound/vx_nin.xsb"}]},
                            "characters": {"ninja": {"character": "1" * 32, "host": "simon", "scripts": ["ninja"],
                                                     "motions": "motions", "states": ["dash", "slide", "ghost"]}}}}
+        # its weapon (design 9.1): a package row from Simon's template with the mod's own sprite (carried), a utility
+        # row, the mod's names; an overlay opening Simon's DLC row for the seat with his sprites copied
+        wp = C._game_path(15, "data/opd/weapon/wp/p_wpaa.opd")
+        m["packages"].append({"id": "ninja2", "make": {
+            "data/item/weaponset_dlc17.dat": {"kind": "table-row", "params": {
+                "from": {"host": "simon"}, "seat": 13, "first": 147, "utility": 1, "sprites": 0xFFFFFFF0}},
+            "data/text/textres17_en.txrc": {"kind": "text-bank", "params": {"lang": "en", "groups": 17, "strings": [
+                [0, {"text": "Ninja Blade"}], [1, {"text": "A blade."}], [0, {"text": "Smoke"}]]}}}})
+        m["overlays"] = [{"id": "equip-bits-weaponset-dlc15", "target": "dlc:15/data/item/weaponset_dlc15.dat",
+                          "build": {"kind": "table-bits", "params": {
+                              "magic": "WEPN", "version": 3, "size": 150, "offset": 56, "type": "u32", "test": 0x200,
+                              "set": {"character": "1" * 32, "as": "bit"},
+                              "copy": {"from": 120, "base": 84, "index": {"character": "1" * 32, "as": "index"}}}}}]
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
             z.writestr("hodmod.json", json.dumps(m))
             z.writestr("files/behaviour/ninja.lua", lua)
             z.writestr("files/behaviour/motions.json", json.dumps(motions))
+            body = C._game_path(15, "data/opd/player/simon/p_simon.opd")
+            if body:   # (a package's own body art, dict-form make: files/packages/<id>/data/opd/player/...)
+                z.write(body, "files/packages/ninja2/data/opd/player/ch/p_body.opd")
+            if wp:   # (the carried sprite: Simon's whip under the name the seat asks for, its page and palette beside)
+                d = os.path.dirname(wp)
+                z.write(wp, "files/packages/ninja2/data/opd/weapon/wp/p_wpf0.opd")
+                for n in ("f_wpaa.csr", "c_wpaa.col"):
+                    z.write(os.path.join(d, n), "files/packages/ninja2/data/opd/weapon/wp/" + n)
         os.makedirs(os.path.join(tmp, "u"))
         os.makedirs(os.path.join(tmp, "b"))
         with open(os.path.join(tmp, "u", "ninja.hodmod"), "wb") as f:
@@ -311,7 +373,16 @@ def test_custom():
         data, png = C.data_for(rows[0]["key"])
         json.dumps(data)
         check(png[:4] == b"\x89PNG", "custom sheet")
-        check("host's own art" in data["character"]["art"], "no carried art: the host's %r" % data["character"]["art"])
+        if body:
+            check(data["character"]["art"].startswith("files/packages/ninja2/data/opd/player/ch/p_body.opd"),
+                  "the package's carried body art %r" % data["character"]["art"])
+        else:
+            check("host's own art" in data["character"]["art"], "no carried art: the host's %r" % data["character"]["art"])
+        tg = C._mod_targets(m, ["files/packages/ninja2/data/opd/player/ch/p_body.opd", "files/packages/ninja2/",
+                                "files/other.txt"])
+        check(tg == {"data/sound/vx_nin.xsb": "files/sound/vx_nin.xsb",
+                     "data/opd/player/ch/p_body.opd": "files/packages/ninja2/data/opd/player/ch/p_body.opd"},
+              "mod targets: a package's own files and the list-form make %r" % tg)
         mot = {x["id"]: x for x in data["motions"]}
         check(mot[free[0]]["name"] == "dash_start" and mot[free[0]]["anim"] == 3 and mot[free[0]]["source"] == "named",
               "named motion on the first free id")
@@ -329,6 +400,54 @@ def test_custom():
         check(sc[0]["boxes"] and sc[0]["sounds"], "script boxes and sounds")
         check(any(s["kind"] == "native" and s.get("host") for s in data["states"]), "host states listed")
         check(data["mod_banks"] == ["voice"], "mod sound banks")
+        if wp:
+            ws = {w["index"]: w for w in C.weapons(rows[0]["key"])}
+            sim = {w["index"]: w for w in C.weapons("simon")}
+            w = ws.get(147)
+            check(w and w["name"] == "Ninja Blade" and w["class"] == sim[143]["class"] and w["package"] == 17
+                  and w["art"] == [{"sprite": 0xF0, "path": "data/opd/weapon/wp/p_wpf0.opd", "ok": True,
+                                    "src": {"mod": "files/packages/ninja2/data/opd/weapon/wp/p_wpf0.opd"},
+                                    "from": "the mod's own file"}]
+                  and w["swing"] == sim[143]["swing"] and "code_index" not in w, "the package's weapon row %r" % w)
+            check(ws.get(148, {}).get("name") == "Smoke" and ws[148]["class"] is None and not ws[148]["art"],
+                  "the utility row %r" % ws.get(148))
+            o = ws.get(143)
+            check(o and [a["sprite"] for a in o["art"]] == [a["sprite"] for a in sim[143]["art"]]
+                  and all(a["ok"] for a in o["art"]) and "overlay" in o["note"], "the overlay's opened row %r" % o)
+            wd, wpng = C.weapon_data(rows[0]["key"], 147, 0)
+            check(wpng[:4] == b"\x89PNG" and wd["frames"] and wd["anims"], "the carried weapon sprite's sheet")
+            # host-weapon-art (no carried file): the template's art under the published name; own_weapon patches
+            sh = C.template("shanoa")
+            mod = {"src": "u:none", "local": "x", "host": "shanoa", "entry": {"character": "2" * 32},
+                   "manifest": {"characters": [{"uuid": "2" * 32, "seat": 13}], "packages": [{"id": "p", "make": {
+                       "data/item/weaponset_dlc17.dat": {"kind": "table-row", "params": {
+                           "from": {"host": "shanoa"}, "seat": 13, "first": 151}},
+                       "data/opd/weapon/wp/": {"kind": "host-weapon-art", "params": {"host": "shanoa"}}}}]}}
+            sw = {w["index"]: w for w in C.custom_weapons(mod)}
+            s15 = {w["index"]: w for w in C.weapons("shanoa")}.get(15)
+            x = sw.get(151)
+            if s15 and x:
+                check(x["code_index"] == C._num_of(sh["equipment"]["weapon"]["index"]) == 15
+                      and x["swing"] == s15["swing"] and x["swing_left"] == s15["swing_left"]
+                      and x["art"][0]["path"] == "data/opd/weapon/wp/p_wp0b.opd" and x["art"][0]["ok"]
+                      and x["art"][0]["src"] == {"game": [None, "data/opd/weapon/wp/p_rap0b.opd"]},
+                      "Shanoa's seat weapon: her Confodere's swing, p_rap0b published as p_wp0b %r" % x)
+                # the base weaponset overlay with skip [15] (design §12l): the seat's opened rows lack base 15
+                ov = {"target": "data/player/weaponset.dat", "build": {"kind": "table-bits", "params": {
+                    "magic": "WEPN", "version": 3, "size": 150, "offset": 0x38, "type": "u32", "test": 0x20,
+                    "set": {"character": "2" * 32, "as": "bit"}, "skip": [15],
+                    "copy": {"from": 0x68, "base": 0x54, "index": {"character": "2" * 32, "as": "index"}}}}}
+                mod2 = dict(mod, manifest=dict(mod["manifest"], overlays=[ov]))
+                opened = sorted(w["index"] for w in C.custom_weapons(mod2) if "overlay" in (w.get("note") or ""))
+                ov["build"]["params"].pop("skip")
+                before = sorted(w["index"] for w in C.custom_weapons(mod2) if "overlay" in (w.get("note") or ""))
+                check(opened == [121, 133, 134] and before == [15, 121, 133, 134],
+                      "Shanoa's base weaponset overlay: skip [15] leaves her base Confodere closed %r / %r" % (
+                          opened, before))
+            else:
+                print("skip: a Shanoa host's weapon (her files are not installed)")
+        else:
+            print("skip: a custom character's weapons (DLC 15's whip art is not installed)")
         try:
             C.sound_wav(rows[0]["key"], "voice", "VX_NIN_DASH")
             check(False, "a bank the mod doesn't carry plays")

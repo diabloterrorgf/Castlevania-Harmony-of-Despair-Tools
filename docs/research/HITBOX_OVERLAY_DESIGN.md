@@ -39,6 +39,8 @@ installed only when a loaded mod's Lua names `collision_boxes` (as `enemy_boxes`
   "enemy" | "other"}` in stage pixels (y down, as `p.x`/`p.y`). Read from the game's live requests, never re-derived.
   `flags` is the raw request word (WASM_LOADTIME_COMPILE §15.2: 0x1 body, 0x2 attack, 0x8 hittable, 0x10 guard, bits
   30-31 the side); the census that names every kind is still owed, so the roles are the script's choice.
+  A player's box 0 changed by `hod.hurtbox` (spec "v0.48: `hod.hurtbox`") shows as modded: its row (823C4C40
+  order 6) rewrites the shape before the capture rows (95 / 96) read it.
   **Cost:** the two hook rows run inside the collision lock and do one atomic load when nobody asked; a call arms the
   capture for 0.5 s (a script that stops asking stops the copying). Armed: bounds read from the shape (no game call),
   one record append under a leaf SRW lock. Two buffers flip on the engine's frame mark (`g_frame_no`).

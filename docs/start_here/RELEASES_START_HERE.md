@@ -1,12 +1,14 @@
 # Releases and release fixes: start here
 
-**Status 2026-12-05 ~23:00 KST: latest published release is 0.8.0-SUPERALPHA** (GitHub `v0.8.0-SUPERALPHA`, prerelease;
-snapshot 0c7f135; planned as 0.7.4, the user named it 0.8.0). Branch `release/0.8.0-superalpha` 76e7557d (worktree
-`work/release074`, junctions inside); main was fast-forwarded to it. Proxy md5 6d455549, boot-checked (41 hooks). v0.7.2
-stays on GitHub. Owed: two players on two PCs online. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
+**Status 2026-12-06 ~04:40 KST: latest published release is 0.8.1-SUPERALPHA** (GitHub `v0.8.1-SUPERALPHA`, prerelease;
+snapshot dcfeae1; assets zip, 7z and `HoD-Editor-0.8.1-SUPERALPHA-update-over-0.8.0.zip`). Branch
+`release/0.8.1-superalpha` 3d6a9678 (worktree `work/release081`, junctions inside). Proxy md5 909112a7 (game-checked by
+the gabriel session, unchanged since 5101c434). Owed: two players on two PCs online. The instance roster-rows fix
+(2319b365) passed its game check (3e73242a); notes on GitHub updated. v0.7.2 stays on GitHub. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
 A new release needs a new OK from the user.
+Test status of every feature once called untested: `docs/research/TEST_STATUS_INDEX.md` (check it before re-testing).
 
-History: RELEASES_HISTORY.md (old status, handover, releases table 0.5.1-0.8.0, what was wrong in 0.5.x, not-tested list, release gate 2026-12-01).
+History: RELEASES_HISTORY.md (old status, handover, releases table 0.5.1-0.8.1, what was wrong in 0.5.x, not-tested list, release gate 2026-12-01).
 
 **2026-12-02: Dana's five mods no longer ship** (the user: fixes go to Dana as pull requests). From the next release: make_package refuses them and make_github_release no longer strips them; built into
 `tools/dana_mods/` (never packaged); players add Dana's release; `hodlib/shippedmods.py` `FORMER` gives those files
@@ -29,7 +31,7 @@ needs `work\wamr_build_2.4.6\wamrc.exe` (built by `tools\hodproxy\behaviour\wamr
 worktree the main checkout's is found, or pass `--wamrc`) and fills `tools\bin\wamr`; `make_package.py` stops without
 it. The rebuilt proxy needs its boot check. WASM_LOADTIME_COMPILE.md section 12.
 
-**Engine tests not in git:** `work/behaviour_dev/test_bh_game/char/api.cpp`, `build_events.cmd` and
+**Engine tests not in git:** `tools/hodproxy/tests/harness/test_bh_game/char/api.cpp`, `build_events.cmd` and
 `wasm_test/defmod.c` (test_bh_timing's module) are only on disk (gitignored `/work`): copy them into a
 review export (the 0.7.2 review did).
 
@@ -45,14 +47,18 @@ in with a private index; main's CHANGELOG keeps `## Unreleased` on top and gets 
 
 ## Open tasks
 
-- **Known minors:** an installed package that ships `data/item/icon/iconNN_*.dds` hides the base-sheet card icon
-  without a note; ~15 rarely used mlscv symbols (∞ ≠ ≤ ≥ ...) move cells and lose a little smoothing;
-  `resrecipes.code_hash` keys by file names only in the compiled program (raise `resrecipes.VERSION` when a converter
-  changes: now 2, for the seat-aware outputs of 499a1fb); ~~`status()` refuses a broken install that still has a placed
+- **Known minors** (all open bugs and limits: `docs/research/proxy_notes/KNOWN_BUGS.md`): ~~an installed package that ships `data/item/icon/iconNN_*.dds` hides the base-sheet card icon
+  without a note~~ (note exists since bd256f47, test added 2026-12-06); ~15 rarely used mlscv symbols (∞ ≠ ≤ ≥ ...)
+  move cells and lose a little smoothing; ~~`resrecipes.code_hash` keys by file names only in the compiled
+  program~~ (fixed 2026-12-06: build_exe writes `code_hash.txt` next to hodtools.exe, code_hash() reads it); ~~`status()` refuses a broken install that still has a placed
   library~~ (fixed 2026-11-30).
 - **Given to other sessions:** the item icon-sheet merge must be a capability of the Lua/WebAssembly behaviour API
-  (user: "make sure the new LUA/WebAssembly version can and does it"); Nathan's CotM card icon can use `item_icons`
-  (Dana used cell 80).
+  (user: "make sure the new LUA/WebAssembly version can and does it"; not re-checked 2026-12-06, carried in
+  `docs/research/proxy_notes/KNOWN_BUGS.md` "Open design items"); ~~Nathan's CotM card icon can use `item_icons`~~
+  (done: `rom-icon` `AAME`, game-tested, CHANGELOG "Item icons from Circle of the Moon and Rusty").
+- **Release drafts:** the 0.7.3 `docs/release_drafts/*_NEXT.md` (notes, Discord text, the 0.7.0-0.7.3 review) were
+  retired 2026-12-06 (git: `git show 8cbbef5a:docs/release_drafts/<file>`); the review's 3 MAJORs were fixed before
+  0.7.3 (97f9d50, 18a74f2, d252657). Start the next notes from the previous release's GitHub notes and CHANGELOG.
 
 ## How a release is made (works)
 

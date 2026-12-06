@@ -82,6 +82,12 @@ TYPES = {"i32": 0, "u32": 1, "u8": 2, "f32": 3}
 ACCESS = {"read": 0, "owner_write": 1}
 
 
+# TryHurt's setState call (ctrl vtable entry 86, vt+344): the words at TryHurt + these offsets, in every template's
+# plain image (and the TU2 recompiles: the same code); the call returns to TryHurt + TRYHURT_RET (charhost.h kTryHurtRet)
+TRYHURT_CALL_WORDS = {0x4C: 0x816B0158, 0x50: 0x7D6903A6, 0x54: 0x4E800421}
+TRYHURT_RET = 0x58
+
+
 def num(v):
     return T.num(v)
 
@@ -203,8 +209,15 @@ def one(name):
     rows.append("   {0x%X, %d, 0x%016XULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)" % (
         sa if sa else (0, 0, 0)))
     sites = [num(x["lr"]) for x in t.get("base_id_sites", [])]   # (template.validate checked them: <= 16, exe code)
-    rows.append("   %d, %d, {%s}}, // base_id_sites: the module's id, answered at these exe return addresses" % (
+    rows.append("   %d, %d, {%s}, // base_id_sites: the module's id, answered at these exe return addresses" % (
         num(m["character_id"]), len(sites), ", ".join("0x%08X" % a for a in sites) or "0"))
+    # (hurt_react: TryHurt's one setState call, ctrl vtable entry 86 at TryHurt+0x54, returns to TryHurt+0x58; the
+    #  recompiled bctrl sets ctx.lr to the module's own address, so the thunk also matches recomp_base + that rva)
+    th = sigs["tryhurt"][0]
+    if [u32(image, th + o) for o in TRYHURT_CALL_WORDS] != list(TRYHURT_CALL_WORDS.values()):
+        raise SystemExit("%s: TryHurt's setState call is not `lwz r11,344(r11); mtctr r11; bctrl` at +0x4C" % name)
+    rows.append("   0x%08X}, // recomp_base: the module's image base (TryHurt's setState call returns to %s+0x%X)" % (
+        num(m["image_base"]), "TryHurt", TRYHURT_RET))
     return name, fields, offs, rows, free
 
 

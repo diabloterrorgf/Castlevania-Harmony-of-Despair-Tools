@@ -129,8 +129,9 @@ MAX_LABEL_TEXT = 24
 FRAME_REF_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}/[a-z0-9_]{1,40}\Z")   # ("<overlay id>/<value key>")
 
 # Mod ids a chapter's needs_hodmods may name for another (the feature id "hidden-warp" of Enhanced Level Editor Features,
-# written by levels built since 2026-11-29): the needs check reads them as that mod.
-NEED_ALIASES = {"hidden-warp": "collision-shapes"}
+# written by levels built since 2026-11-29; "time-limit" and "music-zones", the game mods Custom time limit and Music
+# zones, folded into it 2026-12-06: stagetime.LEGACY_ID, musiczones.LEGACY_ID): the needs check reads them as that mod.
+NEED_ALIASES = {"hidden-warp": "collision-shapes", "time-limit": "collision-shapes", "music-zones": "collision-shapes"}
 LEGACY_FEATURES = ("collision-shapes", "hidden-warp")   # (the old proxy features a manifest may still name: one release)
 LEGACY_MOD = "collision-shapes"
 

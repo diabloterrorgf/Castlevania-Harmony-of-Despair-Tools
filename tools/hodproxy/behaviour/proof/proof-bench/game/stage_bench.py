@@ -1,14 +1,14 @@
 """Stages the proof-bench mods for a game run (never launches the game).
 
-Needs `python -I work/behaviour_dev/bh_proof.py setup` done first (the game copy recomps/wrexxial/game_bhproof with the
-dev proxy, and work/behaviour_dev/out/proof_state.json naming its feature data root). Run it only with the test lock
+Needs `python -I tools/hodproxy/tests/harness/bh_proof.py setup` done first (the game copy recomps/wrexxial/game_bhproof with the
+dev proxy, and tools/hodproxy/tests/harness/out/proof_state.json naming its feature data root). Run it only with the test lock
 held (it writes into that feature data folder, which belongs to the game copy).
 
   python -I stage_bench.py            show what it would do (a dry run: nothing is written)
   python -I stage_bench.py --go [--set key=value ...] [--state PATH]
         copies bench-lua and bench-wasm (and bench-compiled when it has a behaviour.txt) into <root>/behaviour/,
         applies the --set overrides to each settings.json (e.g. --set reps=4 --set window_frames=600), and writes one
-        env file per variant next to the state file: work/behaviour_dev/out/bench_env_<variant>.json (the engine's
+        env file per variant next to the state file: tools/hodproxy/tests/harness/out/bench_env_<variant>.json (the engine's
         feature-data root, the redirects and HOD_BEHAVIOUR=<variant>). Prints the play_chapter command for each.
   --state PATH   another proof_state.json (tests)
   --timing N     also sets HOD_BH_TIMING=N in the env files: the proxy logs each mod's handler CPU per tier every N
@@ -25,7 +25,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROOF_BENCH = os.path.normpath(os.path.join(HERE, ".."))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "..", ".."))
-OUT = os.path.join(ROOT, "work", "behaviour_dev", "out")
+OUT = os.path.join(ROOT, "tools", "hodproxy", "tests", "harness", "out")
 COPY = os.path.join(ROOT, "recomps", "wrexxial", "game_bhproof")
 EXE = os.path.join(COPY, "harmonyrecomp.exe")
 VARIANTS = ("bench-lua", "bench-wasm", "bench-compiled")
@@ -70,7 +70,7 @@ def main():
         else:
             sys.exit(__doc__)
     if not os.path.exists(state_path):
-        sys.exit("no %s: run `python -I work/behaviour_dev/bh_proof.py setup` first" % state_path)
+        sys.exit("no %s: run `python -I tools/hodproxy/tests/harness/bh_proof.py setup` first" % state_path)
     st = json.load(open(state_path))
     beh = os.path.join(st["root"], "behaviour")
     variants = [v for v in VARIANTS if os.path.exists(os.path.join(PROOF_BENCH, v, "behaviour.txt"))]

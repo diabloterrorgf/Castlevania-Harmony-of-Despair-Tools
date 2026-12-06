@@ -125,6 +125,8 @@ class Mods:
                 paths.append((path, in_tools))   # (scan lists it as it can't be read)
                 continue
             sh = rec.get(q.id)
+            if not sh and shippedmods.is_folded(q.id, q.uuid):   # (Custom time limit, Music zones: part of Enhanced
+                continue   # Level Editor Features since 2026-12-06; an old copy, in the tools' folder or added, is left out)
             if not sh and q.id in shippedmods.FORMER:   # (one of Dana's mods, no longer shipped: shippedmods.FORMER)
                 why = shippedmods.former_problem(q.m, q.m["title"])
                 if why and in_tools:
@@ -248,7 +250,12 @@ class Mods:
     def saved(self):
         """{mod id: {"enabled", "options", "order"}} as the player left them."""
         s = self._load("hodmods.json", {})
-        return {k: v for k, v in s.items() if isinstance(k, str) and isinstance(v, dict)}
+        out = {k: v for k, v in s.items() if isinstance(k, str) and isinstance(v, dict)
+               and k not in shippedmods.FOLDED}   # (Custom time limit, Music zones: part of another mod now, dropped)
+        for k, e in shippedmods.FOLDED.items():   # (one of them on: the mod it went into is on too, kept at the next save)
+            if isinstance(s.get(k), dict) and s[k].get("enabled") and not (out.get(e["into"]) or {}).get("enabled"):
+                out[e["into"]] = dict(out.get(e["into"]) or {}, enabled=True)
+        return out
 
     def game_files(self, cfg, saved=None):
         """The game files mods changed on disk before (0.4.1 up to 0.5.5: the loader never writes one now), for the
@@ -507,6 +514,7 @@ class Mods:
                 stack.commit(p.id, res, p.m["title"])
                 on_ids.add(p.uuid)
                 icon_cells[p.uuid] = res["plan"].get("icon_cells") or {}
+            grants = behaviourmod.grants_items(p.m.get("behaviour"), getattr(p, "files", None) or {})
             out.append({"id": p.id, "title": p.m["title"], "summary": p.m["summary"], "author": p.m["author"],
                         "version": p.m["version"], "made_with": p.m.get("made_with"), "online": p.m["online"], "needs": p.m["needs"], "file": path,
                         "builtin": builtin, "enabled": enabled, "options": p.m["options"], "chosen": chosen,
@@ -523,7 +531,10 @@ class Mods:
                         # (works only in a game the Mod Loader's Start or the editor's Play starts: every mod that
                         # changes anything, plain file-replacing ones too, whose files the HoD proxy hands the game)
                         "needs_start": bool(res.get("plan")),
-                        "backup": p.m["backup"], "warning": p.m["warning"],
+                        # (a behaviour mod whose scripts name hod.grant_item: said before it goes on, saves backed up)
+                        "grants_items": grants,
+                        "backup": sorted(set(p.m["backup"]) | ({"saves"} if grants else set())),
+                        "warning": p.m["warning"],
                         # (what the HoD proxy said at the game's last start about this mod's features: hooked on a
                         # game build they were not made for, or left off; the mod stays on either way)
                         "proxy_note": self.proxy_note(cfg.get("exe"), list(fam_feats or []) + (
@@ -1018,6 +1029,9 @@ class Mods:
         if why:                     # request 6; skipped when the tools have no hodluac.exe)
             raise hodmod.PatchError("%s can't be added: %s" % (p.m["title"], why))
         rec = self.shipped()
+        if shippedmods.is_folded(p.id, p.uuid) and not (rec and p.id in rec):
+            raise hodmod.PatchError("%s is part of %s now, which comes with the tools: turn that on instead"
+                                    % (p.m["title"], shippedmods.FOLDED_INTO))
         if rec is not None:
             other = next((i for i, e in sorted(rec.items()) if e["uuid"] == p.uuid and i != p.id), None)
             if other:

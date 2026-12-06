@@ -1,4 +1,4 @@
--- Charlotte: Jonathan's leftover jump kick (built-in mod).
+-- Charlotte: dive kick (built-in mod).
 -- Her module still holds the jump kick every character has (TryJumpKick, state 22), switched off: its "may this
 -- character kick" answer is 0 for her. hod.modifier stat "can_kick" (spec "Equipment moves 2") starts from that 0;
 -- add = 1 lets her kick. Her kick's two motions (45 straight down, 46 diagonal) still name Jonathan's animation

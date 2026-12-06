@@ -536,7 +536,7 @@ def read_hodmusic(path_or_bytes):
             [str(t.get("cue", "")) for t in tracks] != [t["cue"] for t in parsed["tracks"]]:
         raise MusicPackError("damaged pack: its manifest and its music list differ")
     pid = str(man.get("id") or "") if ID_RE.match(str(man.get("id") or "")) else uuid.uuid4().hex[:12]
-    man = dict(man, id=pid, uuid=_pack_uuid(man.get("uuid"), pid),
+    man = dict(man, id=pid, uuid=_pack_uuid(man.get("uuid"), pid), no_uuid=man.get("uuid") is None,
                title=_text(man.get("title") or "Music pack").replace("\n", " ")[:60],
                author=_text(man.get("author") or "")[:60], summary=_text(man.get("summary") or "")[:400],
                tracks=[dict(_clean_track(m), **{k: p[k] for k in ("codec", "rate", "channels", "seconds", "loop", "bytes")})
@@ -558,6 +558,17 @@ def read_hodmusic(path_or_bytes):
 
 def read_manifest(path_or_bytes):
     return read_hodmusic(path_or_bytes)[0]
+
+
+def lacks_uuid(path):
+    """A .hodmusic whose manifest has no "uuid" (made before UUIDs: still read, legacy): its manifest only, not its
+    banks (the Music tab's exports list asks for each file). False for a file that can't be read."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            man = safejson.loads(_zip_read(z, "manifest.json", 1 << 20).decode("utf-8"))
+        return isinstance(man, dict) and man.get("uuid") is None
+    except Exception:  # noqa: BLE001  (a damaged pack: the Mod Loader says why)
+        return False
 
 
 def _read_recipe(man):
@@ -586,7 +597,7 @@ def _read_recipe(man):
          "author": _text(man.get("author") or "")[:60], "summary": _text(man.get("summary") or "")[:400],
          "created": _text(man.get("created") or "")[:20], "made_with": man.get("made_with"),
          "tracks": out, "recipe": recipe, "rom": {"code": code, "name": romsound.ROMS[code]["name"]},
-         "soundtrack": True}
+         "soundtrack": True, "no_uuid": man.get("uuid") is None}
     if "forked_from" in man and _fork_note(man["forked_from"]):
         m["forked_from"] = _fork_note(man["forked_from"])
     m["cues"] = [t["cue"] for t in out]

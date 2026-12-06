@@ -110,6 +110,8 @@ try:
     ok("hidden-warp is optional for its mod (an older proxy: Extended collision still runs)",
        "hidden-warp" in hodmod.OPTIONAL_FEATURES and hodmod.proxy_checked("hidden-warp"))
     ok("chapters may need only known game mods", set(chapterpack.NEEDABLE_HODMODS) == {"collision-shapes", "hidden-warp", "time-limit", "music-zones"})
+    ok("the folded game mods' ids mean Enhanced Level Editor Features",
+       all(chapterpack.HIDDEN_WARP_ALIAS[h] == "collision-shapes" for h in ("hidden-warp", "time-limit", "music-zones")))
 
     # the built-in game mod
     mod = os.path.join(TOOLS, "modloader", "mods", "collision-shapes.hodmod")
@@ -118,8 +120,8 @@ try:
     # features version 5/6 is checked below from collision_shapes_manifest(kinds_markup=False))
     from hodlib import kinds
     bh = pm.m.get("behaviour") or {}
-    ok("collision-shapes.hodmod parses: version 10, engine kinds and the boots, no writes",
-       pm.m["version"] == 10 and {f["id"] for f in pm.m["features"]} == {"behaviour", "kinds"}
+    ok("collision-shapes.hodmod parses: version 11, engine kinds and the boots, no writes",
+       pm.m["version"] == 11 and {f["id"] for f in pm.m["features"]} == {"behaviour", "kinds"}
        and not {"collision-shapes", "hidden-warp"} & set(pm.m["needs"])
        and pm.m["groups"] == [] and pm.m["title"] == "Enhanced Level Editor Features"
        and len(pm.m["item_slots"]) == 2 and "kinds" in bh
@@ -180,10 +182,24 @@ try:
             "build": {"kind": "item-icon-art", "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS,
                       "output": "icon00_item.dds"}, "expect_sha256": "0" * 64, "sha256": "1" * 64}
     jb_files = make_hodmods.jump_boots_files()
-    ok("the default build is engine kinds (version 10)",
-       make_hodmods.collision_shapes_manifest(icon)["version"] == 10 and make_hodmods.KINDS_IN_MOD is True
+    ok("the default build is engine kinds (version 11)",
+       make_hodmods.collision_shapes_manifest(icon)["version"] == 11 and make_hodmods.KINDS_IN_MOD is True
        and make_hodmods.JUMP_BOOTS_IN_MOD is True)
     base = make_hodmods.collision_shapes_manifest(icon, False)   # (the features build, version 6)
+    base["uuid"] = "11111111-1111-4111-8111-111111111111"
+    for _i, _s in enumerate(base.get("item_slots") or []):
+        _s["uuid"] = "2222222%d-2222-4222-8222-222222222222" % _i
+    for _i, _s in enumerate(base.get("packages") or []):
+        _s["uuid"] = "3333333%d-3333-4333-8333-333333333333" % _i
+    _byid = {s["id"]: s["uuid"] for s in base.get("item_slots") or []}
+
+    def _toux(v):   # item references by id -> by uuid (a mod with a uuid names items by uuid)
+        if isinstance(v, dict):
+            if isinstance(v.get("item"), str) and v["item"] in _byid:
+                v = dict(v, item=_byid[v["item"]])
+            return {k: _toux(x) for k, x in v.items()}
+        return [_toux(x) for x in v] if isinstance(v, list) else v
+    base = _toux(base)
     try:
         hodmod.build_patch(base, jb_files)
         ok("the mod as built is accepted", True)

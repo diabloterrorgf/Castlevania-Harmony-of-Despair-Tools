@@ -98,8 +98,16 @@
     row(26).click();
     ok('hurt: 1 of 3 voices at random', /1 of 3 at random/.test($('cv-state-sounds').textContent) && (CV.D.states.find((s) => s.id === 26).code_sounds[0].choices.length === 3));
     row(23).click();
-    ok('ground attack: motions by weapon class', /Motions by weapon class/.test($('cv-info').textContent) && /axe 9 → 145/.test($('cv-info').textContent), $('cv-info').textContent.slice(0, 200));
+    ok('ground attack: the weapon swing by class', /Weapon swing \(from the state's code\)/.test($('cv-info').textContent) && /axe 9 → motion 145/.test($('cv-info').textContent), $('cv-info').textContent.slice(0, 300));
     ok('ground attack: a 30% chance voice', /30% chance/.test($('cv-state-sounds').textContent));
+    // the Dual Crush voices (design 9.2): the partner's name, else START/ANSWER_WAZA; then one by ctrl+0x29C
+    row(34).click();
+    ok('Dual Crush start: a voice per partner', /partner Alucard/.test($('cv-state-sounds').textContent) && /no other partner/.test($('cv-state-sounds').textContent)
+      && !/not read/.test($('cv-state-sounds').textContent), $('cv-state-sounds').textContent.slice(0, 200));
+    const p1 = CV.played.length;
+    row(36).click();
+    ok('Dual Crush voices by ctrl+0x29C: listed, played only from their buttons', /ctrl\+0x29C = 8/.test($('cv-state-sounds').textContent)
+      && !CV.played.slice(p1).some((x) => x.startsWith('@voice:')), CV.played.slice(p1));
     // weapons (design 9.1)
     ok('the weapon bar lists Soma\'s weapons', !$('cv-wbar').classList.contains('hidden') && $('cv-weapon').options.length > 20, $('cv-weapon').options.length);
     const wi = CV.W.list.findIndex((w) => w.class === 9 && w.art.some((x) => x.ok) && w.se.plays);
@@ -110,7 +118,7 @@
     set('cv-weapon', String(wi));
     ok('the weapon loads', await wait(() => CV.W.D && CV.W.img && CV.W.img.complete), CV.W.cur && CV.W.cur.name);
     ok('the weapon is drawn on the attack state', /weapon key 1\/\d+/.test($('cv-readout').textContent) && pixels() > bare, [bare, pixels(), $('cv-readout').textContent.slice(-80)]);
-    ok('the info names the weapon\'s class', /<b>axe 9 → /.test($('cv-info').innerHTML));
+    ok('the info names what the weapon starts', /<b>[^<]+: motion 145\.<\/b>/.test($('cv-info').innerHTML), $('cv-info').innerHTML.slice(0, 200));
     ok('the swing sound is listed', /SE_PL_ATK_AXE/.test($('cv-state-sounds').textContent) && /weapon swing/.test($('cv-state-sounds').textContent), $('cv-state-sounds').textContent.slice(-120));
     const wbox = CV.W.D.frames.some((f) => f.boxes.some((b) => b.role === 'weapon'));
     ok('the weapon art has hit clips (box 0)', wbox);
@@ -119,6 +127,19 @@
     const wr = await fetch('/api/charview/weapon?key=soma&index=99999&n=0');
     ok('an unknown weapon is an error', wr.status === 404);
     set('cv-weapon', '');
+    // Alucard's swing by weapon index (design 9.1)
+    set('cv-pick', 'alucard');
+    ok('Alucard loads', await wait(() => CV.D && CV.D.character.key === 'alucard' && CV.W.list.length > 20 && row(23)), CV.key);
+    row(23).click();
+    ok('Alucard ground swing: by class and by weapon', /motion 121 \(recovery 125\)/.test($('cv-info').textContent)
+      && /By weapon: .*\(75\) → motion 73 \(recovery 77\)/.test($('cv-info').textContent), $('cv-info').textContent.slice(0, 400));
+    const tonfa = CV.W.list.findIndex((w) => w.index === 75);
+    ok('Alucard has the Tonfa (75)', tonfa >= 0);
+    if (tonfa >= 0) {
+      set('cv-weapon', String(tonfa));
+      ok('Alucard + Tonfa: its own swing in bold', await wait(() => /<b>[^<]+: motion 73 \(recovery 77\)\.<\/b>/.test($('cv-info').innerHTML)), $('cv-info').innerHTML.slice(0, 200));
+      set('cv-weapon', '');
+    }
     // another character, DLC
     set('cv-pick', 'simon');
     ok('Simon loads (a DLC character)', await wait(() => CV.D && CV.D.character.key === 'simon' && document.querySelectorAll('#cv-list .row').length > 10), CV.key);

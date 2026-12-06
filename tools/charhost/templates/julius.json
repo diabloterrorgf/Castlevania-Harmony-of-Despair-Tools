@@ -1550,7 +1550,7 @@
       "tag": "code",
       "side_effects": [],
       "answerable": false,
-      "note": "the same 13 bytes as Simon's, Soma's and Maria's (kinds 1-2 26, 3-4 27, 5-10 28, 11-12 30, 13 29: no object for Julius). Read-only: the recompiler turns TryHurt's table into a switch (as for Simon)"
+      "note": "the same 13 bytes as Simon's, Soma's and Maria's (kinds 1-2 26, 3-4 27, 5-10 28, 11-12 30, 13 29: no object for Julius). Read-only: the recompiler turns TryHurt's table into a switch (as for Simon). The reaction is chosen at TryHurt's setState call instead (events.hurt_react)."
     },
     {
       "name": "enter_1",
@@ -1742,14 +1742,14 @@
       ]
     },
     "hurt_react": {
-      "supported": false,
+      "supported": true,
       "hooks": [
         "enter_26",
         "enter_27",
         "enter_28",
         "enter_30"
       ],
-      "why": "the reaction is chosen in TryHurt rva 0x1E650, called directly from many places (not replaceable by SetFunction) with its kind table compiled into a switch: hod.hurt_rule and a hurt_react answer are refused at load for host:julius; the native reaction's state enter is still a state_enter"
+      "via": "TryHurt's own setState call (ctrl vtable entry 86, its return address TryHurt+0x58): the engine's setState thunk swaps the reaction (26-30) for the mod's answer before it is stored; death (31) passes (spec v0.44 hurt_react)"
     },
     "state_enter": {
       "supported": true

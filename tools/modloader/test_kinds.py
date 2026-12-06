@@ -313,8 +313,8 @@ check(v5["version"] == 5 and v5["features"][0]["id"] == "collision-shapes" and "
 check(make_hodmods.KINDS_IN_MOD is True, "KINDS_IN_MOD is on (the release proxy carries hodkinds 1)")
 
 
-def load(m, files=None, uuid=True):   # (with Jump Boots: no stored uuid, as built before restamp)
-    return hodmod.Patch(hodmod.build_patch(dict(m, uuid=ELEF_UUID) if uuid else m, files))
+def load(m, files=None, uuid=True):   # (the stored uuid is stamped on, as restamp does)
+    return hodmod.Patch(hodmod.build_patch(make_hodmods.stamp_uuids(m) if uuid else m, files))
 
 
 v7 = make_hodmods.collision_shapes_manifest(None, True)
@@ -328,13 +328,15 @@ check([f["id"] for f in p7.m["features"]] == ["kinds"] and not any(o["id"] == be
 check(p7.uuid == ELEF_UUID and p7.id == "collision-shapes", "v7: same id and UUID")
 v8 = make_hodmods.collision_shapes_manifest(icon, True)
 try:
-    p8 = load(v8, make_hodmods.jump_boots_files(), uuid=False)
+    p8 = load(v8, dict(make_hodmods.jump_boots_files(), **make_hodmods.music_zones_files()), uuid=True)
 except NameError as e:   # (another session's half-made edit of a shared file: told, not counted)
     p8 = None
     print("SKIP v8 load: %s" % e)
 if p8 is not None:
-    check(v8["version"] == 10 and sorted(f["id"] for f in p8.m["features"]) == ["behaviour", "kinds"],
+    check(v8["version"] == 11 and sorted(f["id"] for f in p8.m["features"]) == ["behaviour", "kinds"],
           "v8 (with Jump Boots): the script and the kinds")
+    check([s["id"] for s in p8.m["behaviour"]["scripts"]][-1] == "music-zones" and p8.m["stage_time"] and
+          "stage-time" in p8.m["needs"], "v11: Custom time limit and Music zones folded in (stage_time, the script)")
     check(p8.m["behaviour"]["scripts"][0]["id"] == "jump-boots" and len(p8.m["behaviour"]["kinds"]["collision_shapes"]) == len(kinds.ELEF_SHAPES),
           "v8: the Jump Boots script stays")
 

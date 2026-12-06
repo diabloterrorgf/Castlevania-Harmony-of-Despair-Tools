@@ -188,7 +188,9 @@ def schema(t):
     refused(t, put(["native_off", 3, "hook"], "nothing"), "isn't in hooks", "a native_off group naming no hook")
     refused(t, lambda c: c["native_off"].append(copy.deepcopy(c["native_off"][0])), "listed twice", "a group twice")
     refused(t, put(["events", "land", "hooks"], ["enter_99"]), "isn't in hooks", "an event on an unknown hook")
-    refused(t, lambda c: c["events"]["hurt_react"].pop("why"), "gives why", "an unsupported event without a reason")
+    refused(t, lambda c: c["events"]["hurt_react"].update(supported=False), "gives why",
+            "an unsupported event without a reason")
+    check(T.load("simon")["events"]["hurt_react"]["supported"], "host:simon's hurt_react is supported (spec v0.44)")
     refused(t, delete(["events", "land"]), "land is missing", "a spec v0.23 E event missing")
     refused(t, delete(["checks", "C5"]), "C5 is named but not described", "an owed check named but not written")
     refused(t, put(["checks", "C5"], {"do": "x"}), "needs, do, expect", "an owed check without its expectation")

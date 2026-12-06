@@ -95,6 +95,18 @@ def test_block():
                       ({"bank": "voice", "cue": "A", "loud": 1}, "select_voice: an unknown key"),
                       ("voice", "select_voice: not an object")):
         raises(lambda: parse({"ninja": host(select_voice=bad)}), what, "select_voice")
+    mp = parse({"ninja": host(menu_palettes={"0": 40, "7": 255})})["characters"]["ninja"]
+    check(mp["menu_palettes"] == {"0": 40, "7": 255} and d["menu_palettes"] is None,
+          "menu_palettes parses; defaults to None")
+    check(dict(behaviourmod.host_keys(mp))["menu_palettes"] == {"0": 40, "7": 255} and
+          "menu_palettes" not in dict(behaviourmod.host_keys(d)), "host_keys: menu_palettes only when the entry has it")
+    check(parse({"ninja": host(menu_palettes={})})["characters"]["ninja"]["menu_palettes"] is None,
+          "menu_palettes {}: none")
+    for bad, what in (({"8": 1}, "menu_palettes: a costume past 7"), ({"0": 256}, "menu_palettes: a row past 255"),
+                      ({"0": -1}, "menu_palettes: a negative row"), ({"0": 1.5}, "menu_palettes: a fractional row"),
+                      ({"0": True}, "menu_palettes: a bool row"), ({"00": 1}, "menu_palettes: a key that isn't 0-7"),
+                      ([1], "menu_palettes: not an object")):
+        raises(lambda: parse({"ninja": host(menu_palettes=bad)}), what, "menu_palettes")
     raises(lambda: parse({"ninja": host(states=["s%d" % i for i in range(17)])}), "more states than the slots",
            "up to 16")
     raises(lambda: parse({"ninja": host(states=["Dash"])}), "a bad state id", "states")

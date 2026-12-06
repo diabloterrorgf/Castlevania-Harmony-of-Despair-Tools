@@ -1,12 +1,9 @@
 # Charlotte mods: start here
 
-**Status (2026-12-05, Behaviour API follow-up A):**
-- Both mods are behaviour scripts now, no code or memory patches: `charlotte-triple-jump` v7 (`air_jumps add 1`), `charlotte-jump-kick` v6 (`can_kick add 1` plus the generic `"motions"` block for actions 45/46). Scripts in `tools/modloader/builtin/charlotte-*`.
-- Game-checked 2026-12-05 side by side with the patched v5 / v4: CM1-CM5 PASS (versions 7 / 6 mark v0.6.0 tested); CM6, a
-  remote Charlotte on a second machine, owed. Design, differences, results: BEHAVIOUR_API_SPEC.md "Base-module motions". Offline test: `tools/modloader/test_charlotte_mods.py`.
-- Sections 3-4 below describe the old patches (kept for the side-by-side runs from git); the helpers in `charlotte_mods/`
-  (`check_triple.py`, `neg_triple.py`, `apply_triple.py`, `wait_apply.py`) work only on a checkout from before this change.
-- History (2026-11-22 handover note and state): `CHARLOTTE_MODS_HISTORY.md`.
+**Status (2026-12-06, Behaviour API follow-up A):**
+- Both mods are behaviour scripts, no code or memory patches: `charlotte-triple-jump` v7, `charlotte-jump-kick` v6 (scripts in `tools/modloader/builtin/charlotte-*`; design and results: BEHAVIOUR_API_SPEC.md "Base-module motions"; offline test `tools/modloader/test_charlotte_mods.py`).
+- Game-checked 2026-12-05: CM1-CM5 PASS; CM6, a remote Charlotte on a second machine, is still owed.
+- Sections 3-4 below describe the old patches (side-by-side runs from git only; helpers in `charlotte_mods/` work only on an older checkout). History: `CHARLOTTE_MODS_HISTORY.md`.
 
 
 ## 1. Purpose, scope, files
@@ -16,7 +13,7 @@ The built-in game mods that change Charlotte's moves, applied in memory by the M
 | Mod | File | Made by | Research |
 |---|---|---|---|
 | Charlotte: triple jump (two air jumps instead of one) | `tools/modloader/mods/charlotte-triple-jump.hodmod` | `charlotte_triple_jump()` in `tools/make_hodmods.py` | `docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md` |
-| Charlotte: Jonathan's leftover jump kick (hold Down + Jump after a double jump) | `tools/modloader/mods/charlotte-jump-kick.hodmod` | `charlotte_jump_kick()` in `tools/make_hodmods.py` | `docs/research/CHARLOTTE_DIVE_KICK.md`, `CHARLOTTE_KICK.md` (older, partly corrected by the former) |
+| Charlotte: dive kick (hold Down + Jump after a double jump) | `tools/modloader/mods/charlotte-jump-kick.hodmod` | `charlotte_jump_kick()` in `tools/make_hodmods.py` | `docs/research/CHARLOTTE_DIVE_KICK.md`, `CHARLOTTE_KICK.md` (older, partly corrected by the former) |
 
 This session owned the triple jump mod and its code-write rules in `tools/hodlib/hodmod.py` (`FUNC_SPAN`,
 `_inside_func`). It did not change the jump kick mod. That mod is version 3: it switches on the kick code left in
@@ -52,13 +49,14 @@ Details of the mechanism (controller bytes, the three writes, version 1's bug, f
 
 - Both mods on together: tried 2026-12-05 (the scripts and the patched v5 + v4 alike): Down + Jump after one or two
   air jumps kicks.
-- v0.5.1 builds: compatible offline, never tried in the game.
+- ~~v0.5.1 builds: compatible offline, never tried in the game.~~ Obsolete 2026-12-06: the patched builds are
+  replaced by the v7/v6 scripts.
 - A known edge, also in the base game: if the water flag flips between TryDoubleJump and the enter, the count could
   reach 3 ("below 2" still refused, landing reset it). Version 5 (2026-11-30, S8) keeps it at 2: the enter's
   57 bytes now load the count, `cmp al,2; adc al,0`, mask it with ctx.r8's low byte and store it (the page step is
-  `sbb; inc` to make room; `make_hodmods.py` TRIPLE_ENTER_NEW). **Not tried in the game yet** (its builds are marked
-  untested in `TRIPLE_TESTED`): owed check, the water phase of `tj_drive.py` and a normal triple jump.
-- **Follow-up idea (not done, needs the user's say: it changes the feel against v4):** the jump kick script could add
+  `sbb; inc` to make room; `make_hodmods.py` TRIPLE_ENTER_NEW). Obsolete 2026-12-06: the v5 patch no longer ships
+  (the v7 script replaced it); its owed `tj_drive.py` water check went with it.
+- **Decided 2026-12-06: not done.** The user wants her kick to feel the same as the other characters'. The script only switches on the game's own `TryJumpKick` (Down held + Jump pressed, the same check for everyone), so it already does; a `hold_for` window would make her differ. The old idea, for the record (it changes the feel against v4): the jump kick script could add
   `hod.input.hold_for{player = p, first = "jump", with = "down", window = 2, when = {airborne = true}}` (4d465fd;
   example `examples/script_features/input_tools`) so a pad's Down arriving a read after Jump still kicks (spec §5.4
   order). Coordinator 14, 2026-12-05: kept out of the v5 port.

@@ -1,5 +1,5 @@
 """G1's differential test (WASM_LOADTIME_COMPILE.md §14): the proxy's injection pass (bh_wasminject.h, run by
-work/behaviour_dev/out/test_bh_inject.exe, built by build_prep.cmd) and its Python reference (wasminject.py) give
+tools/hodproxy/tests/harness/out/test_bh_inject.exe, built by build_prep.cmd) and its Python reference (wasminject.py) give
 byte-identical output, in both modes, on the dev modules and on fuzz mutants of them, and refuse the same modules with
 the same reason; the precheck accepts every output of a module it accepted.
 
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from hodlib import wasminject  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-DEV = os.path.join(ROOT, "work", "behaviour_dev")
+DEV = os.path.join(ROOT, "tools", "hodproxy", "tests", "harness")
 EXE = os.path.join(DEV, "out", "test_bh_inject.exe")
 OKS, FAILS = [0], []
 
@@ -54,7 +54,7 @@ def read(p):
 def main():
     n_mut = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
     if not os.path.isfile(EXE):
-        print("no %s (run work/behaviour_dev/build_prep.cmd)" % EXE)
+        print("no %s (run tools/hodproxy/tests/harness/build_prep.cmd)" % EXE)
         return 1
     dev = sorted(glob.glob(os.path.join(DEV, "out", "*.wasm")))
     seeds = [read(p) for p in dev]

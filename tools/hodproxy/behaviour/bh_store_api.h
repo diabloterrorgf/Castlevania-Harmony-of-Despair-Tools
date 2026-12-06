@@ -21,14 +21,25 @@
 
 namespace bh {
 
+// The rule and hod.is_replay() read the same field (a display handler, or a state's display function: EV_DISPLAY)
+static inline bool lm_is_replay(lua_State* L) { return lm_of(L)->cur_event == EV_DISPLAY; }
+static inline bool wm_is_replay(const WasmMod* wm) { return wm->cur_event == EV_DISPLAY; }
+
 // --- shared by both front ends ------------------------------------------------------------------------------------------
 
 // key = t (taken over; null deletes) in m's store. why: the refusal (false).
-static bool store_put(Mod& m, const char* k, size_t kn, StoreText* t, const char** why) {
+// replay: the caller is a display handler (hod.is_replay()): refused first, before any other reason
+static bool store_put(Mod& m, const char* k, size_t kn, StoreText* t, const char** why, bool replay = false) {
   ModStore* st = m.store;
   if (!st) {
     stext_drop(t);
     *why = "mod save data is off";
+    return false;
+  }
+  if (replay) {
+    store_refused_replay(m, true);
+    stext_drop(t);
+    *why = "read-only (is_replay)";
     return false;
   }
   if (!store_key_ok(k, kn)) {
@@ -58,9 +69,13 @@ static bool store_put(Mod& m, const char* k, size_t kn, StoreText* t, const char
   return ok;
 }
 
-static bool store_clear_all(Mod& m, bool* newer = nullptr) {
+static bool store_clear_all(Mod& m, bool* newer = nullptr, bool replay = false) {
   ModStore* st = m.store;
   if (!st) return false;
+  if (replay) {
+    store_refused_replay(m, true);
+    return false;
+  }
   AcquireSRWLockExclusive(&st->lk);
   if (newer) *newer = store_refused_newer(m);
   bool ok = st->ready && store_writable(m) && (st->live.n == 0 || store_before_change(st));
@@ -69,9 +84,13 @@ static bool store_clear_all(Mod& m, bool* newer = nullptr) {
   return ok;
 }
 
-static bool store_set_ver(Mod& m, int64_t v, bool* newer = nullptr) {
+static bool store_set_ver(Mod& m, int64_t v, bool* newer = nullptr, bool replay = false) {
   ModStore* st = m.store;
   if (!st || v < 0 || v > INT32_MAX) return false;
+  if (replay) {
+    store_refused_replay(m, true);
+    return false;
+  }
   AcquireSRWLockExclusive(&st->lk);
   if (newer) *newer = store_refused_newer(m);
   bool ok = st->ready && store_writable(m) && (st->live.version == v || store_before_change(st));
@@ -80,9 +99,9 @@ static bool store_set_ver(Mod& m, int64_t v, bool* newer = nullptr) {
   return ok;
 }
 
-static bool store_can_write(const Mod& m) {   // (hod.store.writable)
+static bool store_can_write(const Mod& m, bool replay = false) {   // (hod.store.writable)
   ModStore* st = m.store;
-  if (!st) return false;
+  if (!st || replay) return false;
   AcquireSRWLockShared(&st->lk);
   bool w = store_writable(m);
   ReleaseSRWLockShared(&st->lk);
@@ -469,7 +488,7 @@ static int api_store_set(lua_State* L) {
   // phase 2: plain C (no raise while C memory is held)
   bh_engine_enter(L);
   if (lua_isnil(L, 2)) {
-    ok = store_put(m, k, kn, nullptr, &why);
+    ok = store_put(m, k, kn, nullptr, &why, lm_is_replay(L));
   } else {
     SBuild b = {nullptr, 0, 0, true};
     SlKv* kv = (SlKv*)malloc(sizeof(SlKv) * kStoreTableMax);
@@ -480,7 +499,7 @@ static int api_store_set(lua_State* L) {
     if (ok && !t) why = "no memory", ok = false;
     vbytes = b.n;
     free(b.p);
-    if (ok) ok = store_put(m, k, kn, t, &why);
+    if (ok) ok = store_put(m, k, kn, t, &why, lm_is_replay(L));
   }
   bh_engine_leave(L);
   lm_charge(L, (size_t)kStoreNodeCost * (nodes + vbytes / 64));
@@ -494,7 +513,7 @@ static int api_store_clear(lua_State* L) {
   Mod& m = *lm_of(L)->mod;
   lm_charge(L, kStoreNodeCost * (1 + (m.store ? m.store->live.n / 8 : 0)));
   bool newer = false;
-  lua_pushboolean(L, store_clear_all(m, &newer));
+  lua_pushboolean(L, store_clear_all(m, &newer, lm_is_replay(L)));
   if (!newer) return 1;
   lua_pushliteral(L, "newer mod version");
   return 2;
@@ -513,7 +532,7 @@ static int api_store_set_version(lua_State* L) {
   lua_Integer v = luaL_checkinteger(L, 1);
   lm_charge(L, kStoreNodeCost);
   bool newer = false;
-  lua_pushboolean(L, store_set_ver(*lm_of(L)->mod, (int64_t)v, &newer));
+  lua_pushboolean(L, store_set_ver(*lm_of(L)->mod, (int64_t)v, &newer, lm_is_replay(L)));
   if (!newer) return 1;
   lua_pushliteral(L, "newer mod version");
   return 2;
@@ -522,7 +541,7 @@ static int api_store_set_version(lua_State* L) {
 // hod.store.writable() -> bool: a write would be kept now (none of the read-only reasons, v0.22 E and v0.24)
 static int api_store_writable(lua_State* L) {
   lm_charge(L, kStoreNodeCost);
-  lua_pushboolean(L, store_can_write(*lm_of(L)->mod));
+  lua_pushboolean(L, store_can_write(*lm_of(L)->mod, lm_is_replay(L)));
   return 1;
 }
 
@@ -607,7 +626,7 @@ m3ApiRawFunction(wapi_store_set) {
     }
     if (!t) m3ApiReturn(0);
   }
-  m3ApiReturn(store_put(m, k, (size_t)kl, t, &why) ? 1 : 0);
+  m3ApiReturn(store_put(m, k, (size_t)kl, t, &why, wm_is_replay(wm)) ? 1 : 0);
 }
 
 m3ApiRawFunction(wapi_store_keys) {
@@ -627,7 +646,7 @@ m3ApiRawFunction(wapi_store_clear) {
   m3ApiReturnType(int32_t);
   WSTORE_MOD;
   if (!wm_pay(runtime, kStoreNodeCost * (1 + (m.store ? m.store->live.n / 8 : 0)))) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(store_clear_all(m) ? 1 : 0);
+  m3ApiReturn(store_clear_all(m, nullptr, wm_is_replay(wm)) ? 1 : 0);
 }
 
 m3ApiRawFunction(wapi_store_version) {
@@ -645,7 +664,7 @@ m3ApiRawFunction(wapi_store_set_version) {
   m3ApiGetArg(int32_t, v);
   WSTORE_MOD;
   if (!wm_pay(runtime, kStoreNodeCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(store_set_ver(m, v) ? 1 : 0);
+  m3ApiReturn(store_set_ver(m, v, nullptr, wm_is_replay(wm)) ? 1 : 0);
 }
 
 m3ApiRawFunction(wapi_store_status) {
@@ -667,7 +686,7 @@ m3ApiRawFunction(wapi_store_writable) {
   m3ApiReturnType(int32_t);
   WSTORE_MOD;
   if (!wm_pay(runtime, kStoreNodeCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(store_can_write(m) ? 1 : 0);
+  m3ApiReturn(store_can_write(m, wm_is_replay(wm)) ? 1 : 0);
 }
 
 m3ApiRawFunction(wapi_store_size) {

@@ -141,7 +141,7 @@ def feature(exp=None, **kw):
 
 
 def manifest(ovs=None, feats=None, **kw):
-    return dict({"format": "hodmod", "format_version": 1, "id": "familiars-test", "version": 1, "title": "t",
+    return dict({"format": "hodmod", "format_version": 1, "id": "familiars-test", "uuid": "11111111-1111-4111-8111-111111111111", "version": 1, "title": "t",
                  "needs": ["file-overlay", "resources", "sotn-convert", "familiars"], "resources": resources_block(),
                  "overlays": overlays() if ovs is None else ovs, "features": [feature()] if feats is None else feats},
                 **kw)
@@ -287,7 +287,7 @@ def synthetic(tmp):
                       ({"drops": [["imp", 1, 5], ["imp", 1, 6]]}, "once"), ({"drops": [["imp", 1, 5]], "x": 1}, "1 to 16")):
         raises(lambda: recipes.parse("enemy-drops", bad), "enemy-drops params %s refused" % json.dumps(bad), part,
                recipes.RecipeError)
-    em = {"format": "hodmod", "format_version": 1, "id": "e", "needs": ["file-overlay", "table-edit"],
+    em = {"format": "hodmod", "format_version": 1, "id": "e", "uuid": "22222222-2222-4222-8222-222222222222", "needs": ["file-overlay", "table-edit"],
           "overlays": [{"id": "e", "target": "data/enemy/EnemyParam.dat", "expect_sha256": "0" * 64, "sha256": "1" * 64,
                         "build": {"kind": "enemy-drops", "params": {"drops": [["imp", 1, 5]]}}}]}
     check(hodmod.Patch(hodmod.build_patch(em)).m["overlays"][0]["target"] == "data/enemy/enemyparam.dat",
@@ -413,7 +413,7 @@ def known_versions(tmp):
     open(os.path.join(gd, "data", "player", "x.def"), "wb").write(changed)   # (the mod's file, left in the game)
     builtin = os.path.join(tmp, "mods")
     os.makedirs(builtin)
-    m = {"format": "hodmod", "format_version": 1, "id": "defmod", "title": "Def mod", "needs": ["file-overlay", "table-edit"],
+    m = {"format": "hodmod", "format_version": 1, "id": "defmod", "uuid": "33333333-3333-4333-8333-333333333333", "title": "Def mod", "needs": ["file-overlay", "table-edit"],
          "overlays": [{"id": "d", "target": "data/player/x.def", "expect_sha256": sha(stock), "sha256": sha(changed),
                        "build": {"kind": "def-field", "params": {"record": 0, "size": 0x30, "offset": 0x2C, "type": "u16",
                                                                  "expect": 0, "value": 0x6FFF}}}]}

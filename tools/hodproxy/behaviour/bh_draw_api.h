@@ -27,7 +27,9 @@
 //   depth and the body sprite's own (it never goes below the player's layer base, as the compiled familiars'), and
 //   its render list is list only where the body's own list is lower (raised, never lowered: the compiled familiars'
 //   list 5 rule). Left out, both stay the body's own (as before). Lists 7-10 are not offered: the game's sprite draw
-//   flips the mirror flag on them. layer is not in this engine build (it raises).
+//   flips the mirror flag on them. layer (both; v0.47) = "far" | "bg" | "characters" | "front" | "front_pers" (lists
+//   0, 2, 3, 5, 6) puts the draw on exactly that list, lower than the body's too, with depth as given (left out: the
+//   body's own); not with list.
 //   palette (both; 0-255) draws with that palette row of the sprite's palette table (the sprite instance's row byte,
 //   as the compiled Nathan's layers: his shadow echo is his body's row 1); left out, row 0 (as before). palette_of
 //   (both; a resource name, 1-31 printable bytes) takes the palette table of that game resource instead of the
@@ -45,7 +47,7 @@
 //   Draws need a player's update: its frame, tick, before/after_update, equip, anim and cast handlers (elsewhere they
 //   raise). A stopped entry's draws go (v0.14); each frame's list replaces the last (none queued: nothing drawn).
 // WASM: draw_sprite, sprite_ready, frame_rect, draw, draw_quads, body_sprite, draw_placed, draw_quads_placed,
-// draw_palette, draw_quads_palette (below; the same rules).
+// draw_palette, draw_quads_palette, draw_layer, draw_quads_layer (v0.47) (below; the same rules).
 #pragma once
 // (included by bh_api.h inside namespace bh)
 
@@ -366,7 +368,10 @@ static int api_body_sprite(lua_State* L) {
 
 // The shared options of draw and draw_quads (the table at t)
 static void lua_draw_opts(lua_State* L, int t, const char* fn, DrawCmd& c, bool quads) {
-  static const char* const kLater[] = {"layer", nullptr};
+  static const struct {
+    const char* name;
+    uint8_t list;
+  } kLayers[] = {{"far", 0}, {"bg", 2}, {"characters", 3}, {"front", 5}, {"front_pers", 6}};   // (v0.47)
   if (lua_getfield(L, t, "relative") != LUA_TNIL) {
     const char* s = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
     if (!strcmp(s, "world") || !strcmp(s, "after_body")) c.relative = 2;
@@ -380,14 +385,20 @@ static void lua_draw_opts(lua_State* L, int t, const char* fn, DrawCmd& c, bool 
     else if (strcmp(s, "alpha")) luaL_error(L, "%s: blend is \"alpha\" or \"add\"", fn);
   }
   lua_pop(L, 1);
-  for (const char* const* k = kLater; *k; k++) {
-    if (lua_getfield(L, t, *k) != LUA_TNIL) luaL_error(L, "%s: '%s' is not in this engine build", fn, *k);
-    lua_pop(L, 1);
-  }
   double v = 0;
   if (rl_num(L, t, "depth", -1e6, 1e6, fn, &v)) c.depth = (float)v;   // (G2: at least the body's own, at the draw)
   lua_Integer li = 0;
-  if (rl_int(L, t, "list", 0, kMaxDrawList, fn, &li)) c.list = (uint8_t)li;
+  bool has_list = rl_int(L, t, "list", 0, kMaxDrawList, fn, &li);
+  if (has_list) c.list = (uint8_t)li;
+  if (lua_getfield(L, t, "layer") != LUA_TNIL) {   // (layer, v0.47: exactly that list, lower than the body's too)
+    int found = -1;
+    for (const auto& k : kLayers)
+      if (lua_type(L, -1) == LUA_TSTRING && !strcmp(lua_tostring(L, -1), k.name)) found = k.list;
+    if (found < 0) luaL_error(L, "%s: layer is \"far\", \"bg\", \"characters\", \"front\" or \"front_pers\"", fn);
+    if (has_list) luaL_error(L, "%s: one of layer and list", fn);
+    c.list = (uint8_t)found, c.layer_abs = 1;
+  }
+  lua_pop(L, 1);
   if (rl_int(L, t, "palette", 0, 255, fn, &li)) c.palette = (int32_t)li;
   if (lua_getfield(L, t, "palette_of") != LUA_TNIL) {
     size_t sl = 0;
@@ -509,6 +520,8 @@ static int api_draw_quads(lua_State* L) {
 // draw_palette(draw_placed's arguments, i32 palette, palette_of ptr, i32 len) / draw_quads_palette(draw_quads_placed's
 //   arguments, i32 palette, ptr, i32 len) -> i32: palette -1 (row 0) or a row 0-255; len 0 = no palette_of (ptr
 //   ignored), else the resource name (1-31 printable bytes)
+// draw_pivot(draw_palette's arguments, i32 pivot_x, i32 pivot_y) -> i32: hod.draw's pivot_x / pivot_y (whole frame
+//   pixels, -4096..4096; out of range traps). draw_quads has no pivot (neither has Lua's). (parity 2c)
 // A bad id or frame, a value out of range or a draw outside a player's update traps (as the Lua calls raise).
 
 static int wd_sprite(WasmMod* wm, int32_t id) { return sprite_index(*wm->mod, id); }
@@ -556,10 +569,13 @@ m3ApiRawFunction(wapi_frame_rect) {
 // The shared halves of draw / draw_placed and draw_quads / draw_quads_placed: nullptr, or the trap's text (*ok the result)
 static const char* wd_draw(IM3Runtime runtime, int32_t id, int32_t frame, double x, double y, double sx, double sy,
                            double angle, double opacity, int32_t flags, int32_t tint, double depth, int32_t list,
-                           int32_t* ok, int32_t palette = -1, uint32_t palette_of = 0) {
+                           int32_t* ok, int32_t palette = -1, uint32_t palette_of = 0, int32_t pivot_x = 0,
+                           int32_t pivot_y = 0, bool layer_abs = false) {
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   int g = wd_sprite(wm, id);
   if (g < 0 || !draw_frame_ok(g, frame)) return "hod.draw: not one of this mod's sprites and frames";
+  if (pivot_x < -4096 || pivot_x > 4096 || pivot_y < -4096 || pivot_y > 4096)
+    return "hod.draw_pivot: pivot_x and pivot_y are whole frame pixels, -4096..4096";
   if (!draw_finite(x, 1e7) || !draw_finite(y, 1e7) || !(sx >= 1.0 / 64 && sx <= 64) || !(sy >= 1.0 / 64 && sy <= 64) ||
       !draw_finite(angle, 1e6) || !(opacity >= 0 && opacity <= 1) || (flags & ~7) || tint < 0 || tint > 0xFFFFFF ||
       !(depth != depth || draw_finite(depth, 1e6)) || list < -1 || list > kMaxDrawList || palette < -1 || palette > 255)
@@ -572,8 +588,10 @@ static const char* wd_draw(IM3Runtime runtime, int32_t id, int32_t frame, double
   c.blend = flags & 1, c.flip = (flags >> 1) & 1, c.relative = (flags & 4) ? 1 : 2;
   c.tint = 0xFF000000u | (uint32_t)tint;
   if (depth == depth) c.depth = (float)depth;
-  if (list >= 0) c.list = (uint8_t)list;
+  if (list >= 0) c.list = (uint8_t)list, c.layer_abs = layer_abs ? 1 : 0;
   c.palette = palette, c.palette_of = palette_of;
+  if (pivot_x) c.pivot_x = (float)pivot_x;   // (as lua_draw_opts: 0 is the frame's own origin)
+  if (pivot_y) c.pivot_y = (float)pivot_y;
   *ok = draw_queue(*wm->mod, d, c) ? 1 : 0;
   return nullptr;
 }
@@ -618,7 +636,7 @@ m3ApiRawFunction(wapi_draw_placed) {
 
 static const char* wd_draw_quads(IM3Runtime runtime, int32_t id, int32_t frame, const uint8_t* vp, int32_t n,
                                  int32_t flags, double depth, int32_t list, int32_t* ok, int32_t palette = -1,
-                                 uint32_t palette_of = 0) {
+                                 uint32_t palette_of = 0, bool layer_abs = false) {
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   int g = wd_sprite(wm, id);
   if (g < 0 || !draw_frame_ok(g, frame)) return "hod.draw_quads: not one of this mod's sprites and frames";
@@ -638,7 +656,7 @@ static const char* wd_draw_quads(IM3Runtime runtime, int32_t id, int32_t frame, 
   DrawCmd c = draw_cmd(g, (uint32_t)frame, 0, 0);
   c.blend = flags & 1, c.relative = (flags & 4) ? 1 : 2;
   if (depth == depth) c.depth = (float)depth;
-  if (list >= 0) c.list = (uint8_t)list;
+  if (list >= 0) c.list = (uint8_t)list, c.layer_abs = layer_abs ? 1 : 0;
   c.palette = palette, c.palette_of = palette_of;
   *ok = draw_queue(*wm->mod, d, c, (const QuadVert*)vp, (uint32_t)n) ? 1 : 0;   // (copied by memcpy: unaligned is fine)
   return nullptr;
@@ -707,6 +725,35 @@ m3ApiRawFunction(wapi_draw_palette) {
   m3ApiReturn(ok);
 }
 
+m3ApiRawFunction(wapi_draw_pivot) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, id);
+  m3ApiGetArg(int32_t, frame);
+  m3ApiGetArg(double, x);
+  m3ApiGetArg(double, y);
+  m3ApiGetArg(double, sx);
+  m3ApiGetArg(double, sy);
+  m3ApiGetArg(double, angle);
+  m3ApiGetArg(double, opacity);
+  m3ApiGetArg(int32_t, flags);
+  m3ApiGetArg(int32_t, tint);
+  m3ApiGetArg(double, depth);
+  m3ApiGetArg(int32_t, list);
+  m3ApiGetArg(int32_t, palette);
+  m3ApiGetArgMem(const char*, np);
+  m3ApiGetArg(int32_t, nlen);
+  m3ApiGetArg(int32_t, pivot_x);
+  m3ApiGetArg(int32_t, pivot_y);
+  if (nlen > 0 && nlen <= 31) m3ApiCheckMem(np, (size_t)nlen);
+  uint32_t hash = 0;
+  if (!wd_palette_of(np, nlen, &hash)) m3ApiTrap("hod.draw: palette_of is a resource name, 1-31 printable bytes");
+  int32_t ok = 0;
+  if (const char* e = wd_draw(runtime, id, frame, x, y, sx, sy, angle, opacity, flags, tint, depth, list, &ok, palette, hash,
+                              pivot_x, pivot_y))
+    m3ApiTrap(e);
+  m3ApiReturn(ok);
+}
+
 m3ApiRawFunction(wapi_draw_quads_palette) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, id);
@@ -725,6 +772,46 @@ m3ApiRawFunction(wapi_draw_quads_palette) {
   if (!wd_palette_of(np, nlen, &hash)) m3ApiTrap("hod.draw_quads: palette_of is a resource name, 1-31 printable bytes");
   int32_t ok = 0;
   if (const char* e = wd_draw_quads(runtime, id, frame, vp, n, flags, depth, list, &ok, palette, hash)) m3ApiTrap(e);
+  m3ApiReturn(ok);
+}
+
+// draw_layer / draw_quads_layer (v0.47): as draw_placed / draw_quads_placed, but the list is a layer: exactly that
+// render list, lower than the body's too (0 far, 2 bg, 3 characters, 5 front, 6 front_pers; -1 the body's own), and
+// depth as given (NaN: the body's own)
+static bool wd_layer_ok(int32_t layer) { return layer == -1 || layer == 0 || layer == 2 || layer == 3 || layer == 5 || layer == 6; }
+m3ApiRawFunction(wapi_draw_layer) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, id);
+  m3ApiGetArg(int32_t, frame);
+  m3ApiGetArg(double, x);
+  m3ApiGetArg(double, y);
+  m3ApiGetArg(double, sx);
+  m3ApiGetArg(double, sy);
+  m3ApiGetArg(double, angle);
+  m3ApiGetArg(double, opacity);
+  m3ApiGetArg(int32_t, flags);
+  m3ApiGetArg(int32_t, tint);
+  m3ApiGetArg(double, depth);
+  m3ApiGetArg(int32_t, layer);
+  if (!wd_layer_ok(layer)) m3ApiTrap("hod.draw_layer: layer 0 far, 2 bg, 3 characters, 5 front, 6 front_pers, -1 none");
+  int32_t ok = 0;
+  if (const char* e = wd_draw(runtime, id, frame, x, y, sx, sy, angle, opacity, flags, tint, depth, layer, &ok, -1, 0, 0, 0, true))
+    m3ApiTrap(e);
+  m3ApiReturn(ok);
+}
+m3ApiRawFunction(wapi_draw_quads_layer) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, id);
+  m3ApiGetArg(int32_t, frame);
+  m3ApiGetArgMem(const uint8_t*, vp);
+  m3ApiGetArg(int32_t, n);
+  m3ApiGetArg(int32_t, flags);
+  m3ApiGetArg(double, depth);
+  m3ApiGetArg(int32_t, layer);
+  if (!wd_layer_ok(layer)) m3ApiTrap("hod.draw_quads_layer: layer 0 far, 2 bg, 3 characters, 5 front, 6 front_pers, -1 none");
+  if (n >= 4 && n <= (int32_t)kMaxQuadVerts) m3ApiCheckMem(vp, (size_t)n * 20);
+  int32_t ok = 0;
+  if (const char* e = wd_draw_quads(runtime, id, frame, vp, n, flags, depth, layer, &ok, -1, 0, true)) m3ApiTrap(e);
   m3ApiReturn(ok);
 }
 
