@@ -404,9 +404,9 @@ def synthetic(tmp):
            modpackage.ModPackageError, "a file the package carries in a folder a kind makes", "which nathan-menu-art makes")
 
     # ---- in a .hodmod (hodlib/hodmod.py): needs, carried files
-    man = {"format": "hodmod", "format_version": 1, "id": "nathan-test", "version": 1, "title": "Nathan test",
+    man = {"format": "hodmod", "format_version": 1, "id": "nathan-test", "uuid": "00000006-0000-4000-8000-000000000006", "version": 1, "title": "Nathan test",
            "needs": ["packages", "resources", "cotm-convert"], "resources": block,
-           "packages": [{"id": "nathan", "title": "Nathan Graves", "built_package": 17, "make": make}]}
+           "packages": [{"id": "nathan", "uuid": "aaaaaaaa-0000-4000-8000-000000000003", "title": "Nathan Graves", "built_package": 17, "make": make}]}
     pt = hodmod.Patch(hodmod.build_patch(man, mod_files))
     check(pt.m["packages"][0]["make"]["data/sound/"]["kind"] == "cotm-nathan-bank", "a .hodmod whose package makes "
           "Nathan's files reads")
@@ -518,7 +518,7 @@ def synthetic(tmp):
 
 def card_manifest(opd_in, opd_out, page_in, page_out, character):
     build = {"kind": "card-icon-art", "params": CARD_PARAMS}
-    return {"format": "hodmod", "format_version": 1, "id": "nathan-card", "version": 1, "title": "Card icon test",
+    return {"format": "hodmod", "format_version": 1, "id": "nathan-card", "uuid": "00000007-0000-4000-8000-000000000007", "version": 1, "title": "Card icon test",
             "needs": ["file-overlay", "sprite-edit", "card-icon"],
             "builds": [{"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial"}],
             "overlays": [{"id": "card-opd", "target": "data/opd/menu/p_ui_equip0.opd",

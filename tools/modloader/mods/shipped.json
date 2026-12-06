@@ -3,27 +3,24 @@
  "mods": {
   "charlotte-jump-kick": {
    "uuid": "ca96b9bd-05e7-59b9-a027-118a91bd7e61",
-   "version": 6,
+   "version": 7,
    "privileged": []
   },
   "charlotte-triple-jump": {
    "uuid": "448a435e-cb8a-5b3b-b8c0-5373e1d85cae",
-   "version": 7,
+   "version": 8,
    "privileged": []
   },
   "collision-shapes": {
    "uuid": "0269e513-dc78-5ec0-896b-21ec5404af07",
-   "version": 10,
-   "privileged": []
+   "version": 11,
+   "privileged": [
+    "needs:stage-time"
+   ]
   },
   "hitbox-overlay": {
    "uuid": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84",
    "version": 1,
-   "privileged": []
-  },
-  "music-zones": {
-   "uuid": "1970ea17-e4ed-4613-9a06-ca0bbf80bea5",
-   "version": 3,
    "privileged": []
   },
   "pad-message-box": {
@@ -50,13 +47,6 @@
     "needs:survival-arena"
    ]
   },
-  "time-limit": {
-   "uuid": "c1aecf54-2b89-568d-bb23-656c766fd572",
-   "version": 1,
-   "privileged": [
-    "needs:stage-time"
-   ]
-  },
   "voice-language": {
    "uuid": "fe377901-2812-4454-bf2f-14d6241afe92",
    "version": 1,
@@ -64,7 +54,7 @@
   },
   "yoko-dive-kick": {
    "uuid": "2d43171f-69b5-4474-abc6-61bbc1a28d85",
-   "version": 1,
+   "version": 2,
    "privileged": [
     "code-write:90e40029cec58530",
     "code-write:a7401bec4c17d697",

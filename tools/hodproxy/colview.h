@@ -19,6 +19,25 @@ static uint8_t colview_owner(uint8_t* b, uint32_t owner, uint32_t source) {
   uint32_t f = gc::rd(b, o + 8);
   return (f & 2) ? 1 : (f & 4) ? 2 : 0;
 }
+// (hod.hurtbox's touch boxes) the source's hit class and the attacker behind it: a mod's strike collider (source the
+// strike's handle, its object our collider) names its owner player (+0x194, checked against its handle +0xA4); else the
+// owner's object when that is a player or an enemy, else the source's [unchecked: a player's main weapon record is
+// registered with the player as owner (r7); a remote player's attacks are registered on this machine too]
+static void colview_attacker(uint8_t* b, uint32_t source, uint32_t owner, bhcv::Rec* r) {
+  uint32_t so = source ? gc::entity_of(b, source) : 0;
+  if (so && behaviour_strike_ours(b, so)) {
+    uint32_t p = gc::entity_of(b, gc::rd(b, so + 0xA4));
+    r->cls = bhcv::kClsStrike;
+    if (p && p == gc::rd(b, so + 0x194) && (gc::rd(b, p + 8) & 2)) r->who = p, r->who_kind = 1;
+    return;
+  }
+  r->cls = (uint8_t)behaviour_hit_class(b, source);
+  uint32_t oo = owner ? gc::entity_of(b, owner) : 0;
+  uint32_t w = oo && (gc::rd(b, oo + 8) & 6) ? oo : so;
+  uint32_t f = w ? gc::rd(b, w + 8) : 0;
+  if (f & 2) r->who = w, r->who_kind = 1;
+  else if (f & 4) r->who = w, r->who_kind = 2;
+}
 static void colview_take(uint8_t* b, uint32_t shape, uint32_t flags, uint8_t list, uint32_t source, uint32_t owner,
                          bool query) {
   float bd[6];
@@ -27,6 +46,8 @@ static void colview_take(uint8_t* b, uint32_t shape, uint32_t flags, uint8_t lis
   bhcv::Rec r = {};
   r.kind = (uint8_t)kind, r.query = query ? 1 : 0, r.list = list, r.flags = flags, r.shape = shape;
   r.owner = colview_owner(b, owner, source);
+  r.src = source, r.own = owner;
+  colview_attacker(b, source, owner, &r);
   r.bx0 = bd[0], r.by0 = bd[1], r.bx1 = bd[2], r.by1 = bd[3];
   if (kind == 1) {
     r.v[0] = bd[0], r.v[1] = bd[1], r.v[2] = bd[2], r.v[3] = bd[3];

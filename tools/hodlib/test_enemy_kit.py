@@ -62,7 +62,7 @@ def main():
         names = set(z.namelist())
     m = copy.deepcopy(base)
     m["id"] = "my-kit-mod"
-    m.pop("uuid", None)
+    m["uuid"] = "11111111-1111-4111-8111-111111111111"   # (a mod of its own: its identity is its own)
     m["enemy_kit"] = copy.deepcopy(KIT)
     # the cotm manifest has its own kit block now or not: the made-up mod's own is what is checked
     p = hodmod.parse_manifest(m, names)

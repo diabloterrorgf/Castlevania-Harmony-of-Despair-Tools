@@ -1,0 +1,21 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-draw-helpers-selftest-wasm",
+ "uuid": "c4069d70-e87d-43da-9c8a-694f9bb75c92",
+ "version": 1,
+ "title": "Example: drawing helpers' offline tests (C, WASM)",
+ "summary": "The offline tests of hoddraw.h (the drawing helpers' C side): projection, culling, sort order, subdivision, the vertex budget and the particle cap, compiled to WebAssembly and run with hodtools test (no game). Not a mod to play with.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "wasm": "files/behaviour/main.wasm"}]
+ }
+}

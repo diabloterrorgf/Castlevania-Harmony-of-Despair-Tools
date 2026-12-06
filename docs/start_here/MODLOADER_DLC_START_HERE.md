@@ -1,12 +1,8 @@
 # Mod Loader: DLC names, DLC codes, launch check, page layout - start here
 
-**Status (HEAD 2026-12-05):** DLC names/codes (DLC-0..10), the launch check and page layout are done and in game-tested
-releases (0.4.0-ALPHA on). Later loader work (no in-place file writes, kinds, Clear Save Data Options, Steam Online,
-behaviour mods, ROM-art sources incl. Dawn of Sorrow / Portrait of Ruin, the Art & Sounds page `/artbrowser`:
-`hodlib/artbrowse.py`, ROM_ART_RECIPES.md 20) is logged in CHANGELOG.md; per-feature detail
-and its owed game checks are in the history file (sections 8-10 there); a game-test row lists each check's result.
-Steam Online: the game test on one PC (Windows Sandbox with a second Steam account, `work/steam_sandbox/README.md`)
-PASS 2026-12-05; the two-PC test is still owed (findings in that game-test-results.md section).
+**Status (HEAD 388752f9, 2026-12-06):** DLC names/codes (DLC-0..10), the launch check and the page layout are done and in game-tested releases (0.4.0-ALPHA on); the loader's later work (Instances, Steam Online, behaviour mods, ROM-art sources, Art & Sounds page) is logged in CHANGELOG.md.
+Per-feature detail and owed game checks: the history file (sections 8-10); each check's result is a row in game-test-results.md.
+Steam Online: one-PC game test PASS 2026-12-05 (`work/steam_sandbox/README.md`); the two-PC test is still owed.
 
 History: MODLOADER_DLC_HISTORY.md (old status blocks, current-state 2026-11-22, sections 8-10).
 
@@ -87,8 +83,8 @@ Parts of shared files:
   (the one that holds a 0000000000000000 folder; Wrexxial: the game's user folder)" plus a tooltip explaining the IDs.
 - The upstream fix belongs in Wrexxial (compare by `ContentData(name).file_name()`): draft in
   `docs/research/WREXXIAL_ISSUE_DLC_LONG_NAMES.md`, dropped (user, 2026-11-30).
-- Minor review leftovers (not done): an unlisted identical "S - Copy" of an official package is offered for deletion
-  (harmless); (the "Dojutsu wording in DLC-0" note was stale: the text doesn't name it). Done 2026-11-30: content-folder wording + tooltip, pane
+- Minor review leftovers: ~~an unlisted identical "S - Copy" of an official package is offered for deletion~~ (fixed
+  2026-12-06: `gamepaths.COPY_NAME_RE` skips "- Copy" files); (the "Dojutsu wording in DLC-0" note was stale: the text doesn't name it). Done 2026-11-30: content-folder wording + tooltip, pane
   headers wrap under 650 px, Cancel button for a waiting Start (`/api/launch/stop`; wait limit 3 h), a note for packages
   with item icon sheets (`icon_sheet_notes`). Owed game check: none (page only; headless-checked).
 

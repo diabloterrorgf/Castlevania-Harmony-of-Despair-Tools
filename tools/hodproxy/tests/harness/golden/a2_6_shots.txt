@@ -1,0 +1,87 @@
+== legion_body end
+-- made
+copies+0x0 1424 fnv=D75C4712C5B18EFA
+copies+0x24 4 7F000060
+obj+0x0 4 00380000
+-- reads before
+read state = 1
+read dir = nil
+read wall_left = -10
+read wall_right = 0
+read vx = 100
+read vy = -50
+-- think 1
+call +0x11D40
+event shot_think
+-- shot_end(0)
+returns true
+-- think 2 (end)
+obj+0x64 4 00000000
+obj+0x68 4 00000000
+obj+0x324 4 00000004
+call +0x11D40
+-- think 3
+call +0x11D40
+-- reads after
+read state = 4
+read dir = nil
+read wall_left = -10
+read wall_right = 0
+read vx = 0
+read vy = 0
+== legion_body die
+-- made
+obj+0x0 4 00380000
+-- shot_end(1)
+returns true
+-- think 1 (die)
+obj+0x64 4 00000000
+obj+0x68 4 00000000
+obj+0x324 4 00000002
+call +0x11D40
+-- reads after
+read state = 2
+read dir = nil
+read wall_left = -10
+read wall_right = 0
+read vx = 0
+read vy = 0
+== zombie_soul end
+-- made
+copies+0x0 1424 fnv=9B748478860C10EA
+copies+0x24 4 7F000060
+copies+0x40 4 7F000070
+obj+0x0 4 00380000
+-- reads before
+read state = 3
+read dir = -1
+read wall_left = -10
+read wall_right = 0
+read vx = 100
+read vy = -50
+-- shot_end(1)
+returns false
+-- shot_end(0)
+returns true
+-- think 1 (end)
+obj+0x64 4 00000000
+obj+0x68 4 00000000
+obj+0x320 4 42240000
+call +0x11D38
+-- think 2 (end)
+obj+0x64 4 00000000
+obj+0x68 4 00000000
+obj+0x320 4 42260000
+call +0x11D38
+-- think 3 (end)
+obj+0x64 4 00000000
+obj+0x68 4 00000000
+obj+0x320 4 42280000
+call +0x11D38
+-- reads after
+read state = 3
+read dir = -1
+read wall_left = -10
+read wall_right = 0
+read vx = 0
+read vy = 0

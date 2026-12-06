@@ -319,7 +319,7 @@ The seven "yes" moves are the first batch; the ones marked "after G-x" wait on t
 - **UI ("Moves" panel):** the library as cards (name, trigger, a short loop of the body's chosen motion via the
   Character Viewer's preview), a slot meter ("7 of 9 slots"), per-move params as sliders inside their ranges, the
   trigger dropdown, the motion picker; moves the frame can't take are greyed with the reason.
-- **Tests (offline):** each move on the behaviour mocks (`work/behaviour_dev`, the host-character mock used by
+- **Tests (offline):** each move on the behaviour mocks (`tools/hodproxy/tests/harness`, the host-character mock used by
   `test_bh_char`): the trigger enters the state, the velocity/strike sequence over N updates, exit restores idle, hurt
   wins, online `display` path; the runner's clash check; the builder's slot and motion counts; the WASM parity check is
   not needed (moves ship as Lua; a WASM move later uses the same imports).

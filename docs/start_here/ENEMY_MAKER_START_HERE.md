@@ -1,9 +1,7 @@
 # Enemy Maker: start here
 
-**Status 2026-12-05:** every kind is built offline (variants, clones, base-game copies, enemies made from scratch: M1-M5, own art, AI,
-attack box, own shots, own sounds incl. a sound per shot, the boss setting). Packages 9, 10 and 17-99 are usable (`SAFE_PACKAGES`; ENEMY_DLLS.md "Kill counts").
-Newest: ROM art and sound for from-scratch enemies (822d85d, 828b96d, part 2): Enemy Maker "From a ROM…", Mod Loader prompt, examples/rom_enemies,
-reviewed; FROM_SCRATCH_ENEMY_DESIGN.md "As built". Game check PASS 2026-12-05 (game-test-results.md; it found and fixed pack_needs).
+**Status 2026-12-06 (HEAD 388752f9):** every kind is built offline: variants, clones, base-game copies, and enemies made from scratch (M1-M5: own art, AI, attack box, shots, sounds, boss setting). Packages 9, 10 and 17-99 are usable (`SAFE_PACKAGES`; ENEMY_DLLS.md "Kill counts").
+Newest, shipped in 0.8.0: ROM art and sound for from-scratch enemies (Enemy Maker "From a ROM…", Mod Loader prompt, `examples/rom_enemies`); game check PASS 2026-12-05 (game-test-results.md; FROM_SCRATCH_ENEMY_DESIGN.md "As built").
 Owed in game: `enemy_maker_scripts/owed-game-tests.md` items 233-238 (boss, own sounds, attack-box hit, packages), 207, 226/230/231.
 History: `ENEMY_MAKER_HISTORY.md` (older status blocks, struck-through done items).
 
@@ -25,7 +23,7 @@ points to. Everything targets **Wrexxial v0.6.0** (`recomps\wrexxial\game`); Doj
 - **From scratch:** everything under `tools/hodlib/scratch/` (ownedit, ownkind, ownstart, aicomp, ailib, guestlib, walker, ppcasm, ppcsim, XEX writer/checker, selftests).
 - **Proxy side:** `tools/hodlib/enemyproxy.py` (the sync/settings side of the proxy).
 
-**NOT mine any more:** `tools/hodproxy/` and `dxgi.dll` belong to the "HoD Proxy (dxgi.dll) owner" session, from 2026-11-22. Ask it for proxy changes; see `HOD_PROXY_START_HERE.md` and side-session-notes\local_dff61272-…\proxy-handover-from-enemy-maker.md.
+**NOT mine any more:** `tools/hodproxy/` and `dxgi.dll` belong to the "HoD Proxy (dxgi.dll) owner" session, from 2026-11-22. Ask it for proxy changes; see `HOD_PROXY_START_HERE.md` (the 2026-11-22 hand-over note is at the end of `HOD_PROXY_HISTORY.md`).
 
 ## 2. Current state
 

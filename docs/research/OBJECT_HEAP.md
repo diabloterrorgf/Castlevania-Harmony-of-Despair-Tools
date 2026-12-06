@@ -320,7 +320,7 @@ tried in the game.
 Built as described below, in `bh_art.h` (`art_keep`, `art_registry`, `kArtLateLookMs`). Point 3 was left out. The log
 lines are `behaviour-art: art <path> not loaded <n> s into the stage (registry entry: yes/no, sprite object: yes/no,
 file state: <n>/none): still looking every 5 s` and `behaviour-art: art <path> found <n> s into the stage`. File
-state 1 means the file is still queued; 823D2520 treats 0, 5 and 7 as settled. Test: `work/behaviour_dev/test_bh_art.cpp`.
+state 1 means the file is still queued; 823D2520 treats 0, 5 and 7 as settled. Test: `tools/hodproxy/tests/harness/test_bh_art.cpp`.
 
 In `bh_art.h` `art_keep`, for every script sprite:
 1. **Don't stop looking.** After the 4th request, keep looking (once every 5 s, say) for the rest of the stage. A

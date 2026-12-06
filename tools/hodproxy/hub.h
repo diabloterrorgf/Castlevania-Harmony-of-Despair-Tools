@@ -414,6 +414,10 @@ static bool self_check(char* why, size_t wn) {
 }
 
 // ---- services for the features' handlers (given by the includer at boot: hodproxy.cpp's guest calls)
+// One byte of a call_ex frame: at the frame's sp + off (4..0xFF)
+struct FrameByte {
+  uint8_t off, value;
+};
 struct Services {
   // a game function by its guest address, called with the game's convention on the handler's own thread and context
   // (r3.. = args, at most 8; f1 = *f1_in when given; a frame below the guest r1): true when it ran; *r3 gets its r3,
@@ -423,12 +427,21 @@ struct Services {
   // `bytes` of the game's own heap: the guest address, 0 (none now: ask again later) or kRefused (never: the
   // allocator gave memory that can't be used)
   uint32_t (*alloc)(void* ctx, uint8_t* base, uint32_t bytes);
+  // call with f2 too and bytes in the caller's frame: the callee's stack arguments (the frame's sp+4..+0xFF read as 0,
+  // then each FrameByte written; a callee reads its caller's sp + k at its own r1 + frame size + k). Null in hosts
+  // that don't give it: call_ex answers false
+  bool (*call_ex)(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* args, int n, uint64_t* r3,
+                  const double* f1_in, const double* f2_in, const FrameByte* frame, int nframe);
 };
 constexpr uint32_t kRefused = 0xFFFFFFFFu;
 static Services g_svc;
 static bool call(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* args, int n, uint64_t* r3 = nullptr,
                  const double* f1_in = nullptr, double* f1_out = nullptr) {
   return g_svc.call && g_svc.call(ctx, base, guest, args, n, r3, f1_in, f1_out);
+}
+static bool call_ex(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* args, int n, uint64_t* r3,
+                    const double* f1_in, const double* f2_in, const FrameByte* frame, int nframe) {
+  return g_svc.call_ex && g_svc.call_ex(ctx, base, guest, args, n, r3, f1_in, f2_in, frame, nframe);
 }
 // A feature's own block of guest memory (state the game's code reads, or that must sit in guest space): made on the
 // game's heap at the first ask (from a handler, on a game thread: the heap exists by then), zeroed, kept for the whole

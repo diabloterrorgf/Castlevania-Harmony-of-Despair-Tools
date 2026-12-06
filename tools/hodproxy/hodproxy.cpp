@@ -2501,7 +2501,8 @@ static bool bcx_frame(void* ctx, uint8_t* base, uint32_t* sp) {
 #endif
 }
 static bool bcx_call(void* ctx, uint8_t* base, PPCFunc fn, const uint64_t* args, int n, const double* f1, uint64_t* r3,
-                     const double* f2 = nullptr, double* f1_out = nullptr) {
+                     const double* f2 = nullptr, double* f1_out = nullptr, const uint8_t (*frame)[2] = nullptr,
+                     int nframe = 0) {
   uint32_t sp;
   if (!fn || n > 8 || !bcx_frame(ctx, base, &sp)) return false;
   uint8_t save[kCtxSaved];
@@ -2510,6 +2511,8 @@ static bool bcx_call(void* ctx, uint8_t* base, PPCFunc fn, const uint64_t* args,
 #ifdef HOD_FEATURE_HUB
   memset(base + sp + 4, 0, 0xFC);   // (the callee's stack arguments read as 0: 8244CA98 reads sp+0x5C..+0x6C)
 #endif
+  for (int i = 0; i < nframe; i++)   // (stack bytes the callee reads: hub::call_ex; 8244BF10's reaction byte at sp+87)
+    if (frame[i][0] >= 4) base[sp + frame[i][0]] = frame[i][1];
   reg(ctx, 1) = sp;
   for (int i = 0; i < n; i++) reg(ctx, 3 + i) = args[i];
   if (f1) memcpy((uint8_t*)ctx + 0x158, f1, 8);
@@ -4396,6 +4399,18 @@ static bool hub_call(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* a
   PPCFunc fn = g_get && g_disp ? g_get(g_disp, guest) : nullptr;
   return fn && bcx_call(ctx, base, fn, args, n, f1_in, r3, nullptr, f1_out);
 }
+// hub::call_ex: f2 and the frame's stack bytes too (hod.hurt_self's 8244BF10 call: its reaction byte at sp+87)
+static bool hub_call_ex(void* ctx, uint8_t* base, uint32_t guest, const uint64_t* args, int n, uint64_t* r3,
+                        const double* f1_in, const double* f2_in, const hub::FrameByte* frame, int nframe) {
+  PPCFunc fn = g_get && g_disp ? g_get(g_disp, guest) : nullptr;
+  uint8_t fb[8][2];
+  if (!fn || nframe < 0 || nframe > 8) return false;
+  for (int i = 0; i < nframe; i++) {
+    if (frame[i].off < 4) return false;   // (sp+0 is the back chain)
+    fb[i][0] = frame[i].off, fb[i][1] = frame[i].value;
+  }
+  return bcx_call(ctx, base, fn, args, n, f1_in, r3, f2_in, nullptr, fb, nframe);
+}
 static uint32_t hub_alloc(void* ctx, uint8_t* base, uint32_t bytes) {   // (the game's own heap, as the base clones do)
   PPCFunc alloc = g_get && g_disp ? g_get(g_disp, kFnAlloc) : nullptr;
   uint32_t heap = gok(base, kHeapHolder, 0x30) ? ld32(base, kHeapHolder + 0x2C) : 0;
@@ -4509,7 +4524,7 @@ static void install_hooks() {
 #ifdef HOD_FEATURE_HUB
   hub::boot((hub::GetFn)g_get, g_disp, &cs_port_of, features::kSpecs,
             (int)(sizeof features::kSpecs / sizeof features::kSpecs[0]),
-            hub::Services{&hub_call, &hub_alloc}, features::kThunks,
+            hub::Services{&hub_call, &hub_alloc, &hub_call_ex}, features::kThunks,
             (int)(sizeof features::kThunks / sizeof features::kThunks[0]),
             (hub::AllocThunkFn)GetProcAddress(g_runtime, kAllocThunkName),   // (HOD_FEATURES set: after collision)
             hub_implied());   // (the collision guard: a game mod's module registered; behaviour: its mods loaded)

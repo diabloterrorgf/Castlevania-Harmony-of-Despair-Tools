@@ -194,3 +194,29 @@ With one player every machine is the host. What this run does show: enemy HP cha
 - **Skeleton Bomber (731e6aa): CONFIRMED on the floor**, once the level was installed again: bomber2_zoom_03.png shows its feet on the floor line, level with Nathan's.
   - On first launch the level still had the 00:20 art (p_SBomb.opd md5 05498ed6). A level copies its mod enemies' sprites at install, so after a mod's art changes, its levels need installing again.
   - That is worth a loader note: the plan session's area. It could re-install levels whose mod art changed.
+
+## Martial arts: how the game checks and pays MP (moved 2026-12-06 from the retired NATHAN_KNOWN_BUGS_ANALYSIS.md)
+
+Read from the generated code (Simon's module `dllTest12`, image base 0x836C0000, as Nathan's template; the exe's
+`harmonyrecomp_recomp.20.cpp`), 2026-11-30. `hod.cast_skill{kind = "martial_art"}` relies on this: the game checks
+and takes the cost itself, so a script or module must not pay it again (that double payment was the compiled
+Nathan's Tackle bug, fixed in 74b54311).
+
+1. **Matcher** `82449A40` (exe, called from the actor update `82446AD8`) matches the input and asks player vtable
+   entry 268 (0x430) what the command is. For type 10 (martial art) it reads the cost, the u16 at +34 of the row
+   pointer from `8246E8E8` (that pointer is the row start + 4, so the field is row +0x26), then calls entry 89
+   (0x164) with the cost in f1.
+2. **Entry 89** `836D4360` stores the request: +352 = 1 (the request flag, cleared every frame by entry 4,
+   `836D2200`), +356 = the state (37), +364 = the row, +376 (0x178) = the cost. While +356 is non-zero it ignores
+   new requests.
+3. **Command starter** `836DD610`, called by the neutral states' updates inside the player update `836D1FC8`. It
+   needs the request flag, +556 == 1, +596, and MP (entry 36, 0x90 = `836D26E8`, stats+8) >= the cost. When all
+   hold, it ends the current state (state vtable +0x10), queues state 37 (entry 86, 0x158 = +580), copies +356 to
+   +360, **pays the cost** (entry 37, 0x94 = `836D2778`, adds -cost to stats+8, clamped) and returns 1. Otherwise
+   it returns 0 and pays nothing.
+4. **The next player update** (`836D1FC8`, 836D2054..20CC) applies +580 through set-state `836D46B0`, which resets
+   the state timer +0x238, then calls the new state's enter (state 37's vtable `836C2DB0` [0] = `836D16C8`) and its
+   update (`836D17A8`).
+
+The starter's payment happens inside the native player update, so a hook that watches MP drops in that update
+(as the compiled Nathan's sub-weapon throw detection did) sees it as an ordinary MP drop.

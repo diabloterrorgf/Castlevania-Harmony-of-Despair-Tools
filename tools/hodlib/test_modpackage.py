@@ -114,11 +114,11 @@ def run(tmp):
     check(not modpackage.uninstall(content, headers, 42), "taking out twice does nothing")
 
     # in a .hodmod
-    man = {"format": "hodmod", "format_version": 1, "id": "pkg-test", "version": 1, "title": "Package test",
-           "needs": ["packages"], "packages": [dict(block[0], add={})]}
+    man = {"format": "hodmod", "format_version": 1, "id": "pkg-test", "uuid": "00000001-0000-4000-8000-000000000001", "version": 1, "title": "Package test",
+           "needs": ["packages"], "packages": [dict(block[0], add={}, uuid="aaaaaaaa-0000-4000-8000-000000000001")]}
     pt = hodmod.Patch(hodmod.build_patch(man, files))
     check(pt.m["packages"][0]["built_package"] == 19 and pt.m["groups"] == [], "a .hodmod with a package reads")
-    raises(lambda: hodmod.build_patch(dict(man, packages=block), files), hodmod.PatchError,
+    raises(lambda: hodmod.build_patch(dict(man, packages=[dict(block[0], uuid="aaaaaaaa-0000-4000-8000-000000000001")]), files), hodmod.PatchError,
            "res: files without a resources block are refused", "resources")
     raises(lambda: hodmod.build_patch(dict(man, needs=["memory-patch"]), files), hodmod.PatchError,
            "packages without naming it in needs", "needs")
@@ -126,7 +126,7 @@ def run(tmp):
            "module": "dllCharlotte.dll", "rva": "0x30F8"}, "value_kind": "u32be", "expect": 1, "write": 2}]}
     raises(lambda: hodmod.build_patch(dict(man, needs=["packages", "memory-patch"], groups=[grp]), files), hodmod.PatchError,
            "a mod with packages can't also patch the game", "only for content that works on its own")
-    item = {"id": "orb", "kind": "spell", "tested_index": 30, "blank": True, "text": {"en": ["Orb", "An orb."]}}
+    item = {"id": "orb", "kind": "spell", "tested_index": 30, "blank": True, "uuid": "aaaaaaaa-0000-4000-8000-000000000004", "text": {"en": ["Orb", "An orb."]}}
     raises(lambda: hodmod.build_patch(dict(man, needs=["packages", "item-slots"], item_slots=[item]), files),
            hodmod.PatchError, "packages with item_slots and no enemy kit (nor a player character) are still refused",
            "only for content that works on its own")

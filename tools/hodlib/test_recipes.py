@@ -379,6 +379,21 @@ def nathan_kinds():
                                ("an unknown key", {"rows": 3}, "table-bits: {"), ("a bad magic", {"magic": "GUR"}, "magic"),
                                ("expect_rows 0", {"expect_rows": 0}, "expect_rows")):
         raises(lambda: recipes.parse("table-bits", dict(bp, **change)), R, "table-bits refuses %s" % what, part)
+    # skip (CHARACTER_HOST_DESIGN.md §12l): rows left closed although they match, not counted in expect_rows
+    sk = recipes.parse("table-bits", dict(bp, skip=[2], expect_rows=2))
+    gs = recipes.run("table-bits", sk, None, g)
+    masks = [struct.unpack_from(">I", gs, 16 + k * 78 + 0x14)[0] for k in range(5)]
+    check(masks == [0xA1C, 0x804, 0x10, 0x1, 0x20] and recipes.run("table-bits", sk, None, gs) == gs,
+          "table-bits skip [2]: row 2 matches but stays closed; expect_rows counts the other 2; again: no change")
+    raises(lambda: recipes.run("table-bits", recipes.parse("table-bits", dict(bp, skip=[3])), None, g), R,
+           "a skipped row that doesn't match is refused (another table)", "row 3 has none of the bits")
+    raises(lambda: recipes.run("table-bits", recipes.parse("table-bits", dict(bp, skip=[5])), None, g), R,
+           "a skipped row past the table is refused", "past the table's 5 rows")
+    raises(lambda: recipes.run("table-bits", recipes.parse("table-bits", dict(bp, skip=[0, 1, 2])), None, g), R,
+           "skipping every matching row: no row", "no row")
+    for what, s, part in (("an empty list", [], "1-64"), ("a row twice", [2, 2], "once"), ("not a list", 2, "1-64"),
+                          ("a negative row", [-1], "skip row")):
+        raises(lambda: recipes.parse("table-bits", dict(bp, skip=s)), R, "table-bits refuses skip %s" % what, part)
 
 
 def nathan_manifest():
@@ -414,7 +429,7 @@ def nathan_manifest():
         return o
 
     def manifest(o):
-        return {"format": "hodmod", "format_version": 1, "id": "nathan-recipes", "version": 1, "title": "t",
+        return {"format": "hodmod", "format_version": 1, "id": "nathan-recipes", "uuid": "00000008-0000-4000-8000-000000000008", "version": 1, "title": "t",
                 "needs": ["file-overlay", "table-edit"], "overlays": o}
 
     p = hodmod.parse_manifest(manifest(ovs()))
@@ -489,7 +504,7 @@ def layering():
         return recipes.run(kind, recipes.parse(kind, params), None, src, orig)
 
     def mod(mid, ovs, files=None):
-        m = {"format": "hodmod", "format_version": 1, "id": mid, "version": 1, "title": mid.capitalize(),
+        m = {"format": "hodmod", "format_version": 1, "id": mid, "uuid": "00000009-0000-4000-8000-000000000009", "version": 1, "title": mid.capitalize(),
              "needs": ["file-overlay", "table-edit"], "overlays": ovs}
         return hodmod.Patch(hodmod.build_patch(m, files or {}))
 

@@ -688,6 +688,11 @@ async function openProject(json, file = null) {   // file: {name, id} of the sav
   const dropped = sanitizeProject(json);
   S.compatNotes = levelCompatNotes(json);   // (what changed since the editor that saved it; shown below and in the check)
   if (!S.compatNotes.some((n) => n.spawnerX)) json.spawner_x = 'px'; else delete json.spawner_x;   // (drafts and saves say pixels once nothing is in doubt)
+  // (what still loads without a uuid, legacy: the server's warnings, levelrefs.no_uuid_notes; in the check until a save
+  // writes the UUIDs, user 2026-12-06 "Warn for now")
+  const noUuid = (Array.isArray(json._no_uuid) ? json._no_uuid : []).filter((n) => typeof n === 'string' && n).slice(0, 8);
+  delete json._no_uuid;
+  S.compatNotes.push(...noUuid.map((msg) => ({ sev: 'warn', noUuid: true, msg })));
   const n = json.width * json.height;
   json.fg = typedFromB64(json.fg, Uint32Array, n);
   json.bg = typedFromB64(json.bg, Uint32Array, n);
@@ -730,9 +735,10 @@ async function openProject(json, file = null) {   // file: {name, id} of the sav
   S.mzSel = null; renderZoneList();
   S.ptSel = null; S.ptAdd = null; renderPathPanel();
   ceAfterChange();
-  const others = S.compatNotes.filter((n) => !n.spawnerX), spx = S.compatNotes.length > others.length;
-  const older = others.length ? ` — ${others.some((n) => n.sev === 'warn') || spx ? '⚠ ' : ''}saved by ${(json.format | 0) > levelFormat() ? 'a newer' : 'an older'} editor: Check level lists what changed`
-    : spx ? ' — ⚠ its spawners are not marked as checked yet: Check level tells how' : '';
+  const others = S.compatNotes.filter((n) => !n.spawnerX && !n.noUuid), spx = S.compatNotes.some((n) => n.spawnerX);
+  const older = (others.length ? ` — ${others.some((n) => n.sev === 'warn') || spx ? '⚠ ' : ''}saved by ${(json.format | 0) > levelFormat() ? 'a newer' : 'an older'} editor: Check level lists what changed`
+    : spx ? ' — ⚠ its spawners are not marked as checked yet: Check level tells how' : '') +
+    (noUuid.length ? ' — ⚠ ' + noUuid.join(' — ⚠ ') : '');
   status((dropped ? `Opened ${json.name}: ${dropped} object(s) with damaged data were left out` : `Opened ${json.name}`) + older, !!dropped || S.compatNotes.some((n) => n.sev === 'warn'));
   tpAfterOpen().catch(() => {});   // placed prefabs whose definition was edited or deleted since
   if (uuidDamaged) { touch(); status(`Opened ${json.name}: its identity (uuid) was damaged, so it got a new one: save to keep it`, true); }
@@ -4854,7 +4860,7 @@ $('l-collext').onchange = (e) => {
   renderCollisionList(); draw();
 };
 // Custom time limit (docs/research/TIME_LIMIT.md, hodlib/stagetime.py): the stage's countdown instead of the game's
-// 30:00, in whole minutes TL_MIN-TL_MAX (the HUD shows at most 99:59). The Custom time limit game mod sets it as the
+// 30:00, in whole minutes TL_MIN-TL_MAX (the HUD shows at most 99:59). Enhanced Level Editor Features sets it as the
 // stage starts, so the level then needs that mod (its chapter carries "time_limit" in seconds).
 function timeLimitOf(p) { return p.time_limit_minutes === undefined ? TL_DEFAULT : p.time_limit_minutes; }
 function fillTimeLimit() {
@@ -4870,8 +4876,8 @@ $('l-timelimit').onchange = (e) => {
   if (e.target.checked) {
     p.custom_time_limit = true;
     if (p.time_limit_minutes === undefined) p.time_limit_minutes = TL_DEFAULT;
-    status(`Custom time limit on: ${timeLimitOf(p)}:00` + (timeLimitOf(p) === TL_DEFAULT ? " (the game's own: set other minutes; the level needs the Custom time limit game mod only then)"
-      : '. The level now needs the Custom time limit game mod (Mod Loader > Game mods)'));
+    status(`Custom time limit on: ${timeLimitOf(p)}:00` + (timeLimitOf(p) === TL_DEFAULT ? " (the game's own: set other minutes; the level needs the Enhanced Level Editor Features game mod for it only then)"
+      : '. The level now needs the Enhanced Level Editor Features game mod (Mod Loader > Game mods)'));
   } else {
     delete p.custom_time_limit;
     status("Custom time limit off: the stage has the game's own 30:00");
@@ -5908,7 +5914,6 @@ async function exportLevelOnce(checked) {
     const warn = r.result.warnings || [];
     status(`Installed as chapter ${r.result.chapter} (package ${r.result.package}); the mod loader lists it` +
            ((r.result.needs_hodmods || []).some((h) => h === 'collision-shapes' || h === 'hidden-warp') ? ' (it needs the Enhanced Level Editor Features game mod: turn it on in the mod loader\'s Game mods)' : '') +
-           ((r.result.needs_hodmods || []).includes('time-limit') ? ' (its custom time limit needs the Custom time limit game mod: turn it on in the mod loader\'s Game mods)' : '') +
            (r.result.removed.length ? `; removed its earlier install ${r.result.removed.join(', ')}` : '') +
            (warn.length ? '. ' + warn.join(' ') : '') + (S.saveNote ? '. Note: ' + S.saveNote : ''), warn.length > 0 || !!S.saveNote);
     S.index = await api('/api/index');
@@ -6020,7 +6025,7 @@ async function openNamed(name) {
 
 // ---------------------------------------------------------------- music zones
 // Places in the level where the music changes when a player walks in (tools/hodlib/musiczones.py; in the game, the
-// built-in game mod "music-zones": docs/research/MUSIC_SWITCH.md). project.music_zones: [{x, y, w, h, cue}] in stage
+// built-in game mod Enhanced Level Editor Features, until 2026-12-06 "music-zones": docs/research/MUSIC_SWITCH.md). project.music_zones: [{x, y, w, h, cue}] in stage
 // pixels, drawn on the Music zones layer (key 9) on whole 16 px cells. The last one listed counts where zones overlap.
 const MZ_MAX = 64;
 S.mzSel = null;   // the selected zone's index on the Music zones layer
@@ -7219,7 +7224,6 @@ $('btn-chapter-export').onclick = async () => {
     const warn = r.warnings || [];
     status(`Chapter package ready (${(r.bytes / 1e6).toFixed(1)} MB): open it with the Mod Loader` +
            ((r.needs_hodmods || []).some((h) => h === 'collision-shapes' || h === 'hidden-warp') ? ' (it needs the Enhanced Level Editor Features game mod, Wrexxial v0.6.0)' : '') +
-           ((r.needs_hodmods || []).includes('time-limit') ? ' (its custom time limit needs the Custom time limit game mod)' : '') +
            (warn.length ? '. ' + warn.join(' ') : ''), warn.length > 0);
   } catch (e) { status('Chapter export failed: ' + e.message, true); }
 };
@@ -8307,7 +8311,8 @@ $('pack-file').onchange = async () => {
     S.index = await api('/api/index');
     await openNamed(r.result.project);
     const notes = (r.result.notes || []).concat(r.result.renamed, r.result.skipped.map((s) => 'skipped ' + s));   // (notes: a .hodchapter's game files unused)
-    status(`Imported ${r.result.project}` + (notes.length ? ' — ' + notes.join('; ') : ''));
+    const noUuid = (r.result.no_uuid || []).map((n) => '⚠ ' + n);   // (a pack made before uuids: legacy, user 2026-12-06)
+    status(`Imported ${r.result.project}` + (notes.length || noUuid.length ? ' — ' + noUuid.concat(notes).join('; ') : ''), noUuid.length > 0);
   } catch (e) { status('Import failed: ' + e.message, true); }
 };
 // The whole level as one picture: parallax, background, foreground and object markers at 1 px per pixel.

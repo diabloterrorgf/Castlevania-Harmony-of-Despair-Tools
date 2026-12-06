@@ -1,0 +1,200 @@
+// Offline test of bh_art.h's per-stage sprite load (art_keep) and the registry read for its log line (art_registry):
+// fake guest memory, a fake clock, the game calls recorded (OBJECT_HEAP.md section 12, Dana's request 8).
+// Build: build_art.cmd; run from tools\hodproxy\tests\harness.
+#include <windows.h>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+static std::string g_logtext;
+static void logf(const char* fmt, ...) {
+  char buf[1024];
+  va_list a;
+  va_start(a, fmt);
+  vsnprintf(buf, sizeof buf, fmt, a);
+  va_end(a);
+  g_logtext += buf;
+  g_logtext += '\n';
+}
+static uint64_t& reg(void* ctx, int n) { return ((uint64_t*)ctx)[n]; }
+static uint64_t g_now;
+static uint64_t fake_ticks() { return g_now; }
+#define GetTickCount64 fake_ticks
+
+namespace hub {
+struct Next {   // (hubcore.h's collision handlers name it; not run here)
+  int hook, pos;
+  void operator()(void*, uint8_t*) const {}
+};
+static std::wstring data_path(const char*) { return L""; }
+struct Call {
+  uint32_t fn;
+  uint32_t a0;
+};
+static std::vector<Call> calls;
+static uint32_t g_found_res;   // what the sprite lookup finds (0: nothing)
+static uint8_t* g_base;
+static bool call(void*, uint8_t* b, uint32_t fn, const uint64_t* args, int, uint64_t* = nullptr, const double* = nullptr) {
+  calls.push_back({fn, (uint32_t)args[0]});
+  if (fn == 0x823D2520) *(uint32_t*)(b + args[0] + 12) = _byteswap_ulong(g_found_res);
+  return true;
+}
+static uint32_t block(const char*, uint32_t, void*, uint8_t*) { return 0x10010000; }
+}  // namespace hub
+
+#include "../../../../tools/hodproxy/hubcore.h"
+#include "../../../../tools/hodproxy/gamecore.h"
+#include "../../../../tools/hodproxy/behaviour/bh_art.h"
+
+static int g_fail, g_pass;
+#define CHECK(c, what)                                \
+  do {                                                \
+    if (c) g_pass++;                                  \
+    else {                                            \
+      g_fail++;                                       \
+      printf("FAIL: %s (line %d)\n", what, __LINE__); \
+    }                                                 \
+  } while (0)
+
+static uint8_t* B;
+static void commit(uint32_t a, uint32_t n) { VirtualAlloc(B + (a & ~0xFFFu), n + (a & 0xFFF), MEM_COMMIT, PAGE_READWRITE); }
+static void put(uint32_t a, uint32_t v) { *(uint32_t*)(B + a) = _byteswap_ulong(v); }
+static int count(uint32_t fn) {
+  int n = 0;
+  for (auto& c : hub::calls) n += c.fn == fn;
+  return n;
+}
+static int lines(const char* what) {
+  int n = 0;
+  for (size_t p = g_logtext.find(what); p != std::string::npos; p = g_logtext.find(what, p + 1)) n++;
+  return n;
+}
+
+constexpr uint32_t OWNER = 0x10000000, BODY = 0x10001000, REG = 0x10020000, HEAD = 0x10021000, N1 = 0x10021100,
+                   N2 = 0x10021200, N3 = 0x10021300, ENTRY = 0x10022000, SPRITE = 0x10022100, FM = 0x10023000,
+                   RECS = 0x10024000, MGR1 = 0x10030000, MGR2 = 0x10031000;
+
+static void node(uint32_t n, uint32_t left, uint32_t right, uint32_t key, uint32_t entry) {
+  put(n, left), put(n + 8, right), put(n + 0xC, key), put(n + 0x10, entry), put(n + 0x14, 0);
+}
+// the registry's map: root N2 (key k2), left N1 (k1), right N3 (k3); the head is the nil node
+static void tree(uint32_t k1, uint32_t k2, uint32_t k3) {
+  put(HEAD + 4, N2), put(HEAD + 0x14, 0x00010000);   // (head: is-nil, the byte at +0x15)
+  node(N1, HEAD, HEAD, k1, 0), node(N2, N1, N3, k2, ENTRY), node(N3, HEAD, HEAD, k3, 0);
+  put(REG + 0x78, HEAD);
+}
+
+int main() {
+  B = (uint8_t*)VirtualAlloc(nullptr, 0x100000000ull, MEM_RESERVE, PAGE_NOACCESS);
+  hub::g_base = B;
+  for (uint32_t a : {OWNER, BODY, REG, HEAD, ENTRY, FM, RECS, MGR1, MGR2, 0x10010000u}) commit(a, 0x1000);
+  commit(0x8291D000, 0x1000);
+  put(OWNER + 0x2C, BODY);
+
+  gc::Art a{};
+  a.id = "behaviour-art";
+  a.rel = "data/opd/skill/rfx/p_rfx00.opd";
+  for (auto& n : a.names) n = "p_rfx00";
+  InitializeSRWLock(&a.lock);
+  a.name_choice = -1;
+  a.pkg = -1;   // (a game file: 0 would be package 0, asked of a mount callback this test has none of)
+  a.on = true;
+  uint32_t key = gc::fnv1("p_rfx00.opd");
+
+  // ---- art_registry: entry, sprite object and its file record's state
+  put(gc::kResourceRegistry, REG);
+  tree(key - 5, key, key + 5);
+  put(ENTRY, SPRITE), put(SPRITE + 4, 3), put(FM, 0x800), put(FM + 8, RECS), put(RECS + 3 * 0x34 + 0x18, 1);
+  put(gc::kFileManager, FM);
+  gc::ArtRegistry r = gc::art_registry(a, B);
+  CHECK(r.entry && r.sprite && r.file_state == 1, "registry: entry, sprite, file state 1");
+  tree(key - 5, key - 1, key + 5);   // (the hash elsewhere: not there)
+  r = gc::art_registry(a, B);
+  CHECK(!r.entry && !r.sprite && r.file_state == -1, "registry: no entry");
+  tree(key, key + 5, key + 9);       // (in the left node, whose entry is 0)
+  r = gc::art_registry(a, B);
+  CHECK(r.entry && !r.sprite && r.file_state == -1, "registry: entry without a sprite object");
+  tree(key - 9, key - 5, key);       // (in the right node)
+  r = gc::art_registry(a, B);
+  CHECK(r.entry, "registry: right node");
+  put(HEAD + 4, N1), node(N1, N1, N1, key + 1, 0);   // (a loop: bounded walk)
+  r = gc::art_registry(a, B);
+  CHECK(!r.entry, "registry: looping tree stops");
+  put(gc::kResourceRegistry, 0);
+  r = gc::art_registry(a, B);
+  CHECK(!r.entry, "registry: none");
+
+  // ---- art_keep over a stage: 4 requests a second apart, the late line at 4 s, then a look every 5 s
+  put(gc::kResourceRegistry, REG);
+  tree(key - 5, key, key + 5);
+  put(gc::kResourceManager, MGR1);
+  g_now = 100000;
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(count(gc::kFnLoadResource) == 1, "request 1 at the stage's first update");
+  for (int s = 1; s <= 3; s++) {
+    g_now += 500;
+    gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+    CHECK(count(gc::kFnLoadResource) == s, "no look within a second");
+    g_now += 500;
+    gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+    CHECK(count(gc::kFnLoadResource) == s + 1, "a request each second");
+  }
+  int looks = count(gc::kFnSpriteLookup);
+  g_now += 1000;   // 4 s
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(count(gc::kFnLoadResource) == 4, "no 5th request");
+  CHECK(count(gc::kFnSpriteLookup) > looks, "the 4 s look");
+  CHECK(lines("not loaded 4 s into the stage (registry entry: yes, sprite object: yes, file state: 1)") == 1,
+        "the late line, with the registry state");
+  looks = count(gc::kFnSpriteLookup);
+  for (int i = 0; i < 4; i++) {
+    g_now += 1000;
+    gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  }
+  CHECK(count(gc::kFnSpriteLookup) == looks, "no look within 5 s after the late line");
+  g_now += 1000;   // 9 s
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(count(gc::kFnSpriteLookup) > looks, "still looking at 9 s");
+  CHECK(count(gc::kFnLoadResource) == 4, "still no 5th request");
+  CHECK(lines("not loaded") == 1, "the late line once");
+  hub::g_found_res = 0x10040000;
+  g_now += 5000;   // 14 s
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(a.found_for == MGR1, "found at 14 s");
+  CHECK(lines("found 14 s into the stage") == 1, "the found line");
+  looks = count(gc::kFnSpriteLookup);
+  g_now += 60000;
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(count(gc::kFnSpriteLookup) == looks, "no more looks once found");
+
+  // ---- the next stage: found on the first look, no lines
+  put(gc::kResourceManager, MGR2);
+  int reqs = count(gc::kFnLoadResource);
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(count(gc::kFnLoadResource) == reqs + 1, "request at the next stage");
+  CHECK(!a.gave_up && !a.late_logged, "the next stage starts fresh");
+  g_now += 1000;
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(a.found_for == MGR2, "found on the first look");
+  CHECK(lines("not loaded") == 1 && lines("found ") == 2, "no late or found line when on time");   // (+"art found as")
+
+  // ---- the caller's stage number (Gabriel Belmont report, 2026-12-06): the same stage played again gets the same
+  // manager address back; a new stage number starts the load over anyway
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f, 7);
+  CHECK(count(gc::kFnLoadResource) == reqs + 2, "a new stage number, same manager: requested again");
+  CHECK(a.found_for == 0 && a.requested_for == MGR2, "not found yet in the new stage");
+  g_now += 1000;
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f, 7);
+  CHECK(a.found_for == MGR2 && count(gc::kFnLoadResource) == reqs + 2, "found in it, no further request");
+  g_now += 60000;
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f, 7);
+  CHECK(count(gc::kFnLoadResource) == reqs + 2, "the same stage number: nothing more");
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f, 8);
+  CHECK(count(gc::kFnLoadResource) == reqs + 3 && a.found_for == 0, "the next stage number: requested again");
+
+  printf("%d passed, %d failed\n", g_pass, g_fail);
+  return g_fail ? 1 : 0;
+}

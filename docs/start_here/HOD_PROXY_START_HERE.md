@@ -27,8 +27,8 @@ The session also owns Nathan's module code (`tools/nathanmodule/`).
   Game-tested 2026-12-05 (joint check with the Mod Loader half, game-test-results.md). **Online (2026-12-05, Opus):** a swap is told to the room as the game's message type 63 (`82441518` / `82613B68`), per-seat versions, the standing player's PC is the seat's authority, applied on Character Select or the stage enter (design §2b; `test_roster` peer simulation). Room test fixed after GT-2a (18935369: session interface + 2 members; `8243F6D0` reads off line in the lobby). Game (GT-2a rerun, two instances, 5ef4e83d): boot, swap seen, occupied seat, joiner PASS. **No bench (2026-12-05, user decision):** a room member on a seat whose character this PC doesn't have is shown as Axe Armor through the game's own unowned-DLC path (`8245C6E8` answers -1 at its four id-16 retry sites: `roster.h` `id_lookup`, design §2b). Game: PASS (GT-2a case 2, 9e9e67e5): Axe Armor in the lobby and a stage, no crash, both log lines.
 - The proxy and the behaviour engine are built through the spec's steps; the last full account is the 2026-12-03 block in `HOD_PROXY_HISTORY.md` (body tint, pure kinds `hit_filter` / `cell_height` / `stat_curve`, collision_shapes v2, `air_jumps` / `backdash` / `kick`; K10 G1-G6 passed).
 - Since then, in the proxy and game-checked: `hod.strike_touched` fix (759319b), online role / one-way stair / patrol-path review fixes (97f9d50, 18a74f2, d252657), host characters' select voice (e33c2ff), online players' own owner slots (726c9cc), Getsu host sword wave (e5dcb9f, game check PASS), `hod.voice_language` (95a6a48, game check PASS).
-- 2026-12-05, game-checked (SB1-SB5 PASS, game-test-results.md): `hod.sound_bank` loads `package:` banks from the package's `DLCnn:` mount, and `hod.sound` answers true only when a loaded bank has the cue (behaviour/bh_soundfind.h, features.h; offline test work\behaviour_dev\test_bh_soundfind.cpp). Spec section "Package sound banks". Found there: `hod.voice_language` set at load did not get Soma's Japanese bank queued in a fast-start chapter (her swapped cues are silent; `hod.sound` now answers false).
-- Released proxy: the 0.7.3-SUPERALPHA build (2026-12-04). Every new build needs the boot check (section 4). Owed in game: the equip-move EM items not yet PASS in game-test-results.md (EM2, EM6, EM9, EM10, EM12-EM14 passed), `hit_filter` enemy-shot `noshot` (5, 2) and the shield guard's tuple.
+- 2026-12-05, game-checked (SB1-SB5 PASS, game-test-results.md): `hod.sound_bank` loads `package:` banks from the package's `DLCnn:` mount, and `hod.sound` answers true only when a loaded bank has the cue (behaviour/bh_soundfind.h, features.h; offline test tools\hodproxy\tests\harness\test_bh_soundfind.cpp). Spec section "Package sound banks". Found there: `hod.voice_language` set at load did not get Soma's Japanese bank queued in a fast-start chapter (her swapped cues are silent; `hod.sound` now answers false).
+- Released proxy: the 0.8.1-SUPERALPHA build (2026-12-06, md5 909112a7, game-checked; `RELEASES_START_HERE.md`). Every new build needs the boot check (section 4). Owed in game: the equip-move EM items not yet PASS in game-test-results.md (EM2, EM6, EM9, EM10, EM12-EM14 passed), `hit_filter` enemy-shot `noshot` (5, 2) and the shield guard's tuple.
 - History: `HOD_PROXY_HISTORY.md` (old status blocks, the engine's step-1 file table, the 3 review MAJORs, the steps plan, the build/test recipe; section 'Moved from START_HERE 2026-12-05').
 
 ## 1. What this session owns
@@ -93,9 +93,9 @@ first review and boot check) is in `HOD_PROXY_HISTORY.md`. The AOB warning lines
   `tools\vsenv.cmd`) -> `tools\bin\hodproxy\dxgi.dll`. `build_exe` compiles `tools/hodproxy` into the release, so
   anything there ships unless it sits behind a define.
 - **Dev builds:** `work\proxy_dev\build_dev.cmd` (hub + redirects + harnesses), `build_census.cmd` (thread census),
-  `work\behaviour_dev\build_proxy.cmd` (+ the behaviour engine), `build_core/lua/wasm.cmd` (engine tests).
+  `tools\hodproxy\tests\harness\build_proxy.cmd` (+ the behaviour engine), `build_core/lua/wasm.cmd` (engine tests).
 - **Vendored runtimes:** re-made from the tarballs by `tools/hodproxy/behaviour/vendor/apply_lua.py` and
-  `apply_wasm3.py` (sources unpacked in `work/behaviour_dev/src_lua` and `src_wasm3_main`; checksums in each
+  `apply_wasm3.py` (sources unpacked in `tools/hodproxy/tests/harness/src_lua` and `src_wasm3_main`; checksums in each
   `PATCHES.md`). wasm3's build flags: `tools/hodproxy/behaviour/vendor/flags.txt`.
 - **Tests:** `work/proxy_dev/test_hub.py`, `test_hubmasks.py` (+ a player exe), `test_redirects.py`, the feature
   harnesses (`test_glyphs`, `test_shieldrod`, `test_familiars`, `test_nathan`, `test_cardicon`),
@@ -110,7 +110,8 @@ first review and boot check) is in `HOD_PROXY_HISTORY.md`. The AOB warning lines
 ## 5. Open items and next steps
 
 - **Behaviour engine: see section 8.** Each change: one Sonnet high review (two clean rounds, cap 3) and a boot check. The earlier step plan (old 8.3) is in `HOD_PROXY_HISTORY.md`.
-- **Known bugs** (§8.7): the Tackle MP refusal (next step: `work/release_tests/tacklewatch.py` while reproducing).
+- **Known bugs** (§8.7): `docs/research/proxy_notes/KNOWN_BUGS.md` (current list; the 0.5.0-era items are fixed or
+  obsolete, see `KNOWN_BUGS_HISTORY.md`).
 - **Owed game tests:** collision 226/230/231, base clones 162/163/168 (main group's `owed-game-tests.md`).
 - **Minor follow-ups** (Enemy Maker hand-over): done 2026-11-30 except one: the moving-platform (object) paths are
   still not in the boot self-check (the game functions they call need the game's image, which the check runs before;
@@ -140,16 +141,17 @@ first review and boot check) is in `HOD_PROXY_HISTORY.md`. The AOB warning lines
 ## 7. Where notes live
 
 - **This file**, and `docs/research/proxy_notes/` (copies of the proxy session's side notes, 2026-11-25:
-  `KNOWN_BUGS.md`, `BEHAVIOUR_ENGINE_STEP1.md`, `RESEARCH_BEHAVIOUR_FACTS.md`, `HOD_PROXY_FINAL_REVIEWS.md`,
-  `PROXY_051_AOB_FINGERPRINTS.md`, `NATHAN_PROXY_WORK.md`, `HANDBACK_PROXY_FIXES.md`, `RELEASE_TESTS.md`, the
-  Glyphs/Shield Rod/Familiars data notes, `CVHDMODS_INGAME_ITEM_TEST.md`, `hod-proxy-owner.md`,
-  `cvhdmods-phase0.md`, `proxy-handover-from-enemy-maker.md`).
+  `KNOWN_BUGS.md` (current bug list) and `KNOWN_BUGS_HISTORY.md` (old lists, retired 0.5.x files' facts),
+  `BEHAVIOUR_ENGINE_STEP1.md`, `RESEARCH_BEHAVIOUR_FACTS.md`, `HOD_PROXY_FINAL_REVIEWS.md`,
+  `NATHAN_PROXY_WORK.md`, `HANDBACK_PROXY_FIXES.md`, the
+  Glyphs/Shield Rod/Familiars data notes, `CVHDMODS_INGAME_ITEM_TEST.md`,
+  `cvhdmods-phase0.md`). The 2026-11-22 owner and hand-over notes are in `HOD_PROXY_HISTORY.md` (end).
 - **The originals**, while they exist: `C:\Users\<you>\AppData\Roaming\Claude\side-session-notes\local_dff61272-...\`
   (CVHDmods group; also the plan session's `BEHAVIOUR_API_SPEC.md` and `CHARLOTTE_MODS_LUA_DRAFT.md` in
   `...\local_c47badf5-...\`).
 - **Research docs:** `docs/research/FAST_PLAY.md`, `COLLISION_SHAPES.md`, `ENEMY_DLLS.md` §6-7, `ENEMY_AI.md`,
   `CVHDMODS_PLAN.md`, `GLYPHS_PORT.md`, `SHIELD_ROD_PORT.md`, `FAMILIARS_PORT.md`, `NATHAN_PORT.md`.
-- **Uncommitted, mine:** nothing in the repo. Gitignored work folders: `work/proxy_dev`, `work/behaviour_dev`
+- **Uncommitted, mine:** nothing in the repo. Gitignored work folders: `work/proxy_dev`, `tools/hodproxy/tests/harness`
   (tests, build scripts, the unpacked Lua/wasm3 sources), `work/release_tests`, `work/release_kit`.
 
 ## 8. Behaviour engine: continuing it in a new session (written 2026-11-28 for the session that replaces this one)
@@ -164,8 +166,8 @@ Sections 8.1-8.4 (the engine's file table, the 3 review MAJORs, steps 2+ and bui
 
 1. Take `C:\Users\<you>\Desktop\COMPUTER_TEST_LOCK.md` before writing anything into a game copy (holder line from
    `none` to yours; detect CRLF/LF; write it from a .py file).
-2. `python -I work\behaviour_dev\bh_boot.py [seconds]`: it makes a fresh copy `recomps\wrexxial\game_bhboot` of
-   `recomps\wrexxial\game` (never `game_fresh_v060`), puts `work\behaviour_dev\out\proxy\dxgi.dll` in, starts the
+2. `python -I tools\hodproxy\tests\harness\bh_boot.py [seconds]`: it makes a fresh copy `recomps\wrexxial\game_bhboot` of
+   `recomps\wrexxial\game` (never `game_fresh_v060`), puts `tools\hodproxy\tests\harness\out\proxy\dxgi.dll` in, starts the
    copy's exe with only `HOD_BEHAVIOUR=boot-check` (no Mod Loader), samples `Responding` every 3 s, then kills its own
    PID. (`work/release_tests/bh_boot.py` of 2026-11-25 is gone.)
 3. Pass: `behaviour: engine api 1 (...)` and `behaviour: self-check passed (Lua ok, WebAssembly ok)` in the copy's
@@ -190,11 +192,8 @@ Sections 8.1-8.4 (the engine's file table, the 3 review MAJORs, steps 2+ and bui
 
 ### 8.7 Known bugs
 
-`docs/research/proxy_notes/KNOWN_BUGS.md` lists:
-- the Tackle stops dashing after one MP refusal (Nathan);
-- small terrain limits of Nathan's projectiles;
-- the collision lock is not proven deadlock-free (watch for a hang);
-- the Start-wait minors;
-- the Skeleton Bomber's kFeet.
+`docs/research/proxy_notes/KNOWN_BUGS.md` is the current list (2026-12-06): the collision lock's "held 20 ms" watch
+line and the Mod Loader's Start-wait items. The old Nathan and CotM items (Tackle, terrain limits, kFeet) and the
+Shield Rod deadlock are fixed or obsolete: `KNOWN_BUGS_HISTORY.md`.
 
 The behaviour engine's own open bugs are the MAJORs in §8.2 (now in `HOD_PROXY_HISTORY.md`).

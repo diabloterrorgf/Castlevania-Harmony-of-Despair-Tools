@@ -120,7 +120,7 @@ def feature(exp=None, **kw):
 
 
 def manifest(ovs=None, feats=None, **kw):
-    return dict({"format": "hodmod", "format_version": 1, "id": "shield-rod-test", "version": 1, "title": "t",
+    return dict({"format": "hodmod", "format_version": 1, "id": "shield-rod-test", "uuid": "00000012-0000-4000-8000-000000000012", "version": 1, "title": "t",
                  "needs": ["file-overlay", "resources", "sotn-convert", "shield-rod"], "resources": resources_block(),
                  "overlays": overlays() if ovs is None else ovs, "features": [feature()] if feats is None else feats},
                 **kw)
@@ -233,7 +233,7 @@ def synthetic(tmp):
                                lambda rel: base, pkg), "a missing game string is refused", "no string 9", recipes.RecipeError)
     check(recipes.parse("text-add", {"strings": [[0, 0, "x"]]}) == {"strings": [[0, 0, "x"]]},
           "text-add without game strings reads as before")
-    tm = {"format": "hodmod", "format_version": 1, "id": "t", "needs": ["file-overlay", "table-edit"],
+    tm = {"format": "hodmod", "format_version": 1, "id": "t", "uuid": "00000013-0000-4000-8000-000000000013", "needs": ["file-overlay", "table-edit"],
           "overlays": [{"id": "t", "target": "dlc:02/data/text/textres02_de.txrc", "expect_sha256": "0" * 64,
                         "sha256": "1" * 64, "build": {"kind": "text-add", "params": {"lang": "en", "strings": [
                             [0, 0, {"game": [0, 68]}]]}}}]}
@@ -465,6 +465,28 @@ def review_fixes(tmp):
     h1 = resrecipes.code_hash()
     check(len(h1) == 64 and all(n in resrecipes.CODE_FILES for n in ("sotn_trace.py", "r3000.py", "ps1audio.py")),
           "code_hash covers the converters' files")
+    # the compiled program has no .py files: its key is the hash it was built with (code_hash.txt beside the exe)
+    import tempfile
+    exe_dir = tempfile.mkdtemp()
+    stamped = "ab" * 32
+    with open(os.path.join(exe_dir, resrecipes.CODE_HASH_FILE), "w") as f:
+        f.write(stamped + "\n")
+    was_h, was_exe, was_argv = resrecipes._CODE_HASH, sys.executable, sys.argv
+    try:
+        resrecipes._CODE_HASH = None
+        sys.executable, sys.argv = os.path.join(exe_dir, "hodtools.exe"), ["x"]
+        h_src, complete = resrecipes.source_code_hash()
+        check(complete and resrecipes.code_hash() == h_src, "with the sources there, the key is their content hash")
+        resrecipes._CODE_HASH = None
+        orig = resrecipes.source_code_hash
+        resrecipes.source_code_hash = lambda here=None: (h_src, False)   # (the .py files compiled away)
+        check(resrecipes.code_hash() == stamped, "without the sources, the key is the build's stamped hash")
+        os.remove(os.path.join(exe_dir, resrecipes.CODE_HASH_FILE))
+        resrecipes._CODE_HASH = None
+        check(resrecipes.code_hash() == h_src, "and with no stamp either, the old file-name key")
+    finally:
+        resrecipes.source_code_hash = orig
+        resrecipes._CODE_HASH, sys.executable, sys.argv = was_h, was_exe, was_argv
     # 6. a read error while checking an entry's inputs leaves the entry alone
     disc = rd.dump("sotn")
     base = resrecipes._base_key("sotn-shield-spells", {}, disc)

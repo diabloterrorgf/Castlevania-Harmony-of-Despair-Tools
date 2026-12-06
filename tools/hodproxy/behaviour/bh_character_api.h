@@ -28,6 +28,9 @@ static bool char_line_init(HostChar& c, char* why, size_t whyn) {
   c.fallen.store(false);
   c.nmotions = 0;
   c.nheld = 0;
+  c.nhurt = 0;
+  c.hurt_bad_said.store(0);
+  c.hurt_busy_said.store(false);
   c.nborrow = 0;
   c.mute_voice.store(false);
   for (auto& e : c.mmap) e.store(0);
@@ -199,6 +202,107 @@ static bool char_held_parse(const DataSet* ds, uint32_t hd, HostChar& c, const c
         return false;
       }
     c.held[c.nheld++] = h;
+  }
+  return true;
+}
+
+// `hurt` rules (spec v0.44 hurt_react): the character entry's "hurt" list and hod.hurt_rule{character, ...} take the
+// same rule, {"kind": 1-13 | a list of those | "any", or "native": 26-30, optional "from": a state, "state": a state}
+// (at most 8 in all; the first match wins). A state is a script state's or a borrowed move's id, or a native state
+// number; numbers and names are checked once the scripts have declared their states (char_hurt_resolve), as the
+// borrowed moves' remaps are. A rule's shape is checked here: false and *why (the load is refused, or hod.hurt_rule
+// raises)
+struct CharHurtSpec {   // (a rule as given, before it is kept)
+  uint16_t kinds;        // (bits 1-13)
+  int native;            // (26-30, 0 none)
+  bool from_given;
+  const char* from_s;    // (a name, else from_n)
+  size_t from_len;
+  double from_n;
+  const char* to_s;
+  size_t to_len;
+  double to_n;
+};
+static bool char_hurt_add(HostChar& c, const CharHurtSpec& r, const char* who, char* why, size_t whyn) {
+  if (c.nhurt >= kMaxCharHurt)
+    return snprintf(why, whyn, "character %s: %s: more than %d hurt rules", c.name, who, kMaxCharHurt), false;
+  if (!r.kinds == !r.native)
+    return snprintf(why, whyn, "character %s: %s: give \"kind\" (1-13, a list of those, or \"any\") or \"native\" "
+                    "(26-30), not both", c.name, who), false;
+  auto state_ok = [](const char* s, size_t n, double v) {
+    return s ? char_id_ok(s, n) : v == std::floor(v) && v >= 1 && v < 54;
+  };
+  if (!state_ok(r.to_s, r.to_len, r.to_n) || (r.from_given && !state_ok(r.from_s, r.from_len, r.from_n)))
+    return snprintf(why, whyn, "character %s: %s: \"state\" (and \"from\") must be a script state's id or a native state "
+                    "number 1-53", c.name, who), false;
+  CharHurt& h = c.hurt[c.nhurt];
+  h = CharHurt{};
+  h.kinds = r.kinds, h.native = (int8_t)r.native;
+  h.to = r.to_s ? (int16_t)0 : (int16_t)r.to_n;
+  if (r.to_s) memcpy(h.to_name, r.to_s, r.to_len), h.to_name[r.to_len] = 0;
+  h.from = !r.from_given ? (int16_t)0 : r.from_s ? (int16_t)-1 : (int16_t)r.from_n;
+  if (r.from_given && r.from_s) memcpy(h.from_name, r.from_s, r.from_len), h.from_name[r.from_len] = 0;
+  c.nhurt++;
+  return true;
+}
+static uint16_t char_hurt_kind_bit(double v) {
+  return v == std::floor(v) && v >= 1 && v <= 13 ? (uint16_t)(1u << (int)v) : (uint16_t)0;
+}
+static const uint16_t kHurtKindsAny = 0x3FFE;   // (kinds 1-13)
+static bool char_hurt_parse(const DataSet* ds, uint32_t hd, HostChar& c, char* why, size_t whyn) {
+  if (dn_type(ds->nodes[hd]) != DT_ARR || ds->nodes[hd].u.b > (uint32_t)kMaxCharHurt) {
+    snprintf(why, whyn, "character %s: \"hurt\" must be a list of at most %d rules", c.name, kMaxCharHurt);
+    return false;
+  }
+  for (uint32_t k = 0; k < ds->nodes[hd].u.b; k++) {
+    uint32_t r = ds_arr_get(ds, hd, k);
+    char who[24];
+    snprintf(who, sizeof who, "hurt rule %u", (unsigned)k + 1);
+    CharHurtSpec sp{};
+    bool ok = r != kNoNode && dn_type(ds->nodes[r]) == DT_OBJ;
+    uint32_t xk = ok ? ds_obj_get(ds, r, "kind", 4) : kNoNode, xn = ok ? ds_obj_get(ds, r, "native", 6) : kNoNode,
+             xf = ok ? ds_obj_get(ds, r, "from", 4) : kNoNode, xs = ok ? ds_obj_get(ds, r, "state", 5) : kNoNode;
+    if (ok) {   // (only known keys: a typo is an error)
+      for (uint32_t i = 0; i < ds->nodes[r].u.b && ok; i++) {
+        uint32_t kn;
+        const char* key = ds_str(ds, ds->nodes[ds->kids[ds->nodes[r].u.a + i]].key, &kn);
+        static const char* const kKeys[] = {"kind", "native", "from", "state"};
+        bool known = false;
+        for (const char* kk : kKeys) known = known || (strlen(kk) == kn && !memcmp(kk, key, kn));
+        ok = known;
+      }
+    }
+    double v = 0;
+    const char* s = nullptr;
+    uint32_t sn = 0;
+    if (ok && xk != kNoNode) {
+      if (ds_string_of(ds, xk, &s, &sn)) ok = sn == 3 && !memcmp(s, "any", 3), sp.kinds = kHurtKindsAny;
+      else if (ds_number_of(ds, xk, &v)) ok = (sp.kinds = char_hurt_kind_bit(v)) != 0;
+      else if (dn_type(ds->nodes[xk]) == DT_ARR && ds->nodes[xk].u.b >= 1 && ds->nodes[xk].u.b <= 13) {
+        for (uint32_t i = 0; ok && i < ds->nodes[xk].u.b; i++) {
+          uint16_t bit = ds_number_of(ds, ds_arr_get(ds, xk, i), &v) ? char_hurt_kind_bit(v) : 0;
+          ok = bit != 0;
+          sp.kinds |= bit;
+        }
+      } else {
+        ok = false;
+      }
+    }
+    if (ok && xn != kNoNode)
+      ok = ds_number_of(ds, xn, &v) && v == std::floor(v) && v >= 26 && v <= 30, sp.native = (int)v;
+    auto state_of = [&](uint32_t x, const char** str, size_t* len, double* num) {
+      uint32_t n = 0;
+      if (ds_string_of(ds, x, str, &n)) return *len = n, true;
+      return ds_number_of(ds, x, num);
+    };
+    ok = ok && xs != kNoNode && state_of(xs, &sp.to_s, &sp.to_len, &sp.to_n);
+    if (ok && xf != kNoNode) ok = sp.from_given = state_of(xf, &sp.from_s, &sp.from_len, &sp.from_n);
+    if (!ok) {
+      snprintf(why, whyn, "character %s: %s: {\"kind\": 1-13, a list of those or \"any\" (or \"native\": 26-30), "
+               "optional \"from\": a state, \"state\": a script state's id or a native state number}", c.name, who);
+      return false;
+    }
+    if (!char_hurt_add(c, sp, who, why, whyn)) return false;
   }
   return true;
 }
@@ -380,11 +484,14 @@ static bool char_select_voice(Mod& m, HostChar& c, uint32_t sv, char* why, size_
   return true;
 }
 
+static bool char_menu_palettes(Mod& m, HostChar& c, uint32_t mp, char* why, size_t whyn);   // (bh_menupal.h)
+static void menu_palette_drop(const Mod* mod);
 // The `characters` data entry of each host character (after the data is parsed, before any script): false and *why on
 // a shape the Mod Loader never writes (the load is refused)
 static bool char_config(Mod& m, char* why, size_t whyn) {
   const DataSet* ds = m.data;
   uint32_t root = ds_root_of(ds, "characters");
+  menu_palette_drop(&m);   // (a reload: the entry's menu_palettes again, the scripts' calls again)
   for (int i = 0; i < m.nchars; i++) {
     HostChar& c = m.chars[i];
     const charhost::Template& t = *char_template(c);
@@ -461,6 +568,8 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
       }
       uint32_t hd = ds_obj_get(ds, e, "held", 4);
       if (hd != kNoNode && !char_held_parse(ds, hd, c, t, why, whyn)) return false;
+      uint32_t hu = ds_obj_get(ds, e, "hurt", 4);
+      if (hu != kNoNode && !char_hurt_parse(ds, hu, c, why, whyn)) return false;
       uint32_t bw = ds_obj_get(ds, e, "borrow", 6);
       if (bw != kNoNode && !char_borrow_parse(ds, bw, c, t, why, whyn)) return false;
       uint32_t mf = ds_obj_get(ds, e, "motions", 7);
@@ -474,6 +583,8 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
       }
       uint32_t sv = ds_obj_get(ds, e, "select_voice", 12);
       if (sv != kNoNode && dn_type(ds->nodes[sv]) != DT_NULL && !char_select_voice(m, c, sv, why, whyn)) return false;
+      uint32_t mp = ds_obj_get(ds, e, "menu_palettes", 13);
+      if (mp != kNoNode && !char_menu_palettes(m, c, mp, why, whyn)) return false;
     }
     // (as "commands": a mod with one host character and a data file "motions", before the Mod Loader writes the key)
     if (!mo_file && m.nchars == 1 && ds_root_of(ds, "motions") != kNoNode) mo_file = "motions";
@@ -570,6 +681,30 @@ static bool char_borrow_resolve(HostChar& c, char* why, size_t whyn) {
   return true;
 }
 
+// The `hurt` rules' states (after the scripts declared theirs): each name a script state or borrowed move of the
+// character, each number a native state (a script slot's number only where one is declared), never death. False and *why
+static bool char_hurt_resolve(HostChar& c, char* why, size_t whyn) {
+  const charhost::Template& t = *char_template(c);
+  for (int k = 0; k < c.nhurt; k++) {
+    CharHurt& h = c.hurt[k];
+    int to = h.to_name[0] ? char_target(c, h.to_name, strlen(h.to_name), true, false, 0) : char_target(c, nullptr, 0, false, true, h.to);
+    if (!to || to == t.death)
+      return snprintf(why, whyn, "character %s: hurt rule %d: state %s%s%s is not one of its states%s", c.name, k + 1,
+                      h.to_name[0] ? "'" : "", h.to_name[0] ? h.to_name : "", h.to_name[0] ? "'" : "",
+                      to == t.death && to ? " (death can't be a hurt reaction)" : ""), false;
+    h.to = (int16_t)to;
+    if (h.from) {
+      int from = h.from_name[0] ? char_target(c, h.from_name, strlen(h.from_name), true, false, 0)
+                                : char_target(c, nullptr, 0, false, true, h.from);
+      if (!from)
+        return snprintf(why, whyn, "character %s: hurt rule %d: from %s%s%s is not one of its states", c.name, k + 1,
+                        h.from_name[0] ? "'" : "", h.from_name[0] ? h.from_name : "", h.from_name[0] ? "'" : ""), false;
+      h.from = (int16_t)from;
+    }
+  }
+  return true;
+}
+
 // After the scripts loaded: every state the data lists was declared (false and *why: the load is refused); the
 // state record's layout tags
 static bool char_check_declared(Mod& m, char* why, size_t whyn) {
@@ -581,6 +716,20 @@ static bool char_check_declared(Mod& m, char* why, size_t whyn) {
       return false;
     }
     if (!char_borrow_resolve(c, why, whyn)) return false;
+    if (!char_hurt_resolve(c, why, whyn)) return false;
+    if (c.nhurt && m.sink) {   // (the parse result at boot: the set-up's install line follows at each stage)
+      char line[240];
+      int at = snprintf(line, sizeof line, "behaviour: character %s: %d hurt rule(s) (", c.name, c.nhurt);
+      for (int k = 0; k < c.nhurt && at > 0 && at < (int)sizeof line; k++) {
+        const CharHurt& h = c.hurt[k];
+        if (h.native) at += snprintf(line + at, sizeof line - (size_t)at, "%snative %d", k ? ", " : "", (int)h.native);
+        else at += snprintf(line + at, sizeof line - (size_t)at, "%skinds %04X", k ? ", " : "", (unsigned)h.kinds);
+        if (at > 0 && at < (int)sizeof line && h.from) at += snprintf(line + at, sizeof line - (size_t)at, " from %d", (int)h.from);
+        if (at > 0 && at < (int)sizeof line) at += snprintf(line + at, sizeof line - (size_t)at, " -> %d", (int)h.to);
+      }
+      if (at > 0 && at < (int)sizeof line) snprintf(line + at, sizeof line - (size_t)at, ")");
+      m.sink(line);
+    }
     if (c.nborrow && m.sink) {   // (the parse result at boot: the proxy's set-up line follows at each stage)
       char line[240];
       int at = snprintf(line, sizeof line, "behaviour: character %s: %d borrowed move(s) (", c.name, c.nborrow);
@@ -789,6 +938,8 @@ static int api_set_state(lua_State* L) {
   if (!h) return luaL_error(L, "hod.set_state: the first argument must be a player handle");
   if (lua_type(L, 2) != LUA_TSTRING && !lua_isinteger(L, 2))
     return luaL_error(L, "hod.set_state: the state must be a script state's id or a state number");
+  if (lm->cur_event == EV_HURT_REACT)   // (the handler's return value is the answer: hurt_react, bh_character.h)
+    return luaL_error(L, "hod.set_state: not inside hurt_react (return {state = ...} instead)");
   bh_engine_enter(L);
   uint32_t g = 0;
   HostChar* c = char_of_player(*lm->mod, h, &g);
@@ -799,6 +950,74 @@ static int api_set_state(lua_State* L) {
   if (!c && lm->mod->nchars == 0) return luaL_error(L, "hod.set_state: this mod has no host character");
   lua_pushboolean(L, ok);
   return 1;
+}
+
+// hod.hurt_rule{character, kind | native, from, state}: one `hurt` rule (char_hurt_add; after the entry's "hurt" list),
+// while the mod loads only. Its states are checked once the scripts have declared theirs (a bad one refuses the load)
+static int api_hurt_rule(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  Mod& m = *lm->mod;
+  luaL_checktype(L, 1, LUA_TTABLE);
+  if (!lm->load.loading) return luaL_error(L, "hod.hurt_rule: only while the mod loads");
+  if (!m.nchars) return luaL_error(L, "hod.hurt_rule: this mod has no host character (behaviour.txt character lines)");
+  lua_pushnil(L);
+  while (lua_next(L, 1)) {   // (only known keys: a typo is an error)
+    static const char* const kKeys[] = {"character", "kind", "native", "from", "state"};
+    bool known = false;
+    if (lua_type(L, -2) == LUA_TSTRING)
+      for (const char* k : kKeys) known = known || !strcmp(k, lua_tostring(L, -2));
+    if (!known)
+      return luaL_error(L, "hod.hurt_rule: unknown key '%s'", lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "?");
+    lua_pop(L, 1);
+  }
+  lua_getfield(L, 1, "character");
+  HostChar* c = char_arg(L, m, lua_gettop(L), "hod.hurt_rule");
+  lua_pop(L, 1);
+  CharHurtSpec sp{};
+  bool ok = true;
+  int ty = lua_getfield(L, 1, "kind");   // (stays on the stack with the others: their strings live until the add)
+  if (ty == LUA_TSTRING) {
+    ok = !strcmp(lua_tostring(L, -1), "any");
+    sp.kinds = kHurtKindsAny;
+  } else if (ty == LUA_TNUMBER) {
+    ok = (sp.kinds = char_hurt_kind_bit(lua_tonumber(L, -1))) != 0;
+  } else if (ty == LUA_TTABLE) {
+    lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
+    ok = n >= 1 && n <= 13;
+    for (lua_Integer i = 1; ok && i <= n; i++) {
+      lua_rawgeti(L, -1, i);
+      uint16_t bit = lua_type(L, -1) == LUA_TNUMBER ? char_hurt_kind_bit(lua_tonumber(L, -1)) : 0;
+      lua_pop(L, 1);
+      ok = bit != 0;
+      sp.kinds |= bit;
+    }
+  } else if (ty != LUA_TNIL) {
+    ok = false;
+  }
+  if (!ok) return luaL_error(L, "hod.hurt_rule: kind must be 1-13, a list of those, or \"any\"");
+  ty = lua_getfield(L, 1, "native");
+  if (ty != LUA_TNIL) {
+    int isint = 0;
+    lua_Integer v = lua_tointegerx(L, -1, &isint);
+    if (!isint || v < 26 || v > 30) return luaL_error(L, "hod.hurt_rule: native must be 26-30 (TryHurt's reaction)");
+    sp.native = (int)v;
+  }
+  auto state_of = [&](const char* key, const char** str, size_t* len, double* num) {
+    int t = lua_getfield(L, 1, key);
+    if (t == LUA_TSTRING) return *str = lua_tolstring(L, -1, len), 1;
+    if (t == LUA_TNUMBER) return *num = lua_tonumber(L, -1), 1;
+    return t == LUA_TNIL ? 0 : -1;
+  };
+  int got = state_of("from", &sp.from_s, &sp.from_len, &sp.from_n);
+  sp.from_given = got > 0;
+  if (got < 0 || state_of("state", &sp.to_s, &sp.to_len, &sp.to_n) <= 0)
+    return luaL_error(L, "hod.hurt_rule: state (and from) must be a script state's id or a native state number");
+  char why[240];
+  bh_engine_enter(L);   // (phase 2: plain C)
+  ok = char_hurt_add(*c, sp, "hod.hurt_rule", why, sizeof why);
+  bh_engine_leave(L);
+  if (!ok) return luaL_error(L, "hod.hurt_rule: %s", why);
+  return 0;
 }
 
 // hod.character(p) -> the mod's local name for p's character, or nil
@@ -969,7 +1188,7 @@ static int api_facing(lua_State* L) {
 
 // hod.is_replay() -> bool: true inside a display handler (a remote copy's script state: draw and sounds only)
 static int api_is_replay(lua_State* L) {
-  lua_pushboolean(L, lm_of(L)->cur_event == EV_DISPLAY);
+  lua_pushboolean(L, lm_is_replay(L));
   return 1;
 }
 
@@ -1308,7 +1527,7 @@ m3ApiRawFunction(wapi_char_facing) {
 
 m3ApiRawFunction(wapi_char_is_replay) {
   m3ApiReturnType(int32_t);
-  m3ApiReturn(((WasmMod*)m3_GetUserData(runtime))->cur_event == EV_DISPLAY ? 1 : 0);
+  m3ApiReturn(wm_is_replay((WasmMod*)m3_GetUserData(runtime)) ? 1 : 0);
 }
 
 // --- Lua/WASM parity (user 2026-12-03): the host-character calls that were Lua-only ------------------------------------

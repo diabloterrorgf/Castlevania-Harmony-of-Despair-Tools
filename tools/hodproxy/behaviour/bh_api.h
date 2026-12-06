@@ -43,6 +43,7 @@ static int char_field_get(Mod& m, uint64_t h, const char* name, size_t n, double
 static bool char_field_known(Mod& m, const char* name, size_t n);
 static int api_state(lua_State* L);
 static int api_set_state(lua_State* L);
+static int api_hurt_rule(lua_State* L);
 static int api_character(lua_State* L);
 static int api_grounded(lua_State* L);
 static int api_native_off(lua_State* L);
@@ -77,9 +78,11 @@ static bool filter_key_ok(uint8_t ev, const char* k) {
     case EV_STATE_EXIT:
     case EV_LAND:
     case EV_DISPLAY:
+    case EV_HURT_REACT:
     case EV_INPUT:
     case EV_ATTACK:
     case EV_MASTERY:
+    case EV_SUBWEAPON_COST:
     case EV_DRAW_BODY: return !strcmp(k, "player") || !strcmp(k, "character");   // (character: v0.23 B; draw_body:
     //  its handlers run with the drawn player's handle, player_match)
     case EV_HURT: return !strcmp(k, "character");   // (the target's character)
@@ -197,8 +200,8 @@ static int api_on(lua_State* L) {
     return luaL_error(L, "hod.on('%s'): use hod.net.on(name, fn)", name);
   if ((!strcmp(name, "state_enter") || !strcmp(name, "state_exit")) && !lm->mod->nchars)
     return luaL_error(L, "hod.on('%s'): state hooks are in this engine build for a mod's host characters only", name);
-  if (!strcmp(name, "hurt_react"))   // (v0.23 E; refused for the templates this proxy has, bh_character.h)
-    return luaL_error(L, "hod.on('hurt_react'): not supported on these hosts (TryHurt's reactions are compiled code)");
+  if (!strcmp(name, "hurt_react") && !lm->mod->nchars)   // (spec v0.44: TryHurt's setState word, bh_character.h)
+    return luaL_error(L, "hod.on('hurt_react'): this event is for a mod's host characters only");
   uint8_t ev = event_of(name);
   if (ev == EV_NONE) return luaL_error(L, "hod.on: unknown event '%s'", name);
   if ((ev == EV_THINK || ev == EV_DYING) && !enemy_mod_has_any(lm->mod->index))
@@ -649,11 +652,14 @@ enum MpSource : uint8_t { MPS_OTHER = 0, MPS_HIT, MPS_CURSE, MPS_ITEM, MPS_HEART
 #include "bh_sound.h"
 #include "bh_net.h"
 #include "bh_strike.h"
+#include "bh_hurtbox.h"   // (hod.hurtbox: player hurt boxes, spec v0.48)
 #include "bh_history.h"   // (DSS G6: hod.body_history)
 #include "bh_menutext.h"   // (DSS G7: hod.menu_text, the Martial Arts rows)
-#include "bh_menuitems.h"   // (DSS: hod.item_text, hod.menu_footer)
+#include "bh_menuitems.h"   // (DSS: hod.item_text, hod.menu_footer; v0.33 hod.item_name; v0.38 hod.menu_value)
+#include "bh_menudraw.h"   // (v0.42 hod.menu_draw, part 1: Character Select)
 #include "bh_skill_api.h"   // (Familiars G6-G8: status, cast_skill, soul_orb, exists)
 #include "bh_character_api.h"   // (host characters, v0.23: the load steps and the Lua calls)
+#include "bh_menupal.h"   // (hod.menu_palette: a host body's palette row in the menus, per costume)
 #include "bh_weaponclip.h"   // (DSS: hod.weapon_clip)
 #include "bh_anchor.h"   // (DSS: hod.anchor)
 #include "bh_inputsup.h"   // (DSS: hod.input.suppress)
@@ -1537,7 +1543,9 @@ static void api_open_lua(lua_State* L) {
                                   {"withdraw", api_withdraw}, {"rule_uses", api_rule_uses},
                                   {"body_override", api_body_override}, {"get", api_get}, {"trace", api_trace},
                                   {"heal", api_heal}, {"add_mastery", api_add_mastery}, {"equip", api_equip},
+                                  {"grant_item", api_grant_item},
                                   {"drain_hp", api_drain_hp}, {"clear_enemy_shots", api_clear_enemy_shots},
+                                  {"hurt_self", api_hurt_self},
                                   {"skill_power", api_skill_power}, {"sprite", api_sprite},
                                   {"sprite_ready", api_sprite_ready}, {"frame_rect", api_frame_rect},
                                   {"draw", api_draw}, {"draw_quads", api_draw_quads}, {"players", api_players},
@@ -1545,12 +1553,13 @@ static void api_open_lua(lua_State* L) {
                                   {"spend_mp", api_spend_mp}, {"restore_mp", api_restore_mp},
                                   {"floor_push", api_floor_push}, {"wall", api_wall},
                                   {"stage_size", api_stage_size}, {"camera", api_camera}, {"bytes", api_bytes},
-                                  {"sound", api_sound}, {"sound_bank", api_sound_bank},
+                                  {"sound", api_sound}, {"sound_bank", api_sound_bank}, {"stop_sound", api_stop_sound}, {"sound_playing", api_sound_playing},
+                                  {"actors", api_actors}, {"preload_shot", api_preload_shot},   // (v0.45 small calls)
                                   {"music", api_music}, {"music_now", api_music_now}, {"stage", api_stage},
                                   {"voice_language", api_voice_language},
                                   {"strike", api_strike}, {"strike_touched", api_strike_touched},
-                                  {"guard_box", api_guard_box}, {"nearest_enemy", api_nearest_enemy},
-                                  {"body_history", api_body_history}, {"menu_text", api_menu_text}, {"weapon_clip", api_weapon_clip}, {"anchor", api_anchor}, {"item_text", api_item_text}, {"menu_footer", api_menu_footer},
+                                  {"guard_box", api_guard_box}, {"hurtbox", api_hurtbox}, {"nearest_enemy", api_nearest_enemy},
+                                  {"body_history", api_body_history}, {"menu_text", api_menu_text}, {"weapon_clip", api_weapon_clip}, {"anchor", api_anchor}, {"item_text", api_item_text}, {"item_name", api_item_name}, {"menu_footer", api_menu_footer}, {"menu_value", api_menu_value}, {"menu_draw", api_menu_draw}, {"menu_draw_clear", api_menu_draw_clear}, {"menu_palette", api_menu_palette},
                                   {"enemy_boxes", api_enemy_boxes}, {"owned", api_owned}, {"saved_equip", api_saved_equip}, {"enemy_move", api_enemy_move}, {"enemy_kill", api_enemy_kill}, {"enemy_path", api_enemy_path},
                                   {"enemy_shot", api_enemy_shot}, {"shot_move", api_shot_move}, {"shot_end", api_shot_end},
                                   {"shot_place", api_shot_place}, {"shot_keep", api_shot_keep}, {"spawn_shot", api_spawn_shot},
@@ -1563,7 +1572,7 @@ static void api_open_lua(lua_State* L) {
                                   {"has_status", api_has_status}, {"cure_status", api_cure_status},
                                   {"add_status", api_add_status},
                                   {"cast_skill", api_cast_skill}, {"soul_orb", api_soul_orb}, {"exists", api_exists},
-                                  {"state", api_state}, {"set_state", api_set_state},   // (host characters, v0.23)
+                                  {"state", api_state}, {"set_state", api_set_state}, {"hurt_rule", api_hurt_rule},   // (host characters, v0.23)
                                   {"character", api_character}, {"grounded", api_grounded},
                                   {"native_off", api_native_off}, {"set", api_set},
                                   {"play_motion", api_play_motion}, {"mute_native_voice", api_mute_native_voice}, {"motion_map", api_motion_map},
@@ -1975,7 +1984,7 @@ static const char* wasm_on_add(WasmMod* wm, uint8_t ev, const char* ev_name, con
   for (uint32_t i = 0; ok && i < argc; i++)
     ok = m3_GetArgType(f, i) == (sig[2 + i] == 'F' ? c_m3Type_f64 : c_m3Type_i32);
   if (!ok) {
-    mod_log(*wm->mod, "hod.on: a %s handler must be %s", ev_name, sig);
+    mod_log(*wm->mod, "hod.on: a %s handler must be %s", ev_name, ev == EV_HIT ? "v(iiFi) or v(iiFii)" : sig);
     return "hod.on: the handler's signature doesn't fit the event";
   }
   if (wm->nhandlers >= kMaxWasmHandlers || wm->mod->nhandlers >= kMaxHandlers) return "hod.on: more than 64 handlers";
@@ -2011,21 +2020,25 @@ m3ApiRawFunction(wapi_on) {
                {EV_STAGE_START, "v()"}, {EV_STAGE_END, "v()"},      {EV_EQUIP, "v(iii)"},       {EV_ANIM, "v(iiii)"},
                {EV_MENU, "v(ii)"},     {EV_CAST, "i(iiii)"},        {EV_CAST_PRELOAD, "i(iii)"},
                {EV_STORE, "v(i)"},     {EV_ITEM_USE, "i(iiii)"},    {EV_PICKUP, "i(iiiFFi)"},
-               {EV_CAST_FIRE, "v(iiiiFFi)"},
+               {EV_CAST_FIRE, "v(iiiiFFi)"}, {EV_HURTBOX_TOUCH, "v(iii)"},
                {EV_THINK, "v(iF)"},     {EV_DYING, "i(i)"},          {EV_SHOT_THINK, "v(iF)"},   // (parity stage 3)
                {EV_SPAWN, "v(i)"},      {EV_REMOVE, "v(i)"},         {EV_DEATH, "v(i)"},          {EV_REVIVE, "v(i)"},
                {EV_HIT, "v(iiFi)"},     {EV_CHARACTER_SPAWN, "v(i)"}, {EV_STATE_ENTER, "v(ii)"},
                {EV_STATE_EXIT, "v(ii)"}, {EV_LAND, "v(i)"},          {EV_DISPLAY, "v(iiii)"},     // (stage 4)
-               {EV_HURT, "v(iiFiii)"},  {EV_ATTACK, "v(ii)"},       {EV_MP_GAIN, "v(iFi)"},      {EV_MASTERY, "v(iiii)"},
+               {EV_HURT, "v(iiFiii)"},  {EV_ATTACK, "v(ii)"},       {EV_MP_GAIN, "v(iFi)"},      {EV_MASTERY, "v(iiii)"},    {EV_SUBWEAPON_COST, "v(iiF)"},
                {EV_INPUT, "v(iiii)"},   {EV_DRAW_BODY, "v(iii)"}};   // (stage 5)
   const char* sig = nullptr;
   for (const auto& s : kSigs)
     if (s.ev == ev) sig = s.sig;
+  if (ev == EV_HIT) {   // (hit takes either form: v(iiFi), or v(iiFii) with the strike that made it or 0; parity 2a)
+    IM3Function hf = nullptr;
+    if (fn >= 0 && !m3_GetTableFunction(&hf, wm->module, (uint32_t)fn) && hf && m3_GetArgCount(hf) == 5) sig = "v(iiFii)";
+  }
   if (!sig)
     m3ApiTrap("hod.on: WebAssembly takes frame, tick, before_update, after_update, stage_start, stage_end, equip, anim, "
               "menu, cast, cast_preload, cast_fire, store, item_use, pickup, think, dying, shot_think, spawn, remove, death, "
-              "revive, hit, character_spawn, state_enter, state_exit, land, display, hurt, attack, mp_gain, mastery, input "
-              "and draw_body in this engine build (net: net_on)");
+              "revive, hit, character_spawn, state_enter, state_exit, land, display, hurt, attack, mp_gain, mastery, subweapon_cost, input, "
+              "hurtbox_touch and draw_body in this engine build (net: net_on)");
   // (the Lua hod.on's refusals, the same rules)
   if ((ev == EV_STATE_ENTER || ev == EV_STATE_EXIT) && !wm->mod->nchars)
     m3ApiTrap("hod.on: state hooks are in this engine build for a mod's host characters only");
@@ -2036,6 +2049,38 @@ m3ApiRawFunction(wapi_on) {
   if (ev == EV_DRAW_BODY && !wm->mod->loading)   // (its draw hooks are installed at boot only for mods that use it)
     m3ApiTrap("hod.on: draw_body only in hod_init");
   if (const char* e = wasm_on_add(wm, ev, ev_name, sig, fn, order, 0)) m3ApiTrap(e);
+  m3ApiReturn(1);
+}
+// on_miss(name_ptr, len, fn, order, miss) -> i32: on for cast, item_use and pickup with Lua's miss= (parity 2d): the
+// answer when the handler can't run (its mod's lock busy, or the run trapped): 0 native, 1 handled, 2 refuse. In
+// hod_init only (as Lua's "miss= only while the mod loads"); other events or values trap. The signature is on's.
+m3ApiRawFunction(wapi_on_miss) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(const char*, name);
+  m3ApiGetArg(int32_t, len);
+  m3ApiGetArg(int32_t, fn);
+  m3ApiGetArg(int32_t, order);
+  m3ApiGetArg(int32_t, miss);
+  if (len < 1 || len > 32) m3ApiTrap("hod.on_miss: an event name of 1-32 bytes");
+  m3ApiCheckMem(name, (size_t)len);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (!wm->mod->loading) m3ApiTrap("hod.on_miss: only in hod_init");
+  char ev_name[33];
+  memcpy(ev_name, name, (size_t)len);
+  ev_name[len] = 0;
+  uint8_t ev = event_of(ev_name);
+  const char* sig = ev == EV_CAST ? "i(iiii)" : ev == EV_ITEM_USE ? "i(iiii)" : ev == EV_PICKUP ? "i(iiiFFi)" : nullptr;
+  if (!sig) m3ApiTrap("hod.on_miss: for cast, item_use and pickup only");
+  if (miss < CAST_NATIVE || miss > CAST_REFUSE) m3ApiTrap("hod.on_miss: miss is 0 native, 1 handled or 2 refuse");
+  if (const char* e = wasm_on_add(wm, ev, ev_name, sig, fn, order, 0)) m3ApiTrap(e);
+  uint32_t seq = wm->mod->reg_seq - 1;   // (the entry wasm_on_add just wrote)
+  for (int h = 0; h < wm->nhandlers; h++)
+    if (wm->handlers[h].seq == seq) wm->handlers[h].miss = (uint8_t)miss;
+  if (miss != CAST_NATIVE) {   // (at load only, one thread: the entry is complete before the count publishes it)
+    LONG k = wm->nmisses;
+    wm->misses[k] = {order, seq, (uint8_t)miss, ev};
+    InterlockedExchange(&wm->nmisses, k + 1);
+  }
   m3ApiReturn(1);
 }
 // net_on(name_ptr, len, fn, order) -> i32: hod.net.on's form. fn void(i32 sender, i32 value): the mod's own messages of
@@ -2069,7 +2114,7 @@ m3ApiRawFunction(wapi_answer) {
   m3ApiCheckMem(key, (size_t)len);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   if (!wm->ans_fn || !wm->ans_st)
-    m3ApiTrap("hod.answer: only inside a hurt, attack, mp_gain, mastery or input handler");
+    m3ApiTrap("hod.answer: only inside a hurt, attack, mp_gain, mastery, subweapon_cost or input handler");
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
   int r = wm->ans_fn(wm->ans_st, key, (size_t)len, v, (int)wm->mod->index);
   if (r < 0) m3ApiTrap("hod.answer: not an answer of this event");
@@ -2131,6 +2176,10 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"modifier", "i(iiiFFFi)", &wapi_modifier},
                               {"set_modifier", "i(iFF)", &wapi_set_modifier}, {"withdraw", "i(i)", &wapi_withdraw},
                               {"modifier_limits", "i(iFF)", &wapi_modifier_limits},
+                              {"damage_rule_ex", "i(iiiiFiFiiF)", &wapi_damage_rule_ex},
+                              {"attack_rule_ex", "i(iiFiFi)", &wapi_attack_rule_ex},
+                              {"modifier_round", "i(ii)", &wapi_modifier_round},
+                              {"claim_skill_character", "i(i*i)", &wapi_claim_skill_character},
                               {"rule_uses", "i(i)", &wapi_rule_uses},
                               {"body_override", "i(iii*i)", &wapi_body_override},
                               {"body_override_palette", "i(iii*i*i)", &wapi_body_override_palette},
@@ -2138,11 +2187,14 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"get_num", "F(i*i)", &wapi_get_num},     {"heal", "i(iF)", &wapi_heal},
                               {"add_mastery", "i(iiii)", &wapi_add_mastery}, {"equip", "i(iii)", &wapi_equip},
                               {"drain_hp", "i(iF)", &wapi_drain_hp}, {"clear_enemy_shots", "i(iiii)", &wapi_clear_enemy_shots},
+                              {"hurt_self", "i(iFii)", &wapi_hurt_self},
                               {"skill_power", "F(iiii)", &wapi_skill_power}, {"sprite", "i(*i)", &wapi_sprite},
                               {"sprite_ready", "i(i)", &wapi_sprite_ready}, {"frame_rect", "i(ii*)", &wapi_frame_rect},
                               {"draw", "i(iiFFFFFFii)", &wapi_draw},  {"draw_quads", "i(ii*ii)", &wapi_draw_quads},
                               {"draw_placed", "i(iiFFFFFFiiFi)", &wapi_draw_placed},
                               {"draw_quads_placed", "i(ii*iiFi)", &wapi_draw_quads_placed},
+                              {"draw_layer", "i(iiFFFFFFiiFi)", &wapi_draw_layer},
+                              {"draw_quads_layer", "i(ii*iiFi)", &wapi_draw_quads_layer},
                               {"draw_palette", "i(iiFFFFFFiiFii*i)", &wapi_draw_palette},
                               {"draw_quads_palette", "i(ii*iiFii*i)", &wapi_draw_quads_palette},
                               {"body_sprite", "i(i)", &wapi_body_sprite},
@@ -2152,18 +2204,25 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"camera", "i(*)", &wapi_camera},
                               {"bytes_len", "i(*i)", &wapi_bytes_len}, {"bytes_read", "i(*ii*i)", &wapi_bytes_read},
                               {"sound", "i(*iFF)", &wapi_sound}, {"sound_bank", "i(*i*i)", &wapi_sound_bank},
+                              {"sound_play", "i(*iFF)", &wapi_sound_play}, {"stop_sound", "i(i)", &wapi_stop_sound},   // (v0.45 small calls)
+                              {"sound_playing", "i(i)", &wapi_sound_playing}, {"actors", "i(i*i)", &wapi_actors},
+                              {"preload_shot", "i(ii)", &wapi_preload_shot},
                               {"music", "i(*i)", &wapi_music}, {"music_now", "i(*i)", &wapi_music_now},
                               {"voice_language", "i(*ii)", &wapi_voice_language},
                               {"stage", "i(*i)", &wapi_stage},
                               {"net_send", "i(i*ii)", &wapi_net_send}, {"strike", "i(iFFFFFiFiFi)", &wapi_strike},
                               {"strike_touched", "i(i)", &wapi_strike_touched},
-                              {"guard_box", "i(i*)", &wapi_guard_box}, {"nearest_enemy", "i(FFF*)", &wapi_nearest_enemy},
+                              {"guard_box", "i(i*)", &wapi_guard_box}, {"hurtbox", "i(iiFFFFFFFF)", &wapi_hurtbox}, {"hurtbox_touch", "i(iFFFFiF)", &wapi_hurtbox_touch}, {"nearest_enemy", "i(FFF*)", &wapi_nearest_enemy},
                               {"strike_target", "i(iFFFFFiFiFiF)", &wapi_strike_target},
                               {"body_history", "i(ii*)", &wapi_body_history},
                               {"menu_text", "i(*i*i)", &wapi_menu_text},
                               {"weapon_clip", "i(iii)", &wapi_weapon_clip},
                               {"anchor", "i(iFFF)", &wapi_anchor},
                               {"item_text", "i(ii)", &wapi_item_text}, {"menu_footer", "i(iii)", &wapi_menu_footer},
+                              {"item_name", "i(ii)", &wapi_item_name}, {"item_name_text", "i(i*i)", &wapi_item_name_text},
+                              {"menu_value", "i(*iiii)", &wapi_menu_value},
+                              {"menu_draw", "i(i*iiiFFiiFFFFiF)", &wapi_menu_draw}, {"menu_draw_clear", "i(i)", &wapi_menu_draw_clear},
+                              {"menu_palette", "i(ii*i)", &wapi_menu_palette},
                               {"input_suppress", "i(iii)", &wapi_input_suppress},
                               {"input_history", "i(i*i)", &wapi_input_history},
                               {"input_inject", "i(iii)", &wapi_input_inject}, {"trace", "i(i*ii)", &wapi_trace},
@@ -2207,7 +2266,10 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"hod_state", "i(*iiiii)", &wapi_hod_state},   // (host characters, v0.23)
                               {"set_state", "i(i*ii)", &wapi_char_set_state},
                               {"play_motion", "i(i*i)", &wapi_char_play_motion}, {"facing", "i(ii)", &wapi_char_facing},
-                              {"is_replay", "i()", &wapi_char_is_replay}};
+                              {"is_replay", "i()", &wapi_char_is_replay},
+                              {"draw_pivot", "i(iiFFFFFFiiFii*iii)", &wapi_draw_pivot},   // (parity 2c)
+                              {"on_miss", "i(*iiii)", &wapi_on_miss},   // (parity 2d)
+                              {"grant_item", "i(iiii)", &wapi_grant_item}};   // (v0.41 hod.grant_item)
   g_wasm_imps = kImps, g_wasm_nimps = (int)(sizeof kImps / sizeof kImps[0]);   // (the AOT tier's table, bh_wasm.h)
   for (const WasmImport& i : kImps) {
     M3Result r = m3_LinkRawFunction(wm->module, "hod", i.name, i.sig, i.fn);
@@ -2215,13 +2277,17 @@ static bool api_link_wasm(WasmMod* wm, void*) {
       wm->mod->rules.wants_body = true;   // (it imports it: the draw hooks)
     if (!r && i.fn == &wapi_strike) g_wants_strikes.store(true);   // (the strike thunks and the collision lock)
     if (!r && i.fn == &wapi_guard_box) g_wants_guard.store(true);
+    if (!r && i.fn == &wapi_hurtbox) g_wants_hurtbox.store(true);
+    if (!r && i.fn == &wapi_hurtbox_touch) g_wants_hurtbox.store(true), g_wants_colview.store(true);   // (the capture)   // (the box 0 row at 823C4C40, at boot)
     if (!r && i.fn == &wapi_nearest_enemy) g_wants_targets.store(true);
     if (!r && i.fn == &wapi_strike_target) g_wants_strikes.store(true), g_wants_boxes.store(true);   // (G11)
     if (!r && i.fn == &wapi_enemy_boxes) g_wants_boxes.store(true);   // (G3: the box table at 823C4C40)
     if (!r && i.fn == &wapi_collision_boxes) g_wants_colview.store(true);   // (the capture rows at boot, as Lua's)
     if (!r && i.fn == &wapi_body_history) g_wants_history.store(true);   // (G6: the player updates record)
     if (!r && i.fn == &wapi_weapon_clip) g_wants_wclip.store(true);   // (the clip hooks at boot)
+    if (!r && i.fn == &wapi_menu_palette) g_wants_menupal.store(true);   // (the palette lookup hook at boot)
     if (!r && i.fn == &wapi_body_sprite) g_wants_body_art.store(true);   // (the owner-draw hook without a sprite file)
+    if (!r && i.fn == &wapi_hurt_self) g_wants_self_hurt.store(true);   // (the HP clamp hook at boot)
     if (r && r != m3Err_functionLookupFailed) {
       snprintf(wm->last_error, sizeof wm->last_error, "hod.%s: %s", i.name, r);
       return false;

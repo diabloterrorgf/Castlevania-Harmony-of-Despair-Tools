@@ -407,7 +407,8 @@ static const Template kTemplates[] = {
    276, 0x11378, {0x19DA0, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1BEF8, 29, 0x4107D1D42FF3F48FULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   10, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   10, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x835A0000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"soma", "host:soma", 0x2E50, 288,
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -424,7 +425,8 @@ static const Template kTemplates[] = {
    276, 0x11490, {0x1B468, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x0, 0, 0x0000000000000000ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   1, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   1, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83090000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"maria", "host:maria", 0x2CA8, 288,
    14, {37, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -441,7 +443,8 @@ static const Template kTemplates[] = {
    276, 0x114A0, {0x15500, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x0, 0, 0x0000000000000000ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   9, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   9, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83480000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"charlotte", "host:charlotte", 0x2EA0, 288,
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -458,7 +461,8 @@ static const Template kTemplates[] = {
    276, 0x114C0, {0x154D8, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1A120, 31, 0xE014A0E1354FDDAAULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   7, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   7, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x831B0000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"shanoa", "host:shanoa", 0x2D50, 288,
    14, {39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    14, {39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -475,7 +479,8 @@ static const Template kTemplates[] = {
    276, 0x11368, {0x1CC48, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x19E88, 31, 0x908C24228FB37681ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x1CC48, 2, 0x70C5385F517C34D3ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   6, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   6, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83240000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"julius", "host:julius", 0x2E40, 288,
    11, {42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    11, {42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -492,7 +497,8 @@ static const Template kTemplates[] = {
    276, 0x116A8, {0x1AE90, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1DDE8, 29, 0xE9D5DE9B576E15AAULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   4, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   4, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x832D0000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"jonathan", "host:jonathan", 0x2E18, 288,
    9, {44, 45, 46, 47, 48, 49, 50, 51, 52},
    9, {44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -509,7 +515,8 @@ static const Template kTemplates[] = {
    276, 0x11710, {0x16A88, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1B468, 29, 0xA2DA5960CB041E06ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   3, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   3, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83120000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"richter", "host:richter", 0x2DA8, 288,
    10, {43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    10, {43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -526,7 +533,8 @@ static const Template kTemplates[] = {
    276, 0x11680, {0x16E38, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1B130, 31, 0x38C677216E5B22F7ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   5, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   5, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83360000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"alucard", "host:alucard", 0x2DA0, 288,
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    13, {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -543,7 +551,8 @@ static const Template kTemplates[] = {
    276, 0x114E8, {0x18A50, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1BD18, 31, 0xF35D11B24AD4467AULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   2, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   2, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83000000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"axearmor", "host:axearmor", 0x26C0, 288,
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    15, {38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -560,7 +569,8 @@ static const Template kTemplates[] = {
    276, 0x19BF0, {0x19BF0, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1BDD0, 31, 0xB9A662AD2F63367DULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   16, 6, {0x8244A8B4, 0x8244A024, 0x8246295C, 0x82462F98, 0x82463748, 0x8246FBB0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   16, 6, {0x8244A8B4, 0x8244A024, 0x8246295C, 0x82462F98, 0x82463748, 0x8246FBB0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83510000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"fuma", "host:fuma", 0x2890, 288,
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -577,7 +587,8 @@ static const Template kTemplates[] = {
    276, 0x11328, {0x19DA8, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1BEF8, 29, 0xF1925B906B3DDE53ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   11, 2, {0x8244D518, 0x8244D5E4}}, // base_id_sites: the module's id, answered at these exe return addresses
+   11, 2, {0x8244D518, 0x8244D5E4}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x83630000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
   {"yoko", "host:yoko", 0x2CB0, 288,
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52},
    16, {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52}, // slots made by the engine (no native object)
@@ -594,7 +605,8 @@ static const Template kTemplates[] = {
    276, 0x11250, {0x1CC28, 2, 0x70C5385F517C34D3ULL}, // voice_cue: ctrl vtable entry, stock rva, the silent answer
    {0x1BFA8, 31, 0x5490C55C86F2A7A4ULL}, // startmotion: an attack state's vt[5] (0: none)
    {0x0, 0, 0x0000000000000000ULL}, // slot_accept: the slot copy's accept answer (0: the donor's own)
-   8, 0, {0}}, // base_id_sites: the module's id, answered at these exe return addresses
+   8, 0, {0}, // base_id_sites: the module's id, answered at these exe return addresses
+   0x833F0000}, // recomp_base: the module's image base (TryHurt's setState call returns to TryHurt+0x58)
 };
 static const int kNumTemplates = 12;
 // The TU2 starts of a base player's state-object constructor and TryHurt in the modules the title update

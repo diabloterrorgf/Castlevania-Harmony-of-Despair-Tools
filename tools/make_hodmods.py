@@ -3,9 +3,9 @@
   python tools/make_hodmods.py [--dojutsu EXE] [--wrexxial EXE] [--game-data DIR] [--stage-list] [--only ID]
 
 stage-list-99        room for 99 stages in the chapter list (docs/research/DLC_99_AND_HODPATCH.md section 7.2)
-charlotte-jump-kick  the jump kick left in Charlotte's code from Jonathan's, switched on (docs/research/CHARLOTTE_DIVE_KICK.md,
+charlotte-jump-kick  Charlotte: dive kick, the dive kick every character's code has, switched on (docs/research/CHARLOTTE_DIVE_KICK.md,
                      section 8 of the above)
-yoko-dive-kick       the same jump kick in Yoko's code, switched on, with frames of her own (her DLC, package 14; the
+yoko-dive-kick       Yoko: dive kick, the same dive kick in Yoko's code, switched on, with frames of her own (her DLC, package 14; the
                      sprite through the HoD proxy's redirects; docs/research/YOKO_DIVE_KICK.md)
 charlotte-triple-jump  two air jumps for Charlotte instead of one: three changes to her code (one a 57-byte rewrite)
                      (harmonyrecomp_dllCharlotte.dll; for Wrexxial's builds) turn her double-jump flag into a count
@@ -86,9 +86,10 @@ BUILTIN_UUIDS = {
     "collision-shapes": {"": "0269e513-dc78-5ec0-896b-21ec5404af07",   # (Enhanced Level Editor Features)
                          "item/consumable/jump-boots": "baba0f77-e5ec-4b96-bbc5-0a0252485b81",
                          "item/consumable/speed-boots": "dc63a87a-cf30-4920-bee4-ded3f0825280"},
-    "time-limit": {"": "c1aecf54-2b89-568d-bb23-656c766fd572"},
+    "time-limit": {"": "c1aecf54-2b89-568d-bb23-656c766fd572"},   # (folded into collision-shapes 2026-12-06: no
+    # longer built; kept so the uuid is never reused: levelrefs.FOLDED_UUIDS)
     "survival-arena": {"": "131f25c7-ad81-5d56-90fa-abfdab4e49ea"},
-    "music-zones": {"": "1970ea17-e4ed-4613-9a06-ca0bbf80bea5"},
+    "music-zones": {"": "1970ea17-e4ed-4613-9a06-ca0bbf80bea5"},   # (folded into collision-shapes 2026-12-06, as above)
     "hitbox-overlay": {"": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84"},
     "pad-message-box": {"": "0c537d3d-ab34-4451-a16c-3d8ecad5ed33"},
     "voice-language": {"": "fe377901-2812-4454-bf2f-14d6241afe92"},
@@ -362,10 +363,10 @@ def charlotte_jump_kick(game_data):
     #  1-4. Her "may kick" answer through the engine's generic can_kick modifier; motions 45/46 through the block's
     #  "motions", written into each player's own motion table copy by the HoD proxy; the sprite recipe is unchanged)
     manifest = {
-        "format": "hodmod", "format_version": 1, "id": "charlotte-jump-kick", "version": 6,   # (raise it with any change)
-        "title": "Charlotte: Jonathan's leftover jump kick",
-        "summary": "Charlotte's character code was made from Jonathan's and still holds his jump kick, switched off, "
-                   "with his animation numbers left in her action table. This switches it on and gives it frames of her "
+        "format": "hodmod", "format_version": 1, "id": "charlotte-jump-kick", "version": 7,   # (raise it with any change)
+        "title": "Charlotte: dive kick",
+        "summary": "Gives Charlotte a dive kick. Her character code has the dive kick every character has, switched off. "
+                   "This switches it on and gives it frames of her "
                    "own (her knocked-back pose with a kick hitbox), in whatever costume she wears. In the air after a "
                    "double jump, hold Down and press Jump: she dives diagonally, or straight down with no direction "
                    "held; bouncing off an enemy gives her double jump back. Mods above this one that change her sprite "
@@ -438,9 +439,9 @@ def yoko_dive_kick(exe, content):
     new, info = opd.build(sprite, YOKO_KICK_RECIPE, read)
     assert info == {"frames": [160, 161, 162], "anims": [40, 41]}, info
     manifest = {
-        "format": "hodmod", "format_version": 1, "id": "yoko-dive-kick", "version": 1,   # (raise it with any change)
-        "title": "Yoko: the jump kick every character has",
-        "summary": "Yoko's character code has the same jump kick as the other characters, switched off. This switches "
+        "format": "hodmod", "format_version": 1, "id": "yoko-dive-kick", "version": 2,   # (raise it with any change)
+        "title": "Yoko: dive kick",
+        "summary": "Gives Yoko a dive kick. Her character code has the dive kick every character has, switched off. This switches "
                    "it on and gives it frames of her own (her spell-cast lunge, one leg thrust out, with a kick "
                    "hitbox), made from your copy of her sprite. In the air after a double jump, hold Down and press "
                    "Jump: she dives diagonally, or straight down with no direction held; bouncing off an enemy gives "
@@ -496,11 +497,11 @@ def charlotte_triple_jump():
     with open(os.path.join(CHARLOTTE_TJ_DIR, "triple_jump.lua"), "rb") as f:
         files = {CHARLOTTE_TJ_SCRIPT: f.read()}
     m = {
-        "format": "hodmod", "format_version": 1, "id": "charlotte-triple-jump", "version": 7,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "charlotte-triple-jump", "version": 8,   # (raise it with any change)
         "title": "Charlotte: triple jump",
         "summary": "Idea: Dana (Discord: danacrysalis) from the HarmonyRecomp Discord. Charlotte can jump twice in the "
-                   "air instead of once: a jump and two more. Landing, a new jump, the jump kick's bounce and a swim "
-                   "stroke in water give both back (with the jump kick mod, Down + Jump kicks once she has used an air "
+                   "air instead of once: a jump and two more. Landing, a new jump, the dive kick's bounce and a swim "
+                   "stroke in water give both back (with the Charlotte: dive kick mod, Down + Jump kicks once she has used an air "
                    "jump). A behaviour script on the HoD proxy's air jumps modifier: nothing of her code is changed. "
                    "Needs the HoD proxy that comes with these tools.",
         "author": "Dana (danacrysalis) for the idea, made by HoD Map Editor",
@@ -759,7 +760,14 @@ def collision_shapes(exe, content=None, jump_boots=JUMP_BOOTS_IN_MOD, kinds_mark
         return collision_shapes_manifest(None, kinds_markup), None
     read, _stack = glyph_reader(exe, content)
     files = jump_boots_files()
+    if kinds_markup:
+        files.update(music_zones_files())
     return collision_shapes_manifest(jump_boots_overlay(read, files), kinds_markup), files
+
+
+def music_zones_files():   # (the music zones' script: folded in from the Music zones game mod, 2026-12-06)
+    with open(os.path.join(MUSIC_ZONES_DIR, "music_zones.lua"), "rb") as f:
+        return {MUSIC_ZONES_SCRIPT: f.read()}
 
 
 def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
@@ -811,16 +819,28 @@ def collision_shapes_manifest(icon, kinds_markup=KINDS_IN_MOD):
         bh = m.setdefault("behaviour", {"api": 1, "families": ["wrexxial"]})
         bh["collision_shapes"] = [dict(s) for s in kinds.ELEF_SHAPES]
         bh["gimmick_tags"] = [dict(t) for t in kinds.ELEF_TAGS]
-        m["version"] = 10 if icon is not None else 8   # (9: one-way walls, ceiling, floor, player-only stairs: kinds 4;
-        #  10: the SWON mirror tag, off until switched on, ENEMY_GATES.md)
-        m["summary"] = ("What the level editor's extras need, as markup any mod can copy (engine kinds). Collision "
-                        "shapes: half blocks (the left or right half of a cell) and quarter blocks (8 by 8 px) for "
-                        "levels to paint. Warp mirror tags: mirrors not drawn (HIDE), warping on touch (AUTO), whose "
-                        "prompt reads Enter (DOOR) or off until switched on (SWON)." + (
+        # (Custom time limit and Music zones, folded in 2026-12-06, in the build that ships (with the boots): the Mod
+        # Loader's stage-time watcher sets a chapter's own time limit as its stages start; the music-zones script
+        # switches the music in a level's zones)
+        if icon is not None:
+            from hodlib import musiczones
+            m["needs"].append("stage-time")
+            m["touches"] = m["touches"] + ["stage-time-limit", "stage-music"]
+            m["stage_time"] = {"families": ["wrexxial"]}
+            bh.setdefault("scripts", []).append({"id": "music-zones", "lua": MUSIC_ZONES_SCRIPT})
+            bh.setdefault("data", {})["zones"] = {"computed": musiczones.COMPUTED}
+        m["version"] = 11 if icon is not None else 8   # (9: one-way walls, ceiling, floor, player-only stairs: kinds 4;
+        #  10: the SWON mirror tag, off until switched on, ENEMY_GATES.md; 11: Custom time limit and Music zones in)
+        m["summary"] = ("The level editor's extras (engine kinds). Collision shapes: half and quarter "
+                        "blocks. Warp mirror tags: not drawn (HIDE), warp on touch (AUTO), Enter prompt (DOOR), off "
+                        "until switched on (SWON)." + (
                             " Jump Boots, Speed Boots: pickups, jump height or speed x2 for 10 s."
                             if icon is not None else "") +
-                        " Only in games started from the Mod Loader or Play. Needs Wrexxial v0.6.0 and a HoD proxy "
-                        "with engine kinds. Extended collision suggested by 尺🝗ᗪ尺ㄩ爪 (Discord: redrum0127).")
+                        " Time limit: a level's own (%d-%d min instead of 30:00), set as its stages start: keep the "
+                        "Mod Loader open. Music zones: places that switch the music when walked into. Only in games "
+                        "started from the Mod Loader or Play. Needs Wrexxial v0.6.0 and a HoD proxy with engine kinds. "
+                        "Extended collision suggested by 尺🝗ᗪ尺ㄩ爪 (Discord: redrum0127)." % (stagetime.MIN_MINUTES,
+                                                                                         stagetime.MAX_MINUTES))
     return m
 
 
@@ -2782,30 +2802,20 @@ def cotm_enemies(exe, content=None, cotm=COTM_ZIP, scripted=None):
     return m, bh_files
 
 
-# ---------------------------------------------------------------- time-limit: a chapter's own stage time limit
-# Every stage counts down from 30:00: the stage-start code writes 1800.0 into the stage manager, the per-frame code
-# compares the elapsed time with it (docs/research/TIME_LIMIT.md). A chapter asks for its own limit ("time_limit" in
-# its .hodchapter, made by the Level Editor); this mod has the Mod Loader write it there as each such stage starts
-# (stage_time, hodlib/stagetime.py). No code or file changes: guest data every Wrexxial build has.
-TIME_LIMIT_TESTED = {WREXXIAL_060}   # (tried 2026-11-29 on our v0.6.0 source build: 5:00 set as Chapter 1 started;
-# the watcher itself checks the game's 1800.0 on any build)
-
-
-def time_limit():
-    return {
-        "format": "hodmod", "format_version": 1, "id": stagetime.MOD_ID, "version": 1,   # (raise it with any change)
-        "title": "Custom time limit",
-        "summary": "Lets a chapter made with the Level Editor have its own stage time limit, from %d to %d minutes, "
-                   "instead of the game's 30:00. The level asks for it in its Level settings; other chapters keep "
-                   "30:00, and Survival keeps its own. The Mod Loader sets the limit as each such stage starts, so keep "
-                   "it open while you play (Wrexxial's builds; nothing on disk changes). Online, each player's clock "
-                   "is their own: a player without this mod sees 30:00." % (stagetime.MIN_MINUTES, stagetime.MAX_MINUTES),
-        "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe", "needs": ["stage-time"],
-        "touches": ["stage-time-limit"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in TIME_LIMIT_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
-        "stage_time": {"families": ["wrexxial"]},
-    }
+# ---------------------------------------------------------------- (time-limit, music-zones: folded into collision-shapes)
+# Custom time limit ("time-limit", version 1) and Music zones ("music-zones", version 3) were built-in game mods of their
+# own until 2026-12-06 (the user): they are level editor features, so Enhanced Level Editor Features runs both now
+# (collision_shapes_manifest: its stage_time block and the music-zones script). Chapters, packs and loader data that
+# name the old ids or uuids mean that mod (kinds.NEED_ALIASES, levelrefs.FOLDED_IDS / FOLDED_UUIDS).
+# Time limit: every stage counts down from 30:00: the stage-start code writes 1800.0 into the stage manager, the
+# per-frame code compares the elapsed time with it (docs/research/TIME_LIMIT.md). A chapter asks for its own limit
+# ("time_limit" in its .hodchapter); the Mod Loader writes it there as each such stage starts (stage_time,
+# hodlib/stagetime.py; game-tested 2026-11-29 as the time-limit mod). Music zones: when one of this machine's players
+# walks into one, the script switches the music with the HoD proxy's hod.music (docs/research/MUSIC_SWITCH.md); the
+# zones come from the installed chapters, written by the Mod Loader at each start (behaviour.data {"computed":
+# "music-zones"}; game-tested 2026-12-04/05 as the music-zones mod, version 3).
+MUSIC_ZONES_DIR = os.path.join(HERE, "modloader", "builtin", "music-zones")
+MUSIC_ZONES_SCRIPT = "files/behaviour/music_zones.lua"
 
 
 # ---------------------------------------------------------------- survival-arena: a chapter as the Survival stage
@@ -2833,46 +2843,6 @@ def survival_arena():
                    for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
         "survival_arena": {"families": ["wrexxial"]},
     }
-
-
-# ---------------------------------------------------------------- music-zones: places in a level that change the music
-# A level's music zones (the Level Editor's Music zones layer; hodlib/musiczones.py): when one of this machine's players
-# walks into one, the script switches the music with the HoD proxy's hod.music, the game's own music switch, which does
-# nothing when that track is already playing (docs/research/MUSIC_SWITCH.md). The zones come from the installed chapters,
-# written by the Mod Loader at each start (behaviour.data {"computed": "music-zones"}). A Lua behaviour mod: no code or
-# file changes.
-MUSIC_ZONES_DIR = os.path.join(HERE, "modloader", "builtin", "music-zones")
-MUSIC_ZONES_SCRIPT = "files/behaviour/music_zones.lua"
-MUSIC_ZONES_TESTED = {WREXXIAL_060}   # (2026-12-04: zones, the feet on three characters, a boss fight's music;
-#  2026-12-05, version 3: the body box, a zone above the head reached by a jump, one at chest height)
-
-
-def music_zones():
-    """(manifest, carried files)."""
-    from hodlib import musiczones
-    with open(os.path.join(MUSIC_ZONES_DIR, "music_zones.lua"), "rb") as f:
-        files = {MUSIC_ZONES_SCRIPT: f.read()}
-    m = {
-        "format": "hodmod", "format_version": 1, "id": musiczones.MOD_ID, "version": 3,   # (raise it with any change;
-        # 2: zones hold the player's feet, p.feet_x / p.feet_y, 2026-12-04; 3: any part of the body box, p.box_*,
-        # 2026-12-05)
-        "title": "Music zones",
-        "summary": "Lets a chapter made with the Level Editor change its music in places: when a player walks into "
-                   "one of the level's music zones, the music switches to that zone's track (any track the game has: "
-                   "a stage's, a boss's, a music pack's, or the level's own). If that track is already playing, nothing "
-                   "happens. Other chapters don't change. Online, each player hears the zone they walked into: a player "
-                   "without this mod keeps the stage's music. Needs the HoD proxy that comes with these tools.",
-        "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
-        "needs": ["behaviour"],
-        "touches": ["stage-music"],
-        "builds": [{"name": b, "family": "wrexxial", "tested": b in MUSIC_ZONES_TESTED}
-                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
-        "behaviour": {"api": 1, "families": ["wrexxial"],
-                      "scripts": [{"id": "music-zones", "lua": MUSIC_ZONES_SCRIPT}],
-                      "data": {"zones": {"computed": musiczones.COMPUTED}}},
-        "groups": [],
-    }
-    return m, files
 
 
 # ---------------------------------------------------------------- voice-language: English or Japanese voices per character
@@ -3070,7 +3040,7 @@ def main():
                     help="glyphs: your own Order of Ecclesia (USA) ROM (.nds or .zip; default %(default)s), read to "
                          "pin the art made from it (never carried)")
     ap.add_argument("--only", choices=("charlotte-jump-kick", "yoko-dive-kick", "charlotte-triple-jump", "sound-heap",
-                                       "collision-shapes", "time-limit", "survival-arena", "music-zones", "hitbox-overlay",
+                                       "collision-shapes", "survival-arena", "hitbox-overlay",
                                        "voice-language", "pad-message-box", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies"),
                     help="build just this mod (each build rewrites its file, with a new time inside)")
     ap.add_argument("--jump-boots", action="store_true",
@@ -3112,9 +3082,7 @@ def main():
               "sound-heap": lambda: (sound_heap(), None),
               "collision-shapes": lambda: collision_shapes(a.wrexxial, a.content, a.jump_boots or a.speed_boots or JUMP_BOOTS_IN_MOD,
                                                            a.kinds or KINDS_IN_MOD),
-              "time-limit": lambda: (time_limit(), None),
               "survival-arena": lambda: (survival_arena(), None),
-              "music-zones": music_zones,
               "hitbox-overlay": lambda: hitbox_overlay(a.wrexxial, a.content),
               "pad-message-box": lambda: (pad_message_box(), None),
               "voice-language": voice_language,

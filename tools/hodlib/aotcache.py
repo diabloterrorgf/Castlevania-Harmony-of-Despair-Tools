@@ -20,7 +20,7 @@ Entries and files unused for 30 days are pruned.
 The cache lives in the Mod Loader's own data folder (loader_data/aotcache next to the tools: portable, never
 %LOCALAPPDATA%, never the game install) and is never packaged. The HoD proxy is pointed at it with HOD_WASM_AOT_DIR;
 a proxy built without the AOT tier ignores the variable. The tools: tools/bin/wamr/ (where a release puts them), else
-the dev builds (work/behaviour_dev/out/hodwasmprep.exe, work/wamr_build_2.4.6/wamrc.exe); none found: no compile.
+the dev builds (tools/hodproxy/tests/harness/out/hodwasmprep.exe, work/wamr_build_2.4.6/wamrc.exe); none found: no compile.
 
 Installs: a .hodmod never carries native code (NATIVE_EXTS: hodmod.Patch refuses such an entry).
 """
@@ -69,7 +69,7 @@ def find_tools(root=None):
     root = root or _ROOT
     pairs = [(os.path.join(root, "tools", "bin", "wamr", "hodwasmprep.exe"),
               os.path.join(root, "tools", "bin", "wamr", "wamrc.exe")),
-             (os.path.join(root, "work", "behaviour_dev", "out", "hodwasmprep.exe"),
+             (os.path.join(root, "tools", "hodproxy", "tests", "harness", "out", "hodwasmprep.exe"),
               os.path.join(root, "work", "wamr_build_2.4.6", "wamrc.exe"))]
     for prep, wamrc in pairs:
         if os.path.isfile(prep) and os.path.isfile(wamrc):

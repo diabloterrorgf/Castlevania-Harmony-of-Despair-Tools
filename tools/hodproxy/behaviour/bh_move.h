@@ -43,6 +43,21 @@ static inline double move_jump_k(double v) {
   if (k > kJumpMaxK) k = kJumpMaxK;
   return k;
 }
+// gravity (v0.34): the chain runs on percent of stock; k = result / 100 clamped 0.25-3 (NaN -> 1); the value held in the
+// player's ctrl+708 is base x k clamped 145-1740 (the host templates' jump_g range around the stock 580)
+static const double kGravMinK = 0.25, kGravMaxK = 3, kGravMinV = 145, kGravMaxV = 1740;
+static inline double move_gravity_k(double v) {
+  double k = v / 100.0;
+  if (!std::isfinite(k)) return 1;
+  if (k < kGravMinK) k = kGravMinK;
+  if (k > kGravMaxK) k = kGravMaxK;
+  return k;
+}
+static inline float grav_clamp(double v) {
+  if (!(v >= kGravMinV)) return (float)(std::isnan(v) ? 580.0 : kGravMinV);
+  return (float)(v < kGravMaxV ? v : kGravMaxV);
+}
+static inline float grav_value(float base, double k) { return grav_clamp((double)base * k); }
 // attack_speed's k from its chain's result (percent; v0.26), clamped 0.5-2
 static inline double move_attack_k(double v) {
   double k = v / 100.0;
@@ -196,13 +211,14 @@ static inline float regen_value(double v) {
   return (float)(v < kRegenMax ? v : kRegenMax);
 }
 // After the chain: applies (a modifier matched; v its result from `base`). true with *out: write *out to the field.
+// (conv: the held value from v; regen_value's 0-10000 for mp_regen, grav_clamp for gravity's table keyed by the ctrl)
 template <class Live>
 static bool regen_commit(RegenTable& t, uint32_t stats, uint32_t owner, float cur, float base, bool applies, double v,
-                         Live live, float* out) {
+                         Live live, float* out, float (*conv)(double) = regen_value) {
   if (!stats || !std::isfinite(cur) || !std::isfinite(base)) return false;
   RegenHold* e = regen_find(t, stats);
   if (applies) {
-    float f = regen_value(v);
+    float f = conv(v);
     if (!e) {
       for (auto& r : t.e)
         if (!r.stats) {

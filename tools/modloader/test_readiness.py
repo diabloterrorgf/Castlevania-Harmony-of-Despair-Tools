@@ -168,6 +168,29 @@ def test_check_list(tmp):
               r["plan"]["hm"]["opts"]["cotm"]["speed"] == "3",
               "check_list: once its files are there it goes on as listed (and 'don't have' is forgotten)")
         check(r["plan"]["hm"]["order"][:3] == ["cotm", "trip", "opt"], "check_list: in the list's order")
+        # (a list from tools before 2026-12-06 names Custom time limit / Music zones: Enhanced Level Editor Features)
+        from hodlib import levelrefs, stagetime
+        elef = dict(mod("collision-shapes", "compatible"), uuid=levelrefs.ELEF_UUID, builtin=True, chosen={"speed": "2"})
+        ml.HODMODS = FakeMods(mods + [elef])
+        modlist.hodmod_hash = lambda f: ("ef" * 32 if f == "collision-shapes.hodmod" else H[f.split(".")[0]])             if isinstance(f, str) else hh(f)
+        old = {"format": "hodlist", "format_version": 1, "tools": "0.8.1", "game_mods": [
+            {"id": "time-limit", "title": "Custom time limit", "version": 1, "sha256": "ab" * 32, "options": {},
+             "uuid": stagetime.LEGACY_UUID},
+            {"id": "music-zones", "title": "Music zones", "version": 3, "sha256": "cd" * 32, "options": {}}]}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        r = ml.check_list(path)
+        by = {g["id"]: g for g in r["game_mods"]}
+        check(all(by[i]["status"] == "have" and by[i]["local"] == "collision-shapes" for i in ("time-limit", "music-zones"))
+              and r["plan"]["hm"]["on"]["collision-shapes"] and r["plan"]["hm"]["opts"]["collision-shapes"]["speed"] == "2",
+              "check_list: an older list's Custom time limit / Music zones (by uuid, or by id): Enhanced Level Editor "
+              "Features on, as set here")
+        ml.HODMODS = FakeMods(mods)
+        r = ml.check_list(path)
+        check(all(g["status"] == "missing" for g in r["game_mods"]), "check_list: ... and missing without it")
+        ml.HODMODS = FakeMods(mods + [dict(elef, status="incompatible", reason="no")])
+        r = ml.check_list(path)
+        check(all(g["status"] == "unusable" for g in r["game_mods"]), "check_list: ... can't be on: unusable")
     finally:
         for k, v in saved.items():
             setattr(ml, k, v)

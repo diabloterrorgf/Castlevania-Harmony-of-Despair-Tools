@@ -721,6 +721,13 @@ static bool repeat_heal(uint32_t owner, uint32_t source) {
   return repeat;
 }
 constexpr uint32_t kColliderTable = 512;   // (Nathan's summon colliders carry their own vtable copy there, as Dana's)
+// Whether src (a guest object) is one of Nathan's own colliders, whose heals E13 below takes once per (player, source):
+// the behaviour engine's damage-rule absorb (v0.47) turns no hit from one into a heal, so that de-dup never sees a heal
+// it didn't make
+static bool own_collider(uint8_t* b, uint32_t source) {
+  return g_ok.load(std::memory_order_acquire) && source && rd(b, source) == source + kColliderTable &&
+         nathan_player(b, entity(b, rd(b, source + 0xA4)));
+}
 static void incoming(const hub::Next& next, void* ctx, uint8_t* b) {
   if (!g_ok.load(std::memory_order_acquire)) return next(ctx, b);
   uint32_t owner = (uint32_t)r(ctx, 3), p = nathan_player(b, owner);

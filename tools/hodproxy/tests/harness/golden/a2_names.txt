@@ -1,0 +1,139 @@
+# The features.h definitions the A2 golden test runs (spec v0.30: field lines, recipes, catalogued reads), in
+# extract_features.py's format (the old option code's list was recorded in df59267).
+kBhModuleObjAt
+kBhSetupAt
+kBhFnShotPreload
+kBhEnemyCopies
+kBhBankBytes
+kBhShotVtDefault
+kBhShotsPerBlock
+kBhShotBlock
+behaviour_vt_bytes
+behaviour_vt_fits
+behaviour_vt_short_log
+BhEnemyCopy
+g_bh_enemy_copy
+g_bh_enemy_lk
+kBhEnemyMap
+BhEnemyState
+g_bh_enemy_map
+behaviour_enemy_pair_ok
+behaviour_enemy_map_put
+behaviour_enemy_map_find
+behaviour_enemy_copy_of
+behaviour_field_ok
+behaviour_field_base
+behaviour_field_at
+behaviour_field_raw
+behaviour_field_int
+behaviour_field_put
+behaviour_field_line
+behaviour_field_runs
+behaviour_fields_have
+behaviour_apply_fields
+behaviour_run_recipe
+behaviour_tmpl_match
+behaviour_tmpl_mismatch_log
+behaviour_tmpl_field_read
+behaviour_standin_made
+behaviour_enemy_thunk_of
+behaviour_enemy_pass
+behaviour_enemy_setup
+behaviour_enemy_activate
+behaviour_enemy_died
+behaviour_enemy_death_beside
+behaviour_enemy_sync   # (enemysync.h: online only; offline it returns at once)
+behaviour_enemy_think
+behaviour_enemy_death_note
+behaviour_enemy_obj_of
+behaviour_enemy_state_of
+behaviour_enemy_absorb
+behaviour_game_enemy_decl
+behaviour_game_enemy_field
+kBhShotModuleAt
+kBhFnSkillFactory
+kBhShotMap
+BhShotState
+g_bh_shot_map
+behaviour_shot_pair_ok
+behaviour_shot_map_put
+behaviour_shot_map_find
+behaviour_shot_made
+behaviour_shot_path
+behaviour_shot_think
+behaviour_shot_obj
+behaviour_game_shot_field
+behaviour_game_shot_op
+# the body frame count readers (body_override frame_map, 2026-12-01; 823D1660 checks the same)
+behaviour_body_frames
+behaviour_body_frame_drawn
+# hod.equip's game side (DSS G2, 2026-12-01): the equip menu's check and setter
+behaviour_equip
+# hod.grant_item (v0.41): the chest's give / the consumable's take, a take to 0 unequipped
+behaviour_grant_item
+# the Martial Arts page's retained rows (DSS G7, 2026-12-01): hod.menu_text("martial.<art>") on the row widgets
+kBhMartialWidgets
+kBhButtonGlyph
+kBhMartialItem0
+behaviour_martial_rows
+# weapon_clip and hod.anchor (2026-12-01): the clip replace in the weapon scope, the anchor write-back
+BehaviourWeaponScope
+g_bh_weapon
+behaviour_weapon_rate
+behaviour_weapon_clip_query
+behaviour_anchor
+# hod.item_text / hod.menu_footer (2026-12-01): the item description answer, the footer row
+behaviour_footer_row
+behaviour_item_text
+# hod.item_name (v0.33): the item name answer, a name string's text
+behaviour_item_name
+behaviour_text_lookup
+# subweapon_cost (v0.35): the throw's MP cost
+behaviour_subweapon_cost
+lr_of
+# hod.menu_value (v0.38): the status summary's mod rows
+behaviour_menu_values
+# the martial-art launcher (v0.39): the command path's bridge (GF_MARTIAL)
+kBhMartialRow
+behaviour_martial_find
+behaviour_martial
+# hod.menu_draw (v0.42 part 1): the art table it draws with, Character Select's template, the rows' draw
+g_bh_art
+g_bh_art_lk
+g_bh_nart
+g_bh_art_on
+kBhMenuTmpl
+behaviour_select_template
+behaviour_menu_draw
+# hod.menu_palette: the palette lookup answer, Character Select's preview capture
+behaviour_select_character
+MenuPalPreview
+g_menupal_preview
+MenuPalPreviewScope
+behaviour_palette_lookup
+# v0.45 small calls: the code-word checks, the cue stop / state, the object table walk, the shot preload
+behaviour_words_ok
+g_bh_preload_code
+behaviour_preload_ok
+kBhFnSoundStop
+g_bh_snd_stop_code
+behaviour_snd_stop_ok
+behaviour_game_stop_sound
+behaviour_game_sound_alive
+behaviour_kind
+behaviour_game_actors
+behaviour_game_shot_preload
+# hod.hurt_self (v0.46): the damage call, the HP clamp, the hurt hook's source for a self-hurt
+kFnIncomingDamage
+kHazardShake
+kSelfHurtSide
+behaviour_hurt_self
+behaviour_hurt_by
+behaviour_player_hurt
+kSelfHurtHpRet
+behaviour_self_hp
+# hod.hurtbox (v0.48): box 0's call site check and its row
+kBhHurtSiteAddi
+g_bh_hurt_site
+behaviour_game_hurtbox_site
+behaviour_hurtbox_shape

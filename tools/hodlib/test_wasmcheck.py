@@ -165,7 +165,7 @@ def test_taken():
     taken(fn(b"\x02\x40" * 100 + b"\x0b" * 100), "100 nested blocks")
     # the clang-built modules of the proxy's dev tests, when this checkout has them (work/ is not shipped)
     seen = 0
-    for p in sorted(glob.glob(os.path.join(REPO, "work", "behaviour_dev", "out", "*.wasm"))):
+    for p in sorted(glob.glob(os.path.join(REPO, "tools", "hodproxy", "tests", "harness", "out", "*.wasm"))):
         raw = open(p, "rb").read()
         try:
             wc.check(raw)
@@ -286,7 +286,7 @@ def test_fuzz():
                            body(b"\x20\x00\x04\x7f\x20\x00\x41\x01\x6b\x10\x02\x05\x41\x01\x0b\x02\x40\x0b",
                                 [(2, I64)])],
                     data=[(C32(16), b"hello")], custom=[("name", b"\x01" + name(b"\x01\x01" + name("f")))])]
-    seeds += [open(p, "rb").read() for p in sorted(glob.glob(os.path.join(REPO, "work", "behaviour_dev", "out",
+    seeds += [open(p, "rb").read() for p in sorted(glob.glob(os.path.join(REPO, "tools", "hodproxy", "tests", "harness", "out",
                                                                           "*.wasm")))[:6]]
     rnd = random.Random(20261130)
     other = 0

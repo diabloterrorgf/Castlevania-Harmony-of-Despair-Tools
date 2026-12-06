@@ -353,6 +353,10 @@ the after-update).
   0x70 / 0x00) changes which native reaction a kind gives; a script reaction would need its state among the slots
   and a `state_replace` of `TryHurt`, which is called from almost every state (not recommended for v1). Knockback
   velocity and stagger timing live in states 26-30 (not traced). **[code]**
+- **Later (2026-12-06, spec v0.44 `hurt_react`):** the 13-byte table is unused at runtime (the recompiled TryHurt is a
+  `switch`), so a table patch does nothing. Every path, death included, ends in one call: setState through ctrl vtable
+  entry 86 (`lwz r11,344(r11)` at TryHurt+0x4C, `bctrl` at +0x54), returning to **TryHurt+0x58** in all 12 templates.
+  The engine redirects the reaction there (its setState thunk, by that return address). **[code]**
 
 ## 10. Owed checks (for H-checks; none blocks H2's data)
 

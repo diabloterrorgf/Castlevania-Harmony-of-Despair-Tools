@@ -1,6 +1,5 @@
 """UUIDs in .hodmod files (piece B1 of docs/research/UUID_IDENTITY_DESIGN.md, §3, §5, §9.1, §12 D1 and D5), outside
-the game: the mod's, its items' and its packages' uuid (stored, frozen by the catalog, or migrated with A1's rules
-from a mod made before UUIDs), depends and conflicts_with by UUID (requires / conflicts ids only as legacy), item
+the game: the mod's, its items' and its packages' uuid (stored; a .hodmod without one is refused), depends and conflicts_with by UUID (requires / conflicts ids only as legacy), item
 references by UUID (the mod's own items and another mod's), the Mod Loader's refusal of a second mod with an
 installed mod's id and another UUID (D1), the catalog it keeps, and the built-in mods' stored UUIDs. Nothing is
 installed and the game is never started.
@@ -44,7 +43,13 @@ def raises(fn, what, part=""):
     check(False, what + ": no error")
 
 
+DEFAULT = object()
+
+
 def man(mid="alpha", **kw):
+    """A manifest; "uuid" is a fixed one per id and author (A1's v5 value, stored here) unless given (None: none)."""
+    if kw.get("uuid", DEFAULT) is DEFAULT:
+        kw["uuid"] = identity.migrate_hodmod(mid, kw.get("author", "Ann"))
     m = {"format": "hodmod", "format_version": 1, "id": mid, "version": 1, "title": mid.title(), "author": "Ann",
          "needs": ["memory-patch"],
          "groups": [{"id": "g", "when": "module:dllCharlotte.dll", "families": ["wrexxial"],
@@ -67,8 +72,13 @@ def _zip(m):
     return buf.getvalue()
 
 
-def items_mod(mid="glyphs", uuid=None, item_uuid=None, **kw):
+def items_mod(mid="glyphs", uuid=DEFAULT, item_uuid=DEFAULT, **kw):
+    """A mod with one glyph; its uuids a fixed one each unless given (None: none)."""
     it = ti.glyph("refectio")
+    if uuid is DEFAULT:
+        uuid = identity.migrate_hodmod(mid, "Ann")
+    if item_uuid is DEFAULT:
+        item_uuid = identity.migrate_item(uuid, "glyph", "refectio") if uuid else None
     if item_uuid:
         it["uuid"] = item_uuid
     kw.setdefault("needs", ["item-slots"])
@@ -78,21 +88,14 @@ def items_mod(mid="glyphs", uuid=None, item_uuid=None, **kw):
 # ---------------------------------------------------------------- the mod's own uuids
 def test_uuids():
     print("-- uuid: stored, migrated, frozen; items and packages")
-    p = patch(man())
-    check(p.uuid == identity.migrate_hodmod("alpha", "Ann") and p.m["uuid_from"] == "migrated",
-          "a mod without uuid: A1's v5(hodmod/<id>/<author>) (%s)" % p.uuid)
-    check(patch(man(author="  ann ")).uuid == p.uuid, "the author is normalised (one mod's versions agree)")
-    check(patch(man(author="Bob")).uuid != p.uuid, "another author: another mod, another uuid")
+    raises(lambda: patch(man(uuid=None)), "a mod without uuid is refused", "has no uuid")
+    raises(lambda: patch(items_mod(uuid=None)), "a mod without uuid (and items without) is refused", "has no uuid")
     p = patch(man(uuid="{%s}" % U1.upper()))
     check(p.uuid == U1 and p.m["uuid_from"] == "stored", "a stored uuid, braces and upper case: canonical")
     raises(lambda: patch(man(uuid="nope")), "a uuid that isn't one", "uuid is not a UUID")
-    p = patch(items_mod())
-    it = p.m["item_slots"][0]
-    check(it["uuid"] == identity.migrate_item(p.uuid, "glyph", "refectio") and it["uuid_from"] == "migrated",
-          "a migrated mod's item: v5(mod uuid, item/glyph/refectio)")
     p = patch(items_mod(uuid=U1, item_uuid=U2))
     check(p.m["item_slots"][0]["uuid"] == U2, "a stored item uuid")
-    raises(lambda: patch(items_mod(uuid=U1)), "a mod with a uuid whose item has none", "no uuid")
+    raises(lambda: patch(items_mod(uuid=U1, item_uuid=None)), "a mod with a uuid whose item has none", "no uuid")
     raises(lambda: patch(items_mod(uuid=U1, item_uuid=U1)), "an item with the mod's uuid", "have one uuid")
     raises(lambda: patch(items_mod(uuid=U1, item_uuid="x")), "an item uuid that isn't one", "is not a UUID")
     rows = {e["path"]: e for e in patch(items_mod(uuid=U1, item_uuid=U2)).identities()}
@@ -103,19 +106,16 @@ def test_uuids():
     built = hodmod.Patch(os.path.join(TOOLS, "dana_mods", "nathan.hodmod"))
     check(built.m["packages"][0]["uuid"] == make_hodmods.BUILTIN_UUIDS["nathan"]["package/%s" % built.m["packages"][0][
         "id"]] and built.m["packages"][0]["uuid_from"] == "stored", "a package's stored uuid (nathan)")
-    # frozen by the catalog
-    m = items_mod()
+    # a mod without uuid is refused, even with UUIDs the catalog froze for its file
+    m = items_mod(uuid=None)
     data = _zip(m)
     sha = __import__("hashlib").sha256(data).hexdigest()
     fz = {sha: {"": U3, "item/glyph/refectio": U4}}
-    p = hodmod.Patch(data, fz)
-    check(p.uuid == U3 and p.m["item_slots"][0]["uuid"] == U4 and p.m["uuid_from"] == "frozen" and
-          p.m["item_slots"][0]["uuid_from"] == "frozen", "frozen UUIDs win over the v5 ones")
+    raises(lambda: hodmod.Patch(data, fz), "frozen UUIDs no longer rescue a mod without uuid", "has no uuid")
     was = identity.LEGACY_NAMES
     identity.LEGACY_NAMES = False
     try:
-        raises(lambda: patch(man()), "legacy off: a mod without uuid is refused", "older version")
-        check(hodmod.Patch(data, fz).uuid == U3, "legacy off: one frozen by the catalog still reads")
+        raises(lambda: patch(man(uuid=None)), "legacy off: a mod without uuid is refused", "older version")
         check(patch(items_mod(uuid=U1, item_uuid=U2)).uuid == U1, "legacy off: a stored uuid reads")
     finally:
         identity.LEGACY_NAMES = was
@@ -186,14 +186,9 @@ def test_refs():
         ov_name = ti.chest_overlay(st.get, [[9, {"item": "refectio"}, 30]], [[9, 8, 30]])
         raises(lambda: patch(items_mod(uuid=U1, item_uuid=U2, needs=["item-slots", "file-overlay", "table-edit"],
                                        overlays=[ov_name])), "a mod with a uuid naming its item by id", "by uuid")
-        p_old = patch(items_mod(needs=["item-slots", "file-overlay", "table-edit"], overlays=[ov_name]))
-        mig = p_old.m["item_slots"][0]["uuid"]
-        check(p_old.m["overlays"][0]["raw_params"]["add"][0][1] == {"item": mig},
-              "a mod without uuid (legacy) may name its items by id: made the item's uuid")
-        p_mig = patch(items_mod(needs=["item-slots", "file-overlay", "table-edit"],
-                                overlays=[ti.chest_overlay(st.get, [[9, {"item": mig}, 30]], [[9, 8, 30]])]))
-        check(p_mig.m["overlays"][0]["raw_params"]["add"][0][1] == {"item": mig},
-              "a legacy mod may name its item by its migrated uuid too")
+        raises(lambda: patch(items_mod(uuid=None, item_uuid=None, needs=["item-slots", "file-overlay", "table-edit"],
+                                       overlays=[ov_name])), "a mod without uuid is refused, whatever it names",
+               "has no uuid")
         # another mod's item by uuid
         fr = {"item": U4, "name": "Other glyph", "kind": "glyph", "tested": 8}
         dm = man("delta", uuid=U3, needs=["file-overlay", "table-edit"], groups=None,
@@ -309,8 +304,8 @@ def test_loader():
         cat = identity.Catalog.load(m.identity_path)
         alpha = m.patch_of("alpha")
         check(cat.kind(alpha.uuid) == "mod" and cat.get(alpha.uuid)["legacy_id"] == "alpha" and
-              cat.get(alpha.uuid)["migrated"] and cat.frozen_uuid(alpha.sha256) == alpha.uuid,
-              "the catalog: a migrated mod is known with its old id and frozen by its file's sha256")
+              not cat.get(alpha.uuid)["migrated"] and cat.frozen_uuid(alpha.sha256) is None,
+              "the catalog: a mod with a stored uuid is known with its id, not migrated and never frozen")
         check(cat.kind(U3) == "mod" and not cat.get(U3)["migrated"] and not any(
             U3 in e.values() for e in cat.frozen.values()), "a stored uuid is known, never frozen")
         check(cat.resolve_legacy("mod", "alpha") == alpha.uuid, "a legacy id (a level's needs_hodmods) resolves")
@@ -321,7 +316,7 @@ def test_loader():
             m2 = hodmods.Mods(builtin, data, lambda n, d: store.get(n, d), lambda n, v: store.__setitem__(n, v),
                               lambda c: None, None, lambda c: [])
             check(m2.patch_of("alpha") is not None and m2.patch_of("alpha").uuid == alpha.uuid,
-                  "legacy off: the added old mod still reads, by its frozen uuid")
+                  "legacy off: the added mod still reads, by its stored uuid")
         finally:
             identity.LEGACY_NAMES = was
     finally:

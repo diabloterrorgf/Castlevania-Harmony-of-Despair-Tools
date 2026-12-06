@@ -67,7 +67,7 @@ Not needed, though the plan's §2.5 guessed it might be: **a follower actor**. T
 
 Owner: the HoD proxy session (it owns `tools/hodproxy`). Each part follows the Shield Rod parts' rules: a game call
 only inside a hook that runs game code on this worker (nil/false elsewhere), WASM imports where cheap, tests in
-`work/behaviour_dev` (`run_all.ps1`), one Sonnet high review per batch.
+`tools/hodproxy/tests/harness` (`run_all.ps1`), one Sonnet high review per batch.
 
 **G1. `hod.body_sprite(p)` → sprite.** A sprite handle that means "p's own body resource as it is now". `hod.draw`,
 `hod.draw_quads` and `hod.frame_rect` take it like any sprite: the draw copies p's body sprite and does **not** swap

@@ -8,7 +8,7 @@
 // restarts it; death and the stage's end end it. The cast art: the two ring sequences (additive) and the flecks of
 // glyphs.h's numbers (defaults; no plume here: that is the Lua proof's draw_quads), for any player this machine sees cast.
 // Build: clang --target=wasm32 -mcpu=mvp -O2 -nostdlib -Wl,--no-entry -Wl,--allow-undefined -Wl,--initial-memory=131072
-//        -Wl,--max-memory=16777216 main.c -o main.wasm   (work/behaviour_dev/build_game.cmd builds it)
+//        -Wl,--max-memory=16777216 main.c -o main.wasm   (tools/hodproxy/tests/harness/build_game.cmd builds it)
 #define IMP(n) __attribute__((import_module("hod"), import_name(n)))
 #define EXP(n) __attribute__((export_name(n)))
 

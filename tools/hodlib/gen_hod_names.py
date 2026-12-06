@@ -1,5 +1,5 @@
 """Writes tools/hodlib/hod_names.json, the static name check's list of what the behaviour engine puts under `hod`
-(luanames.py), from the engine's own dump: work/behaviour_dev/out/hod_names.txt, written by test_bh_api.exe
+(luanames.py), from the engine's own dump: tools/hodproxy/tests/harness/out/hod_names.txt, written by test_bh_api.exe
 (build_api.cmd; its dump_hod_names walks the live `hod` table two levels deep, so the list is the engine's, never a
 copy kept by hand). Run it after adding a hod.* call:
   python -I tools/hodlib/gen_hod_names.py [hod_names.txt]
@@ -10,7 +10,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-DUMP = os.path.join(ROOT, "work", "behaviour_dev", "out", "hod_names.txt")
+DUMP = os.path.join(ROOT, "tools", "hodproxy", "tests", "harness", "out", "hod_names.txt")
 OUT = os.path.join(HERE, "hod_names.json")
 
 

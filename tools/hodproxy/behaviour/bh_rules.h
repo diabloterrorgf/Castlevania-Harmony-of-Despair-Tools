@@ -7,8 +7,9 @@
 //     any script runs, can be changed but never removed, and answer their default once the mod is off (v0.9/v0.10/
 //     v0.12). A claim that matches a cast decides it (the first non-native in chain order) and makes the cast handlers
 //     notifications (queued to the player, v0.8);
-//   - damage rules: on a player's incoming damage, before the hurt chain: cancel / set / scale / strip_status, filtered
-//     by elements and statuses (v0.6 A, v0.9); damage only (heals never reach the hook);
+//   - damage rules: on a player's incoming damage, before the hurt chain: cancel / set / scale / absorb / strip_status,
+//     filtered by elements and statuses (v0.6 A, v0.9); with heals (v0.47) on the heals that reach the damage hook too
+//     (heal colliders, ally strikes; not potions, blood or hod.heal); a mod's own enemies as targets (v0.47);
 //   - attack rules: elements added to a player's attack builds, for n swings or s seconds (v0.8, v0.10: a swing is a
 //     new weapon object; its coverage is fixed at its start);
 //   - modifiers: mp_gain (add and scale, a source filter; v0.7 A/E) and str (the STR total and the status screen's
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include "bh_snapshot.h"
 #include "bh_clock.h"
 #include "bh_objects.h"
@@ -36,10 +38,11 @@ static const int kMaxBodyOverrides = 16, kMaxBodyMap = 32, kMaxRows = 64, kMaxBo
 
 enum RuleTable : uint8_t { RT_CLAIM = 0, RT_DAMAGE, RT_ATTACK, RT_MODIFIER, RT_BODY, RT_COUNT };
 enum ClaimResult : uint8_t { CR_NATIVE = 0, CR_HANDLED = 1, CR_REFUSE = 2 };   // (bh_api.h's CastAnswer values)
-enum DamageOp : uint8_t { DO_NONE = 0, DO_CANCEL, DO_SCALE, DO_SET };
+enum DamageOp : uint8_t { DO_NONE = 0, DO_CANCEL, DO_SCALE, DO_SET, DO_ABSORB };   // (absorb: v0.47, players)
+enum DamageHeals : uint8_t { DH_DAMAGE = 0, DH_BOTH, DH_ONLY };   // (heals, v0.47: which a rule acts on)
 enum ModStat : uint8_t { MS_MP_GAIN = 1, MS_STR, MS_INT, MS_DEF, MS_LCK, MS_ATK, MS_SPEED, MS_JUMP,
                        MS_ATTACK_SPEED, MS_MP_REGEN, MS_AIR_JUMPS, MS_BACKDASH, MS_KICK, MS_CAN_KICK,
-                       MS_AIR_BACKDASH, MS_ABILITY, MS_LAST = MS_ABILITY };
+                       MS_AIR_BACKDASH, MS_ABILITY, MS_GRAVITY, MS_SUBWEAPON_COST, MS_LAST = MS_SUBWEAPON_COST };
 // (ability: an equipment ability granted, its id 1-43 in the modifier's source; the chain starts from 0 and its result
 // is added to the equipment sum by the game's own rule for that id: bh_ability.h, features.h behaviour_ability_sum)
 // (air_jumps: the air jumps before landing, from the native count; backdash: the ground backdash's speed in percent
@@ -50,6 +53,57 @@ enum ModStat : uint8_t { MS_MP_GAIN = 1, MS_STR, MS_INT, MS_DEF, MS_LCK, MS_ATK,
 // value 824519C8 (which already holds STR's share); features.h hooks each. speed, jump and attack_speed: bh_move.h,
 // applied around each player update and in the draws, features.h)
 static const uint8_t kAnySource = 0xFF;
+// A modifier's round (v0.47): applied to its value * scale + add, before its at_least / at_most
+enum RoundMode : uint8_t { RM_NONE = 0, RM_FLOOR, RM_CEIL, RM_NEAREST };
+static double rule_round(double v, uint8_t mode) {
+  if (!std::isfinite(v)) return v;
+  switch (mode) {
+    case RM_FLOOR: return std::floor(v);
+    case RM_CEIL: return std::ceil(v);
+    case RM_NEAREST: return v < 0 ? -std::floor(-v + 0.5) : std::floor(v + 0.5);   // (half away from zero)
+    default: return v;
+  }
+}
+
+// When a hit last took HP from a player (damage rules' after_hit_seconds, v0.47): by handle, written by the damage
+// hooks after the game applied the hit and read lock-free by ev_damage_rules. A small table (the oldest stamp gives
+// way); a racing writer costs at most one stale stamp. h is written last so a reader never pairs a new h with an old ms.
+struct HurtStamp {
+  std::atomic<uint64_t> h, ms;
+};
+static const int kHurtStamps = 64;
+static HurtStamp g_hurt_stamps[kHurtStamps];
+static void rules_note_hurt(uint64_t h, uint64_t now) {
+  if (!h) return;
+  int at = -1, old = 0;
+  uint64_t oldest = UINT64_MAX;
+  for (int i = 0; i < kHurtStamps && at < 0; i++) {
+    uint64_t x = g_hurt_stamps[i].h.load(std::memory_order_acquire);
+    if (x == h) at = i;
+    else if (g_hurt_stamps[i].ms.load(std::memory_order_relaxed) < oldest)
+      oldest = g_hurt_stamps[i].ms.load(std::memory_order_relaxed), old = i;
+  }
+  if (at >= 0) {
+    g_hurt_stamps[at].ms.store(now, std::memory_order_release);
+    return;
+  }
+  g_hurt_stamps[old].h.store(0, std::memory_order_release);
+  g_hurt_stamps[old].ms.store(now, std::memory_order_release);
+  g_hurt_stamps[old].h.store(h, std::memory_order_release);
+}
+// The PC clock (ms) of h's last hit that took HP, 0 none known
+static uint64_t rules_last_hurt(uint64_t h) {
+  if (!h) return 0;
+  for (int i = 0; i < kHurtStamps; i++)
+    if (g_hurt_stamps[i].h.load(std::memory_order_acquire) == h) {
+      uint64_t ms = g_hurt_stamps[i].ms.load(std::memory_order_acquire);
+      return g_hurt_stamps[i].h.load(std::memory_order_acquire) == h ? ms : 0;
+    }
+  return 0;
+}
+static void rules_hurt_stamps_clear() {
+  for (int i = 0; i < kHurtStamps; i++) g_hurt_stamps[i].h.store(0), g_hurt_stamps[i].ms.store(0);
+}
 
 struct Claim {
   uint64_t h;          // its handle (0: none given yet, e.g. a row no script claimed)
@@ -57,6 +111,7 @@ struct Claim {
   int32_t order;
   int32_t kind, index;
   uint64_t player;     // 0: every player
+  uint8_t char1;       // character: the index + 1 of the mod's host character whose seat it reaches only (0: any; v0.47)
   uint8_t result;
   uint8_t row_default; // an added row's answer while its mod is off
   bool added_row;
@@ -71,7 +126,7 @@ struct DamageRule {
   uint64_t h;
   uint32_t id;
   int32_t order;
-  uint64_t target;     // a player handle
+  uint64_t target;     // a player handle, or one of the mod's own enemies (v0.47)
   uint32_t elements, status;   // when: any of these bits (0: every hit); both given: both
   uint8_t op;
   uint8_t slot;        // its counter
@@ -79,6 +134,8 @@ struct DamageRule {
   double value;
   uint32_t strip;
   uint64_t expires_ms; // 0: no lifetime
+  uint32_t after_hit_ms;   // only this long after a hit that took the target's HP (0: always; v0.47)
+  uint8_t heals;       // DamageHeals (v0.47)
 };
 struct AttackRule {
   uint64_t h;
@@ -90,6 +147,7 @@ struct AttackRule {
   uint8_t slot;
   bool stage;
   uint64_t expires_ms;
+  double scale;        // the covered swings' damage factor (1: none; v0.47: the attack answer's scale, 0-1000)
 };
 struct Modifier {
   uint64_t h;
@@ -103,6 +161,7 @@ struct Modifier {
   int32_t weapon1;     // atk: the global weapon index + 1 the getter must be reading (0: every weapon)
   uint8_t lim;         // at_least / at_most set: bit 0 lo, bit 1 hi (DSS gaps 2: after value * scale + add)
   double lo, hi;
+  uint8_t round;       // RM_*: after value * scale + add, before the limits (v0.47)
 };
 struct BodyOverride {
   uint64_t player;

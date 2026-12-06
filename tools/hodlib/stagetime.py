@@ -1,9 +1,10 @@
-"""A stage's time limit, and the Mod Loader's watcher that sets it while the game runs (Custom time limit game mod).
+"""A stage's time limit, and the Mod Loader's watcher that sets it while the game runs (Enhanced Level Editor
+Features game mod; until 2026-12-06 its own game mod, Custom time limit).
 
 Research: docs/research/TIME_LIMIT.md. Every stage starts with a 30:00 countdown: the stage-start code
 (sub_82592B18) writes 1800.0 (Survival: 180.0) into the stage manager's limit field once, and each frame
 (sub_825950B0) compares elapsed + penalty with it. A level asks for its own limit (whole minutes, MIN_MINUTES to
-MAX_MINUTES); its chapter carries it as "time_limit" (seconds) and needs the game mod "time-limit". While the game
+MAX_MINUTES); its chapter carries it as "time_limit" (seconds) and needs the game mod MOD_ID. While the game
 runs, Watcher.tick() reads the stage manager and, right after a stage whose package asks for a limit starts,
 writes that limit over the game's own 1800.0. Nothing else is changed.
 """
@@ -11,7 +12,11 @@ import json
 import os
 import struct
 
-MOD_ID = "time-limit"                # the built-in game mod (tools/modloader/mods/time-limit.hodmod)
+MOD_ID = "collision-shapes"          # the built-in game mod that runs it: Enhanced Level Editor Features
+# (until 2026-12-06 the game mod "time-limit", Custom time limit: folded into it. Chapters, packs and loader data that
+# name the old id or uuid mean MOD_ID: kinds.NEED_ALIASES, levelrefs.FOLDED_UUIDS)
+LEGACY_ID = "time-limit"
+LEGACY_UUID = "c1aecf54-2b89-568d-bb23-656c766fd572"
 DEFAULT_SECONDS = 1800               # the game's own limit (30:00)
 MIN_MINUTES, MAX_MINUTES = 3, 99     # (the HUD shows at most 99:59.99; under 3 minutes is Survival's own round)
 DEFAULT_MINUTES = 30

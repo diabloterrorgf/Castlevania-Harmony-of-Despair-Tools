@@ -1,0 +1,9 @@
+{
+ "name": "the crystal spell draws within its budgets (show = always)",
+ "data": {"options": {"show": "always"}},
+ "steps": [
+  {"event": "update", "expect": {"no_log": ["warn", "error", "cut"]}},
+  {"event": "update", "repeat": 120, "expect": {"no_log": ["warn", "error", "cut"]}},
+  {"event": "update", "repeat": 240, "expect": {"no_log": ["warn", "error", "cut"]}}
+ ]
+}

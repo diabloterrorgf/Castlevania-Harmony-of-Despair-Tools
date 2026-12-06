@@ -28,3 +28,12 @@ owed game checks).
   built-in game mod `music-zones` (a Lua behaviour mod; the Mod Loader writes its `zones` data at Start) and the
   proxy's `hod.music` / `hod.music_now` / `hod.stage` (`docs/research/MUSIC_SWITCH.md`). Offline-tested
   (`tools/hodlib/test_musiczones.py`, suite `musiczones.js`, test_bh_game); the game checks owed are in that doc.
+
+## Status block replaced 2026-12-06 (kept word for word)
+
+**Status (HEAD 2026-12-05):** the editor, Extended collision, Hard-mode strength, survival layer, music zones and boss rules
+are built and offline-tested; boss rules have game-test rows in `enemy_maker_scripts/game-test-results.md` (2026-12-03/04).
+Last release line: 0.7.3-SUPERALPHA (published 2026-12-04); work since is under `## Unreleased` in CHANGELOG.md.
+Open: two-player online for Extended collision, the survival-layer game check, (music zones: version 3, whole-body trigger, game-checked 2026-12-05; see `MUSIC_SWITCH.md`).
+
+ROM tiles (2026-12-05): tilesets and a far background from the player's own DoS/AoS ROMs, recipe-only in levels, packs and chapters; see `docs/research/ROM_TILES.md`.

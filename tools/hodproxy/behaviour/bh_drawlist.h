@@ -27,7 +27,8 @@ struct DrawCmd {
   float depth;              // NaN = the body's own; else at least the body's own (Familiars G2)
   uint8_t list, relative;   // list: 0xFF = the body's own, else 0-6 (raised to, never lowered); relative: 0 world,
                             //  1 before_body, 2 after_body
-  uint8_t blend, flip, kind, pad;   // kind: 0 sprite, 1 quads
+  uint8_t blend, flip, kind;   // kind: 0 sprite, 1 quads
+  uint8_t layer_abs;        // list is a layer (hod.draw's layer, v0.47): exactly that list, depth as given
   uint32_t quad_first, quad_count;  // into the buffer's vertices (kind 1)
 };
 struct QuadVert {

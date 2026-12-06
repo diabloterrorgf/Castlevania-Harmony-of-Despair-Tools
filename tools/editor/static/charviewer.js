@@ -7,7 +7,7 @@ const CV = window.CV = {list: [], key: '', D: null, img: null, clip: null, item:
 // Weapon classes (the weapon table's record +4; docs/research/CHARACTER_VIEWER_DESIGN.md 9.1)
 const WCLASS = {2: 'short sword', 4: 'sword', 5: 'sword', 6: 'rapier', 8: 'katana', 9: 'axe', 10: 'knuckles', 11: 'club',
   12: 'throwing', 14: 'shield', 15: 'staff', 16: 'book', 17: 'whip', 18: 'spear'};
-function wclass(c) { return (WCLASS[c] || 'class') + ' ' + c; }
+function wclass(c) { return c === null || c === undefined ? 'utility' : (WCLASS[c] || 'class') + ' ' + c; }
 const SWING_STATES = [23, 24, 25];   // the weapon attack states (stand, crouch, air) the exe's attack request enters
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
@@ -62,9 +62,8 @@ async function load(key) {
 async function loadWeapons(key) {
   const W = CV.W;
   W.list = []; W.cur = null; W.D = null; W.img = null;
-  $('cv-wbar').classList.toggle('hidden', CV.D.character.kind !== 'base');
+  $('cv-wbar').classList.remove('hidden');   // (a host character: its package's row and the rows its overlays open)
   $('cv-wsprite').classList.add('hidden');
-  if (CV.D.character.kind !== 'base') return;
   let list = [];
   try { list = (await getJSON('/api/charview/weapons?key=' + encodeURIComponent(key))).weapons; } catch (e) { list = []; }
   if (CV.key !== key) return;   // (another character was picked meanwhile)
@@ -113,7 +112,8 @@ function weaponNote() {
   const a = W.D && W.D.sprite;
   $('cv-wnote').textContent = (a ? a.path + ' · ' : '') + 'swing sound ' + (w.se.cue || 'none') +
     (w.se.cue && !w.se.plays ? ' (muted for this weapon by the character\'s code)' : '') +
-    ' · drawn from the swing\'s first key at the character\'s pivot (inferred: what starts the weapon\'s animation is not read)';
+    ' · drawn from the swing\'s first key at the character\'s pivot (inferred: what starts the weapon\'s animation is not read)' +
+    (w.note ? ' · ' + w.note : '');
 }
 
 // ---------------------------------------------------------------- the list (states / motions / animations)
@@ -342,6 +342,53 @@ function renderKeys() {
   box.title = total + ' ticks = ' + (total / 60).toFixed(2) + ' s; grey keys are never drawn at ' + fps() + ' fps';
 }
 
+// A weapon swing's picks ([{motion, recovery?, then?}], several = one of) as text.
+function picksText(ps) {
+  const one = p => 'motion ' + p.motion + (p.recovery ? ' (recovery ' + p.recovery + ')' : '') +
+    (p.then ? ', then runs ' + p.then + ' (not read)' : '');
+  return ps.length > 1 ? 'one of ' + ps.map(one).join(' / ') + ' (picked on something the scan does not read)' : one(ps[0]);
+}
+
+// What an attack state (23-25) starts for a weapon swing: the equipped weapon's own pick in bold (the server's
+// weapons list has it), the classes this character's weapons use grouped by pick, and the weapon indexes the code
+// tests by number.
+function swingInfo(s) {
+  const wm = s.weapon_motions, w = CV.W.cur, sid = String(s.id), out = [];
+  if (w && w.swing && w.swing[sid] && w.swing[sid].length)
+    out.push('<b>' + esc(w.name) + (w.swing_left ? ' (right hand, X)' : '') + ': ' + esc(picksText(w.swing[sid])) + '.</b>');
+  if (w && w.swing_left && w.swing_left[sid] && w.swing_left[sid].length)
+    out.push('<b>' + esc(w.name) + ' (left hand, Y): ' + esc(picksText(w.swing_left[sid])) + '.</b>');
+  out.push(swingRule(wm, wm.left ? 'Weapon swing, right hand (X), from the state\'s code: ' : 'Weapon swing (from the state\'s code): '));
+  if (wm.left) out.push(swingRule(wm.left, 'Left hand (Y): '));
+  return out.join('<br>');
+}
+
+// One hand's rule ({class, index}) as text: the classes this character's weapons use, grouped by pick, then the
+// weapon indexes the code tests by number.
+function swingRule(wm, label) {
+  const out = [];
+  const used = new Set(CV.W.list.map(x => x.class));
+  const groups = {};
+  for (const c of Object.keys(wm.class)) {
+    if (used.size && !used.has(+c)) continue;
+    const k = JSON.stringify(wm.class[c]);
+    (groups[k] = groups[k] || []).push(+c);
+  }
+  const gs = Object.entries(groups);
+  if (gs.length === 1) out.push(label + esc(picksText(JSON.parse(gs[0][0]))) + (used.size ? ' for its weapons\' classes' : ' for every weapon class') + '.');
+  else if (gs.length) out.push(label + gs.map(([k, cs]) => esc(cs.map(wclass).join(', ')) + ' → ' + esc(picksText(JSON.parse(k)))).join('; ') + '.');
+  // (an index case counts when one of this character's weapons has that index and one of its classes)
+  // (code_index: a host character's weapon as the module's index compares see it, server custom_weapons)
+  const ci = y => (y.code_index === undefined ? y.index : y.code_index);
+  const mine = (i, cs) => !CV.W.list.length || CV.W.list.some(y => ci(y) === +i && cs.includes(y.class));
+  const byw = Object.keys(wm.index).map(i => [i, wm.index[i].filter(([cs]) => mine(i, cs))]).filter(([, cases]) => cases.length);
+  if (byw.length) {
+    const name = i => { const x = CV.W.list.find(y => ci(y) === +i); return x ? x.name + ' (' + x.index + ')' : 'weapon ' + i; };
+    out.push('By weapon: ' + byw.map(([i, cases]) => esc(name(i)) + ' → ' + cases.map(([, ps]) => esc(picksText(ps))).join('; ')).join('; ') + '.');
+  }
+  return out.join('<br>');
+}
+
 function renderInfo() {
   const c = CV.clip, it = CV.item, D = CV.D;
   const bits = [];
@@ -353,11 +400,7 @@ function renderInfo() {
     if (s.scanned && s.scanned.length) bits.push('Motions ' + s.scanned.join(', ') + ' read from the state\'s code.');
     if (s.motion_names && s.motion_names.length) bits.push('Motions named in the script: ' + s.motion_names.map(esc).join(', '));
     if (s.computed_boxes) bits.push(s.computed_boxes + ' strike box(es) computed in the script (not drawn).');
-    if (s.class_motions) {
-      const w = CV.W.cur;
-      bits.push('Motions by weapon class (the state\'s switch on the equipped weapon): ' + Object.keys(s.class_motions).map(k =>
-        (w && +k === w.class ? '<b>' : '') + esc(wclass(+k)) + ' → ' + s.class_motions[k].join(', ') + (w && +k === w.class ? '</b>' : '')).join('; ') + '.');
-    }
+    if (s.weapon_motions) bits.push(swingInfo(s));
   }
   if (c) bits.push('Animation ' + c.anim.index + (c.anim.name ? ' "' + esc(c.anim.name) + '"' : '') + ': ' + c.anim.keys.length +
     ' keys, ' + c.anim.ticks + ' ticks (' + (c.anim.ticks / 60).toFixed(2) + ' s)' + (c.motion ? ', motion ' + c.motion.id +
@@ -393,6 +436,18 @@ function playSound(bank, cue) {
   if (p && p.catch) p.catch(() => {});
 }
 
+// [1, 2, 3, 7] -> "1-3, 7" (a sound's params can run to hundreds).
+function ranges(ns) {
+  const out = [];
+  for (let i = 0; i < ns.length; i++) {
+    let j = i;
+    while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++;
+    out.push(j > i ? ns[i] + '-' + ns[j] : String(ns[i]));
+    i = j;
+  }
+  return out.join(', ');
+}
+
 // A state's sounds: [{bank, cue, when, what, group?, auto}]. Entries of one group are the choices of one sound the
 // code picks at random (or by the attack's soul / spell id: "by", or with a chance); playback plays one choice.
 function stateSounds() {
@@ -410,7 +465,7 @@ function stateSounds() {
     if (x.computed) { out.push({bank: x.bank, cue: '', when: x.when, what: x.kind + ' picked by ' + x.computed, group: gi, auto: false, none: true}); return; }
     for (const c of x.choices) {
       if (!c.cue || (!many && seen.has(x.bank + ':' + c.cue))) continue;
-      out.push({bank: x.bank, cue: c.cue, when: x.when, what: how.join(', ') + (c.params ? ' (' + c.params.join(', ') + ')' : ''),
+      out.push({bank: x.bank, cue: c.cue, when: x.when, what: how.join(', ') + (c.params ? ' (' + ranges(c.params) + ')' : c.note ? ' (' + c.note + ')' : ''),
         group: many ? gi : undefined, auto: !x.by, chance: x.chance || 100});
     }
   });

@@ -39,7 +39,7 @@ engine as of `b880e66`.
 
 ## 2. Engine parts
 
-Each part: its own header or section, tests in `work/behaviour_dev` (suites in `run_all.ps1`), Lua first, WASM
+Each part: its own header or section, tests in `tools/hodproxy/tests/harness` (suites in `run_all.ps1`), Lua first, WASM
 imports where cheap (noted). Addresses: Wrexxial v0.6.0, the same the compiled feature uses (fingerprinted).
 
 **A. Fields and plain calls** (`bh_game.h` / `bh_game_api.h` / `features.h` bridge):

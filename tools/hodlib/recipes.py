@@ -71,7 +71,10 @@ Kinds (params checked by parse(kind, params), run by run(kind, params, read)):
                    may be a character reference {"character", "as": "index"}, CHARACTER_HOST_DESIGN.md §12g). The
                    copy never lands on the mask field or on `from`; a target that already holds another nonzero
                    value is refused (another mod's sprites).
-  def-clone        a new data/player/*.def made from another one (an official DLC's, like dlc:15/data/player/
+                   Optional "skip": [k, ...] (2026-12-06, CHARACTER_HOST_DESIGN.md §12l): rows (by position k) left
+                   alone even though their mask field matches, and not counted in expect_rows; each must be a row of
+                   the table whose field does match (else refused: another version of the table).
+  def-clone       a new data/player/*.def made from another one (an official DLC's, like dlc:15/data/player/
                    player_simon.def), with fields set
                    {"from": "dlc:15/data/player/player_simon.def", "from_sha256": "...", "size": source length,
                     "check": [[offset, type, value], ...], "set": [[offset, type, value], ...],
@@ -370,8 +373,8 @@ def parse(kind, p):
                 raise RecipeError("text-bank strings: game or text")
         return {"lang": lang, "groups": groups, "strings": out}
     if kind == "table-bits":
-        if set(p) - {"magic", "version", "size", "offset", "type", "test", "set", "expect_rows", "copy"}:
-            raise RecipeError("table-bits: {magic, version, size, offset, type, test, set, expect_rows, copy}")
+        if set(p) - {"magic", "version", "size", "offset", "type", "test", "set", "expect_rows", "copy", "skip"}:
+            raise RecipeError("table-bits: {magic, version, size, offset, type, test, set, expect_rows, copy, skip}")
         magic, t = p.get("magic"), p.get("type")
         if not isinstance(magic, str) or len(magic) != 4 or not magic.isascii():
             raise RecipeError("table-bits: magic is 4 ASCII characters")
@@ -397,6 +400,14 @@ def parse(kind, p):
             if to < out["offset"] + n and out["offset"] < to + 4:
                 raise RecipeError("table-bits copy: its target +0x%X overlaps the mask field +0x%X" % (to, out["offset"]))
             out["copy"] = {"from": frm, "base": base, "index": index}
+        if p.get("skip") is not None:
+            s = p["skip"]
+            if not isinstance(s, list) or not 1 <= len(s) <= 64:
+                raise RecipeError("table-bits skip: a list of 1-64 row numbers")
+            rows = [_int(k, "table-bits skip row", 0, 65535) for k in s]
+            if len(set(rows)) != len(rows):
+                raise RecipeError("table-bits skip: each row once")
+            out["skip"] = sorted(rows)
         return out
     if kind == "def-clone":
         return _parse_def_clone(p)
@@ -922,7 +933,14 @@ def _table_bits(data, p):
     count, _first = _table(data, p)
     out = bytearray(data)
     hit = 0
+    skip = set(p.get("skip") or ())
+    for k in sorted(skip):   # (a skipped row must exist and match: else the table is another version)
+        if k >= count or not _get(out, 16 + k * p["size"] + p["offset"], p["type"]) & p["test"]:
+            raise RecipeError("skip: row %d %s (another version of the table?)" % (
+                k, "is past the table's %d rows" % count if k >= count else "has none of the bits 0x%X" % p["test"]))
     for k in range(count):
+        if k in skip:
+            continue
         at = 16 + k * p["size"] + p["offset"]
         v = _get(out, at, p["type"])
         if v & p["test"]:

@@ -81,7 +81,12 @@ struct Template {
   int nid_sites;               // base_id_sites: the exe call sites of the id (vt+576) that ask "is this the
   uint32_t id_sites[16];       // template's own character"; a host answers base_id there, its seat elsewhere (the
                                // char_id thunk, by the call's return address). 0 sites: the id word stays stock
+  uint32_t recomp_base;        // the module's image base (module.image_base = the recompile's REX_IMAGE_BASE): the
+                               // recompiled bctrl sets ctx.lr to this module's own addresses (hurt_react, kTryHurtRet)
 };
+// TryHurt's one setState call (ctrl vtable entry 86, `lwz r11,344(r11); mtctr; bctrl` at +0x4C..+0x54, gen_charhost
+// checks the words) returns to TryHurt + 0x58 in every template, plain and TU2 (hurt_react, charhost.h)
+static const uint32_t kTryHurtRet = 0x58;
 static const int kIdEntry = 144;   // (the ctrl vtable entry of the character id, vt+576)
 static const uint32_t kEndedAt = 4;   // (ctrl: u8 "motion ended", entry 97 `stb r4,4(r3)`; entry 98 calls vt[2] while set)
 static const uint32_t kMotionsAt = 0x74, kMotionAt = 584;   // (entity: the motion table copy; ctrl: the motion request)

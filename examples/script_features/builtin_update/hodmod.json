@@ -1,23 +1,23 @@
 {
  "format": "hodmod",
  "format_version": 1,
- "id": "time-limit",
- "version": 2,
- "title": "Custom time limit (example update, version 2)",
- "summary": "Example for mod makers: the same uuid and id as the built-in Custom time limit with a higher version, so Add takes it as an update of the built-in mod (reference 11.1). Nothing else changed.",
+ "id": "survival-arena",
+ "version": 4,
+ "title": "Survival arena (example update, version 4)",
+ "summary": "Example for mod makers: the same uuid and id as the built-in Survival arena with a higher version, so Add takes it as an update of the built-in mod (reference 11.1). Nothing else changed.",
  "author": "HoD Map Editor",
  "online": "safe",
  "needs": [
-  "stage-time"
+  "survival-arena"
  ],
  "touches": [
-  "stage-time-limit"
+  "survival-stage"
  ],
  "builds": [
   {
    "name": "wrexxial-v0.6.0-2d977c2",
    "family": "wrexxial",
-   "tested": true
+   "tested": false
   },
   {
    "name": "wrexxial-v0.6.0",
@@ -25,10 +25,10 @@
    "tested": false
   }
  ],
- "stage_time": {
+ "survival_arena": {
   "families": [
    "wrexxial"
   ]
  },
- "uuid": "c1aecf54-2b89-568d-bb23-656c766fd572"
+ "uuid": "131f25c7-ad81-5d56-90fa-abfdab4e49ea"
 }

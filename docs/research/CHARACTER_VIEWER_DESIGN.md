@@ -211,11 +211,48 @@ viewer only reads that file and the game's data files at run time.
   69, 71, 72 and 76; Alucard mutes 7, 17, 34, 57, 110, 120 and 121; Shanoa mutes 121, 133 and 134; Yoko, Maria and
   Axe Armor play none; the others play all. Some Alucard rows name odd cues (Muramasa's +0x2E is 63,
   SE_EN_HARPIE_4WAY). The viewer shows what the row says.
-- **Motions by weapon class:** only Soma's attack states 23-25 switch on the class (ctrl+0x140) through a byte table and
-  a jump table. The scan reads every case, and these match the RE doc. Alucard's pairing is not a class switch (it
-  goes by sub-kind and weapon index, ALUCARD_TEMPLATE_RE.md), so it is not shown.
-- **Host characters:** their weapon rows live in their package (`host-weapon-art`). The viewer lists weapons for the
-  12 game characters only.
+- **Weapon swing (2026-12-06):** the scan runs the enter of states 23-25 for every weapon class (ctrl+0x140) and
+  every index the code compares (ctrl+0x138), with ctrl+0x260 = 0 (the X hand) [code]. It writes `weapon_motions`
+  `{class: {c: picks}, index: {w: [[classes], picks]}, left?}` per state, where picks = `[{motion, recovery?, then?}]`
+  (more than one: "one of", a branch the scan can't settle). The motion is the last one the enter asks for (vt word
+  5, `swing(obj, motion r4, recovery r5)`, or a store to ctrl+0x248); the recovery is r5, kept at obj+0x1C for ctrl
+  entry 86 [code]; `then` is a known helper the path calls after it (the shot queue `0x1CA90`, `0x12098`) [code].
+  The viewer's `swing_picks` takes the index's case first, else the class's. This replaces the Soma-only class table.
+  - **Soma** [code]: the class switch as before (class 10 is 163, recovery 167; the old table had them swapped).
+    Thrown weapons 17, 67, 69, 71, 76: motion 2 (crouch 21), then `0x119C0`.
+  - **Alucard** [code]: ground: classes 3-8, 11 and 15 swing 121 (recovery 125), others 163/167. By index: 7, 17, 34
+    and 120 → 125 then `0x12098`; 57 (class 10) and 110 → 215 then `0x12098`; 75 (Tonfa) 73/77; 106-107 121/125; 115
+    223/125 then `0x1C9E8`; 121 163/167. Crouch, sword classes: 122 or 128 (recovery 132), chosen by a float compare of
+    ctrl+0x270/0x274 [guess: the stick]. Air: helper `0x12AC8(a, b, c)` gives a, or b/c when ctrl+0x23C is 15 or 16
+    (sword: 123, 124 or 130). The shot queue runs for Laevatain, Masamune, Muramasa, Indra's Light and Rahab's Frost.
+    The index cases are the swing-SE mute list. Alucard's pairing is this table, not a second class switch.
+  - **Two hands** [data: def `equip_1`, the bare-fist row 121 with mask 0x23]: Soma, Alucard and Shanoa. The scan runs
+    ctrl+0x260 = 1 too and keeps a `left` rule where it differs: Shanoa's left hand swings 79/80/81 [code]; her
+    Confodere (15) swings 109/113 with X and 115/119 with Y, as her template says.
+  - **Page:** a state's info lists the rule for this character's weapon classes, then "By weapon" cases; the picked
+    weapon's own line is bold, per hand where there is a left rule.
+- **Host characters (2026-12-06):** `custom_weapons` lists [data: the mod's manifest, the template]:
+  - the package's own row: a `table-row` from `{"host": template}` (recipes `_host_table_row`) at index `first`, with
+    the template weapon row's class and swing SE, and the name from the package's English `text-bank` (group 0 in
+    order, `{text}` or the game's `{game: [group, index]}`); utility rows `first + 1..n` (no attack, no sprites);
+  - its sprites: the recipe's `sprites`, else the template's `seat_sprites`, else `sprites`. The seat asks for
+    `wp/p_wp%02x.opd` (`8246CA28`: not id 2 or 6) [code] in the row's package: the mod's carried file
+    (`files/packages/<id>/data/opd/weapon/wp/`), else the package's `host-weapon-art` copy of the template art
+    (`publish` names, Shanoa's `p_rap0b.opd` as `p_wp0b.opd`), else "not in the package";
+  - the official rows a weapon-table `table-bits` overlay opens for the seat (rows whose mask has the overlay's test
+    bit), drawn with the sprite word `copy` puts in the seat's slot. Their art is looked for under the seat's path in
+    the row's own package: Shanoa's opened Confodere (15) asks for base `wp/p_wp0b.opd`, which the base game lacks
+    [data]. The game asks for that path too [code], so this is a packaging gap, not only the viewer's: plan in
+    `CHARACTER_HOST_DESIGN.md` §12l; what the game does with the missing file is [guess];
+  - swing: the host's `weapon_motions` (the seat runs a clone of the host module). Where the template has
+    `own_weapon` patches (Shanoa, Fuma) the module's index compares say the package row's index, so the package row
+    takes the template weapon's case (`code_index`) and the template weapon's own index matches nothing [code: the
+    patch rvas; that they are all of that index's compares in states 23-25 is a guess].
+  The page shows the weapon bar for host characters too, with the row's note (package row, utility row, overlay row).
+- **A host character's carried files (2026-12-06):** the body art and sound banks come from each package's own files
+  (`files/packages/<id>/<data path>`, modpackage `assemble`), as well as the older list-form `make` [data: the
+  manifest]. Before this the viewer read only the list form, so real host mods (dict-form `make`) showed the host's
+  body art.
 
 ### 9.2 Sounds from the code
 
@@ -228,10 +265,21 @@ viewer only reads that file and the game's data files at run time.
 - **Module helpers** (same in all 12): `set_voice`, `chance_voice` (rand/8 % 100 < 30, so 30%) and `push_se`. The
   scan follows each state's enter, update and swing words two calls deep, and records each helper call's id. An id can
   be a constant, a stack list picked by `rand % n` ("1 of n at random"), a table by the attack's soul or spell id
-  (ctrl+0x138, through entry 279), an answer function (entry 287 answers 3 for the jump kick), or "computed" (not
-  read: states 34/36, and entry 279 in Jonathan, Charlotte and Shanoa). Exit code is skipped: its sounds belong to
-  the state it leaves for.
-- **Totals:** 116 constant SEs, 54 constant voices, 58 random lists, 18 by-param tables, 35 computed.
+  (ctrl+0x138, through entry 279), an answer function (entry 287 answers 3 for the jump kick), or a list of cases
+  (below). Exit code is skipped: its sounds belong to the state it leaves for.
+- **No "computed" sounds left (2026-12-06)** [code]; the scan's emulator now follows li/lis/addi/addic/subfe/and/or,
+  lbzx byte tables and mtctr/bctr switches, and looks back past 16 instructions on straight code:
+  - **Dual Crush** (states 34-36, the same code in all 12 modules): state 34's enter voice is 81 + the partner's id
+    when ctrl+0x2A8 is 1-9 (Julius, Richter, Yoko, Maria, Fuma: 1-10) and not the character's own (entry 144), else
+    28 when byte ctrl+0x290 is set, else 29 [code]; voices 82-92 are the partner names, 28/29 START_WAZA/ANSWER_WAZA
+    [data]. State 36's update voice is [18, 19, 20, 21, 22, 23, 24, 25, 27] by ctrl+0x29C [code]. What the fields
+    are (partner id, starter flag, stage) is [guess].
+  - entry 279 with a constant param (r5 `li`): one id; Jonathan's, Charlotte's and Shanoa's by-param tables through
+    their switch; Julius 41 and Shanoa 38 push SE 1 (`li r4,1` 27 instructions back).
+  - **Page:** cases are listed with their condition ("partner Alucard", "ctrl+0x29C = 8") and play only from their
+    buttons.
+- **Totals (2026-12-05):** 116 constant SEs, 54 constant voices, 58 random lists, 18 by-param tables, 35 computed;
+  the 35 are now resolved as above.
 - **Page:** "on enter" sounds play at the start of each pass. A random list plays one of its choices, a chance sound
   plays at its chance, and by-param and "during" sounds play only from their buttons.
 

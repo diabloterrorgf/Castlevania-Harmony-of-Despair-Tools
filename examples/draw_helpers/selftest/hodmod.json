@@ -1,0 +1,24 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-draw-helpers-selftest",
+ "uuid": "dddc4492-b768-4081-9939-1eef24319cdd",
+ "version": 1,
+ "title": "Example: drawing helpers' offline tests",
+ "summary": "The offline tests of hoddraw.lua (the drawing helper library): projection, culling, sort order, subdivision, the vertex budget and the particle cap, run with hodtools test (no game). Not a mod to play with.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [
+   {"id": "main", "lua": "files/behaviour/main.lua"},
+   {"id": "hoddraw", "lua": "files/behaviour/hoddraw.lua"}
+  ]
+ }
+}

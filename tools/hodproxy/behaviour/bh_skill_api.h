@@ -15,14 +15,18 @@
 //     object the game's factory 82487EF8 makes for p (kind: a cast kind, 1-11 or a name of hod.cast_kinds, turned into
 //     the game's kind as the launcher does (bh_game.h game_skill_kind); index 0..0xFFFF; level 0-based 0..98; dir 1 or
 //     -1): no cast pose, no MP, no cast event. Only from p's own update on this machine (its handlers); nil when the
-//     factory makes nothing (an index it has no object for, martial arts, or the skill's resources not loaded here)
+//     factory makes nothing (an index it has no object for, or the skill's resources not loaded here).
+//     kind "martial_art" (10, v0.39) -> true or nil, no object: p's character performs its own martial art `index`
+//     through the game's command path (martial_cast below; level, x, y, dir unused); any handler with a game scope
+//     on this machine's live player
 //   hod.soul_orb(from, to, x, y) -> handle or nil: the game's soul-steal orb (8253D6D0) from enemy `from` to player
 //     `to`, starting at (x, y); a game effect, not a heal. Only from `to`'s own update on this machine
 //   hod.exists(h) -> bool: h is live, and for a game object (player, enemy, actor, shot) the game's handle table still
 //     names it (an orb that arrived, a shot that ended: false); a read, any time
 // WASM: has_status(p, status) -> i32 1 / 0, -1 no call now; cure_status(p, status) -> i32 1 queued / 0;
 //   add_status(p, status, f64 seconds (0: the game's)) -> i32 1 queued / 0;
-//   cast_skill(p, cast kind, index, level, f64 x, f64 y, dir) -> i32 handle or 0; soul_orb(enemy, p, f64 x, f64 y)
+//   cast_skill(p, cast kind, index, level, f64 x, f64 y, dir) -> i32 handle or 0 (kind 10: 1 requested / 0, the last
+//   four unused and unchecked); soul_orb(enemy, p, f64 x, f64 y)
 //   -> i32 handle or 0; exists(h) -> i32 1 / 0. A bad argument traps.
 #pragma once
 // (included by bh_api.h inside namespace bh)
@@ -113,6 +117,58 @@ static uint32_t cast_skill_now(uint64_t h, ShotSpawn r, bool has_x, bool has_y) 
   if (!r.dir) r.dir = game_field(g, PF_FACING, &v) && v < 0 ? -1 : 1;
   return game_cast_skill(g, owner, r);
 }
+// The martial-art launcher (v0.39; work/api_plans_1206/MARTIAL_LAUNCHER_PLAN.md): cast kind 10 makes no object but asks
+// p's character for one of its own martial arts through the game's command path (bh_game.h GF_MARTIAL). The call checks
+// now (this machine's live player, a type-10 command of the character answers the art, the art usable, no request
+// pending, MP >= the art's cost) and leaves one request per player; the input hook (features.h behaviour_input) places
+// it right before the think's own matcher, where a pressed command's goes, and the game's starter then makes its own
+// checks (a state that may be cancelled, can-act, MP) and pays the cost. A request not placed within kMartialFrames
+// stage frames, or from another stage, is dropped.
+struct MartialReq {
+  uint32_t gen, frame, player;   // (the stage generation and frame mark it was made in; the player object)
+  int32_t art;
+};
+static const uint32_t kMartialFrames = 2;
+static SRWLOCK g_martial_lk = SRWLOCK_INIT;
+static MartialReq g_martial[16];   // (by owner index 0..15; gen 0: none, g_stage_gen starts at 1)
+static bool martial_live(const MartialReq& r) {
+  return r.gen && r.gen == g_stage_gen.load(std::memory_order_relaxed) &&
+         g_frame_no.load(std::memory_order_relaxed) - r.frame <= kMartialFrames;
+}
+static bool martial_put(int32_t owner, uint32_t player, int32_t art) {
+  if (owner < 0 || owner >= 16) return false;
+  AcquireSRWLockExclusive(&g_martial_lk);
+  MartialReq& r = g_martial[owner];
+  bool free = !martial_live(r) || r.player != player;
+  if (free) r = {g_stage_gen.load(std::memory_order_relaxed), g_frame_no.load(std::memory_order_relaxed), player, art};
+  ReleaseSRWLockExclusive(&g_martial_lk);
+  return free;
+}
+// The input hook's step (features.h behaviour_input, its game scope open): p's pending request, if any, placed through
+// the command path; true when the game took it
+static bool martial_take(uint32_t player, int32_t owner) {
+  if (!player || owner < 0 || owner >= 16) return false;
+  AcquireSRWLockExclusive(&g_martial_lk);
+  MartialReq r = g_martial[owner];
+  bool have = martial_live(r) && r.player == player;
+  if (r.gen && (have || !martial_live(r))) g_martial[owner] = {};
+  ReleaseSRWLockExclusive(&g_martial_lk);
+  if (!have) return false;
+  uint64_t a[3] = {player, 1, (uint64_t)(uint32_t)r.art}, r3 = 0;
+  return game_call(GF_MARTIAL, a, 3, nullptr, &r3) && r3 == 1;
+}
+// The call's checks and the request: true when left for the input hook. No mod lock, no engine section (game calls).
+static bool martial_cast(uint64_t h, int32_t art) {
+  int32_t owner = -1;
+  uint32_t g = player_guest(h, &owner);
+  double local = 0, mp = 0, cost = 0;
+  if (!g || art < 0 || !game_field(g, PF_LOCAL, &local) || local != 1) return false;
+  uint64_t a[3] = {g, 0, (uint64_t)(uint32_t)art}, r3 = 0;
+  if (!game_call(GF_MARTIAL, a, 3, nullptr, &r3, &cost) || (int64_t)r3 < 0) return false;
+  if (!game_field(g, PF_MP, &mp) || !(mp >= cost)) return false;   // (the starter would refuse it: nothing pays)
+  return martial_put(owner, g, art);
+}
+
 // The engine's handle of a new game object, of the kind its object events give it (a skill object: a shot), adopted
 // by its spawn event; an object of none of their kinds (no spawn or remove event) gets an actor handle without the
 // mark, which hod.exists drops once the object is gone. 0 when it is already gone.
@@ -163,6 +219,11 @@ static int api_cast_skill(lua_State* L) {
   if (!opt_num(L, 1, "x", 0, -2e9, 2e9, &x) || !opt_num(L, 1, "y", 0, -2e9, 2e9, &y))
     return luaL_error(L, "%s: x and y must be numbers (at most 2e9 away)", fn);
   lm_charge(L, kGameCallCost);
+  if (ck == 10) {   // (martial arts: a state request, not an object; level, x, y and dir are not used)
+    if (martial_cast(h, (int32_t)index)) lua_pushboolean(L, 1);
+    else lua_pushnil(L);
+    return 1;
+  }
   ShotSpawn r = {(uint32_t)kind, (uint32_t)index, x, y, (int32_t)dir, (uint32_t)level};
   bh_engine_enter(L);
   bool ok = player_guest(h) != 0;
@@ -291,6 +352,12 @@ m3ApiRawFunction(wapi_cast_skill) {
   m3ApiGetArg(double, y);
   m3ApiGetArg(int32_t, dir);
   int gk = kind >= 1 && kind <= kCastKindMax ? game_skill_kind(kind) : -1;
+  if (kind == 10 && index >= 0 && index <= (int32_t)kMaxShotId) {   // (martial arts: 1 requested / 0; the rest unused)
+    if (!wh) m3ApiTrap("hod.cast_skill: the first argument must be a player");
+    if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+    uint64_t mh = wg_player(wh);
+    m3ApiReturn(mh && martial_cast(mh, index) ? 1 : 0);
+  }
   if (gk < 0 || index < 0 || index > (int32_t)kMaxShotId || level < 0 || level > 98 ||
       (dir != 1 && dir != -1) || !std::isfinite(x) || !std::isfinite(y) || fabs(x) > 2e9 || fabs(y) > 2e9)
     m3ApiTrap("hod.cast_skill: kind a cast kind 1-11, index 0-0xFFFF, level 0-98, dir 1 or -1, x and y finite");

@@ -23,7 +23,14 @@ struct Rec {
   uint32_t shape;    // the shape's guest address (one shape seen twice in a frame is kept once)
   float v[8];        // rect x0 y0 x1 y1; circle cx cy r; quad four vertices (x, y) in order
   float bx0, by0, bx1, by1;   // the bounds
+  // (hod.hurtbox's touch boxes, bh_hurtbox.h) the request's source (+16, 823C4C40's r6) and owner (+20, r7) handles;
+  // the source's hit class (bh_events.h hit_class 0-7, kClsStrike a mod's strike collider); the attacker behind it
+  // (the owner's object when that is a player or an enemy, else the source's; a strike's owner player; 0 none) and
+  // its kind (1 player, 2 enemy)
+  uint32_t src, own, who;
+  uint8_t cls, who_kind, pad[2];
 };
+constexpr uint8_t kClsStrike = 8;
 constexpr int kRecs = 1024;
 constexpr uint64_t kArmMs = 500;
 constexpr float kMaxCoord = 1e7f;

@@ -5,11 +5,11 @@ rem From 0.5.0-SUPERALPHA the release proxy has the game mods' features (the use
 rem (HOD_FEATURE_REDIRECTS: the Mod Loader's overlays) and the feature hub (HOD_FEATURE_HUB: Nathan, the card icon, the
 rem engine kinds, and the extra modules.txt lines for player modules and mods' shot modules).
 rem From K7 (2026-12-01) it also has the behaviour engine (HOD_FEATURE_BEHAVIOUR: Lua + WebAssembly mods; the built-in
-rem Glyphs, Shield Rod and Familiars are behaviour mods), with the same flags as the dev build work\behaviour_dev\
+rem Glyphs, Shield Rod and Familiars are behaviour mods), with the same flags as the dev build tools\hodproxy\tests\harness\
 rem build_proxy.cmd. Lua and wasm3 are compiled as C (Lua errors are longjmps: no C++ unwinding through them).
 rem From 2026-12-01 (WASM_LOADTIME_COMPILE.md C2/C3, in-game B5 met) it also has the compiled WASM tier (HOD_WASM_AOT:
 rem WAMR 2.4.6's AOT runtime from behaviour\wamr\src, built by behaviour\wamr\build_wamr.cmd with the W2/W3 platform
-rem layer, the same as work\behaviour_dev\build_proxy_aot.cmd). It runs a module compiled only when the Mod Loader's Start
+rem layer, the same as tools\hodproxy\tests\harness\build_proxy_aot.cmd). It runs a module compiled only when the Mod Loader's Start
 rem compiled it (tools\bin\wamr's hodwasmprep + wamrc, hodlib\aotcache.py) and set HOD_WASM_AOT_DIR; else wasm3.
 rem Each still runs only when the Mod Loader's Start sets its variable (HOD_REDIRECTS, HOD_FEATURES, HOD_BEHAVIOUR).
 rem From the release after 0.5.5 it leaves out the compiled Nathan (HOD_RETIRED_NATHAN: nathan.h's nathan-dss and the

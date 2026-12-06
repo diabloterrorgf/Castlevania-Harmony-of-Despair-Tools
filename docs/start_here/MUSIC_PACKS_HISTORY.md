@@ -24,3 +24,12 @@ All committed; nothing of this work is uncommitted. In **0.4.0-ALPHA** (rebuilt 
   **Update** (`music_state` `installed.changed` via `_pack_replaced`; a dropped same-uuid version replaces the loader's
   copy, `_music_same_pack`; `test_music.made_again`). Still open for the game: whether the runtime honours a moved XMA
   loop region and the sound/clip volume bytes (the game-test runner got the steps).
+
+## Status block replaced 2026-12-06 (kept word for word)
+
+Status (2026-12-05): the Music tab, `.hodmusic` packs, older-pack conversion, XACT/xma2encode XMA and ffmpeg are done
+and shipped (in 0.7.3-SUPERALPHA). In-game tests passed, including a track edit after import (volume and loop heard
+after the Mod Loader's Update, game-test-results.md). Still unverified: the xma2encode command-line flags (section 5).
+Soundtrack packs (2026-12-05): a game's music (GBA, DS, DxLib) as a recipe-only `.hodmusic` the Mod Loader makes from
+the player's own copy; the Music tab's "From a game" box; spec ROM_ART_RECIPES.md section 21, examples in
+`examples/soundtracks/`.

@@ -176,6 +176,25 @@ def main():
         gamepaths.fix_long_dlc_names(exe6c)
         check(read(gamepaths.dlc_list_path(exe6c)).decode() == "%s\tpackage02\r\n" % SHORT, "only the line changed")
 
+        # 6b2. an unlisted identical "<name> - Copy" (Explorer's copy of an official package) is not offered as a leftover
+        t6b2 = os.path.join(tmp, "t6b2")
+        body = package(b"x")
+        cp = {SHORT: body, SHORT + " - Copy": body, SHORT + " - Copy (2)": body}
+        exe6b2 = make_game(t6b2, ["%s\tpackage02" % SHORT], cp)
+        i6b2 = gamepaths.long_dlc_names(exe6b2)
+        check(i6b2 == [], "unlisted '- Copy' files are not offered: %r" % i6b2)
+
+        # 6b3. the Mod Loader's note for an installed package that ships item icon sheets (icon<NN>_*.dds)
+        t6b3 = os.path.join(tmp, "t6b3")
+        ico = os.path.join(t6b3, "pkgA", "data", "item", "icon")
+        os.makedirs(ico)
+        os.makedirs(os.path.join(t6b3, "pkgB", "data", "item", "icon"))
+        open(os.path.join(ico, "icon02_extra.dds"), "wb").close()
+        open(os.path.join(t6b3, "pkgB", "data", "item", "icon", "readme.txt"), "wb").close()
+        n6b3 = ml.icon_sheet_notes({("no-such-mod", "pkgA"): {"folder": os.path.join(t6b3, "pkgA")},
+                                    ("no-such-mod", "pkgB"): {"folder": os.path.join(t6b3, "pkgB")}})
+        check(len(n6b3) == 1 and "pkgA" in n6b3[0] and "icon sheets" in n6b3[0], "icon-sheet note for pkgA only: %r" % n6b3)
+
         # 6d. listed but the file is missing; a long file not listed (and no short line): not shown; a non-ASCII name
         t6d = os.path.join(tmp, "t6d")
         uni = "Légion " + "x" * 40

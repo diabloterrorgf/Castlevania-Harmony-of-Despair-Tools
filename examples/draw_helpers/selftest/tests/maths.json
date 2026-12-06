@@ -1,0 +1,753 @@
+{
+ "name": "the drawing helpers' maths",
+ "steps": [
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS projection ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS culling ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS mesh normals ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS sphere normals ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS cylinder normals ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS torus normals ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS convex orientation ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS 2D winding ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS sort ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS subdivision ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS budget ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS budget: big mesh ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS budget: tiny ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS budget: glow and draws ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS particles ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS particle motion ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS particle drawing ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS particle quads ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS strips and easing ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS engine ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 1 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 2 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 3 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 4 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 5 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 6 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 7 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 8 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 9 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 10 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 11 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 12 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 13 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 14 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 15 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 16 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 17 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 18 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 19 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 20 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 21 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 22 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 23 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 24 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 25 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 26 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 27 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 28 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 29 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 30 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 31 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 32 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 33 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 34 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 35 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 36 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 37 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 38 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 39 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 40 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 41 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 42 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 43 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 44 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS spell frame 45 ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS heavy orb ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "PASS heavy torus ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
+     "cost heavy torus "
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-"""Custom time limit outside the game: the built-in .hodmod parses and checks, players can't add one like it, the
+"""Custom time limit outside the game (part of Enhanced Level Editor Features since 2026-12-06): its built-in .hodmod parses and checks, players can't add one like it, the
 watcher sets a chapter's limit in a fake game only over the game's own 1800.0, installed packages are read for their
 limits, chapters carry the limit and always need the mod, and a level's build says so. Nothing is installed.
   .venv/Scripts/python.exe -I tools/hodlib/test_stagetime.py"""
@@ -36,29 +36,38 @@ def raises(fn, text=""):
 
 
 # ---------------------------------------------------------------- the mod and the format
-m = make_hodmods.time_limit()
-p = hodmod.parse_manifest(m)
-ok("the mod parses with a stage_time block and no groups", p["stage_time"] == {"families": ["wrexxial"]} and not p["groups"])
-ok("its built file matches the maker", hodmod.Patch(os.path.join(TOOLS, "modloader", "mods", "time-limit.hodmod")).m["stage_time"]
-   == p["stage_time"])
+# (Enhanced Level Editor Features runs it since 2026-12-06: the manifest around a stand-in Jump Boots icon, as
+# test_collshapes; the old time-limit.hodmod is no longer built or shipped)
+ELEF = os.path.join(TOOLS, "modloader", "mods", "collision-shapes.hodmod")
+ICON = {"id": "jump-boots-icon", "target": "data/gimmick/icon/icon00_item.dds",
+        "build": {"kind": "item-icon-art", "params": make_hodmods.JUMP_BOOTS_ICON_PARAMS, "output": "icon00_item.dds"},
+        "expect_sha256": "0" * 64, "sha256": "1" * 64}
+NAMES = list(make_hodmods.jump_boots_files()) + list(make_hodmods.music_zones_files())
+m = make_hodmods.stamp_uuids(make_hodmods.collision_shapes_manifest(ICON))
+p = hodmod.parse_manifest(m, names=NAMES)
+ok("the mod parses with a stage_time block and no groups", p["stage_time"] == {"families": ["wrexxial"]} and not p["groups"]
+   and m["id"] == stagetime.MOD_ID == "collision-shapes")
+ok("its built file matches the maker", hodmod.Patch(ELEF).m["stage_time"] == p["stage_time"])
+ok("the old mod is no longer built or shipped", not os.path.exists(os.path.join(TOOLS, "modloader", "mods", "time-limit.hodmod"))
+   and "time-limit" not in json.load(open(os.path.join(TOOLS, "modloader", "mods", "shipped.json"), encoding="utf-8"))["mods"])
 ok("stage_time without the capability is refused",
-   raises(lambda: hodmod.parse_manifest(dict(m, needs=["memory-patch"])), "without naming it in needs"))
+   raises(lambda: hodmod.parse_manifest(dict(m, needs=[n for n in m["needs"] if n != "stage-time"]), names=NAMES),
+          "without naming it in needs"))
 ok("the capability without the block is refused",
-   raises(lambda: hodmod.parse_manifest({k: v for k, v in m.items() if k != "stage_time"}), "no stage_time block"))
-ok("bad families are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["xbox"]})), "stage_time"))
-ok("extra keys are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["wrexxial"], "x": 1})),
-                                    "stage_time"))
+   raises(lambda: hodmod.parse_manifest({k: v for k, v in m.items() if k != "stage_time"}, names=NAMES), "no stage_time block"))
+ok("bad families are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["xbox"]}), names=NAMES),
+                                      "stage_time"))
+ok("extra keys are refused", raises(lambda: hodmod.parse_manifest(dict(m, stage_time={"families": ["wrexxial"], "x": 1}),
+                                                                  names=NAMES), "stage_time"))
 mods = hodmods.Mods(os.path.join(TOOLS, "modloader", "mods"), tempfile.mkdtemp(), lambda *a: {}, lambda *a: None, lambda c: None)
 ok("a player's own mod may not use stage-time", "stage-time" not in mods.allowed({}, builtin=False)
    and "stage-time" in mods.allowed({}, builtin=True))
 exe = os.path.join(ROOT, "recomps", "wrexxial", "game", "harmonyrecomp.exe")
 if os.path.isfile(exe):
-    res = hodmod.check(hodmod.Patch(os.path.join(TOOLS, "modloader", "mods", "time-limit.hodmod")), exe, None, None,
-                       set(hodmod.CAPABILITIES))
-    ok("compatible with the Wrexxial game, with stage_time in its plan", res["status"] == "compatible" and
+    res = hodmod.check(hodmod.Patch(ELEF), exe, hodmod._wrexxial_game_data(exe), None, set(hodmod.CAPABILITIES))
+    ok("compatible with the Wrexxial game, with stage_time in its plan", res["status"] in ("compatible", "potential") and
        res["plan"]["stage_time"] and not res["plan"]["early"], res.get("reason"))
-    ok("the loader describes it", any("time limit" in s for s in hodmods.Mods.describe(hodmod.Patch(
-        os.path.join(TOOLS, "modloader", "mods", "time-limit.hodmod")), res["plan"])))
+    ok("the loader describes it", any("time limit" in s for s in hodmods.Mods.describe(hodmod.Patch(ELEF), res["plan"])))
 else:
     ok("(no Wrexxial game here: check skipped)", True)
 
@@ -195,7 +204,7 @@ try:
     r = build_package.build(dict(lvl, custom_time_limit=True, time_limit_minutes=12), install=False,
                             out_dir=os.path.join(scratch, "a"))
     ok("a level with its limit on: the package needs the mod and says 720 s",
-       r.get("needs_hodmods") == ["time-limit"] and r.get("time_limit") == 720, (r.get("needs_hodmods"), r.get("time_limit")))
+       r.get("needs_hodmods") == ["collision-shapes"] and r.get("time_limit") == 720, (r.get("needs_hodmods"), r.get("time_limit")))
     r0 = build_package.build(dict(lvl, custom_time_limit=False, time_limit_minutes=12), install=False,
                              out_dir=os.path.join(scratch, "b"))
     ok("off: no need, no limit", r0.get("needs_hodmods") == [] and not r0.get("time_limit"))
@@ -213,12 +222,25 @@ try:
     pk = os.path.join(scratch, "t" + chapterpack.EXT)
     chapterpack.export_package(r["path"], hdr, pk, man)
     info = chapterpack.read_manifest(pk)
-    ok("its .hodchapter carries 720 s, needs the mod, format 9", info["time_limit"] == 720 and
-       info["needs_hodmods"] == ["time-limit"] and info["format"] == chapterpack.FORMAT_MOD_ENEMIES,
+    ok("its .hodchapter carries 720 s, needs the mod, format 8", info["time_limit"] == 720 and
+       info["needs_hodmods"] == ["collision-shapes"] and info["format"] == chapterpack.FORMAT_COLLISION,
        (info["time_limit"], info["needs_hodmods"], info["format"]))
     chapterpack.export_package(r["path"], hdr, pk, dict(man, needs_hodmods=[]))
     info = chapterpack.read_manifest(pk)
-    ok("a limit with the need left out still needs the mod", info["needs_hodmods"] == ["time-limit"], info["needs_hodmods"])
+    ok("a limit with the need left out still needs the mod", info["needs_hodmods"] == ["collision-shapes"], info["needs_hodmods"])
+    # (a chapter made before 2026-12-06 names the old game mod: by id, or by uuid too; it means Enhanced Level Editor
+    # Features, with no re-save)
+    from hodlib import levelrefs
+    chapterpack.export_package(r["path"], hdr, pk, dict(man, needs_hodmods=["time-limit"]))
+    info = chapterpack.read_manifest(pk)
+    ok("an old chapter that needs time-limit by id: Enhanced Level Editor Features", info["needs_hodmods"] ==
+       ["collision-shapes"] and [e["uuid"] for e in info["needs_mods"]] == [levelrefs.ELEF_UUID], info["needs_mods"])
+    old_ref = [{"uuid": stagetime.LEGACY_UUID.upper(), "name": "Custom time limit"}]
+    chapterpack.export_package(r["path"], hdr, pk, dict(man, needs_hodmods=["time-limit"], needs_mods=old_ref))
+    info = chapterpack.read_manifest(pk)
+    ok("... and by its uuid: the same", info["needs_hodmods"] == ["collision-shapes"] and
+       info["needs_mods"] == [{"uuid": levelrefs.ELEF_UUID, "name": "Enhanced Level Editor Features"}],
+       (info["needs_hodmods"], info["needs_mods"]))
     for bad_v in (725, 9000, "720", True, 1800):
         chapterpack.export_package(r["path"], hdr, pk, dict(man, time_limit=bad_v, needs_hodmods=[]))
         info = chapterpack.read_manifest(pk)
@@ -239,7 +261,8 @@ try:
            "zz-fake-mod" in str(e) and "needs_hodmods" in str(e), str(e))
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
-ok("the loader can name the mod a chapter needs", chapterpack.needable("time-limit") == "Custom time limit")
+ok("the loader can name the mod a chapter needs", chapterpack.needable("time-limit").startswith("Enhanced Level Editor Features")
+   and chapterpack.needable(stagetime.MOD_ID) == "Enhanced Level Editor Features")
 
 bad = [o for o in out if not o[1]]
 for what, good, detail in out:

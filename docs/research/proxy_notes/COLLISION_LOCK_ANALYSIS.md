@@ -1,5 +1,7 @@
 # The collision lock: deadlock analysis (2026-11-30)
 
+**Update 2026-12-06: resolved.** The Shield Rod cycle below is gone: `33dcef45` made the collision lock's wait bounded and `27107d27` removed Shield Rod's port (`shieldrod.h`). Re-checked at HEAD in `work/collision_lock_1206/FINDINGS.md` (no deadlock possible); `KNOWN_BUGS.md` lists it as resolved. The text below is the November analysis, kept as written.
+
 **Result: not deadlock-free. One concrete deadlock is in the code now: Shield Rod.** Its state lock is taken
 both outside the collision lock (the spell driver holds it while it submits colliders) and inside it (the
 incoming-damage, DEF and enemy-HP hooks run inside the game's collision callbacks). Two workers can each hold one

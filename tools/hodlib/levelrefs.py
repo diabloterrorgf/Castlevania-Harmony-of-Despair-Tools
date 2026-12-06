@@ -22,11 +22,24 @@ command line) words are left as they are.
 import copy
 import os
 
-from . import identity, itemslots
+from . import identity, itemslots, musiczones, stagetime
 
 BUILTIN_DIR = None   # (None: <tools>/tools/modloader/mods; the tests point it elsewhere)
 NUMBERS = None       # () -> numbers dict, or None: set by the editor's server (the Mod Loader's registry)
 _BUILTIN_CACHE = {}
+
+# Built-in game mods folded into another (the user, 2026-12-06): Custom time limit and Music zones are part of Enhanced
+# Level Editor Features now. A level, pack or loader state that names the old id or uuid means that mod, with no re-save.
+ELEF_UUID = "0269e513-dc78-5ec0-896b-21ec5404af07"   # (Enhanced Level Editor Features, id "collision-shapes")
+FOLDED_IDS = {stagetime.LEGACY_ID: stagetime.MOD_ID, musiczones.LEGACY_ID: musiczones.MOD_ID}
+FOLDED_UUIDS = {identity.parse(stagetime.LEGACY_UUID): identity.parse(ELEF_UUID),
+                identity.parse(musiczones.LEGACY_UUID): identity.parse(ELEF_UUID)}
+FOLDED_NAME = "Enhanced Level Editor Features"
+
+
+def folded_id(h):
+    """A game mod id, with the ids of the mods folded into another (FOLDED_IDS) as that mod's."""
+    return FOLDED_IDS.get(h, h) if isinstance(h, str) else h
 
 
 def _builtin_dir():
@@ -111,6 +124,8 @@ def needs_refs(ids, mods=None, more=()):
     for h in ids or []:
         if not isinstance(h, str):
             continue
+        if h not in by_id:   # (a game mod folded into another: that mod, whole)
+            h = folded_id(h)
         u = by_id.get(h)
         if u:
             e = out.setdefault(u, {"uuid": u, "name": mods[u]["title"]})
@@ -149,10 +164,20 @@ def clean_needs(v):
         if not isinstance(e, dict) or not identity.is_uuid(e.get("uuid")):
             continue
         u = identity.parse(e["uuid"])
+        folded = u in FOLDED_UUIDS   # (a game mod folded into another: that mod, whole)
+        if folded:
+            u = FOLDED_UUIDS[u]
         if u in seen:
+            if folded:   # (the mod named for some features only, and an old mod now part of it: the whole mod)
+                for r in out:
+                    if r["uuid"] == u and "features" in r:
+                        r["whole"] = True
             continue
         seen.add(u)
-        r = {"uuid": u, "name": " ".join(str(e.get("name") or "").split())[:80]}
+        r = {"uuid": u, "name": FOLDED_NAME if folded else " ".join(str(e.get("name") or "").split())[:80]}
+        if folded:
+            out.append(r)
+            continue
         fs = e.get("features")
         if isinstance(fs, list):
             r["features"] = sorted({f for f in fs[:8] if isinstance(f, str) and itemslots.ID_RE.match(f)})
@@ -187,6 +212,36 @@ def needs_ids(refs, mods=None):
         else:
             ids = [m["id"]]
         out.extend(i for i in ids if i not in out)
+    return out
+
+
+def no_uuid_notes(project, mods=None):
+    """The warnings for a saved level that still loads without UUIDs, through the legacy path (user 2026-12-06 "Warn
+    for now"): the level without a uuid, custom enemies whose game mod enemy is named by "mod:<mod id>/<enemy>" only,
+    game mods it needs named by id only (needs_hodmods; mods: as needs_refs). Read before prepare() and
+    upgrade_needs() change it; a save in the editor writes the UUIDs."""
+    from . import customenemies
+    if not isinstance(project, dict):
+        return []
+    name = str(project.get("name") or "?")[:80]
+    out = []
+    if not identity.is_uuid(project.get("uuid")):
+        out.append(identity.no_uuid_note('The level "%s"' % name))
+    bases = [str(c.get("base")) for c in project.get("custom_enemies") or [] if isinstance(c, dict) and
+             customenemies.is_mod_base(c.get("base")) and not (isinstance(c.get("mod"), dict) and
+                                                               isinstance(c.get("enemy"), dict))]
+    if bases:
+        out.append(identity.no_uuid_note('The game mod enem%s %s in the level "%s"' % (
+            "ies" if len(bases) > 1 else "y", ", ".join(sorted(set(bases))[:4]) + (", ..." if len(set(bases)) > 4 else ""),
+            name), many=len(bases) > 1))
+    hs = [h for h in project.get("needs_hodmods") or [] if isinstance(h, str)] \
+        if isinstance(project.get("needs_hodmods"), list) else []
+    if hs and identity.legacy_allowed():   # (only those a save turns into UUIDs: an id no mod here has stays in the
+        _refs, unknown = needs_refs(hs, mods)   # file, and Play says that mod is missing)
+        hs = [h for h in hs if h not in unknown]
+    if hs:
+        out.append(identity.no_uuid_note('The game mods the level "%s" needs (%s)' % (name, ", ".join(hs[:6])),
+                                         many=True))
     return out
 
 

@@ -41,6 +41,7 @@ button.danger { color: var(--danger); }
 #mp-drafts li.active { background: var(--accent-12); }
 #mp-drafts li .sub { display: block; color: var(--muted); font-size: 11px; }
 #mp-exports li { padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mp-exports li .no-uuid { display: block; color: #e8b84a; font-size: 11px; white-space: normal; }   /* (made before uuids) */
 .mp-help { margin-top: 14px; line-height: 1.5; }
 .mp-empty { padding: 30px 10px; }
 .mp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; }

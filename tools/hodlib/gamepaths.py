@@ -641,6 +641,11 @@ def _list_entries(p):
     return {"entries": out, "lines": lines, "nl": nl, "utf8": utf8}
 
 
+# (a copy Windows Explorer made of a package file, "<name> - Copy" / "<name> - Copy (2)": the user's own copy, never a
+# leftover of an interrupted name fix, so the page doesn't offer to delete it)
+COPY_NAME_RE = re.compile(r" - Copy(?: \(\d+\))?\Z", re.I)
+
+
 def long_dlc_names(exe, game_data=None):
     """For a build that deletes unlisted packages: the package files in its dlc_packages.txt whose names are over 42
     characters, and long files left in its dlc/ folders next to their short name's line (from an interrupted fix).
@@ -674,7 +679,7 @@ def long_dlc_names(exe, game_data=None):
     leftovers = {}   # short name -> unlisted long Harmony of Despair DLC package files that come out as it
     for n in files:
         if n not in listed and _nbytes(n) > XCONTENT_NAME_MAX and installed_name(n) in listed and \
-                any(_is_hod_dlc(f) for f in files[n]):
+                not COPY_NAME_RE.search(n) and any(_is_hod_dlc(f) for f in files[n]):
             leftovers.setdefault(installed_name(n), []).append(n)
     out = []
     for name in sorted(set(listed) | {n for ns in leftovers.values() for n in ns}):

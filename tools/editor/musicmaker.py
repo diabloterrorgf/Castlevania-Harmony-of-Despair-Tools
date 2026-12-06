@@ -26,7 +26,7 @@ import tempfile
 import threading
 import urllib.parse
 
-from hodlib import ffmpegtools, library, music, musicpack, xmatracks, xnatools
+from hodlib import ffmpegtools, identity, library, music, musicpack, xmatracks, xnatools
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_PACK_UPLOAD = 200 << 20        # an older pack sent by the page (the largest shared ones are ~60 MB)
@@ -52,6 +52,9 @@ def state():
             if f.endswith(musicpack.EXT):
                 p = os.path.join(musicpack.EXPORTS, f)
                 exports.append({"file": f, "bytes": os.path.getsize(p), "url": "/musicexports/" + urllib.parse.quote(f)})
+                # (made before uuids: still loads, legacy; the list warns, user 2026-12-06 "Warn for now")
+                if musicpack.lacks_uuid(p):
+                    exports[-1]["no_uuid"] = identity.no_uuid_note('The music pack "%s"' % f)
     return {"drafts": musicpack.list_drafts(), "library": music.list_tracks(), "exports": exports,
             "budget": musicpack.TRACK_BUDGET, "max_tracks": musicpack.MAX_TRACKS, "encoder": xmatracks.any_encoder(),
             "xact": dict(xnatools.find(), job=xnatools.job(), plan=xnatools.plan()),

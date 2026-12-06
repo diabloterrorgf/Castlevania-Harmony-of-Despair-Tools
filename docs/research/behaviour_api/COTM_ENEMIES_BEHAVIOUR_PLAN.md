@@ -106,7 +106,7 @@ runs the same copy step (`behaviour_shot_made`). New: shot template `option <sho
 past +0x32C at each think, then its update); `hod.spawn_shot(s, {kind, id, x, y, dir, level})` (82487EF8 with s's
 owner handle, only from s's own `shot_think`; while it runs, a shot whose update the factory calls runs no handlers,
 and an instead shot's template waits, as the compiled pieces wait for their link). Lua only (no WASM imports yet).
-Tests: `work/behaviour_dev/test_bh_game_enemy_cd.inc` (game suite 464). Game checks owed: that the factory's shots
+Tests: `tools/hodproxy/tests/harness/test_bh_game_enemy_cd.inc` (game suite 464). Game checks owed: that the factory's shots
 reach the hook (log "shot ... gets the shot think thunk" on a cast), that s16 is what a hit calls, `s.owner` on a
 player's cast (the handle's object is the player update's), and that a spawned piece hits as the caster's.
 
@@ -124,7 +124,7 @@ the same way on every dying frame after the sequence), with `no_corpses`
 to the enemy's preload lines' (category, id) after the template's think). Enemy fields `on_floor`, `wall_left`,
 `wall_right` (module +0x258/+0x260/+0x264, signed); shot fields `state` (legion_body +0x324, zombie_soul +0x318),
 `wall_left`, `wall_right` (+0x23C/+0x240); `hod.shot_end(s, "die")` (legion_body state 2); `hod.shot_mode(s,
-"beside"|"instead"|nil)` per shot from its next think. Tests: `work/behaviour_dev/test_bh_game_enemy_e.inc` (game
+"beside"|"instead"|nil)` per shot from its next think. Tests: `tools/hodproxy/tests/harness/test_bh_game_enemy_e.inc` (game
 suite 486). Game checks: the cotm-enemies side-by-side list (the coordinator's notes).
 
 **F. Named options** (built 2026-11-30, offline only): `option <enemy id> <name> [value]` lines: `template
@@ -158,7 +158,7 @@ SCRIPTED on and `tools/cotmmodule` out of the package.
 
 ## 4. Build order and checks
 
-1. A (this batch), with tests (`work/behaviour_dev`), a dev-proxy build and `check_proxy.ps1`.
+1. A (this batch), with tests (`tools/hodproxy/tests/harness`), a dev-proxy build and `check_proxy.ps1`.
 2. B + F; 3. C + D; 4. E; 5. G. Each batch: suites, check_proxy, one Sonnet high review (MAJOR/CRITICAL only, 2 clean
    rounds, ≤3). Game tests only with the user's OK, via the test lock.
 

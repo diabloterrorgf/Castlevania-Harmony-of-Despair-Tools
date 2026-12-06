@@ -1,5 +1,5 @@
 // proof-familiars, offline (FAMILIARS_BEHAVIOUR_PLAN.md §5 step 2): loads the Lua mod with the real behaviour engine
-// against a mock game and checks it, the way work\behaviour_dev\test_bh_game.cpp checks the other proofs. The mock:
+// against a mock game and checks it, the way tools\hodproxy\tests\harness\test_bh_game.cpp checks the other proofs. The mock:
 // three players, 0x1000 this machine's Alucard (character 2) at (100, 200) facing right, 0x2000 a remote Alucard at
 // (300, 200), 0x3000 this machine's Soma (character 1); enemies (guest 0x9000 + n) whose hurt boxes the bridge's
 // enemy_boxes answers (hod.enemy_boxes, G3: nearest first, dead ones left out), their alive field, the save's copies

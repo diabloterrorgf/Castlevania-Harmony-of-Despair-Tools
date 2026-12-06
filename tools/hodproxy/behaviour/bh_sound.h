@@ -12,8 +12,20 @@
 //     swaps: features.h behaviour_cue_known). false: no loaded bank has it (then it isn't played at all), the check
 //     couldn't be made (the game's loader busy: played, answered false), outside a hook that runs game code on this
 //     worker, or past 16 cues this frame for the mod.
+//     Its second result (v0.45): a sound handle (kind K_SOUND) whenever the game played the cue (also when the first
+//     result is false because the bank check couldn't be made), else nil; at most 32 live per mod (past them the cue
+//     still plays, with no handle; ended cues are reclaimed first). A handle belongs to the mod that played it and to
+//     this stage (a new stage, or the end of one, makes it stale); nothing is sent online (each machine plays its own).
+//   hod.stop_sound(h) -> bool: the game's stop by handle (82591AB8(h, 0): at once, no fade) on this machine. true: the
+//     stop was sent (h is spent); false: h is stale, already stopped or ended, another mod's, or no game call is
+//     possible now (as hod.sound). A non-sound argument raises.
+//   hod.sound_playing(h) -> bool or nil: the game still plays the cue (82591BF0, generation-checked); false also for a
+//     stale or another mod's handle (an ended cue's handle is spent); nil: no game call now.
+//   A mod that fails closed (or is reloaded) has its live cues stopped at the next player update (sound_stops_drain).
 // WASM: sound_bank(xsb ptr, n, xwb ptr, n) -> i32 1 / 0 (only in hod_init; a bad path traps), sound(cue ptr, n, f64 x,
-//   f64 y) -> i32 1 played, 0 not (a bad cue name traps).
+//   f64 y) -> i32 1 played, 0 not (a bad cue name traps); sound_play(cue ptr, n, f64 x, f64 y) -> i32 a sound handle,
+//   0 none (as hod.sound's second result); stop_sound(h) -> i32 1 sent / 0 not; sound_playing(h) -> i32 1 / 0, -1 no
+//   call now (a handle of another kind traps; a stale one answers 0).
 //   hod.music(cue) -> true / false / nil (music zones, 2026-12-02; docs/research/MUSIC_SWITCH.md): this machine's music
 //     switches to the track whose cue is `cue` (any track the game has: a stage's, a boss's, a music pack's), with the
 //     game's own switch 82599F08 (the old cue fades out, the new track's bank loads, its cue plays). true: switching,
@@ -85,8 +97,100 @@ static bool sound_bank_add(Mod& m, const char* xsb, size_t xn, const char* xwb, 
   m.nbanks += count;
   return true;
 }
-// hod.sound's phase 2: the per-frame count, then the game's call
-static bool sound_now(Mod& m, const char* cue, size_t n, double x, double y) {
+// ---- sound handles (v0.45): the mod's live ones in m.sounds (under the mod's lock: every caller is its handler)
+// Drops entry i (its engine handle released when still live)
+static void sound_drop(Mod& m, int i) {
+  handle_release(g_handles, m.sounds[i].h, now_ms());
+  m.sounds[i] = m.sounds[--m.nsounds];
+}
+// The entry of h among m's live sounds (a stale or another stage's entry is dropped on the way), or -1
+static int sound_find(Mod& m, uint64_t h) {
+  uint32_t gen = g_stage_gen.load(std::memory_order_relaxed);
+  int found = -1;
+  for (int i = m.nsounds - 1; i >= 0; i--) {
+    HandleSlot hs;
+    if (m.sounds[i].gen != gen || !handle_get(g_handles, m.sounds[i].h, K_SOUND, &hs)) {
+      sound_drop(m, i);
+      if (found == m.nsounds) found = i;   // (the last entry moved into i)
+      continue;
+    }
+    if (m.sounds[i].h == h) found = i;
+  }
+  return found;
+}
+// A handle for the cue gh m just played, or 0 (the 32 taken even after reclaiming ended cues: logged once a start)
+static uint64_t sound_handle_new(Mod& m, uint32_t gh) {
+  if (gh == 0xFFFFFFFFu) return 0;
+  sound_find(m, 0);   // (stale and other stages' entries out)
+  if (m.nsounds >= kMaxModSounds)   // (at the cap: every ended cue reclaimed at once, so the next plays ask nothing)
+    for (int i = m.nsounds - 1; i >= 0; i--)
+      if (game_sound_alive(m.sounds[i].gh) == 0) sound_drop(m, i);
+  if (m.nsounds >= kMaxModSounds) {
+    if (!m.sounds_cap_said) m.sounds_cap_said = true, mod_log(m, "hod.sound: 32 live sound handles: the cue plays without one");
+    return 0;
+  }
+  uint64_t h = handle_make(g_handles, K_SOUND, m.index, -1, gh, now_ms());
+  if (h) m.sounds[m.nsounds++] = {h, gh, g_stage_gen.load(std::memory_order_relaxed)};
+  return h;
+}
+// hod.stop_sound's phase 2: true when the stop was sent (the handle is spent)
+static bool sound_stop_now(Mod& m, uint64_t h) {
+  int i = sound_find(m, h);
+  if (i < 0 || game_stop_sound(m.sounds[i].gh) != 1) return false;
+  sound_drop(m, i);
+  return true;
+}
+// hod.sound_playing's phase 2: 1 playing, 0 not (stale, another mod's, ended: the handle is spent), -1 no call now
+static int sound_playing_now(Mod& m, uint64_t h) {
+  int i = sound_find(m, h);
+  if (i < 0) return 0;
+  int r = game_sound_alive(m.sounds[i].gh);
+  if (r == 0) sound_drop(m, i);
+  return r < 0 ? -1 : r;
+}
+
+// A mod's live cues stopped after it went off (ev_undo) or before a reload: their game handles are queued here (under
+// the mod's lock) and stopped at the next player update, which may call the game (sound_stops_drain)
+static const int kSoundStopQueue = 128;
+static SRWLOCK g_snd_stop_lk = SRWLOCK_INIT;
+static uint32_t g_snd_stop[kSoundStopQueue], g_snd_stop_gen[kSoundStopQueue];
+static int g_snd_stop_n;
+static std::atomic<bool> g_snd_stop_any{false};
+static int sound_stops_queue(Mod& m) {
+  uint32_t gen = g_stage_gen.load(std::memory_order_relaxed);
+  int n = 0;
+  AcquireSRWLockExclusive(&g_snd_stop_lk);
+  for (int i = 0; i < m.nsounds; i++) {
+    HandleSlot hs;
+    if (m.sounds[i].gen != gen || !handle_get(g_handles, m.sounds[i].h, K_SOUND, &hs) || g_snd_stop_n >= kSoundStopQueue)
+      continue;
+    g_snd_stop[g_snd_stop_n] = m.sounds[i].gh, g_snd_stop_gen[g_snd_stop_n++] = gen, n++;
+  }
+  if (g_snd_stop_n) g_snd_stop_any.store(true);
+  ReleaseSRWLockExclusive(&g_snd_stop_lk);
+  for (int i = 0; i < m.nsounds; i++) handle_release(g_handles, m.sounds[i].h, now_ms());
+  m.nsounds = 0;
+  return n;
+}
+// From a player update's game scope: the queued stops of this stage, once (another stage's: dropped)
+static void sound_stops_drain() {
+  if (!g_snd_stop_any.load(std::memory_order_relaxed)) return;
+  uint32_t gh[kSoundStopQueue], gen[kSoundStopQueue];
+  AcquireSRWLockExclusive(&g_snd_stop_lk);
+  int n = g_snd_stop_n;
+  memcpy(gh, g_snd_stop, sizeof(uint32_t) * n);
+  memcpy(gen, g_snd_stop_gen, sizeof(uint32_t) * n);
+  g_snd_stop_n = 0;
+  g_snd_stop_any.store(false);
+  ReleaseSRWLockExclusive(&g_snd_stop_lk);
+  uint32_t now = g_stage_gen.load(std::memory_order_relaxed);
+  for (int i = 0; i < n; i++)
+    if (gen[i] == now) game_stop_sound(gh[i]);
+}
+
+// hod.sound's phase 2: the per-frame count, then the game's call (*h: the new sound handle, 0 none)
+static bool sound_now(Mod& m, const char* cue, size_t n, double x, double y, uint64_t* h = nullptr) {
+  if (h) *h = 0;
   if (!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > 2e9 || std::fabs(y) > 2e9) return false;
   uint32_t f = g_frame_no.load(std::memory_order_relaxed);
   if (m.sound_frame != f) m.sound_frame = f, m.sound_n = 0;
@@ -94,8 +198,10 @@ static bool sound_now(Mod& m, const char* cue, size_t n, double x, double y) {
   char c[kCueMax + 1];
   memcpy(c, cue, n);
   c[n] = 0;
-  int r = game_sound(c, x, y);
+  uint32_t gh = 0xFFFFFFFFu;
+  int r = game_sound(c, x, y, &gh);
   if (r >= 0) m.sound_n++;   // (a call made, played or not)
+  if (h && r >= 0) *h = sound_handle_new(m, gh);
   return r == 1;
 }
 
@@ -116,7 +222,28 @@ static int api_sound(lua_State* L) {
   if (!sound_name_ok(cue, n, kCueMax)) return luaL_error(L, "hod.sound: the cue must be [A-Za-z0-9_], 1-63 characters");
   if (!nx || !ny) return luaL_error(L, "hod.sound: x and y must be numbers");
   lm_charge(L, kGameCallCost);
-  lua_pushboolean(L, sound_now(*lm_of(L)->mod, cue, n, x, y));
+  uint64_t h = 0;
+  lua_pushboolean(L, sound_now(*lm_of(L)->mod, cue, n, x, y, &h));
+  lm_push_handle(L, h);   // (nil: not played, or no handle left)
+  return 2;
+}
+static uint64_t sound_arg(lua_State* L, const char* fn) {
+  uint64_t h = lm_to_handle(L, 1, K_SOUND);
+  if (!h) luaL_error(L, "%s: h must be a sound handle", fn);
+  return h;
+}
+static int api_stop_sound(lua_State* L) {
+  uint64_t h = sound_arg(L, "hod.stop_sound");
+  lm_charge(L, kGameCallCost);
+  lua_pushboolean(L, sound_stop_now(*lm_of(L)->mod, h));
+  return 1;
+}
+static int api_sound_playing(lua_State* L) {
+  uint64_t h = sound_arg(L, "hod.sound_playing");
+  lm_charge(L, kGameCallCost);
+  int r = sound_playing_now(*lm_of(L)->mod, h);
+  if (r < 0) lua_pushnil(L);
+  else lua_pushboolean(L, r);
   return 1;
 }
 
@@ -148,6 +275,38 @@ m3ApiRawFunction(wapi_sound) {
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
   m3ApiReturn(sound_now(*((WasmMod*)m3_GetUserData(runtime))->mod, cue, (size_t)n, x, y) ? 1 : 0);
 }
+m3ApiRawFunction(wapi_sound_play) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(const char*, cue);
+  m3ApiGetArg(int32_t, n);
+  m3ApiGetArg(double, x);
+  m3ApiGetArg(double, y);
+  if (n < 0 || n > kCueMax) m3ApiTrap("hod.sound_play: the cue must be [A-Za-z0-9_], 1-63 characters");
+  m3ApiCheckMem(cue, (size_t)n);
+  if (!sound_name_ok(cue, (size_t)n, kCueMax)) m3ApiTrap("hod.sound_play: the cue must be [A-Za-z0-9_], 1-63 characters");
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint64_t h = 0;
+  sound_now(*((WasmMod*)m3_GetUserData(runtime))->mod, cue, (size_t)n, x, y, &h);
+  m3ApiReturn(h ? wasm_handle(h) : 0);
+}
+// A WASM sound handle: the live engine handle (0: stale or 0), or traps for a live handle of another kind
+#define BH_WASM_SOUND(fn)                                                                    \
+  m3ApiGetArg(int32_t, wh);                                                                  \
+  uint64_t h = wh ? handle_of_wasm(wh) : 0;                                                  \
+  if (h && handle_kind(h) != K_SOUND) m3ApiTrap(fn ": h must be a sound handle");            \
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));                      \
+  Mod& m = *((WasmMod*)m3_GetUserData(runtime))->mod
+m3ApiRawFunction(wapi_stop_sound) {
+  m3ApiReturnType(int32_t);
+  BH_WASM_SOUND("hod.stop_sound");
+  m3ApiReturn(h && sound_stop_now(m, h) ? 1 : 0);
+}
+m3ApiRawFunction(wapi_sound_playing) {
+  m3ApiReturnType(int32_t);
+  BH_WASM_SOUND("hod.sound_playing");
+  m3ApiReturn(h ? sound_playing_now(m, h) : 0);
+}
+#undef BH_WASM_SOUND
 
 // ---- hod.music, hod.music_now, hod.stage (music zones)
 static const int kMusicPerFrame = 4;

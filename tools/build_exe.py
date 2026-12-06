@@ -287,7 +287,9 @@ def main():
         cmd.append("--include-data-files=%s=%s" % (os.path.join(TOOLS, *src.split("/")), dst))
     cmd.append(os.path.join(TOOLS, "hodtools.py"))
     print(" ".join('"%s"' % c if " " in c else c for c in cmd), flush=True)
+    from hodlib import resrecipes
     stamp = {"version": VERSION, "sources": sources_hash()}   # (before compiling: what goes in is what is stamped)
+    code_hash = resrecipes.source_code_hash()[0]   # (the converters' cache key: the compiled program has no .py)
     t0 = time.time()
     # (no "yes" to download prompts: stdin is closed, so a download Nuitka would want stops the build instead)
     r = subprocess.call(cmd, cwd=TOOLS, stdin=subprocess.DEVNULL)
@@ -317,6 +319,8 @@ def main():
     shutil.copytree(os.path.join(TOOLS, "bin"), os.path.join(out, "bin"), ignore=shutil.ignore_patterns(PROXY_STAMP))
     with open(os.path.join(out, STAMP), "w") as f:
         json.dump(stamp, f)
+    with open(os.path.join(out, resrecipes.CODE_HASH_FILE), "w") as f:   # (shipped: resrecipes.code_hash reads it)
+        f.write(code_hash)
     exe = os.path.join(out, "hodtools.exe" if os.name == "nt" else "hodtools")
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(out) for f in fs)
     print("built %s (%.0f MB in all) in %.0f s" % (exe, size / 1e6, time.time() - t0), flush=True)

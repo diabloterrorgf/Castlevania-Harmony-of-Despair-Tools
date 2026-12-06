@@ -163,13 +163,13 @@ def export_chapter(project, folder=CHAPTERS, warnings=None):
             "needs_hodmods": r.get("needs_hodmods") or [],
             # (the same by UUID, and the item-slot items it gives by UUID: UUID_IDENTITY_DESIGN 3, C5)
             "needs_mods": r.get("needs_mods") or [], **({"item_slots": r["item_slots"]} if r.get("item_slots") else {}),
-            **({"time_limit": r["time_limit"]} if r.get("time_limit") else {}),   # (seconds: Custom time limit)
+            **({"time_limit": r["time_limit"]} if r.get("time_limit") else {}),   # (seconds: Enhanced Level Editor Features sets it)
             # (MiB of object memory: the Bigger sound and object memory game mod's Object memory, hodlib/objheap.py)
             **({"needs_object_heap_mib": r["needs_object_heap_mib"]} if r.get("needs_object_heap_mib") else {}),
             # (custom collision shapes: the stage's table [{room, code, mod, shape}], spec v0.28 C; none for a level
             # whose shapes are only the six default ones, as before)
             **({"collision_shapes": r["collision_shapes"]} if r.get("collision_shapes") else {}),
-            # (places that change the music as a player walks in: the Music zones game mod, hodlib/musiczones.py)
+            # (places that change the music as a player walks in: Enhanced Level Editor Features, hodlib/musiczones.py)
             **({"music_zones": r["music_zones"]} if r.get("music_zones") else {}),
             # (Target tags and enemies that must be beaten, by placement: the boss_rules kind, hodlib/bossrules.py)
             **({"boss_rules": r["boss_rules"]} if r.get("boss_rules") else {}),
@@ -238,12 +238,17 @@ def play_shape_mods(stage):
         if off:
             notes.append("Switched on for this Play only (the level's or an installed chapter's collision shapes or "
                          "hidden mirrors need %s; the Mod Loader's list is unchanged)" % ", ".join(titles[i] for i in off))
-        from hodlib import musiczones   # (music zones: the Music zones game mod plays them)
-        mz = musiczones.MOD_ID
-        if musiczones.project_zones(copy) and mz in titles and not (saved.get(mz) or {}).get("enabled") and mz not in off:
-            off.append(mz)
-            notes.append("Switched on for this Play only (the level's music zones need %s; the Mod Loader's list is "
-                         "unchanged)" % titles[mz])
+        from hodlib import musiczones, stagetime   # (music zones, its own time limit: Enhanced Level Editor Features)
+        try:
+            tl = stagetime.project_seconds(copy)
+        except ValueError:
+            tl = 0
+        for mz, what in ((musiczones.MOD_ID, "music zones" if musiczones.project_zones(copy) else ""),
+                         (stagetime.MOD_ID, "own time limit" if tl else "")):
+            if what and mz in titles and not (saved.get(mz) or {}).get("enabled") and mz not in off:
+                off.append(mz)
+                notes.append("Switched on for this Play only (the level's %s needs %s; the Mod Loader's list is "
+                             "unchanged)" % (what, titles[mz]))
         custom = [r for r in rows if not (r["mod"] == build_package.ELEF_UUID and build_package.LEGACY_SHAPES.get(r["code"]) == r["shape"])]
         if custom and not kinds_ok:
             notes.append("This tools' HoD proxy can't run engine kinds yet: the level's custom collision shapes (other than "
@@ -1587,6 +1592,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not os.path.isfile(path):
                     return self.send_error(404)
                 data = json.load(open(path))
+                # (what still loads without a uuid, legacy: the page warns, and a save writes the UUIDs; user
+                # 2026-12-06 "Warn for now")
+                try:
+                    no_uuid = levelrefs.no_uuid_notes(data)
+                except Exception:  # noqa: BLE001  (a damaged part: the level check says it)
+                    no_uuid = []
                 # (references by UUID, C5: mod enemies' bases and item-slot items' words as this PC numbers them;
                 # legacy needs_hodmods ids -> needs_mods, D5. A reference that can't be resolved is kept: Play says it)
                 try:
@@ -1594,6 +1605,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     levelrefs.upgrade_needs(data)
                 except Exception:  # noqa: BLE001  (a damaged part opens as it is; the level check says the rest)
                     traceback.print_exc()
+                if no_uuid and isinstance(data, dict):
+                    data["_no_uuid"] = no_uuid
                 shared = _uuid_shared(data, name)
                 if shared:   # (another level file has this uuid: the editor asks once whether this is a copy, D3)
                     data["_uuid_shared"] = shared
@@ -1972,6 +1985,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if where:
                             elsewhere.append(cue)
                     n = play_package(project)
+                    mod_loader().note_editor_change("Play put a level in the game")   # (a waiting Start drops)
                     project.update(package=n, chapter=chapterpack.EDITOR_CHAPTER, stage="stage%02d_99" % n,
                                    music_elsewhere=elsewhere)
                     # (still under the lock: the loader must not take out the music's package or the copy meanwhile)
@@ -2003,7 +2017,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 q2 = json.loads(self.body())
                 return self.send_json(custom_sprite(q2.get("base", ""), q2.get("art") or {}))
             if url.path == "/api/install":   # Install: through the mod loader, which picks chapter and package
-                return self.send_json({"ok": True, "result": install_level(json.loads(self.body()))})
+                res = install_level(json.loads(self.body()))
+                mod_loader().note_editor_change("a level was installed")   # (a Start waiting in the Mod Loader drops)
+                return self.send_json({"ok": True, "result": res})
             if url.path == "/api/chapter/export":   # a .hodchapter for the mod loader (nothing is installed)
                 project = json.loads(self.body())
                 notes = []
@@ -2152,10 +2168,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         warnings.extend("%s is off for this start (this tools' HoD proxy can't run it here)"
                                         % chapterpack.NEEDABLE_HODMODS.get(f, f) for f in mod_start[1]["off"])
                     from hodlib import stagetime
-                    if play_copy_needs(stage, stagetime.MOD_ID) and not (mod_start and any(
+                    try:
+                        tl = stagetime.project_seconds(play_copy_project(stage))
+                    except ValueError:
+                        tl = 0
+                    if tl and not (mod_start and any(
                             m["id"] == stagetime.MOD_ID for m in mod_start[1]["act"])):   # (Play starts anyway: 30:00)
-                        warnings.append("This level's custom time limit needs the game mod Custom time limit on in the "
-                                        "Mod Loader: this Play runs with the game's own 30:00")
+                        warnings.append("This level's custom time limit needs the game mod Enhanced Level Editor "
+                                        "Features on in the Mod Loader: this Play runs with the game's own 30:00")
                     copy = play_copy_project(stage)   # (Play's built copy: its needs and shape table)
                     act = {m["id"] for m in mod_start[1]["act"]} if mod_start else set()
                     elef = build_package.COLLISION_SHAPES_MOD

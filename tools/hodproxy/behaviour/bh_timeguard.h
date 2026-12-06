@@ -4,7 +4,7 @@
 // wall clock; at the deadline the guard reads CPU once: if the script's own CPU is under the limit the deadline moves
 // to now + (limit - CPU used), otherwise the handler is stopped. CPU can't exceed wall time, so the cheap compare never
 // misses a stop.
-//   - excluded calls: lock waits and base_call read cycles around themselves and subtract them (v0.16/v0.17);
+//   - excluded calls: lock waits read cycles around themselves and subtract them (v0.16/v0.17; base_call, dropped v0.45);
 //     physics queries are excluded by wall time only (their duration pushes the deadline back, v0.17);
 //   - a nested entry of the same mod inside an excluded call adds its own CPU back (v0.17: the exclusion pauses).
 // Plain C: no allocation, no lock.
@@ -18,7 +18,7 @@ struct Exclusion;
 struct TimeGuard {
   int64_t entry_qpc, deadline_qpc;
   uint64_t entry_cycles;
-  uint64_t excluded_cycles;  // CPU of excluded calls (lock waits, base_call), subtracted
+  uint64_t excluded_cycles;  // CPU of excluded calls (lock waits), subtracted
   double limit_ms;
   Exclusion* open;           // the excluded call running now (nested entries add their CPU back to it)
 };

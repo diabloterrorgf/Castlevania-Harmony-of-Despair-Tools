@@ -1,45 +1,94 @@
-# Known bugs (for the release)
+# Known bugs (current list)
 
-Started 2026-11-25 by the HoD proxy session, at the user's request: "Just keep track of the bug for now, we need to release. Known Bugs."
+**Status 2026-12-06:** this is the one list of open bugs and accepted limits carried from older releases, plus the
+HoD proxy and Mod Loader items, and the owed checks that were listed only in research docs. Every item from the
+0.5.0-0.8.0 lists, release drafts, old hand-overs and research "owed" sections was checked at 8cbbef5a-ae16ba27: fixed
+and obsolete ones, with how we know, are in `KNOWN_BUGS_HISTORY.md` next to this file. Area lists are linked at the
+end.
+Add a new bug here with the date and where it was first seen; when one is fixed, move it to the history file.
 
-## Nathan (CVHDmods port; module tools/nathanmodule, proxy feature nathan-dss)
+## Open
 
-- **The Tackle stops dashing after one refusal for lack of MP.** Reported by the user in a hand test, 2026-11-25.
-  - **To reproduce:** with too little MP, do the Martial Art (down, down-forward, forward + attack). The Tackle is refused. From then on, even with enough MP, the same input takes the MP but doesn't dash.
-  - **Code:** nathan_tackle_guest.h BeginTackle / UpdateTackle / EndTackle, with the state-37 hooks in nathan_module.cpp (sub_836D16C8 / 17A8 / 18B8). The logic is the same as Dana's original (the port only adds the kTacklePaid record), so it is probably in his version too.
-  - **Cause:** not found yet. A refusal writes the Tackle word as 2 and returns without setting the motion (+0x248), the move flags or the state timer (+0x238). The next update ends the state through the game's own exit.
-  - **Next step:** work/release_tests/tacklewatch.py logs the state, the Tackle word, the timer and MP while someone reproduces it in game. It wasn't run while Nathan was in a stage.
-- **Small gameplay limits** accepted in the 2026-11-24 reviews of the terrain fix:
-  - Arcs (Diana + Mandragora/Cockatrice lobs, the Pluto bone and axe) cast facing up a slope die at spawn.
-  - A Diana + Golem ground wave cast into a step up to 3 cells high pops onto it.
-  - Saturn + attribute familiar shots aimed 30° or more upward, with Nathan's back near a wall, are lost.
-  - A Diana fireball can appear past a wall 1-2 cells thick when Nathan touches it.
-  - Level shots pass into floor slopes, as in Dana's original.
+- None carried from old releases (2026-12-06). Add new ones here.
 
-## Fixed during the release tests (for reference)
+## Accepted limits
 
-- A Nathan-only game crashed in the collision code: dfe1695 + 2df60b4.
-- Apollo + Salamander's bomb fell through the floor: 9cb2e3c and its review fixes.
-- The Skeleton Bomber was drawn 8 px into the floor: 731e6aa, plan session.
-- Uranus summons were drawn cut off: 68eb579, plan session.
+- **Mod Loader: a Start waits at most 180 minutes for a build**, then drops with "press Start again"
+  (`START_WAIT_MAX`, bd256f47; was 90 minutes in 0.5.0). The page's Cancel ends a wait at any time.
+- **Mod Loader: about 15 rarely used `mlscv` symbols** (∞ ≠ ≤ ≥ ...) move cells and lose a little smoothing
+  (from `docs/start_here/RELEASES_START_HERE.md` "Known minors").
 
-## Mod Loader: Start waiting for a build (plan session, d0b2349; accepted minors from its reviews)
-- (Fixed 2026-11-29) Closing HoD Tools while Start waited for a build dropped it silently: now loader_data/start_wait.json
-  is left while it waits, and the next open says the Start was dropped (not resumed): modloader.py wait_left_over.
-- A change made in the Level Editor (its own window) does not call off a Start waiting in the Mod Loader.
-- A first CotM enemies build that takes over 90 minutes ends the wait with a note: press Start again.
-- There is no Cancel button for a waiting Start: any change in the Mod Loader calls it off.
+- **HoD proxy: the hooks 8238F070, 8238F0A8 (enemy-switch groups) and 823AF7D0 (warp mirror messages) share the
+  feature ids `boss-rules` / `gimmick-tags`** (`tools/hodproxy/features.h`): a player build whose decoder refused one
+  would also turn off 0.7.0's boss tags and hidden warps. Unlikely (the 2026-12-02 player log shows all prologues
+  decode). From the 0.7.3 release review.
+- **Online: abilities granted mid-stage show on other players' screens only at the game's next send** (visual only;
+  0.7.3 release review).
 
-## HoD proxy (0.5.0 release build; watch item, not a seen bug)
-- **The collision lock can deadlock with Shield Rod** (release review round 3, 2026-11-25; analysed 2026-11-30,
-  static, not seen in game). Full analysis and the fix brief: `COLLISION_LOCK_ANALYSIS.md`.
-  - Since 0.5.0 the lock is on for every start that registers a mod's module (collision-guard), including CotM-only and Steam-started Nathan games.
-  - **Concrete cycle (shield-rod on):**
-    - Thread A: Shield Rod's `frame` holds its `g_lock` while it submits colliders, and so waits for the collision lock.
-    - Thread B: holds the collision lock in 823C5098 and runs a hit callback. The callback reaches 82246DF0 enemy HP (`recover`), 8244BF10 incoming damage or 82451AA8 DEF, and each blocks on `g_lock`.
-    - Single player is enough (the Alucard Shield leech hitting an enemy updated on another worker). The result is a hang, not a crash.
-  - Fix brief sent to the proxy session: bounded waits on `g_lock` in those hooks, and a 20 ms bounded wait on the collision lock as the safety net.
-  - **Not excluded:** the chandelier (82388720 holds its gimmick lock +0xB0 while querying) and about 400 unresolved virtual calls and module callbacks under the lock.
-  - Behaviour, Nathan, glyphs and Familiars take only leaf, try or bounded locks under the collision lock.
-  - **To watch:** a game hang in a Shield Rod game; after the fix, the log lines "state lock busy" / "collision lock was held 20 ms".
-- (Fixed 2026-11-29) CotM enemies: the Skeleton Bomber module kept Dana's kFeet = 8, so its bomb left from (and throw ranges counted from) 8 px lower than intended (the game keeps it on the floor). kFeet dropped in sbomb_module.cpp; not seen in game yet.
+## Open design items (need a decision or a design, not a fix)
+
+- **Plan Q5:** move `modules.txt` and the clone libraries out of `<exe>\hodmods\` (HoD proxy owner note,
+  2026-11-22; never done).
+- **The item icon-sheet merge as a Lua/WebAssembly capability** (user: "make sure the new LUA/WebAssembly version can
+  and does it"; given to the behaviour API sessions, not re-checked 2026-12-06).
+- **"Any enemy as the boss"** research: started 2026-12-06 (user's go-ahead; `EDITOR_MUSIC_AND_PLAY_START_HERE.md`).
+  Charlotte's `hold_for` kick: decided no (user, 2026-12-06: same feel as the other characters; it already is).
+
+## Watch items (no bug seen)
+
+- **HoD proxy: the collision lock.** The Shield Rod deadlock was fixed in 33dcef45 (bounded waits) and 27107d27
+  (port removed); the static re-check at 2a37a230 found no other cycle (`work/collision_lock_1206/FINDINGS.md`,
+  `COLLISION_LOCK_ANALYSIS.md`). If a player's `hodproxy.log` shows "the collision lock was held 20 ms", a holder was
+  stuck and the game slowed down instead of hanging: report that line's thread id.
+
+## Untested carried from old releases (rows in `docs/research/TEST_STATUS_INDEX.md`)
+
+- 0.5.5: a clone build from a packaged install under a Windows user name longer than 8 characters.
+- 0.5.2: the `font-glyphs` arrows on screen (the `sotn-card-icon` part passed in the game).
+- 0.7.x online items: two players on two PCs (`RELEASES_START_HERE.md` status, `work/two_pc_1206/PLAN.md`).
+
+## Owed checks listed only in research docs (found 2026-12-06; in no test list before)
+
+Matched against `owed-game-tests.md`, `TEST_STATUS_INDEX.md` and `game-test-results.md` on 2026-12-06; done and tracked
+items are in `KNOWN_BUGS_HISTORY.md`. Each needs a game run (the user's OK and the lock) unless marked "static".
+
+- `ATTACK_SPEED_RE.md` §7: C3 (state time, Simon state 53 not reached), C5 (online remote copy, two PCs), C7 (a
+  1-tick hit frame).
+- `ENEMY_DLLS.md` §5.4: a custom DLC boss fight (Legion with its own HP).
+- `FROM_SCRATCH_ENEMY_DESIGN.md` P1.6: Gloop's second load, Wrexxial run and memory reads (old owed 177/179, "not
+  run"; 178 partial).
+- `FAST_PLAY.md` item 5: fast Play restores the clear flags and leaves achievements untouched (the save part passed).
+- `OBJECT_HEAP.md` §5: the release-tagged build; a stage with 201 boss-sized enemies at 48 MiB; the 201-slot,
+  4095-handle and 2048-record limits in the game.
+- `DLC_99_AND_HODPATCH.md` §10: `stage-list-99` on Wrexxial's build, 99 stages' preview memory, starting from list
+  position 32+, Charlotte chosen through the menu in a script; static: opd per-record index, unused opd records,
+  `module_check` values.
+- `GIMMICK_PARAMS.md`: the setItem pickup flag and candleDlc flag 2 (static).
+- `TIME_LIMIT.md` §5: Survival's 180 s and the +0x58 penalty (static); online parts are in `work/two_pc_1206/PLAN.md`.
+- `SURVIVAL_STAGES.md`: solo Survival on the arena; open questions 7 (start slots, winner, per-chapter records).
+- `ONLINE_SYNC_AND_DESYNC.md` §5: flags 3 reliable, mid-stage join / host quits (two PCs); static: death/gimmick
+  fingerprint, exe boss registrars.
+- `SHOT_MODULE_CONTRACT.md` open questions 1-3 and 5-7 (static: s5/s7/s9/s27 callers, flags, wall probes, owner
+  death).
+- `behaviour_api/MOD_SAVE_DATA_DESIGN.md` §8b.9 checks 1-5: hook log, which pages commit, new-save op 3 -> 0x12, an
+  online guest, closing the window during a commit.
+- `CHARACTER_HOST_DESIGN.md` H4: budgets with 4 local plus 2 online hosts.
+- `ENEMY_SOUNDS_RUNTIME.md` §6: the 32-request ring, 64 jobs, 64-bank lists, 16 MiB heap, a bank loaded twice.
+- `charhost/*_TEMPLATE_RE.md` owed checks not run by id (the hosts' core checks passed): Alucard A1-A4, A7, A8,
+  A11-A13; Axe Armor AX7-AX12 except air jumps; Fuma GF1, GF7-GF11, GF13; Jonathan N1, N7-N11, N13; Julius J1,
+  J7-J11 and the Magnes swing 40/41; Maria M1, M7-M11 and her beast summon; Richter RC1, RC7-RC11; Shanoa S1-S4, S5's
+  `Up` glyph absorb, S6 hurt kind 13; Simon C6 hurt kind 5; Soma S2, S3 (S4 partial); Yoko Y1, Y7-Y12; Charlotte C4
+  effects close-up.
+- `docs/OVERNIGHT_TEST_REPORT.md` (2026-10-27): imported music heard by ear, titles per language in the game,
+  play-time memory near the object limit. (The DLC boss clash on a console can't be tested here.)
+- From the old CVHDmods plan: budgets with large scripts and 6 players, engine-wide caps, stack headroom, the hazard
+  kill-byte lock, enemy AI online, call overlap (not re-checked).
+
+## Other open lists (by area)
+
+- Untested features: `docs/research/TEST_STATUS_INDEX.md`; owed game tests:
+  `docs/start_here/enemy_maker_scripts/owed-game-tests.md`.
+- Enemy Maker: `docs/start_here/ENEMY_MAKER_START_HERE.md` §5 "Open items, known issues, decisions".
+- Level Editor: `docs/start_here/LEVEL_EDITOR_START_HERE.md` "Known limits (accepted)".
+- Music packs: `docs/start_here/MUSIC_PACKS_START_HERE.md` §5 "Open items, known issues, decisions".
+- HoD proxy and behaviour engine: `docs/start_here/HOD_PROXY_START_HERE.md` §5 "Open items and next steps" and §8.
