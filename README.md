@@ -69,7 +69,7 @@ The Mod Loader's other tabs open from its header:
 
 ![Characters tab: Soma Cruz's states, animation and sounds](docs/images/readme/tab-characters.png)
 
-![Art & Sounds tab before a source is added](docs/images/readme/tab-art-and-sounds.png)
+![Art & Sounds tab: the sprites and animation frames of a Castlevania ROM](docs/images/readme/tab-art-and-sounds.png)
 
 ## Building from source
 
@@ -116,8 +116,8 @@ The short list. Every limit with its numbers is in
 | Level size | at least 120×68 cells; at most about 8192×4096 pixels, each side rounded up to 1024 |
 | Rooms | 255 |
 | Enemy slots | 201 per stage load; 4,095 live objects |
-| Object memory | 63–92 KB per enemy from an 18.4 MB budget; the editor warns |
-| Custom enemies | 10 per level; only package 9, 10 or 17-20 |
+| Object memory | 63–92 KB per enemy from an 18.4 MB budget (stock game); the editor warns |
+| Custom enemies | 10 per level; package 9, 10 or 17-99 (above 20: no kill count in the Compendium) |
 | Bosses | of the stock Dracula, Beelzebub, Legion and Ryukotsu (Origins), one per stage; Enemy Maker clones of them don't count |
 | Music names | unique in the game: one installed level per imported track |
 

@@ -168,11 +168,13 @@ editor's Install refuses ("set to another game folder").
 * Enemy slots: the game keeps 201 per stage load, counting placed enemies, every spawner's whole pool (made at
   load) and mimic chests; extras are dropped silently. Live objects of every kind share 4,095 handles.
 * Every difficulty needs a player start for solo and for co-op play (none crashes the game); only the first 6 are used.
-* Object memory: every enemy instance takes 63–92 KB (bosses more; a bone pillar 127 KB or more) from an
+* Object memory (the game's own 24 MiB; the figures here are for that): every enemy instance takes 63–92 KB (bosses more; a bone pillar 127 KB or more) from an
   18.4 MB budget left after a stage loads; going over crashes the game while loading. The editor sums the
   measured costs (tools/editor/static/enemy_costs.json) and warns once less than 3.5 MB would be left, about the
   headroom the busiest shipped stage keeps for projectiles and drops. Doors, switches and other gimmicks
   take well under 1 KB each (counted as 0.5 KB; breakable-block grids 10 KB per block); tiles and collision don't count here.
+  The game mod **Bigger sound and object memory** (experimental) can raise it to 32, 48 or 64 MiB; the level check
+  knows that setting (`docs/research/OBJECT_HEAP.md`).
 * Origins' Dracula, Beelzebub, Legion and the Ryukotsu boss (DLL_FcDracula, DLL_PsBeel, DLL_Region, DLL_Ryukotsu) load
   at one fixed address: one of them per stage. This holds for the stock ones: clones made in the
   Enemy Maker do not share that address (editor hint, `tools/editor/static/editor.js`).
@@ -180,11 +182,12 @@ editor's Install refuses ("set to another game folder").
 * Custom enemies (an enemy's code with a level's own name, stats, drops, colours and bestiary entry): 10 per level.
   A variant borrows one of the 40 DLC enemy types (5 from one base; players need that DLC). A clone made in the
   Enemy Maker (http://localhost:8765/enemies) gets its own copy of the base's code as a native-code module and has
-  no per-base limit; one of the 43 base-game enemy types can be a data-only base (its own stats and bestiary entry,
+  no per-base limit; one of the 50 base-game enemy classes (`BASE_GAME` in `tools/hodlib/customenemies.py`) can be a data-only base (its own stats and bestiary entry,
   the original's look and moves). Clones and base-game ones need the HoD proxy (`dxgi.dll`, put next to the game by
   the editor and the Mod Loader; online, both players need it), and the tools ask before letting another person's
-  module in. A level with custom enemies installs only into package 9, 10 or 17-20 (kill counts are kept for 256
-  enemy entries). See docs/research/ENEMY_DLLS.md and docs/research/ENEMY_AI.md.
+  module in. A level with custom enemies installs only into package 9, 10 or 17-99 (the loader tries 20, 19, 18, 17, 10, 9 first).
+  The save keeps kill counts for 256 enemy entries, which covers packages up to 20: an enemy of a package above 20
+  works, but the Monster Compendium shows it as never defeated. See docs/research/ENEMY_DLLS.md and docs/research/ENEMY_AI.md.
 * Level size (measured in game): round each side's pixels up to 1024; the product must stay within
   8192×4096 or the game runs out of texture memory while loading. 512×256, 256×512 and 320×320 cells fit;
   352×352 and 512×512 do not. Install refuses levels that don't fit.
