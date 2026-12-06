@@ -63,7 +63,7 @@ from the Mod Loader (**▶ Start the game**) so they take effect. Most need the 
 | **Voice language per character** | English or Japanese voices for each character, host characters and bosses. |
 | **Gamepad on message boxes** | A picks Yes and B picks No on the message boxes the game pops up in its own window (ImGui boxes), such as Exit Game. Those boxes took only the mouse, and some gamepads could not answer them. Needs an XInput pad. |
 | **Charlotte: dive kick** | Gives Charlotte a dive kick, with frames of her own. After a double jump, hold Down and press Jump. |
-| **Yoko: the jump kick every character has** | The same jump kick for Yoko, with frames of her own. |
+| **Yoko: dive kick** | The same dive kick for Yoko, with frames of her own. |
 | **Charlotte: triple jump** | Charlotte can jump twice in the air instead of once. Idea: Dana (danacrysalis). |
 
 Online, some of them work per player: each hears their own music zones and voices and has their own clock. Each
