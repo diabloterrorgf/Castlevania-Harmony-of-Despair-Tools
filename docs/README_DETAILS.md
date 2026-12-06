@@ -174,7 +174,8 @@ editor's Install refuses ("set to another game folder").
   headroom the busiest shipped stage keeps for projectiles and drops. Doors, switches and other gimmicks
   take well under 1 KB each (counted as 0.5 KB; breakable-block grids 10 KB per block); tiles and collision don't count here.
 * Origins' Dracula, Beelzebub, Legion and the Ryukotsu boss (DLL_FcDracula, DLL_PsBeel, DLL_Region, DLL_Ryukotsu) load
-  at one fixed address: one of them per stage.
+  at one fixed address: one of them per stage. This holds for the stock ones: clones made in the
+  Enemy Maker do not share that address (editor hint, `tools/editor/static/editor.js`).
 * Rooms: 255 at most (8-bit ids).
 * Custom enemies (an enemy's code with a level's own name, stats, drops, colours and bestiary entry): 10 per level.
   A variant borrows one of the 40 DLC enemy types (5 from one base; players need that DLC). A clone made in the
