@@ -50,7 +50,7 @@ def main():
     game = os.path.join(os.path.dirname(TOOLS), "game", "game-data")
     tj, kick = read("charlotte-triple-jump"), read("charlotte-jump-kick")
     m, files = make_hodmods.charlotte_triple_jump()
-    check(tj.m["version"] == m["version"] == 7 and tj.uuid == OLD_UUIDS[tj.id], "triple jump: version 7, the old UUID")
+    check(tj.m["version"] == m["version"] == 8 and tj.uuid == OLD_UUIDS[tj.id], "triple jump: version 8, the old UUID")
     check(tj.m["needs"] == ["behaviour"] and not tj.m["groups"] and
           tj.files[make_hodmods.CHARLOTTE_TJ_SCRIPT] == files[make_hodmods.CHARLOTTE_TJ_SCRIPT],
           "triple jump: behaviour only, no code writes, the builder's script")
@@ -58,7 +58,7 @@ def main():
     s = files[make_hodmods.CHARLOTTE_TJ_SCRIPT].decode()
     check('stat = "air_jumps", add = 1' in s and "CHARLOTTE = 7" in s, "triple jump: air_jumps add 1 for character 7")
     km, kfiles = make_hodmods.charlotte_jump_kick(game)
-    check(kick.m["version"] == km["version"] == 6 and kick.uuid == OLD_UUIDS[kick.id], "kick: version 6, the old UUID")
+    check(kick.m["version"] == km["version"] == 7 and kick.uuid == OLD_UUIDS[kick.id], "kick: version 7, the old UUID")
     check(set(kick.m["needs"]) == {"behaviour", "file-overlay", "sprite-edit"} and not kick.m["groups"] and
           kick.files[make_hodmods.CHARLOTTE_KICK_SCRIPT] == kfiles[make_hodmods.CHARLOTTE_KICK_SCRIPT],
           "kick: no memory writes, the builder's script")

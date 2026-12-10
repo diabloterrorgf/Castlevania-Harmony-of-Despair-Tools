@@ -27,3 +27,10 @@ only for "Only my AI".
 
 - Type 0, id 89 (its stream, its charge drops, the partner bursts), from the Fuma DLC's shot DLLs (file not yet
   matched). In the script as `# shoot "chimyriad shot"`.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Stream 0x89294348: each beat is a pair, (x, y + 36 * f) and (x, y - 32 * f) (0x89281D50 = 36,
+  0x89281D84 = 32), f = +17620 (1 at setup 0x892914F0, flipped by its flip): `from 0, 36` and `from 0, -32`.

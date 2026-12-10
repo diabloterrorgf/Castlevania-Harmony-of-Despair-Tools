@@ -56,6 +56,13 @@
     }
     w.renderSounds();
     ok('two sounds imported', PS.cur.sounds.length === 2 && $('f-snd-list').querySelectorAll('li[data-i]').length === 2, files);
+    // a clone or copy with sounds and no AI of its own is told it never plays them
+    const was = { kind: PS.cur.kind, ai: PS.cur.ai };
+    const noai = (kind, ai) => { Object.assign(PS.cur, { kind, ai }); w.sndNoAi(); return !$('f-snd-noai').hidden; };
+    ok('the no-AI note: only a clone or copy without an AI of its own', noai('clone') && noai('basegame', { mode: 'original' }) &&
+      !noai('clone', { mode: 'replace' }) && !noai('own'));
+    Object.assign(PS.cur, was);
+    w.sndNoAi();
     // Behaviour tab: hurt = its own Roar, death = game sound 40
     w.ownTabShow('behaviour');
     const sel = (ev) => $('ob-snd-' + ev).querySelector('select'), num = (ev) => $('ob-snd-' + ev).querySelector('input[type=number]');

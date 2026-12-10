@@ -84,7 +84,8 @@ are which class) + the `debug-font-art` overlay (`data/opd/skill/dbg/p_dbg00.opd
 - **Drawing:** in the first local player's `after_update` (`p.is_local`, lowest `p.index`), list 6, depth 1e6 (over
   the foreground tiles, layer 5). Nothing is drawn, read or armed while the overlay is off. While that player has no
   owner draw (a load, a transition) the overlay is not drawn.
-- **Keys (defaults, options in the loader):** F8 everything on/off, F5 hitboxes, F9 hurtboxes, F1 collision. Taken by
+- **Keys (defaults, options in the loader):** F8 everything on/off, F5 hitboxes, F9 hurtboxes, F1 collision, End the AI view
+  (AI_VIEW_OVERLAY_DESIGN.md; its key option offers End, Page Down, Delete, Home, Page Up, Insert or none). Taken by
   the recomp: F2 FPS, F3 debug overlay, F4 settings, F6 menu, F7 30/60, F11 fullscreen, the console key left of 1 (backtick / ^); keyboard play
   uses W A S D, arrows, Space, Shift, R, E, Q, F, Escape, Tab (README "Controls"). F10 is avoided (Windows menu key),
   F12 too (Steam screenshot). Each key option offers F1, F5, F8, F9, Insert, Home, Page Up or no key (8 choices, the loader's cap).

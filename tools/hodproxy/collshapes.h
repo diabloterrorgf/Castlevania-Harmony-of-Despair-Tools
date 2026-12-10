@@ -11,8 +11,9 @@
 //   sub_823C2468  wall probe, left side (x, y, Obj** out, slopes -> r3 push >= 0)
 //   sub_823C2720  wall probe, right side (x, y, Obj** out, slopes -> r3 push <= 0)
 // With ext == false each port must equal the game's function. The boot self-check (hodproxy.cpp) compares them for
-// every code and in-cell position with the collision objects off (no object list); the object (moving platform)
-// paths are compared offline only, by test_collshapes.py with the game's image. With ext == true the ports read the
+// every code and in-cell position with the collision objects off (no object list), then the object (moving platform)
+// paths in an object pass (the image constants they read put into its scratch memory; test_collshapes.py also
+// compares them with the whole image). With ext == true the ports read the
 // published code table g_table (the engine kind collision_shapes, spec v0.28 B/C, plan §8; none published: stock):
 //   * a cell whose code (the cell read's answer: the override byte when non-zero, else the main low byte) the table
 //     allocates to a shape in the main cell's room (its high byte) is that shape's;
@@ -103,12 +104,19 @@ inline bool oneway_kind(int k) { return k == kWallRight || k == kWallLeft || k =
 // whose code decides between solid ground (class 1, no drop-through) and one-way ground (class 2, 7, 8: the player may
 // drop; sub_82455120 sorts the classes) [code, 2026-12-04]
 constexpr uint32_t kGroundClassCell = 0x82454B24;
+// The player's walk check (sub_82455AD0) reads the cell here (82455F70 -> 82455F74): its samples run from the body's
+// top row Ytop (r27, non-volatile, unchanged by the loop: 82455F4C mr r31, r27) to Ybot (r28) 16 px apart, so in a
+// cell every sample but the top one stands for the 16 rows above it [code, 2026-12-08]
+constexpr uint32_t kWalkCell = 0x82455F74;
 struct Shape {
   uint8_t mode[256], top[256], bottom[256], left[256], right[256], standin[256];
   bool floor, ceil, wall_l, wall_r, drop;   // which probes see the body (wall_l: 2468, wall_r: 2720); drop: `pass`
                                             // (dropping down) passes its floor
   uint8_t kind, water;
-  uint8_t alias;                            // (kPlayerOnly: the stock code it stands for; 0 for every other kind)
+  uint8_t below[16];                        // per column: the first open row under a T column's body (16: none);
+                                            // rows from there read `empty` except to the walk check (cell())
+  uint8_t empty;                            // (the kind's empty code: 0x00, or 0x08 with water)
+  uint8_t alias;                          // (kPlayerOnly: the stock code it stands for; 0 for every other kind)
 };
 // The stock codes a player-only shape may stand for (kinds.py ALIAS_CODES): the one-way floors 0x01 / 0x09 and every
 // floor slope piece without the wall bit (45°: offset 0; over 2 cells: offsets 0 and 8 px; over 4 cells: 0, 4, 8, 12;
@@ -220,9 +228,12 @@ inline bool build_shape(Shape& s, const uint16_t rows[16], int kind, bool water,
   // 82455AD0 samples the row above the surface: both must see air there) and (b) body rows whose half reads empty
   // (B rows 5-7, ...) take the other half's code (half codes 0x3x let the probe decide the ground). v1: unchanged.
   const uint8_t empty = kStandins[kind][water][0][0];
+  s.empty = empty;
   for (int x = 0; x < 16; x++) {
-    int first = 0;
+    int first = 0, last = 15;
     while (first < 16 && !px(x, first)) first++;
+    while (last >= 0 && !px(x, last)) last--;
+    s.below[x] = prof[x] == 2 && last < 15 ? (uint8_t)(last + 1) : 16;   // (T columns only: see cell())
     for (int y = 0; y < 16; y++) {
       int i = y * 16 + x;
       uint8_t code = kStandins[kind][water][prof[x]][y >= 8];
@@ -335,6 +346,13 @@ inline const Shape* shape_cell(const Table* t, uint8_t* b, uint32_t s, uint64_t 
 // walk asks the cell read at its feet rows, rows 8 and 15 of the floor-row cell (seen in the trace, 2026-11-22), so a
 // solid top-half column answers 0x03 in all rows: it blocks the walk, and standing on it is unchanged.) Never the raw
 // code (0x14-0x16 carry the hazard bit 0x04).
+// Under the body (B-editor-floating-quarter, 2026-12-08): that full-column fill is for the walk check alone. In a T
+// column (a top quarter's, or a v2 body quantised to rows 0-7) the open rows under the body (Shape::below) read the
+// kind's empty code to every caller (enemy edge checks, items, shots, the water test: the space under a floating top
+// quarter is free), and the fill (the standin table) only to the walk check (lr kWalkCell) when its body reaches the
+// column's last body row in this cell (Ytop, r27, at or above it): a sample there stands for the rows above it, which
+// hold the body, so the walk still stops at the quarter's side; a body whose top is under the quarter (walking in
+// the space beneath) reads air and walks on.
 // One-way stairs (ONE_WAY_COLLISION.md §6-§7, the 2026-12-03 game checks): the game keeps a body on a floor slope only
 // while its feet are in the slope's own cell; between two pieces, and in the player's 16-px look-down (824579B4), the
 // points fall in the cell under the next piece, and the stock stages always fill that cell with 0x03 (all 2,077
@@ -410,6 +428,11 @@ inline void cell(void* c, uint8_t* b, bool ext) {
     if (const Shape* sh = shape_at(t, v, room)) {   // (everyone but the probes: a stock stand-in for the point asked)
       const int i = at(R(c, 4), R(c, 5));
       uint32_t s = sh->alias ? (enemy_caller(lr) ? 0x00 : sh->alias) : sh->standin[i];
+      const uint32_t xx = (uint32_t)R(c, 4) & 15, yy = (uint32_t)R(c, 5) & 15;
+      if (!sh->alias && yy >= sh->below[xx]) {   // (the open rows under a T column's body: see above)
+        const int32_t ytop = (int32_t)(uint32_t)R(c, 27), last = cell_div(R(c, 5)) * 16 + sh->below[xx] - 1;
+        if (lr != kWalkCell || ytop > last) s = sh->empty;
+      }
       if (sh->kind == kFloorOnly && lr == kGroundClassCell && sh->mode[i] && sh->top[i] == ((uint32_t)R(c, 5) & 15))
         s = 0x03;   // (the one-way floor's top row: solid ground for the ground class, so no drop-through starts)
       if (g_trace) g_trace("cell read", v, R(c, 4), R(c, 5), s, lr);
@@ -692,11 +715,31 @@ inline void ceil_probe(void* c, uint8_t* b, bool ext) {
   }
 }
 
+// The player's push-out scans (COLLISION_PROBES_WALLS.md 6.2: sub_82456280 right, sub_82456668 left) probe rows from
+// the body's top row Ytop = floor(y + this[0x984] + 1.0) (82456280 0x824562F4-0x824563A4, 82456668 0x824566DC-
+// 0x8245678C: vaddfp with the 1.0 vector at 0x821F8AB0, floor, fctiwz) down to its feet, 16 px apart. `this` stays in
+// r26 (right) / r27 (left) and y in f31, non-volatile and unchanged by the loop (the row itself is r30 / r29), so a
+// probe called from the scans' four sites reads them, as cell() reads the walk check's r27. The body's top edge row is
+// Ytop - 1; INT32_MIN for any other caller (every row counts).
+constexpr uint32_t kPushRightAt0 = 0x8245640C, kPushRightAt1 = 0x82456468;   // (82456280: bl 823C2720, first and re-probe)
+constexpr uint32_t kPushLeftAt0 = 0x824567F4, kPushLeftAt1 = 0x82456850;     // (82456668: bl 823C2468, the same)
+inline int32_t scan_body_top(void* c, uint8_t* b, uint32_t lr) {
+  int reg = lr == kPushRightAt0 || lr == kPushRightAt1 ? 26 : lr == kPushLeftAt0 || lr == kPushLeftAt1 ? 27 : 0;
+  uint32_t self = reg ? (uint32_t)R(c, reg) : 0;
+  if (self < 0x10000) return INT32_MIN;
+  double y;
+  memcpy(&y, (uint8_t*)c + 0x150 + 8 * 31, 8);   // (f31: f0-f31 at 0x150, as the boot self-check lays them out)
+  float s = ((float)y + LF(b, self + 0x984)) + 1.0f;
+  if (!(s > -1e6f && s < 1e6f)) return INT32_MIN;   // (not a position: every row counts, as before)
+  return (int32_t)floorf(s) - 1;
+}
+
 // ---- sub_823C2468 (left: push right) and sub_823C2720 (right: push left), the wall probes
 inline void wall_probe(void* c, uint8_t* b, bool ext, bool left) {
   uint64_t x = R(c, 3), y = R(c, 4), out = R(c, 5), slopes = R(c, 6);
   uint32_t stage = L32(b, kStageVar);
   const Table* t = ext ? g_table : nullptr;
+  const int32_t body_top = t ? scan_body_top(c, b, (uint32_t)LR(c)) : INT32_MIN;   // (read before any game call)
   Frame f(c, b, 176);
   uint64_t r27 = 0;
   uint32_t o = find_obj(c, b, stage, x, y, 2, 0, left ? 0x823C24AC : 0x823C2764);
@@ -743,9 +786,15 @@ inline void wall_probe(void* c, uint8_t* b, bool ext, bool left) {
     // run under 8 rows can be: K10-G4; never
     // below the point, so a body's lowest point does not reach into the block it stands on): they count only where
     // they land on the body of a shape with walls (each row's cell by its own room), so stock codes are unchanged.
+    // For the player's push-out scans, rows above the body's top don't count (scan_body_top,
+    // B-editor-quarter-head-clearance): a top quarter 1-7 px over the head leaves the walk under it free.
     if (t && stage && r27 == 0) {
       for (int64_t dy : {-4, -8}) {
         uint64_t y2 = y + (uint64_t)dy;
+        if ((int32_t)(uint32_t)y2 < body_top) {
+          if (g_trace) g_trace(left ? "left wall (row above the body's top: not counted)" : "right wall (row above the body's top: not counted)", 0, x, y2, 0, f.lr);
+          continue;
+        }
         uint32_t c2;
         const Shape* s2 = shape_cell(t, b, stage, x, y2, &c2);
         if (!s2 || !(left ? s2->wall_l : s2->wall_r)) continue;
@@ -783,8 +832,12 @@ inline void wall_probe(void* c, uint8_t* b, bool ext, bool left) {
 //     next in the walk; every code as the next cell after the cells the walk goes on from (full, hazard, 0xFF, top
 //     half, one-way) x every position; the map's edges; no stage;
 //   walls (both): every code x every in-cell position x slopes 0/1; the map's edges; no stage.
-// The collision objects are off (an empty object list): the ports call the game's own lookup for them; their own
-// object paths are compared offline (test_collshapes.py, with the game's image and boxes, circles, quads).
+// The collision objects are off (an empty object list) in those maps; then an object pass (T-proxy-moving-platform-
+// selfcheck): two rooms of collision objects (boxes, circles, a quad, a one-way box, a disabled box, an unknown shape
+// type) swept by all four probes. The game's image is not loaded at boot, so the few image constants the probes and
+// the object functions read (kImageWords, copied from Wrexxial v0.6.0 TU2's image; test_collshapes.py checks them
+// against work/re/default_image.bin) go into the scratch memory; the rest of those pages stays zero. The pass must find
+// each kind of object, or the check fails. test_collshapes.py also runs it with the whole image (objects()).
 // Hardware faults inside are caught (selfcheck() returns false with the reason).
 namespace collshapes {
 
@@ -985,16 +1038,124 @@ inline bool walls(Run& k, Fn orig, PortFn port, const char* what) {
   return true;
 }
 
+// The image words the object paths read (big-endian words as in the image; Wrexxial v0.6.0 TU2): the probes' kHalfVec
+// (kZeroVec is zero: its page is committed), the lookup's point-in-shape constants and the quad depth's vector tables.
+struct ImageWords { uint32_t at, n; const uint32_t* w; };
+inline const uint32_t kImg820E7B80[] = {   // (vector masks and permute tables, read at +0..+0x1B0)
+    0x00000000, 0x00000000, 0x00000000, 0xFFFFFFFF, 0x00000000, 0x00000000, 0xFFFFFFFF, 0x00000000,
+    0x00000000, 0x00000000, 0xFFFFFFFF, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF, 0x00000000, 0x00000000,
+    0xFFFFFFFF, 0x00000000, 0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000,
+    0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0x7F800000, 0x7F800000, 0x7F800000, 0x7F800000,
+    0x007FFFFF, 0x007FFFFF, 0x007FFFFF, 0x007FFFFF, 0x0000001F, 0x0000001F, 0x0000001F, 0x0000001F,
+    0x04050607, 0x08090A0B, 0x00010203, 0x0C0D0E0F, 0x08090A0B, 0x00010203, 0x04050607, 0x0C0D0E0F,
+    0x10111213, 0x00010203, 0x04050607, 0x08090A0B, 0x08090A0B, 0x10111213, 0x00010203, 0x04050607,
+    0x04050607, 0x08090A0B, 0x10111213, 0x00010203, 0x00010203, 0x04050607, 0x08090A0B, 0x10111213,
+    0x08090A0B, 0x14151617, 0x0C0D0E0F, 0x00000000, 0x00010203, 0x18191A1B, 0x04050607, 0x00010203,
+    0x00010203, 0x08090A0B, 0x14151617, 0x00010203, 0x18191A1B, 0x00010203, 0x00010203, 0x00010203,
+    0x04050607, 0x10111213, 0x00010203, 0x00010203, 0x08090A0B, 0x00010203, 0x10111213, 0x00010203,
+    0x14151617, 0x00010203, 0x00010203, 0x00010203, 0x00000000, 0x00000000, 0x00000000, 0x3F800000,
+    0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x00000000,
+    0x3F800000, 0x00000000, 0x00000000, 0x00000000, 0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
+inline const uint32_t kImg821030C0[] = {0x3FC90FDB, 0x00000000, 0xBF800000, 0x40490FD8};
+inline const uint32_t kImgHalf[] = {0x3F000000, 0x3F000000, 0x3F000000, 0x3F000000};   // (kHalfVec)
+inline const uint32_t kImgOne[] = {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
+inline const uint32_t kImg82902FF0[] = {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000, 0x40C90FDB, 0x3FC90FDB,
+                                        0x00000000, 0x00000000, 0x3727C5AC, 0x3727C5AC, 0x3727C5AC, 0x3727C5AC};
+inline const ImageWords kImageWords[] = {
+    {0x820E7B80, 112, kImg820E7B80}, {0x821030C0, 4, kImg821030C0}, {kHalfVec, 4, kImgHalf},
+    {0x821F8AB0, 4, kImgOne},        {0x828F8320, 4, kImgOne},     {0x82902FF0, 12, kImg82902FF0}};
+
+// The object world (the pages 0x10003000-0x10006FFF): list heads, two rooms' arrays, shapes, objects.
+constexpr uint32_t kObjLists = 0x10003000, kObjArr0 = 0x10003400, kObjArr1 = 0x10003500, kObjShapes = 0x10004000,
+                   kObjs = 0x10006000;
+
+// The object pass: a 20 x 8 map (a 0x23 and a 0x13 cell, rooms 0 / 1), room 0 with a box, two circles (one at 8 mod
+// 16: the game's lvx reads its +8 vector), a quad, a one-way box, a disabled box and an unknown shape type; room 1 one
+// box with its corners swapped (walls / ceiling only). Every point of (-8..329, -8..135) through the four probes, out
+// word and passthrough / slope bits varied; every ystep-th row (the boot check: 2, about 0.3 s; the harness: 1).
+// per[i]: comparisons whose out word named object i (0-6 room 0, 7 room 1).
+inline bool objects(Run& k, Fn of, Fn oc, Fn ol, Fn orr, int per[8], int ystep = 1) {
+  uint8_t* b = k.b;
+  const uint32_t W = 20, H = 8, kL0 = kObjLists + 0x100, kL1 = kObjLists + 0x200;
+  map(k, W, H, false);
+  for (uint32_t cy = 0; cy < H; cy++)
+    for (uint32_t cx = 0; cx < W; cx++) {
+      uint32_t code = cy == 7 ? 3 : (cx == 5 && cy == 3) ? 0x23 : (cx == 14 && cy == 2) ? 0x13 : 0;
+      set_cell(k, cx, cy, code | ((cx >= 10 ? 1u : 0u) << 8));
+    }
+  S32(b, kStage + 4, kObjLists);
+  S32(b, kStage + 8, kObjLists + 8);
+  S32(b, kObjLists, kL0);
+  S32(b, kObjLists + 4, kL1);
+  struct O { uint32_t flags; int type; float a, c, d, e; uint32_t align; };
+  static const O objs0[] = {
+      {3, 1, 40.5f, 20.25f, 90.75f, 60.0f, 0},           // box
+      {3, 2, 150.0f, 40.0f, 22.5f, 22.5f, 0},            // circle (centre at +8, radius vector at +16)
+      {3, 2, 60.0f, 100.0f, 18.0f, 7.0f, 8},             // circle at 8 mod 16
+      {3, 3, 170.0f, 70.0f, 250.0f, 70.0f, 0},           // quad (its other corners below)
+      {1, 1, 100.0f, 80.0f, 140.0f, 95.0f, 0},           // one-way box (floor only, passthrough skips it)
+      {0x80000003u, 1, 0.0f, 0.0f, 300.0f, 120.0f, 0},   // disabled
+      {3, 9, 0.0f, 0.0f, 300.0f, 120.0f, 0},             // unknown shape type
+  };
+  static const O objs1[] = {{2, 1, 300.0f, 110.0f, 230.0f, 40.0f, 0}};
+  uint32_t shape = kObjShapes, obj = kObjs, id = 1;
+  auto add = [&](uint32_t arr, const O* os, int n, uint32_t list) {
+    for (int i = 0; i < n; i++, shape += 0x40, obj += 0x20) {
+      uint32_t s = shape + os[i].align;
+      S32(b, s + 4, (uint32_t)os[i].type);
+      SF(b, s + 8, os[i].a);
+      SF(b, s + 12, os[i].c);
+      SF(b, s + 16, os[i].d);
+      SF(b, s + 20, os[i].e);
+      if (os[i].type == 3) {   // quad corners: (170,70) (250,70) (250,20) (170,30)
+        SF(b, s + 8, 170.0f), SF(b, s + 12, 70.0f), SF(b, s + 16, 250.0f), SF(b, s + 20, 70.0f);
+        SF(b, s + 24, 250.0f), SF(b, s + 28, 20.0f), SF(b, s + 32, 170.0f), SF(b, s + 36, 30.0f);
+      }
+      if (os[i].type == 2) SF(b, s + 24, os[i].d), SF(b, s + 28, os[i].d);
+      S32(b, obj, id++);
+      S32(b, obj + 4, os[i].flags);
+      S32(b, obj + 8, s);
+      S32(b, arr + 4 * i, obj);
+    }
+    S32(b, list + 20, arr);
+    S32(b, list + 24, arr + 4 * n);
+  };
+  add(kObjArr0, objs0, 7, kL0);
+  add(kObjArr1, objs1, 1, kL1);
+  for (int i = 0; i < 8; i++) per[i] = 0;
+  bool ok = true;
+  for (int32_t y = -8; ok && y < 136; y += ystep)
+    for (int32_t x = -8; ok && x < 330; x++) {
+      uint32_t i = (uint32_t)(x * 7 + y * 13);
+      uint64_t out = (i & 1) ? kOut : 0;
+      auto tally = [&](bool r) {
+        uint32_t hit = out && r ? L32(b, kOut) : 0;
+        if (hit) per[((hit - kObjs) / 0x20) & 7]++;
+        return r;
+      };
+      ok = tally(cmp(k, of, p_floor, sx(x), sx(y), out, (i >> 1) & 1, "the floor probe (objects)")) &&
+           tally(cmp(k, oc, p_ceil, sx(x), sx(y), out, 0, "the ceiling probe (objects)")) &&
+           tally(cmp(k, ol, p_wall_l, sx(x), sx(y), out, (i >> 2) & 1, "the left wall probe (objects)")) &&
+           tally(cmp(k, orr, p_wall_r, sx(x), sx(y), out, (i >> 3) & 1, "the right wall probe (objects)"));
+    }
+  S32(b, kStage + 4, kLists);   // (back to no objects)
+  S32(b, kStage + 8, kLists);
+  return ok;
+}
+// each kind of object was met (box, circle, quad, one-way, room 1's box) and never the disabled one
+inline bool objects_met(const int per[8]) { return per[0] && per[1] && per[3] && per[4] && per[7] && !per[5]; }
+
 // (noinline: clang's SEH without -fasync-exceptions catches a fault only across a call, so nothing of the check
 // may be inlined into guarded()'s __try body; a fault anywhere below this call, in a port or the game's code, is caught)
-__declspec(noinline) inline bool all(Run& k, const Originals& o) {
+__declspec(noinline) inline bool all(Run& k, const Originals& o, int per[8]) {
   return cells(k, o) && vert(k, o.floor, p_floor, true) && vert(k, o.ceil, p_ceil, false) &&
-         walls(k, o.wall_l, p_wall_l, "the left wall probe") && walls(k, o.wall_r, p_wall_r, "the right wall probe");
+         walls(k, o.wall_l, p_wall_l, "the left wall probe") && walls(k, o.wall_r, p_wall_r, "the right wall probe") &&
+         objects(k, o.floor, o.ceil, o.wall_l, o.wall_r, per, 2);
 }
 
-inline bool guarded(Run& k, const Originals& o, bool* faulted) {
+inline bool guarded(Run& k, const Originals& o, int per[8], bool* faulted) {
   __try {
-    return all(k, o);
+    return all(k, o, per);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     *faulted = true;
     return false;
@@ -1005,7 +1166,9 @@ inline bool guarded(Run& k, const Originals& o, bool* faulted) {
 // The whole check. True: every comparison equal. `comparisons` counts them. Needs g_call set (the ports' callees).
 // The harness also runs it with ext on (maps without the six codes: the ports must then equal the game too).
 // (keep: the harness's golden run, the maps keep the six codes: o is then the frozen six-block ports, not the game)
-inline bool selfcheck(const Originals& o, char* why, size_t whyn, uint64_t* comparisons, bool ext = false, bool keep = false) {
+// objects_found: comparisons whose probe named a collision object (the object pass; the boot log line).
+inline bool selfcheck(const Originals& o, char* why, size_t whyn, uint64_t* comparisons, bool ext = false, bool keep = false,
+                      int* objects_found = nullptr) {
   using namespace sc;
   if (why && whyn) why[0] = 0;
   if (!o.cell || !o.floor || !o.ceil || !o.wall_l || !o.wall_r || !g_call.findobj || !g_call.circ || !g_call.quad) {
@@ -1018,8 +1181,14 @@ inline bool selfcheck(const Originals& o, char* why, size_t whyn, uint64_t* comp
   bool ok = b && ctx;
   struct Pages { uint32_t at, size; };
   static const Pages pages[] = {{0, 0x1000}, {kStageVar & ~0xFFFu, 0x1000}, {kStage, 0x1000},
-                                {kCells, 0x80000}, {kLayer, 0x40000}, {kStackTop - 0x10000, 0x10000}};
+                                {kCells, 0x80000}, {kLayer, 0x40000}, {kStackTop - 0x10000, 0x10000},
+                                {kObjLists, 0x4000}};   // (the object world; the image words' pages below)
   for (const Pages& p : pages) ok = ok && VirtualAlloc(b + p.at, p.size, MEM_COMMIT, PAGE_READWRITE) != nullptr;
+  for (const ImageWords& iw : kImageWords) {
+    uint32_t first = iw.at & ~0xFFFu, end = (iw.at + 4 * iw.n + 0xFFFu) & ~0xFFFu;
+    ok = ok && VirtualAlloc(b + first, end - first, MEM_COMMIT, PAGE_READWRITE) != nullptr;
+    for (uint32_t i = 0; ok && i < iw.n; i++) S32(b, iw.at + 4 * i, iw.w[i]);
+  }
   if (!ok) {
     if (why) snprintf(why, whyn, "no scratch memory for the check");
     if (b) VirtualFree(b, 0, MEM_RELEASE);
@@ -1036,9 +1205,20 @@ inline bool selfcheck(const Originals& o, char* why, size_t whyn, uint64_t* comp
   k.ext = ext;
   k.keep = keep;
   bool faulted = false;
-  ok = guarded(k, o, &faulted);
+  int per[8] = {};
+  ok = guarded(k, o, per, &faulted);
   _mm_setcsr(k.csr0);
   if (faulted && why) snprintf(why, whyn, "a hardware fault during comparison %llu", (unsigned long long)k.n);
+  if (ok && !objects_met(per)) {   // (the object pass must have run the object paths, or it proved nothing)
+    ok = false;
+    if (why)
+      snprintf(why, whyn, "the object pass did not meet every kind of object (box %d, circle %d, quad %d, one-way %d, "
+               "room 1 box %d, disabled %d)", per[0], per[1], per[3], per[4], per[7], per[5]);
+  }
+  if (objects_found) {
+    *objects_found = 0;
+    for (int i = 0; i < 8; i++) *objects_found += per[i];
+  }
   if (comparisons) *comparisons = k.n;
   VirtualFree(b, 0, MEM_RELEASE);
   VirtualFree(ctx, 0, MEM_RELEASE);

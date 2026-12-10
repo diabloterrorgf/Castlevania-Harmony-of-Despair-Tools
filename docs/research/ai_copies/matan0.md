@@ -23,8 +23,8 @@ FLAG_FIELDS entry). Collision and gravity of its own; turning through its face h
 - **2 rise:** animations 1, 2, 3 (three loops, the rising effect; sound 0x63 at 0x8232F040 once the loop count is
   past 2 [inferred: the third loop's end]), 4, 5, each to its end; -> 3.
 - **3 stand:** at least 1 s, then the range test -> 4.
-- **4 walk:** animation 6; speed 10 px/s, +3 a frame on frames up to 18, 35-50 and past 64, back to 10 on the
-  others; each frame RandInt(0, 100) == 0 with the player behind -> 5; RandInt(0, 100) == 0 within 100 px -> 6.
+- **4 walk:** animation 6; speed 10 px/s, +3 a frame on ticks up to 18, 35-50 and past 64 of its clock (sprite
+  inner +0x14, 1/60 s ticks, 0x8232F1BC; not the key frame, 27-30 here), back to 10 on the others; each frame RandInt(0, 100) == 0 with the player behind -> 5; RandInt(0, 100) == 0 within 100 px -> 6.
 - **5 turn:** animation 8 to its end, faces, -> 4.
 - **6 gas:** animation 7, its gas past frame 10, -> 4 at the end; sound 0x64 at 0x823302EC [inferred: its breath].
 - **8 / 9 death:** voice "VX_MOLDCORPS_OUT" (by name, 0x8232F834), animation 9, its body parts (0x8232FA00) fly off,

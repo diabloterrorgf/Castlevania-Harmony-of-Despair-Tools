@@ -103,18 +103,22 @@ inline uint32_t cell_raw(uint8_t* b, uint32_t s, uint64_t x, uint64_t y) {
 // (seen in the trace, 2026-11-22), never rows 0..7, so a top quarter answered only there, as 0x23, was walked
 // through, as stock 0x23 is; answered as a full column it blocks the walk, and standing on it is unchanged: the
 // cell top is the quarter's top.) Never the raw code (0x14-0x16 carry the hazard bit 0x04).
-inline uint32_t cell_standin(uint32_t code, uint64_t x, uint64_t y) {
+// (B-editor-floating-quarter, 2026-12-08: the top quarter's rows 8..15 read 0x03 only to the walk check, lr
+// 0x82455F74, when its body's top row ytop (r27 there) is at or above the quarter's row 7; 0x00 to everyone else.)
+inline uint32_t cell_standin(uint32_t code, uint64_t x, uint64_t y, uint64_t lr = 0, uint64_t ytop = ~0ull) {
   Part p = part_of(code);
   int xx = (int)((uint32_t)x & 15), yy = (int)((uint32_t)y & 15);
   if (xx < p.x0 || xx >= p.x1) return 0x00;
-  if (p.y1 - p.y0 == 16 || p.y0 == 0) return 0x03;   // (halves; top quarters as their whole column)
+  if (p.y1 - p.y0 == 16) return 0x03;                // (halves)
+  if (p.y0 == 0)                                     // (top quarters: their whole column to the walk check alone)
+    return yy < 8 || ((uint32_t)lr == 0x82455F74u && (int32_t)(uint32_t)ytop <= cell_div(y) * 16 + 7) ? 0x03 : 0x00;
   return yy >= p.y0 ? 0x33 : 0x00;                   // (bottom quarters)
 }
 
 inline void cell(void* c, uint8_t* b, bool ext) {
   uint32_t v = cell_raw(b, (uint32_t)R(c, 3), R(c, 4), R(c, 5));
   if (ext && ext_code(v)) {   // (everyone but the probes: a stock stand-in for the point asked)
-    uint32_t s = cell_standin(v, R(c, 4), R(c, 5));
+    uint32_t s = cell_standin(v, R(c, 4), R(c, 5), LR(c), R(c, 27));
     if (g_trace) g_trace("cell read", v, R(c, 4), R(c, 5), s, LR(c));
     v = s;
   }

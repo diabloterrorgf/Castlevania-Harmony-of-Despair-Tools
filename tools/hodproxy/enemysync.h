@@ -28,6 +28,11 @@ constexpr uint64_t kVelPairMs = 1000;     // two records this close give the hos
 constexpr double kMovedPx = 2.0;
 constexpr double kSnapPx = 160.0, kSnapMax = 12000.0, kGain = 8.0, kLeadMaxS = 0.25;
 
+// A net id the records keep: 0 is a real one (the manager's counter at +648 is reset to 0 by sub_8224BA98, and the
+// spawn sub_8224C478 hands it out to +552 before counting up: a stage's first ordinary enemy gets 0), so only the top
+// is cut
+static inline bool id_ok(uint32_t id) { return id < (uint32_t)kMaxId; }
+
 enum Role : int { ROLE_OFFLINE = 0, ROLE_HOST = 1, ROLE_GUEST = 2 };
 static std::atomic<int> g_role{ROLE_OFFLINE};
 static std::atomic<uint64_t> g_role_asked{0};   // (when the role was last asked: every 500 ms)

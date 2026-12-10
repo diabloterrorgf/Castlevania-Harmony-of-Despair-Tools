@@ -67,10 +67,18 @@ behaviour_game_shot_op
 # the body frame count readers (body_override frame_map, 2026-12-01; 823D1660 checks the same)
 behaviour_body_frames
 behaviour_body_frame_drawn
+# online: the type-2 resend after a script's grant or loadout change (B-online-midstage-abilities)
+BehaviourNetResend
+g_bh_net_resend
+g_bh_net_stage_gen
+g_bh_net_stage_t
+behaviour_net_resend_slot
+behaviour_net_resend_mark
+behaviour_net_resend_flush
 # hod.equip's game side (DSS G2, 2026-12-01): the equip menu's check and setter
 behaviour_equip
-# hod.grant_item (v0.41): the chest's give / the consumable's take, a take to 0 unequipped
-behaviour_grant_item
+# hod.modify_item (v0.41): the chest's give / the consumable's take, a take to 0 unequipped
+behaviour_modify_item
 # the Martial Arts page's retained rows (DSS G7, 2026-12-01): hod.menu_text("martial.<art>") on the row widgets
 kBhMartialWidgets
 kBhButtonGlyph
@@ -100,17 +108,28 @@ behaviour_martial
 # hod.menu_draw (v0.42 part 1): the art table it draws with, Character Select's template, the rows' draw
 g_bh_art
 g_bh_art_lk
+g_bh_art_wait
 g_bh_nart
 g_bh_art_on
 kBhMenuTmpl
 behaviour_select_template
 behaviour_menu_draw
+# hod.menu_draw part 2 (spec v0.51): the lobby pages' template, their shown bytes and draw
+behaviour_lobby_template
+behaviour_page_gate
+behaviour_page_menu_draw
 # hod.menu_palette: the palette lookup answer, Character Select's preview capture
 behaviour_select_character
 MenuPalPreview
 g_menupal_preview
 MenuPalPreviewScope
 behaviour_palette_lookup
+# menu_column (spec v0.50): a host seat's icon columns drawn as a base character's
+behaviour_equip_character
+behaviour_menu_column
+behaviour_menu_column_216
+behaviour_menu_column_456
+behaviour_menu_column_224
 # v0.45 small calls: the code-word checks, the cue stop / state, the object table walk, the shot preload
 behaviour_words_ok
 g_bh_preload_code
@@ -137,3 +156,5 @@ kBhHurtSiteAddi
 g_bh_hurt_site
 behaviour_game_hurtbox_site
 behaviour_hurtbox_shape
+# p.con / p.mnd (v0.60): the game-call bridge, its GF_CON_TOTAL / GF_MND_TOTAL component calls
+behaviour_game_call

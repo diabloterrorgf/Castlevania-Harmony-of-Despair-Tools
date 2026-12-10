@@ -25,9 +25,13 @@
 #include "hiddenwarp.h"   // (gimmick-tags: warpMirror options by tag: the engine kind gimmick_tags)
 #ifdef HOD_FEATURE_BEHAVIOUR
 #include "roster.h"   // (roster: more host characters than seats, swapped in on Character Select: CHARACTER_ROSTER_DESIGN.md)
+#include "chapters.h"   // (chapters: records of chapters 33-99 in single player: DLC_99_AND_HODPATCH.md §11)
 #endif
 #if HOD_ROSTER_PROBE
 #include "roster_probe.h"   // (the roster's RE probe: dev builds only)
+#endif
+#if HOD_SAVE_LOG
+#include "savelog.h"   // (log-only save hooks, MOD_SAVE_DATA_DESIGN §8b.9: dev builds only, never shipped)
 #endif
 #include "bossrules.h"   // (boss-rules: Target tags and required enemies by placement: the engine kind boss_rules)
 #include "enemypaths.h"  // (enemy-paths: patrol paths for placed stock enemies while idle: the engine kind enemy_paths)
@@ -92,6 +96,53 @@ static void at(const hub::Next& next, void* ctx, uint8_t* b) {
   next(ctx, b);
 }
 }  // namespace census
+#endif
+
+#ifdef HOD_NETPROBE
+// Net probe (dev builds with -DHOD_NETPROBE=1 only, never shipped; C-online-remote-mirror-rate, charhost/
+// REMOTE_COPY_RE.md): feature id "netprobe" in HOD_FEATURES. On every machine of an online stage:
+// - send: after this machine's player's update (8244FFF8, +2352 == 1), one spawn-event record a frame through the
+//   game's own 8244CA98 (kind 11 / sub 1, so no spawn): r4 = the sequence number (u16), r7 0xA5, r8 0x5A, r9 0x0001,
+//   r10 0x7FFF (no mod's tag: mods use r9 >= 0x8000, the state record r10 0), f1 = the send frame. 8244CA98 queues it
+//   only in a net game. Log: "NETPROBE send <seq> <frame>".
+// - receive: 824638F8 (the net thread queues a remote player's packet; r3 the player, r4 the packet) before the game:
+//   a PASH packet ("PASH", count = byte 4 & 31, 20-byte records from +20, big-endian) is scanned for probe records.
+//   Log per record: "NETPROBE recv <seq> <frame> <depth>": frame = this machine's frame counter then, depth = the
+//   packets already waiting for that player (+2764..+2768; 10 or more: the game drops the whole packet).
+// The frame counter counts this machine's player's updates (one a frame). Logs through logf (the proxy log).
+namespace netprobe {
+static volatile LONG g_frame, g_seq;
+static void send(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t p = (uint32_t)reg(c, 3);
+  next(c, b);
+  if (!p || gc::rd(b, p + 0x930) != 1) return;   // (this machine's player only)
+  LONG f = InterlockedIncrement(&g_frame);   // (counted offline too: the receive side's clock)
+  uint64_t net = 0;   // (8243F6D0: a net game, the same test 8244CA98 queues on; no record and no log offline)
+  if (!hub::call(c, b, 0x8243F6D0, nullptr, 0, &net) || !(net & 0xFF)) return;
+  LONG s = InterlockedIncrement(&g_seq) & 0xFFFF;
+  uint64_t args[8] = {p, (uint64_t)s, 11, 1, 0xA5, 0x5A, 0x0001, 0x7FFF};
+  double f1 = (double)f;
+  if (hub::call(c, b, 0x8244CA98, args, 8, nullptr, &f1)) logf("NETPROBE send %ld %ld", (long)s, (long)f);
+}
+static void recv(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t p = (uint32_t)reg(c, 3), pk = (uint32_t)reg(c, 4);
+  if (p && pk && hubcore::block_ok(b, p + 2764, 8) && hubcore::block_ok(b, pk, 20) && gc::rd(b, pk) == 0x50415348u) {
+    uint32_t q0 = gc::rd(b, p + 2764), q1 = gc::rd(b, p + 2768);
+    long depth = q1 >= q0 ? (long)((q1 - q0) / 4) : -1;
+    uint32_t n = hubcore::rd8(b, pk + 4) & 31;
+    if (n && hubcore::block_ok(b, pk + 20, 20 * n)) {
+      for (uint32_t k = 0; k < n; k++) {
+        uint32_t r = pk + 20 + 20 * k;
+        if (hubcore::rd8(b, r + 6) != 11 || hubcore::rd8(b, r + 7) != 1 || hubcore::rd8(b, r + 8) != 0xA5 ||
+            hubcore::rd8(b, r + 9) != 0x5A || hubcore::rd16(b, r + 2) != 0x0001 || hubcore::rd16(b, r + 4) != 0x7FFF)
+          continue;
+        logf("NETPROBE recv %u %ld %ld", (unsigned)hubcore::rd16(b, r), (long)g_frame, depth);
+      }
+    }
+  }
+  next(c, b);
+}
+}  // namespace netprobe
 #endif
 
 #ifdef HOD_HIT_CENSUS
@@ -188,6 +239,66 @@ static bool when_boot() {
 #endif
 
 #ifdef HOD_FEATURE_BEHAVIOUR
+// Online: this machine's player's equipment and ability block, sent again after a script changed it mid-stage
+// (B-online-midstage-abilities). The game's own sender 8245F528(player) builds message type 2 (the 15 equipment words,
+// then 50 bytes from the status object's ability part, status vt+0x150: the 44 ability values as signed bytes, grants
+// included) and sends it to every remote player (82441518, dest -1); the game itself calls it only at the start
+// countdown (8247BE48) and when the menu book closes (82417208, gated by the net test 8243F6D0), so a mid-stage grant,
+// hod.modify_item or hod.equip reached the others only at the next stage. Each receiver queues it and the stage task
+// (82479998) applies it to its copy (8245F690: the equip setter per slot, an unchanged item a no-op; the block into the
+// status object; 8245B008), as at the countdown. A change marks the player; behaviour_net_resend_flush sends at the
+// player's update, at most once a second per player and not in a stage's first 2 s (the last change always goes,
+// on a later frame), and only in a net game.
+// [side effect, read in 8245B008: each receipt also scales the copy's own regen fields +0..+12 (x0.2, x0.33) again,
+//  as the countdown's send already does once; a copy's HP and MP come from its owner's snapshots]
+struct BehaviourNetResend {
+  std::atomic<uint32_t> owner{0};   // (the player; 0 a free slot)
+  std::atomic<uint32_t> gen{0};     // (the stage it belongs to: another stage's slot is free)
+  std::atomic<bool> marked{false};  // (a change waits to be sent)
+  std::atomic<uint64_t> last{0};    // (GetTickCount64 of this player's last send)
+};
+static BehaviourNetResend g_bh_net_resend[8];   // (one per local player: a mark never overwrites another's)
+static std::atomic<uint32_t> g_bh_net_stage_gen{0};   // (the stage the first flush saw, and when: no resend in a
+static std::atomic<uint64_t> g_bh_net_stage_t{0};     //  stage's first 2 s, while the countdown's own send lands)
+static BehaviourNetResend* behaviour_net_resend_slot(uint32_t p, bool make) {
+  uint32_t gen = bh::g_stage_gen.load();
+  for (auto& x : g_bh_net_resend)
+    if (x.owner.load() == p && x.gen.load() == gen) return &x;
+  if (!make) return nullptr;
+  for (auto& x : g_bh_net_resend) {
+    uint32_t v = x.owner.load();
+    if ((!v || x.gen.load() != gen) && x.owner.compare_exchange_strong(v, p)) {
+      x.gen.store(gen), x.last.store(0), x.marked.store(false);
+      return &x;
+    }
+  }
+  return nullptr;   // (more than 8 local players: none here)
+}
+static void behaviour_net_resend_mark(uint8_t* b, uint32_t p) {
+  if (!p || !hubcore::block_ok(b, p, 0x9CC) || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p)) return;
+  if (BehaviourNetResend* x = behaviour_net_resend_slot(p, true)) x->marked.store(true);
+}
+static void behaviour_net_resend_flush(void* c, uint8_t* b, uint32_t p) {
+  uint64_t now = GetTickCount64();
+  uint32_t gen = bh::g_stage_gen.load(), seen = g_bh_net_stage_gen.load();
+  if (seen != gen && g_bh_net_stage_gen.compare_exchange_strong(seen, gen)) g_bh_net_stage_t.store(now);
+  BehaviourNetResend* x = p ? behaviour_net_resend_slot(p, false) : nullptr;
+  if (!x || !x->marked.load(std::memory_order_relaxed)) return;
+  if (now - g_bh_net_stage_t.load() < 2000 || now - x->last.load() < 1000) return;   // (a later frame sends it)
+  x->marked.store(false);
+  if (!hubcore::block_ok(b, p, 0x9CC) || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || !gc::rd(b, p + 0x9C8)) return;
+  uint64_t net = 0;
+  if (!hub::call(c, b, 0x8243F6D0, nullptr, 0, &net) || !(net & 0xFF)) return;   // (offline: nothing to send)
+  x->last.store(now);
+  uint64_t a[1] = {p};
+  if (hub::call(c, b, 0x8245F528, a, 1)) {
+    static std::atomic<uint64_t> s_log{0};
+    uint64_t l = s_log.load();
+    if (now - l >= 10000 && s_log.compare_exchange_strong(l, now))
+      logf("behaviour: online: player %d's equipment and abilities sent again (type 2)",
+           (int)(int32_t)ld32(b, p + 0x938));
+  }
+}
 // The behaviour engine's game bridge (behaviour/bh_game.h): its fixed list of game functions (hub::call, with a copy of
 // the scope's context) and player fields (glyphs.h's SEH reads). Set before any hook can run (a static constructor:
 // two pointer stores, nothing else at DLL load).
@@ -218,10 +329,20 @@ static bool behaviour_equip(void* c, uint8_t* b, uint32_t p, uint32_t character,
     if (!hub::call(c, b, 0x8245A000, q, 3, &got)) return false;
     if (!(got & 0xFF)) return true;   // (refused: r3 0)
   }
+  if (slot == 14) {   // (B-proxy-equip-consumable-no-count: the menu's commit writes the save's per-character slot-14
+                      //  count byte, min(the item's count, 255), before the setter; the setter only copies that byte
+                      //  into equipment +76 for a consumable, which the item button needs non-zero. 0 on a remove)
+    uint32_t game = gc::game_object(b);
+    if (!game) return false;
+    uint32_t save = game + gc::kSaveModel;
+    uint8_t n = removing ? 0 : (uint8_t)(hubcore::rd8(b, save + gc::kSaveInventory + item) >> 4);
+    hubcore::wr8(b, save + 12984 + (character - 1), n);
+  }
   uint64_t s[3] = {eq, item, slot};
   got = 0;
   if (!hub::call(c, b, 0x8245A400, s, 3, &got)) return false;
   if (r3) *r3 = got & 0xFF;
+  behaviour_net_resend_mark(b, p);   // (online: the others' copy of p gets the new slot now, not next stage)
   return true;
 }
 // The martial-art launcher (bh::GF_MARTIAL; work/api_plans_1206/MARTIAL_LAUNCHER_PLAN.md; spec "v0.39: the martial-art
@@ -288,12 +409,15 @@ static bool behaviour_martial(void* c, uint8_t* b, const uint64_t* args, int n, 
   return true;
 }
 
-// hod.grant_item (GRANT_ITEM_PLAN.md): the game's own inventory calls on p's own seat, at p's drain.
+// hod.modify_item (GRANT_ITEM_PLAN.md): the game's own inventory calls on p's own seat, at p's drain.
 // - The count: the save byte at game +0x1018 +0x3E8 + item, >> 4 (hod.owned's read); the maximum 823C9800(item) (9;
 //   1 for type 15; 0 for types 0-2 and a consumable the game never holds).
 // - Give: the chest's give 82459050([p +0x9CC], item, n) with n = min(change, max - have) (its map insert takes n
 //   unclamped: never more than the room), which adds the stage score (100 x n; 5000 x n for type 14; 0 for type 13),
 //   the live inventory map 82459868 and the save byte through 82224B48 (bits 0 / 1: found, collected, as a chest).
+//   Neither it nor the refresh below writes equipment +76 or the save's slot-14 count byte (read 2026-12-08,
+//   B-proxy-modify-item-give-slot14): a give onto an equipped consumable leaves the item button's count as it was,
+//   exactly as the game's own chest pickup (82460F40: the same 82459050 + 8245ABE8) does.
 // - Take: the consumable's (and the shop sell's) take 82459188([p +0x9CC], item, n) with n = min(-change, have): the
 //   map entry lowered or erased, then 82224B48(save, item, -n).
 // - Then 8245ABE8([p +0x9C8]), the stats refresh (82460F40 after its give).
@@ -304,7 +428,7 @@ static bool behaviour_martial(void* c, uint8_t* b, const uint64_t* args, int n, 
 //   mirror the copies on a partial take; the game check reads them] Other characters' saved loadouts are left to the
 //   game's own stage-start repair (82459E30 / 8245A000 / 82224A50).
 // r3: 1 changed, 0 not (full, nothing to take, or a maximum of 0). This machine's player only.
-static bool behaviour_grant_item(void* c, uint8_t* b, uint32_t p, uint32_t character, uint32_t item, int32_t change,
+static bool behaviour_modify_item(void* c, uint8_t* b, uint32_t p, uint32_t character, uint32_t item, int32_t change,
                                  uint64_t* r3) {
   if (r3) *r3 = 0;
   if (!p || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || character < 1 || character > 15 || !item || item > 0x208A ||
@@ -324,6 +448,7 @@ static bool behaviour_grant_item(void* c, uint8_t* b, uint32_t p, uint32_t chara
     uint64_t a[3] = {inv, item, (uint64_t)n};
     if (!hub::call(c, b, 0x82459050, a, 3)) return false;
     hub::call(c, b, 0x8245ABE8, e, 1);
+    behaviour_net_resend_mark(b, p);
     if (r3) *r3 = 1;
     return true;
   }
@@ -332,6 +457,7 @@ static bool behaviour_grant_item(void* c, uint8_t* b, uint32_t p, uint32_t chara
   uint64_t a[3] = {inv, item, (uint64_t)n};
   if (!hub::call(c, b, 0x82459188, a, 3)) return false;
   hub::call(c, b, 0x8245ABE8, e, 1);
+  behaviour_net_resend_mark(b, p);   // (after the unequips below too: sent at p's update)
   if (r3) *r3 = 1;
   uint32_t left = (uint32_t)(hubcore::rd8(b, count_at) >> 4);   // (the game's own count after the take)
   uint32_t per_char = save + 12984 + (character - 1), slot14 = save + 0x28 + (character - 1) * 60 + 56;
@@ -407,10 +533,14 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
                                               0 /* GF_HAS_STATUS: below */, 0x8244DCA0 /* GF_CURE_STATUS */,
                                               0 /* GF_EQUIP: below */, 0 /* GF_WEAPON_BASE_ATK: below */,
                                               0 /* GF_DRAIN_HP: below */, 0 /* GF_CLEAR_SHOTS: below */,
-                                              0 /* GF_MARTIAL: below */, 0 /* GF_GRANT_ITEM: below */,
-                                              0 /* GF_HURT_SELF: below */};
+                                              0 /* GF_MARTIAL: below */, 0 /* GF_MODIFY_ITEM: below */,
+                                              0 /* GF_HURT_SELF: below */, 0x82452658 /* GF_STR_TOTAL */,
+                                              0x82451AA8 /* GF_DEF_TOTAL */, 0x822300F0 /* GF_LCK_TOTAL */,
+                                              0 /* GF_CON_TOTAL: below */, 0 /* GF_MND_TOTAL: below */};
   static_assert(bh::GF_CURE_STATUS == 13 && bh::GF_EQUIP == 14 && bh::GF_CLEAR_SHOTS == 17 && bh::GF_MARTIAL == 18 &&
-                bh::GF_GRANT_ITEM == 19 && bh::GF_HURT_SELF == 20 && bh::GF_COUNT == 21, "kFns follows GameFn");
+                bh::GF_MODIFY_ITEM == 19 && bh::GF_HURT_SELF == 20 && bh::GF_LCK_TOTAL == 23 &&
+                bh::GF_CON_TOTAL == 24 && bh::GF_MND_TOTAL == 25 && bh::GF_COUNT == 26,
+                "kFns follows GameFn");
   if (fn >= bh::GF_COUNT) return false;
   if (fn == bh::GF_MARTIAL) return behaviour_martial(c, b, args, n, r3, f1_out);
   if (fn == bh::GF_HURT_SELF) return behaviour_hurt_self(c, b, args, n, f1_in, r3);
@@ -455,8 +585,8 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
     if (r3) *r3 = cleared;
     return true;
   }
-  if (fn == bh::GF_GRANT_ITEM)
-    return n >= 4 && behaviour_grant_item(c, b, (uint32_t)args[0], (uint32_t)args[1], (uint32_t)args[2],
+  if (fn == bh::GF_MODIFY_ITEM)
+    return n >= 4 && behaviour_modify_item(c, b, (uint32_t)args[0], (uint32_t)args[1], (uint32_t)args[2],
                                           (int32_t)(uint32_t)args[3], r3);
   if (fn == bh::GF_EQUIP)
     return n >= 4 && behaviour_equip(c, b, (uint32_t)args[0], (uint32_t)args[1], (uint32_t)args[2], (uint32_t)args[3], r3);
@@ -468,6 +598,30 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
     uint64_t a[2] = {comp, args[1]};
     return hub::call(c, b, method, a, 2, r3);
   }
+  if (fn == bh::GF_CON_TOTAL || fn == bh::GF_MND_TOTAL) {
+    // (v0.60) no exe getter: the player component's base and bonus parts, each a virtual call (r3 = component -> f1),
+    //  summed as the physical DEF 82451AA8 does inline (vt+788 then vt+716 for CON; vt+792 / vt+720 for MND). The
+    //  vtable is the character DLL's own: each method read now and checked as GF_HAS_STATUS's
+    uint32_t p = n >= 1 ? (uint32_t)args[0] : 0;
+    if (!p || !(gc::rd(b, p + 8) & 2) || !f1_out) return false;
+    uint32_t comp = gc::rd(b, p + 0x924), vt = comp ? gc::rd(b, comp) : 0;
+    if (!vt) return false;
+    const uint32_t slots[2] = {fn == bh::GF_CON_TOTAL ? 788u : 792u, fn == bh::GF_CON_TOTAL ? 716u : 720u};
+    double sum = 0;
+    for (uint32_t slot : slots) {
+      uint32_t method = gc::rd(b, vt + slot);
+      if (method < 0x82000000 || method >= 0x90000000) return false;
+      uint64_t a[1] = {comp};
+      double part = 0;
+      if (!hub::call(c, b, method, a, 1, nullptr, nullptr, &part) || !std::isfinite(part)) return false;
+      sum += (double)(float)part;
+    }
+    *f1_out = (double)(float)sum;   // (fadds: a single-precision sum)
+    return true;
+  }
+  if ((fn == bh::GF_STR_TOTAL || fn == bh::GF_DEF_TOTAL || fn == bh::GF_LCK_TOTAL) &&
+      (n < 1 || !(gc::rd(b, (uint32_t)args[0] + 8) & 2)))
+    return false;   // (a player object only: the getters read its component)
   if (fn == bh::GF_CURE_STATUS && (n < 1 || !(gc::rd(b, (uint32_t)args[0] + 8) & 2))) return false;
   if ((fn == bh::GF_FLOOR_PUSH || fn == bh::GF_WALL_LEFT || fn == bh::GF_WALL_RIGHT || fn == bh::GF_CEILING_PUSH) &&
       !gc::rd(b, gc::kStageManager))
@@ -482,6 +636,7 @@ static bool behaviour_game_field(uint8_t* b, uint32_t p, int field, double* out)
     case bh::PF_HP: return s && (*out = gc::rdf(b, s + 4), true);
     case bh::PF_HP_MAX: return s && (*out = gc::max_hp(b, s), true);
     case bh::PF_MP: return s && (*out = gc::rdf(b, s + 8), true);
+    case bh::PF_MP_MAX: return s && (*out = gc::rdf(b, s + 20) + gc::rdf(b, s + 32), true);   // (v0.58)
     case bh::PF_ALIVE: return s && (*out = gc::rdf(b, s + 4) > 0 ? 1 : 0, true);
     case bh::PF_LOCAL: return *out = gc::local(b, p) ? 1 : 0, true;
     case bh::PF_NUMBER: return *out = (double)(int32_t)gc::rd(b, p + 0x938), true;
@@ -584,6 +739,47 @@ static bool behaviour_game_camera(uint8_t* b, double* r) {
   r[0] = sx / zoom, r[1] = -sy / zoom, r[2] = (sx + w) / zoom, r[3] = (h - sy) / zoom;
   double vw = r[2] - r[0], vh = r[3] - r[1];
   return vw >= 16 && vw <= 1e5 && vh >= 16 && vh <= 1e5 && std::fabs(r[0]) < 1e7 && std::fabs(r[1]) < 1e7;
+}
+// A draw's space "screen" (v0.66, bh_draw_api.h): the camera as it is now, in the owner draw (the one the game draws
+// this frame with), to make 1280x720 screen pixels world ones. A screen pixel is k = width / 1280 back buffer pixels
+// (both ways, as hod.debug's screen space); a point is put on a whole back buffer pixel, so it neither lags the scroll
+// nor lands between pixels. The shake offset (+744 / +748, back buffer pixels the projection adds) is taken off again
+// (v0.67), so a screen-space draw stays put while the view shakes, as the game's own HUD (game run 2026-12-08: the
+// legend moved with the world by up to 10 px in a shake).
+// A world draw's snap (v0.67, hod.draw's snap = true): its origin put on a whole back buffer pixel and its scale on a
+// whole number of back buffer pixels a texel, with this same camera, so a point-sampled label keeps its shape while the
+// view scrolls (game run 2026-12-08: a label's strokes widened and thinned by a pixel on alternate frames).
+struct BhScreenCam {
+  bool ok;
+  double zoom, sx, sy, k, shx, shy;
+};
+static BhScreenCam behaviour_screen_cam(uint8_t* b) {
+  BhScreenCam s = {};
+  double r[4];
+  if (!behaviour_game_camera(b, r)) return s;
+  uint32_t cam = gc::rd(b, kBhCamera);
+  s.zoom = gc::rdf(b, cam + 664), s.sx = gc::rdf(b, cam + 736), s.sy = gc::rdf(b, cam + 740);
+  s.shx = gc::rdf(b, cam + 744), s.shy = gc::rdf(b, cam + 748);
+  if (!std::isfinite(s.shx) || std::fabs(s.shx) > 4096) s.shx = 0;   // (a shake is a few pixels: anything else ignored)
+  if (!std::isfinite(s.shy) || std::fabs(s.shy) > 4096) s.shy = 0;
+  s.k = (double)(int32_t)gc::rd(b, kBhBackWidth) / 1280.0;
+  s.ok = s.k > 0 && std::isfinite(s.k);
+  return s;
+}
+// back buffer pixel px (x) / py (y) -> the world point the game's projection puts there (824731F0 and the shake)
+static double behaviour_bb_to_world_x(const BhScreenCam& s, double px) { return (px + s.sx - s.shx) / s.zoom; }
+static double behaviour_bb_to_world_y(const BhScreenCam& s, double py) { return (py - s.sy - s.shy) / s.zoom; }
+static double behaviour_screen_x(const BhScreenCam& s, double x) { return behaviour_bb_to_world_x(s, std::round(x * s.k)); }
+static double behaviour_screen_y(const BhScreenCam& s, double y) { return behaviour_bb_to_world_y(s, std::round(y * s.k)); }
+static double behaviour_snap_x(const BhScreenCam& s, double x) {
+  return behaviour_bb_to_world_x(s, std::round(x * s.zoom - s.sx + s.shx));
+}
+static double behaviour_snap_y(const BhScreenCam& s, double y) {
+  return behaviour_bb_to_world_y(s, std::round(y * s.zoom + s.sy + s.shy));
+}
+static double behaviour_snap_scale(const BhScreenCam& s, double scale) {   // (world units a texel -> whole bb pixels)
+  double n = std::round(scale * s.zoom);
+  return (n < 1 ? 1 : n) / s.zoom;
 }
 // hod.music / hod.music_now / hod.stage (music zones, 2026-12-02; static reading of v0.6.0, not yet game-checked;
 // docs/research/MUSIC_SWITCH.md). This machine's music manager M = [0x8291D9D0]: +4 its state (2 the stage's bank
@@ -710,6 +906,7 @@ static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint3
   uint32_t main = on && grid >= 0x10000 ? hubcore::rd16(b, grid + at * 2) & 0xFF : 3;
   uint32_t ov = on && lay >= 0x10000 ? hubcore::rd8(b, lay + at) : 0;
   if (op == bh::SOLID_READ) return ov ? (int)ov : (int)main;
+  if (op == bh::SOLID_ROOM) return on && grid >= 0x10000 ? (int)(hubcore::rd16(b, grid + at * 2) >> 8) : 0;
   if (lay < 0x10000) return -1;
   if (op == bh::SOLID_FILL) {
     if (!on || grid < 0x10000 || main || ov) return 0;
@@ -1660,8 +1857,7 @@ static void behaviour_enemy_sync(uint8_t* b, uint32_t obj, uint32_t standin, dou
   int role = esync::g_role.load(std::memory_order_relaxed);
   if (role == esync::ROLE_OFFLINE || !hubcore::block_ok(b, standin, 556) || !hubcore::block_ok(b, obj, 0xB4)) return;
   uint32_t id = hubcore::rd16(b, standin + 552), gen = bh::g_stage_gen.load(std::memory_order_relaxed);
-  if (!id) return;   // (0: no net id)
-  if (id >= (uint32_t)esync::kMaxId) {
+  if (!esync::id_ok(id)) {   // (0 is a real net id: a stage's first enemy; esync::id_ok)
     static volatile LONG s_said = 0;
     if (!InterlockedExchange(&s_said, 1)) logf("behaviour: enemy net id %u is above %d: not kept in step online", id, esync::kMaxId - 1);
     return;
@@ -1938,6 +2134,10 @@ static bool behaviour_game_enemy_shot(void* c, uint8_t* b, uint32_t standin, con
   gc::wr(b, at + 0x10, r.category);
   gc::wr(b, at + 0x14, r.id);
   gc::wr(b, at + 0x18, r.marker);
+  // (its argument +0x20, as the shot's own base passes it: the bone (8, 24) needs 1, the thrown bone; 0 makes a bone
+  // spawner that sends a second bone itself; the Decapiclops shot (0, 86) gets 1, its aimed eye shot, as no name says
+  // "dokugan bomb" here. hodai_vm.h shot_arg, the AI engines' rule; B-api-shot-bone-spawner)
+  gc::wr(b, at + 0x20, hodai::shot_arg((int)r.category, (int)r.id));
   gc::wrf(b, at + 0x24, gc::rdf(b, obj + 0x1F0) * (float)r.power);
   gc::wr(b, at + 0x28, r.attributes);
   gc::wrf(b, at + 0x2C, gc::rdf(b, obj + 0x1E0));
@@ -2186,8 +2386,18 @@ static bool behaviour_game_shot_field(uint8_t* b, uint32_t wrapper, int field, d
       uint32_t e = gc::entity_of(b, gc::rd(b, wrapper + 0xA4));
       return *out = e && hubcore::block_ok(b, e, 0x10) ? (double)e : 0, true;
     }
-    case bh::SF_LEVEL:   // (block_ok needs 4 bytes or more: the byte's own word)
-      return hubcore::block_ok(b, obj + 0x204, 4) ? (*out = hubcore::rd8(b, obj + 0x204), true) : false;
+    case bh::SF_LEVEL: {   // (block_ok needs 4 bytes or more: the byte's own word)
+      // The module's +0x204 is a copy: the skill factory 82487EF8 hands its level (r9) to the registry constructor
+      // 8248E1C8 as r10, which stores it at wrapper +0x9E (`stb r18,158(r31)`, also its skill-power argument), and the
+      // wrapper's per-frame push 82491D08 (bit 0x8: s92 <- wrapper +0x9E) writes it to the module at the shot's first
+      // update [code]. Until then the module reads 0 (cast_skill's return, the spawn event: B-proxy-shot-level-zero-
+      // before-update, game-seen 2026-12-07 07:23). A 0 there takes the wrapper's byte (the full constructor 8248DB90
+      // writes 0 to it, so its shots read as before); after the first push both hold the same value.
+      if (!hubcore::block_ok(b, obj + 0x204, 4)) return false;
+      uint8_t v = hubcore::rd8(b, obj + 0x204);
+      if (!v) v = hubcore::rd8(b, wrapper + 0x9E);   // (the wrapper: block_ok'd whole by behaviour_shot_obj)
+      return *out = v, true;
+    }
     case bh::SF_STRUCK: {
       uint32_t lo = gc::rd(b, wrapper + 0xB8), hi = gc::rd(b, wrapper + 0xBC), v = (lo * 0x9E3779B1u) ^ hi;
       return *out = (!lo && !hi) ? 0 : (v ? v : 1), true;
@@ -2439,6 +2649,8 @@ static struct BehaviourGameInit {
 // file or one the Mod Loader serves, else the one HoD package that holds it (loaded from its device: bh_art.h).
 static gc::Art g_bh_art[bh::kMaxSprites];
 static SRWLOCK g_bh_art_lk = SRWLOCK_INIT;   // (every use of g_bh_art and the scratch block; then an Art's own lock)
+// (held across game calls: every wait for it is bounded, srwwait.h; a timed-out draw is drawn without the mod's art)
+static srwwait::Wait g_bh_art_wait = {"behaviour-art", srwwait::kDrawMs, 0};
 static int g_bh_nart;                         // the sprites checked at boot (set once, before any hook runs)
 static std::atomic<bool> g_bh_art_on{false};  // any of them is there
 // a sprite that is not a game file: the one HoD package that holds it (bh_soundfind.h file_packages), else -1
@@ -2477,7 +2689,7 @@ static void behaviour_art_init() {
 // that is there loaded with the stage, and the engine told which ones the game has found
 static void behaviour_art_keep(void* c, uint8_t* b, uint32_t owner, double dt) {
   if (!g_bh_art_on.load(std::memory_order_relaxed) || !owner || !(gc::rd(b, owner + 8) & 2) || !(dt > 0)) return;
-  AcquireSRWLockExclusive(&g_bh_art_lk);
+  if (!srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this update's art loads skipped (the next one retries)")) return;
   uint32_t manager = gc::rd(b, gc::kResourceManager), stage = bh::g_stage_gen.load(std::memory_order_relaxed);
   for (int i = 0; i < g_bh_nart; i++) {
     gc::Art& a = g_bh_art[i];
@@ -2496,6 +2708,8 @@ struct BehaviourArtPass {
   uint32_t res[bh::kMaxSprites];   // (this pass's lookups: 0 not yet, 1 not found)
   int npal;                        // (this pass's palette_of lookups, found or not: never kept past the pass, as res)
   uint32_t pal_hash[8], pal_val[8];
+  int cam_state;                   // (screen-space draws: 0 the camera not read yet this pass, 1 read, -1 none)
+  BhScreenCam cam;
 };
 // palette_of (bh_draw_api.h): another loaded resource's palette table on a copy of the drawn resource, as the compiled
 // Nathan's effect_palette (Dana's EffectPalette): the resource copied with its palette pointer +0x24 changed, nothing
@@ -2602,6 +2816,8 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
     else behaviour_draw_unloaded(g, d.palette_of);
     row = pick.row;
   }
+  if ((d.screen || d.snap) && !p.cam_state) p.cam = behaviour_screen_cam(p.b), p.cam_state = p.cam.ok ? 1 : -1;
+  if (d.screen && p.cam_state < 0) return;   // (no camera now: a screen-space draw has nowhere to go)
   bool add = d.blend == 1;
   uint32_t list = d.list <= bh::kMaxDrawList ? d.list | (d.layer_abs ? gc::kListAbsolute : 0) : 0xFF;   // (layer: v0.47)
   auto draw = [&](float x, float y, float sx, float sy, float op, float angle, bool flip, uint32_t rgb, int16_t px,
@@ -2619,12 +2835,39 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
     else bh::body_learn(body_no, res, d.frame, r[0], r[1], r[2], r[3]);
   };
   if (d.kind == 0) {
-    uint32_t packet = draw(d.x, d.y, d.scale_x, d.scale_y, d.opacity, d.angle, d.flip != 0, d.tint & 0xFFFFFF,
+    float x = d.x, y = d.y, sx = d.scale_x, sy = d.scale_y;
+    if (d.screen) {   // (v0.66: screen pixels -> world ones now, on a whole back buffer pixel; texels per screen pixel)
+      double ws = p.cam.k / p.cam.zoom;
+      x = (float)behaviour_screen_x(p.cam, d.x), y = (float)behaviour_screen_y(p.cam, d.y);
+      sx = (float)(d.scale_x * ws), sy = (float)(d.scale_y * ws);
+    } else if (d.snap && p.cam_state > 0) {   // (v0.67: a world draw on whole back buffer pixels of the camera now)
+      x = (float)behaviour_snap_x(p.cam, d.x), y = (float)behaviour_snap_y(p.cam, d.y);
+      sx = (float)behaviour_snap_scale(p.cam, d.scale_x), sy = (float)behaviour_snap_scale(p.cam, d.scale_y);
+    }
+    if ((d.screen || (d.snap && p.cam_state > 0)) && d.angle == 0 && !d.flip) {
+      // (v0.67: the game's sprite draw takes whole world pixels (copy_draw rounds x / y), about two back buffer pixels
+      //  each, so the exact point above was lost: drawn unscaled at the rounded point, its 4 vertices (the frame's
+      //  rectangle in frame pixels, y up, as the quads' route writes them) are then scaled and moved by what the
+      //  rounding left, pivot included, so the draw lands where it was put, on whole back buffer pixels)
+      double rx = std::round((double)x), ry = std::round((double)y);
+      uint32_t packet = draw((float)rx, (float)ry, 1, 1, d.opacity, 0, false, d.tint & 0xFFFFFF, 0, 0);
+      uint32_t v = packet ? gc::rd(p.b, packet + 424) : 0;
+      if (!v || !hubcore::block_ok(p.b, v, 160)) return;
+      double dx = x - rx, dy = -(y - ry), px = d.pivot_x, py = d.pivot_y;
+      for (uint32_t i = 0; i < 4; i++) {
+        uint32_t at = v + 40 * i;
+        double vx = gc::rdf(p.b, at), vy = gc::rdf(p.b, at + 4);
+        gc::wrf(p.b, at, (float)((vx - px) * sx + dx));
+        gc::wrf(p.b, at + 4, (float)((vy + py) * sy + dy));
+      }
+      return;
+    }
+    uint32_t packet = draw(x, y, sx, sy, d.opacity, d.angle, d.flip != 0, d.tint & 0xFFFFFF,
                            (int16_t)d.pivot_x, (int16_t)d.pivot_y);
     uint32_t v = packet ? gc::rd(p.b, packet + 424) : 0;
     // (learned only from an unscaled, unrotated, unflipped draw: whether the packet's vertices carry the draw's scale
     //  is not known for sure, and a scaled first draw would teach a wrong size: game test 2026-11-29, a flat plume)
-    if (v && d.angle == 0 && !d.flip && d.scale_x == 1 && d.scale_y == 1 && d.pivot_x == 0 && d.pivot_y == 0 &&
+    if (v && !d.screen && !d.snap && d.angle == 0 && !d.flip && d.scale_x == 1 && d.scale_y == 1 && d.pivot_x == 0 && d.pivot_y == 0 &&
         hubcore::block_ok(p.b, v, 160))
       learn(v);
     return;
@@ -2634,6 +2877,13 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
   static const int kCorner[4] = {0, 3, 2, 1};   // (from the mod's TL, TR, BR, BL)
   for (uint32_t k = 0; k + 4 <= d.quad_count; k += 4) {
     const bh::QuadVert* m = q + k;
+    bh::QuadVert sq[4];
+    if (d.screen) {   // (v0.66: the quad's corners as world pixels of the camera now, each on a whole back buffer pixel)
+      for (int i = 0; i < 4; i++)
+        sq[i] = q[k + i], sq[i].x = (float)behaviour_screen_x(p.cam, q[k + i].x),
+        sq[i].y = (float)behaviour_screen_y(p.cam, q[k + i].y);
+      m = sq;
+    }
     double rx = std::round((double)m[0].x), ry = std::round((double)m[0].y);
     uint32_t packet = draw((float)rx, (float)ry, 1, 1, 1, 0, false, 0xFFFFFF, 0, 0);
     uint32_t v = packet ? gc::rd(p.b, packet + 424) : 0;
@@ -2659,7 +2909,7 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
 static void behaviour_art_pass(void* c, uint8_t* b, uint32_t player, int index, int pass) {
   BehaviourArtPass p = {c, b, gc::rd(b, player + 0x2C), index, {}, 0, {}, {}};
   if (!p.body) return;
-  AcquireSRWLockExclusive(&g_bh_art_lk);
+  if (!srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this frame's mod art pass not drawn")) return;
   bh::ev_owner_draws(index, pass, &behaviour_art_one, &p);
   ReleaseSRWLockExclusive(&g_bh_art_lk);
 }
@@ -2679,9 +2929,32 @@ static double behaviour_attack_k(uint32_t entity) {
   if (!h || kind != bh::K_PLAYER || !bh::ev_modifiers(bh::MS_ATTACK_SPEED, h, -1, &v)) return 1;
   return bh::move_attack_k(v);
 }
-// a player attacking (ATTACK_SPEED_RE.md §5.1): the attack kind ctrl+608 in 0-5 (6: none), or the busy byte ctrl+597
+// a player's module template as the movement modifiers find it, without their log lines: a native player's by its ctrl
+// vtable fingerprint (chg::base_template, cached per vtable), a host seat's clone only once charhost checked it
+// (nullptr: none)
+static const ::charhost::Template* behaviour_tmpl_quiet(uint8_t* b, uint32_t ctrl) {
+  uint32_t vt = ctrl && hubcore::block_ok(b, ctrl, 4) ? gc::rd(b, ctrl) : 0;
+  if (!vt) return nullptr;
+  int id = chg::character_id(b, ctrl);
+  if (id < 12 || id > 15) return chg::base_template(b, ctrl);
+  const ::charhost::Template* t = bh::char_seat_template(id);
+  AcquireSRWLockShared(&chg::g_lk);
+  const chg::SeatClone& sc = chg::g_seat[id - 12];
+  bool ok = t && sc.base && sc.ok && vt - t->vtable_rva == sc.base;
+  ReleaseSRWLockShared(&chg::g_lk);
+  return ok ? t : nullptr;
+}
+// a player attacking (ATTACK_SPEED_RE.md §5.1): the attack kind ctrl+608 in 0-5 (6: none), the busy byte ctrl+597, or
+// the state ctrl+572 is its template's X / Y action state (53, the co-op skeleton form's throw: ctrl+608 stays 6 there
+// and the throw is queued by time in state; B-proxy-attack-speed-state53). The template is looked up only in state 53,
+// every template's action state (test_charhost checks the table), so other frames cost no lookup
 static bool behaviour_attacking(uint8_t* b, uint32_t ctrl) {
-  return ctrl && hubcore::block_ok(b, ctrl, 612) && (gc::rd(b, ctrl + 608) <= 5 || hubcore::rd8(b, ctrl + 597) != 0);
+  if (!ctrl || !hubcore::block_ok(b, ctrl, 612)) return false;
+  if (gc::rd(b, ctrl + 608) <= 5 || hubcore::rd8(b, ctrl + 597) != 0) return true;
+  uint32_t st = gc::rd(b, ctrl + 572);
+  if (st != 53) return false;
+  const ::charhost::Template* t = behaviour_tmpl_quiet(b, ctrl);
+  return t && ::charhost::action_state(*t) == (int)st;
 }
 struct BehaviourMove {
   uint32_t ctrl = 0, body = 0;
@@ -2836,20 +3109,7 @@ static const ::charhost::Template* behaviour_move_tmpl(uint8_t* b, uint32_t ctrl
 // template's grounded list). Plain guest reads.
 static bool behaviour_player_tmpl(uint8_t* b, uint32_t player, const char* name, size_t n, double* out, int* type) {
   uint32_t ctrl = player && hubcore::block_ok(b, player, 0x928) ? gc::rd(b, player + 0x924) : 0;
-  uint32_t vt = ctrl && hubcore::block_ok(b, ctrl, 4) ? gc::rd(b, ctrl) : 0;
-  if (!vt) return false;
-  int id = chg::character_id(b, ctrl);
-  const ::charhost::Template* t = nullptr;
-  if (id < 12 || id > 15) {
-    t = chg::base_template(b, ctrl);
-  } else {
-    t = bh::char_seat_template(id);
-    AcquireSRWLockShared(&chg::g_lk);
-    const chg::SeatClone& sc = chg::g_seat[id - 12];
-    bool ok = t && sc.base && sc.ok && vt - t->vtable_rva == sc.base;
-    ReleaseSRWLockShared(&chg::g_lk);
-    if (!ok) t = nullptr;
-  }
+  const ::charhost::Template* t = behaviour_tmpl_quiet(b, ctrl);
   if (!t) return false;
   bool grounded = n == 8 && !memcmp(name, "grounded", 8);
   const ::charhost::Field* f = grounded ? ::charhost::field_named(*t, "air_mode", 8) : ::charhost::field_named(*t, name, n);
@@ -3164,7 +3424,8 @@ static void behaviour_move_before(uint8_t* b, uint32_t owner, double dt, Behavio
   if (bh::ev_modifiers(bh::MS_AIR_JUMPS, h, -1, &a)) {   //  same; a probe first, then the chain from the native count)
     int seat = -1;
     const ::charhost::Template* t = behaviour_move_tmpl(b, ctrl, bh::MS_AIR_JUMPS, &seat);
-    int own = seat >= 0 ? bh::char_air_jumps(seat) : -1;   // (a host's move.air_jumps_max: the chain starts there)
+    int own = seat >= 0 ? bh::char_air_jumps(seat, charhost_local(b, ctrl)) : -1;   // (a host's move.air_jumps_max: the
+                                                                                    //  chain starts there; a remote copy: the load's)
     if (t && t->aj_state <= 0) {
       behaviour_move_say(gc::rd(b, ctrl), bh::MS_AIR_JUMPS, "behaviour: air_jumps modifier: character %d (template %s) "
                          "has no air-jump state in its code: no effect", chg::character_id(b, ctrl), t->name);
@@ -3534,6 +3795,7 @@ static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) 
   }
   bh::ev_player_update(dt, owner, owner ? bh::owner_of_number((int32_t)ld32(b, owner + 0x938)) : -1, hp, &rd);   // (+0x938: the player number)
   behaviour_ability_keep(c, b, owner);   // (equipment abilities: after the handlers, so a grant made there sums now)
+  behaviour_net_resend_flush(c, b, owner);   // (online: a changed loadout or grant sent again, B-online-midstage-abilities)
 }
 
 // 824495E8: the player's input builder (r3 = the player object; research 2026-11-29): after it, the character's input
@@ -3559,6 +3821,7 @@ static void behaviour_input(const hub::Next& next, void* c, uint8_t* b) {
   else held &= ~mask, pressed &= ~mask, released &= ~mask;
   // (hod.input.inject after suppress, then the read as the game gets it recorded for hod.input.history)
   bool injected = bh::iinj_apply_record(p, &held, &pressed, &released);
+  bh::char_stream_input(p, held);   // (v0.68: the held buttons the game takes, a mirror = "buttons" state's word)
   // (hod.cast_skill{kind = "martial_art"}: a pending request goes in now, after the input handlers (one made there
   //  lands this frame) and right before the think's own matcher 82449A40, where a pressed command's goes; the scope
   //  above is open, the matcher's entry-89 call then finds ctrl+356 set and leaves it)
@@ -4053,6 +4316,9 @@ static void behaviour_cast(const hub::Next& next, void* c, uint8_t* b) {
       (gc::rd(b, p + 8) & 2))   // (an engine state record, bh_character.h: a remote host copy's display)
     charhost_record(c, b, p, index & 0xFFFF, (uint32_t)reg(c, 7) & 0xFF, (uint32_t)reg(c, 8) & 0xFF,
                     (uint32_t)reg(c, 9) & 0xFFFF, behaviour_f1(c));
+  if (kind == 11 && sub == 1 && p && !((uint32_t)reg(c, 9) & 0xFFFF) && ((uint32_t)reg(c, 10) & 0xFFFF) == bh::kStreamTag &&
+      (gc::rd(b, p + 8) & 2))   // (an engine stream record, v0.68: a remote host copy's frame record)
+    charhost_stream_record(b, p, index & 0xFFFF, (uint32_t)reg(c, 7) & 0xFF, (uint32_t)reg(c, 8) & 0xFF, behaviour_f1(c));
   if (kind == 11 && sub == 1 && p && !((uint32_t)reg(c, 9) & 0xFFFF) && ((uint32_t)reg(c, 10) & 0x8000) &&
       (gc::rd(b, p + 8) & 2))   // (an engine held record, request 7c: a remote host copy's held attack)
     charhost_held_record(b, p, index & 0xFFFF, (uint32_t)reg(c, 7) & 0xFF, (uint32_t)reg(c, 8) & 0xFF,
@@ -4466,15 +4732,18 @@ static void behaviour_frame_draw(const hub::Next& next, void* c, uint8_t* b) {
   // frame there).
   if (pal_of) {
     if (!mapped || !res) return next(c, b);
-    AcquireSRWLockExclusive(&g_bh_art_lk);
-    uint32_t blk = hub::block("behaviour-pal", kBhPalBlock, c, b), manager = gc::rd(b, gc::kResourceManager);
-    BehaviourArtPass pp = {c, b, sprite, -1, {}, 0, {}, {}};
-    uint32_t pv = blk && manager ? behaviour_pal_of(pp, blk, pal_of) : 0;
-    uint32_t copy = pv ? behaviour_pal_res(b, blk, res, pv, manager) : 0;
-    ReleaseSRWLockExclusive(&g_bh_art_lk);
+    uint32_t copy = 0;   // (lock timed out: no copy, as a palette not loaded yet: the mapped frame in the game's row)
+    bool got = srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this frame's palette_of drawn with the body's own palette");
+    if (got) {
+      uint32_t blk = hub::block("behaviour-pal", kBhPalBlock, c, b), manager = gc::rd(b, gc::kResourceManager);
+      BehaviourArtPass pp = {c, b, sprite, -1, {}, 0, {}, {}};
+      uint32_t pv = blk && manager ? behaviour_pal_of(pp, blk, pal_of) : 0;
+      copy = pv ? behaviour_pal_res(b, blk, res, pv, manager) : 0;
+      ReleaseSRWLockExclusive(&g_bh_art_lk);
+    }
     bh::BodyPalPick pick = bh::body_pal_pick(nf, np, pal, copy != 0);
     if (!pick.use_copy) {
-      behaviour_body_unloaded(nf);
+      if (got) behaviour_body_unloaded(nf);   // (a timeout is logged by srw_for, not as "not loaded yet")
       return next(c, b);   // (reg 4 already the mapped frame; the row is the game's own)
     }
     if (np < 0 || np > 255) behaviour_body_refused("palette", np, 256);
@@ -4738,6 +5007,7 @@ static void behaviour_ability_keep(void* c, uint8_t* b, uint32_t owner) {
   uint32_t eq = gc::rd(b, owner + 0x9C8);
   uint64_t a[1] = {eq};
   if (!eq || !hub::call(c, b, kBhEquipSum, a, 1)) return;
+  behaviour_net_resend_mark(b, owner);   // (online: the others see the grant now, not next stage)
   if (behaviour_ability_applied(owner) != sig) behaviour_ability_note(owner, sig);   // (no sum hook: once, not every frame)
 }
 // The worn-ring counters (r3 the player; the count out in r3): 823AAC68 Thief Rings and 823AAD18 Soul Eater Rings for
@@ -4933,7 +5203,7 @@ static void behaviour_menu_draw(void* c, uint8_t* b, int screen, uint32_t tmpl) 
   uint32_t used = 0;
   for (int i = 0; i < nrows; i++)
     if (rows[i].sprite >= 0 && rows[i].sprite < g_bh_nart) used |= 1u << rows[i].sprite;
-  AcquireSRWLockExclusive(&g_bh_art_lk);
+  if (!srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this frame's menu_draw sprites not drawn")) return;
   uint32_t manager = gc::rd(b, gc::kResourceManager), res[bh::kMaxSprites] = {};
   if (!manager || !gc::rd(b, gc::kResourceRegistry)) {
     static volatile LONG told;
@@ -5004,6 +5274,50 @@ static void behaviour_select_draw(const hub::Next& next, void* c, uint8_t* b) {
   next(c, b);
   behaviour_menu_draw(c, b, bh::MS_SELECT, behaviour_select_template(b, menu));   // (hod.menu_draw, after the game's)
 }
+// hod.menu_draw part 2 (spec v0.51 "menu_draw part 2"): the five footer screens and the Martial Arts page. Each is
+// a book page whose vtable (TU2 image: 821E83E8 equip, 821E839C, 821E84A8, 821E90F8, 821E9130, 821E8404 martial) holds
+// [dtor, 823D9F48, 823D8B20, update +12, +16, +20, draw +24] [data]; the UI draw pass 82417CF8 calls +20 then +24 on
+// each page slot (UI manager +800 + 8i) [code], between the frame's render-list clear (82222C08 -> 82472688, all 11
+// lists) and its submit (82472C88) [code], so a packet queued after the page's draw is drawn this frame (one queued
+// in the update, where the footer and martial hooks run, would be freed by the clear first). Each draw tests its page
+// data's (page +156) shown byte, then draws its layout 823DA700 [code]; the rows follow the same test, after it.
+// The template: the lobby UI object's sprite instance (*(*(0x8291D950)) +56: built by the sprite constructor 823D2280
+// in 823FFFE0, which sets its render list +0x78 to 10, the UI list [code]; the object comes from 824802F8 and serves
+// every lobby page through 82401300 [code]), read in the hook each frame, used only while its list is still 10.
+static uint32_t behaviour_lobby_template(uint8_t* b) {
+  uint32_t ui = gc::rd(b, 0x8291D950);
+  uint32_t obj = ui >= 0x10000 && hubcore::block_ok(b, ui, 4) ? gc::rd(b, ui) : 0;
+  uint32_t t = obj >= 0x10000 && hubcore::block_ok(b, obj + 56, 4) ? gc::rd(b, obj + 56) : 0;
+  return t >= 0x10000 && hubcore::block_ok(b, t, gc::kSpriteBytes) && gc::rd(b, t + 0x78) == 10 ? t : 0;
+}
+// The page data's shown byte each draw tests first [code: 823E7F18 +437, 823E56C8 +197, 823F3478 +205, 82432640 +429,
+// 824384D0 +429, 823EC780 +189]; 0: not a part 2 screen
+static uint32_t behaviour_page_gate(int screen) {
+  switch (screen) {
+    case bh::MS_EQUIP: return 437;
+    case bh::MS_823E6340: return 197;
+    case bh::MS_823F4090: return 205;
+    case bh::MS_82434480: return 429;
+    case bh::MS_8243A600: return 429;
+    case bh::MS_MARTIAL: return 189;
+  }
+  return 0;
+}
+static void behaviour_page_menu_draw(void* c, uint8_t* b, uint32_t page, int screen) {
+  uint32_t gate = behaviour_page_gate(screen), tmpl = 0;
+  if (gate && bh::g_mdraw_n.load(std::memory_order_relaxed) && page >= 0x10000 && hubcore::block_ok(b, page + 156, 4)) {
+    uint32_t data = gc::rd(b, page + 156);
+    if (data >= 0x10000 && hubcore::block_ok(b, data + (gate & ~3u), 4) && hubcore::rd8(b, data + gate))
+      tmpl = behaviour_lobby_template(b);
+  }
+  behaviour_menu_draw(c, b, screen, tmpl);
+}
+// The page draws (r3 the page; vtable entry 6): the game's draw, then the screen's rows
+template <uint8_t S> static void behaviour_page_draw(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t page = (uint32_t)reg(c, 3);
+  next(c, b);
+  behaviour_page_menu_draw(c, b, page, S);
+}
 // hod.menu_palette (bh_menupal.h): the palette lookup 823D7170 (sprite r3, float* r4 -> r3 the palette texture, 0
 // none; *r4 = float(float(row) * f[0x821BDD38]) * f[0x821DF924], row the byte sprite+0x55: the V coordinate of the
 // row in the 256-row palette texture), called by every sprite draw (the packet builder 823D1938 and others). After the
@@ -5061,6 +5375,30 @@ static void behaviour_select_voice(const hub::Next& next, void* c, uint8_t* b) {
     bh::ev_menu(bh::MS_SELECT_CONFIRM, id);
   }
 }
+// A host character's menu_column {as_character = base} (spec v0.50 "menu_column"; bh_character.h char_menu_as).
+// The equipment screens' icon columns (823E6958, 823EA810, 823ED418, 823F46A8, 823F47C8; screen r3) loop over the
+// display slots and draw slot 3 (Enchanted) only while one byte of their screen is set (+216, +456, +224); that byte is
+// the only character-dependent read of a column [code]: each screen sets it at its open to "the current character is
+// Soma" (823EC468: GameData+0xFC1 == 1 -> +216). Two screens' draws (823E5950, 823ECAE0) show the slot-3 name widget
+// on the same byte (cardicon.h). While the current character (GameData+0xFC1) is a host seat whose entry names
+// menu_column, the byte is (base == 1) for the call only, then put back: base 1 (Soma) draws the Enchanted slot with
+// its native icon and name, any other base leaves it out (as every base but Soma). A menu_icons row (cardicon.h, order
+// 50, inside this one) still sets the byte for its character. Base characters and seats without the key: native.
+static void behaviour_menu_column(const hub::Next& next, void* c, uint8_t* b, uint32_t flag) {
+  uint32_t screen = (uint32_t)reg(c, 3);
+  if (!bh::g_menucol_any.load(std::memory_order_relaxed) || !screen || !hubcore::block_ok(b, screen + flag, 4))
+    return next(c, b);
+  int32_t id = behaviour_equip_character(b);
+  int base = id >= bh::kFirstHostSeat && id < bh::kFirstHostSeat + bh::kMaxHostChars ? bh::char_menu_as(id) : 0;
+  if (!base) return next(c, b);
+  uint8_t old = hubcore::rd8(b, screen + flag);
+  hubcore::wr8(b, screen + flag, base == 1);
+  next(c, b);
+  hubcore::wr8(b, screen + flag, old);
+}
+static void behaviour_menu_column_216(const hub::Next& n, void* c, uint8_t* b) { behaviour_menu_column(n, c, b, 216); }
+static void behaviour_menu_column_456(const hub::Next& n, void* c, uint8_t* b) { behaviour_menu_column(n, c, b, 456); }
+static void behaviour_menu_column_224(const hub::Next& n, void* c, uint8_t* b) { behaviour_menu_column(n, c, b, 224); }
 // The voice language by name (hod.voice_language, bh_sound.h; the voice-language mod, 2026-12-05). The game has one
 // switch, the word [0x8291CB84] (0 English, 1 Japanese, set from the profile at the Character Select confirm 82411E2C,
 // the title 8247B908 and boot 822217F8); it is read where a voice is chosen: the bank queue by path 825912B8 (a path
@@ -5080,6 +5418,9 @@ static void behaviour_select_voice(const hub::Next& next, void* c, uint8_t* b) {
 // 82477D00 may copy a set language into the online profile while a call runs: one call's length).
 static SRWLOCK g_vl_lk = SRWLOCK_INIT;
 static volatile DWORD g_vl_owner;
+// (held across the game's bank queue: the outer wait is bounded, srwwait.h; on a timeout the bank is queued without the
+//  switch, in whatever language the switch says then: never skipped, a missing bank would be silence)
+static srwwait::Wait g_vl_wait = {"voice language", srwwait::kDrawMs, 0};
 static volatile LONG g_vl_slot[16];
 static const uint32_t kVlSwitch = 0x8291CB84, kVlIdTable = 0x828F5190, kVlXsbNames = 0x82105BE0;
 // The language set for the voice name at guest address `at` (-1 none); pre: its prefix length (3 "VX_", 4 "VXJ_");
@@ -5111,7 +5452,7 @@ static void vl_with_switch(const hub::Next& next, void* c, uint8_t* b, int lang,
   DWORD me = GetCurrentThreadId();
   bool outer = g_vl_owner != me;
   if (outer) {
-    AcquireSRWLockExclusive(&g_vl_lk);
+    if (!srwwait::srw_for(&g_vl_lk, false, g_vl_wait, "a bank queued without the language switch")) return next(c, b);
     g_vl_owner = me;
   }
   uint32_t old = hubcore::rd(b, kVlSwitch);
@@ -5250,6 +5591,11 @@ struct BhMartialCost {
 };
 static BhMartialCost g_bh_mcost;
 static SRWLOCK g_bh_mcost_lk = SRWLOCK_INIT;
+// (held across 823DC188 and the set-line call: every wait is bounded, srwwait.h; a timed-out frame shows the game's line.
+//  g_bh_mcost_stale: a detail call timed out after 823ED1C8 wrote the game's line, so g_bh_mcost no longer says what is
+//  shown: the next holder forgets it and writes ours again)
+static srwwait::Wait g_bh_mcost_wait = {"behaviour-mcost", srwwait::kDrawMs, 0};
+static volatile LONG g_bh_mcost_stale;
 static uint32_t behaviour_martial_cursor_item(uint8_t* b, uint32_t page) {
   if (!page || !hubcore::block_ok(b, page + 0x58, 0x80)) return 0;
   uint32_t count = gc::rd(b, page + 0xB8), cur = gc::rd(b, page + 0xB4);
@@ -5287,6 +5633,7 @@ static bool behaviour_martial_cost(void* c, uint8_t* b, uint32_t page, bool deta
   int32_t lv = -1, mp = -1;
   bool row = item && bh::menu_item_get(bh::MI_FOOTER, item, &lv, &mp) && (lv >= 0 || mp >= 0);
   BhMartialCost& last = g_bh_mcost;
+  if (InterlockedExchange(&g_bh_mcost_stale, 0)) last = {};   // (the game's line is shown: a timed-out detail call)
   if (!row) {
     if (detail) {
       if (last.page == page) last = {};
@@ -5316,7 +5663,8 @@ static void behaviour_martial_detail(const hub::Next& next, void* c, uint8_t* b)
   uint32_t page = (uint32_t)reg(c, 3);
   next(c, b);
   if (!bh::g_mitems_n.load(std::memory_order_relaxed) && !g_bh_mcost.page) return;
-  AcquireSRWLockExclusive(&g_bh_mcost_lk);
+  if (!srwwait::srw_for(&g_bh_mcost_lk, false, g_bh_mcost_wait, "the game's Martial Arts line shown this frame"))
+    return (void)InterlockedExchange(&g_bh_mcost_stale, 1);
   behaviour_martial_cost(c, b, page, true);
   ReleaseSRWLockExclusive(&g_bh_mcost_lk);
 }
@@ -5328,7 +5676,7 @@ static void behaviour_martial_update(const hub::Next& next, void* c, uint8_t* b)
   }
   next(c, b);
   if (!bh::g_mitems_n.load(std::memory_order_relaxed) && !g_bh_mcost.page) return;
-  AcquireSRWLockExclusive(&g_bh_mcost_lk);
+  if (!srwwait::srw_for(&g_bh_mcost_lk, false, g_bh_mcost_wait, "the Martial Arts line left as it is this frame")) return;
   bool restore = behaviour_martial_cost(c, b, page, false);
   ReleaseSRWLockExclusive(&g_bh_mcost_lk);
   if (restore) {
@@ -5619,6 +5967,11 @@ static void oneway_walk_check(const hub::Next& next, void* c, uint8_t* b) {
   }
 }
 
+// ---- Menace copies' player rects on an online host (lastrects.h; implied by the proxy for a start with base clones):
+// his target pick's four calls of the rect test 822ABC00 run with the copy's rects; every other call as it is
+#include "lastrects.h"
+static void menace_rects(const hub::Next& next, void* c, uint8_t* b) { lastr::hook(next, c, b); }
+
 static const hub::Spec kSpecs[] = {
 #ifdef HOD_FEATURE_BEHAVIOUR
     {"behaviour", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 5, &behaviour_player_update, "player update"},
@@ -5671,7 +6024,25 @@ static const hub::Spec kSpecs[] = {
     {"behaviour", 0x82382BA0, 0x350, 0x7C801685470CF37Dull, 5, &behaviour_ability_count<11, -1>, "heart Gold Rings (abilities)"},
     {"behaviour", 0x823E4AB0, 0x10B0, 0x66507802B263956Aull, 5, &behaviour_menu_footer, "menu footer"},
     {"behaviour", 0x82412880, 0x15E0, 0x1A1E62DAD576B48Dull, 5, &behaviour_select_draw, "Character Select draw"},
+    // (hod.menu_draw part 2: the page draws, vtable entry 6)
+    {"behaviour", 0x823E7F18, 0x420, 0x2F9FC435E7098656ull, 5, &behaviour_page_draw<bh::MS_EQUIP>, "equipment page draw"},
+    {"behaviour", 0x823E56C8, 0xD0, 0x62C69DF0C76B3A66ull, 5, &behaviour_page_draw<bh::MS_823E6340>,
+     "page draw (menu-823E6340)"},
+    {"behaviour", 0x823F3478, 0xD0, 0x15448CC7A52AC9C1ull, 5, &behaviour_page_draw<bh::MS_823F4090>,
+     "page draw (menu-823F4090)"},
+    {"behaviour", 0x82432640, 0x420, 0x06EAC071671B4D3Aull, 5, &behaviour_page_draw<bh::MS_82434480>,
+     "page draw (menu-82434480)"},
+    {"behaviour", 0x824384D0, 0x420, 0x369BAEFEE09E2CDFull, 5, &behaviour_page_draw<bh::MS_8243A600>,
+     "page draw (menu-8243A600)"},
+    {"behaviour", 0x823EC780, 0xD0, 0xBEEC89B4CCE2AD20ull, 5, &behaviour_page_draw<bh::MS_MARTIAL>, "Martial Arts page draw"},
     {"behaviour", 0x823DC320, 0x420, 0x9EF61E4D140F7DCAull, 5, &behaviour_select_voice, "select voice (host select_voice)"},
+    {"behaviour", 0x823E6958, 0x860, 0xF45038F63D5BF635ull, 5, &behaviour_menu_column_216, "menu_column"},
+    {"behaviour", 0x823E5950, 0x1E00, 0xC32B9E9474A82FA4ull, 5, &behaviour_menu_column_216, "menu_column name"},
+    {"behaviour", 0x823ECAE0, 0xF90, 0x1457117A12EC7B12ull, 5, &behaviour_menu_column_216, "menu_column name"},
+    {"behaviour", 0x823EA810, 0xB50, 0xB5E13D40F1392C5Full, 5, &behaviour_menu_column_456, "menu_column"},
+    {"behaviour", 0x823ED418, 0x8B0, 0x9E10DDBB86314B7Dull, 5, &behaviour_menu_column_216, "menu_column"},
+    {"behaviour", 0x823F46A8, 0x860, 0xD37FEE722C2F9688ull, 5, &behaviour_menu_column_224, "menu_column"},
+    {"behaviour", 0x823F47C8, 0x860, 0xC6F2B43F5B5D4EA5ull, 5, &behaviour_menu_column_224, "menu_column"},
     {"behaviour", 0x825912B8, 0x12F0, 0x941A7ECE9417E26Cull, 5, &behaviour_vl_bank_path, "bank by path (voice_language)"},
     {"behaviour", 0x825910F0, 0x850, 0xC690767EA803893Eull, 5, &behaviour_vl_bank_id, "bank by id (voice_language)"},
     {"behaviour", 0x82591818, 0x710, 0x564BC379791A2757ull, 5, &behaviour_vl_play, "play by name (voice_language)"},
@@ -5738,6 +6109,20 @@ static const hub::Spec kSpecs[] = {
      &roster::ready},
     {"roster", 0x8245C6E8, 0x1A0, 0xCA566B3C418374BFull, 55, &roster::id_lookup,
      "character id lookup (roster online: Axe Armor for a character this PC can't show)", &roster::ready},
+    // chapters (chapters.h, DLC_99_AND_HODPATCH.md §11): records of chapters 33-99 in single player, kept beside the save
+    {"chapters", 0x822251E0, 0x130, 0x1579985AB6252163ull, 50, &chapters::cleared, "chapter cleared (33-99)"},
+    {"chapters", 0x82225238, 0x1E0, 0x0B024291DDEFD235ull, 50, &chapters::unlocked, "chapter unlocked (33-99)"},
+    {"chapters", 0x82479998, 0xB210, 0x57DEC369C96F9A07ull, 60, &chapters::task, "stage task results (33-99 records)"},
+    {"chapters", 0x82593438, 0x8A0, 0x522F591CE75E277Dull, 50, &chapters::stage_start, "stage start (33-99 default music)"},
+    {"chapters", 0x82415780, 0xB00, 0x8BFDDC7664563AA3ull, 50, &chapters::panel, "score panel (33-99 records)"},
+    {"chapters", 0x8259E7B8, 0xD00, 0x2FE277DD53CA6D1Aull, 56, &chapters::save_request, "save request (chapters)"},
+    {"chapters", 0x8259CC08, 0x15E0, 0xA50FDD17E28A573Full, 56, &chapters::save_write, "save write (chapters)"},
+    {"chapters", 0x8259CF98, 0x1CC0, 0x07111B719C157D68ull, 56, &chapters::save_load, "save load (chapters)"},
+    {"chapters", 0x8247FE00, 0x9C0, 0xD281C4BDDDCA5498ull, 56, &chapters::title_made, "title made (chapters)"},
+    {"chapters", 0x824073A0, 0x1500, 0x0DE40BEA93ACB15Dull, 50, &chapters::lobby, "lobby stepping (watched)", nullptr,
+     "lobby-watch"},
+    {"chapters", 0x8240B700, 0x26F0, 0xE28DC1633F940735ull, 50, &chapters::lobby, "lobby messages (watched)", nullptr,
+     "lobby-watch"},
 #if HOD_ROSTER_PROBE
     // (the roster probe: HOD_ROSTER_PROBE="<seat> <seat>" in the environment; dev builds only)
     {"behaviour", 0x8245BFA8, 0x2290, 0x127F0D1FC18AE699ull, 50, &roster_probe::table_built,
@@ -5745,6 +6130,17 @@ static const hub::Spec kSpecs[] = {
     {"behaviour", 0x82411980, 0x38D0, 0x38A9FE3798C2E8EBull, 50, &roster_probe::select_run,
      "Character Select run (roster probe)", &roster_probe::probe_ready},
 #endif
+#endif
+#if HOD_SAVE_LOG
+    // (log-only save hooks, savelog.h: -DHOD_SAVE_LOG=1 dev builds only; order 40: around the stores' and roster's)
+    {"behaviour", 0x824172F8, 0x2330, 0xD749A4F5A30A8525ull, 40, &savelog::menu_update, "menu book update (save log)",
+     &savelog::on},
+    {"behaviour", 0x8259E7B8, 0xD00, 0x2FE277DD53CA6D1Aull, 40, &savelog::request, "save request (save log)",
+     &savelog::on},
+    {"behaviour", 0x8259CC08, 0x15E0, 0xA50FDD17E28A573Full, 40, &savelog::write_job, "save write (save log)",
+     &savelog::on},
+    {"behaviour", 0x8259CF98, 0x1CC0, 0x07111B719C157D68ull, 40, &savelog::load_job, "save load (save log)",
+     &savelog::on},
 #endif
 #ifdef HOD_THREAD_CENSUS
     {"census", 0x8244BF10, 0x3590, 0x7B211E618DEE2AC8ull, 1, &census::at<0x8244BF10>, "census incoming damage", &census::when_boot},
@@ -5763,6 +6159,10 @@ static const hub::Spec kSpecs[] = {
     {"census", 0x8244CA98, 0x1D10, 0x664AC13DAE06C0F1ull, 1, &census::at<0x8244CA98>, "census spawn event"},
     {"census", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 1, &census::at<0x8244FFF8>, "census player update"},
     {"census", 0x824476B8, 0x2F80, 0xB36FFF222A9B2629ull, 1, &census::at<0x824476B8>, "census owner draw"},
+#endif
+#ifdef HOD_NETPROBE
+    {"netprobe", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 90, &netprobe::send, "net probe send (player update)"},
+    {"netprobe", 0x824638F8, 0x6D0, 0xE338C370D2AF4E8Cull, 1, &netprobe::recv, "net probe receive (packet queue)"},
 #endif
 #ifdef HOD_HIT_CENSUS
     {"hitcensus", 0x823C4EC8, 0x9C0, 0xF1B7571623851CBDull, 11, &hitcensus::at, "hit-flags census", &hitcensus::when_boot},
@@ -5838,19 +6238,22 @@ static const hub::Spec kSpecs[] = {
     {"gimmick-tags", 0x823AEBF8, 0x5B30, 0xE243D7A787734FF2ull, 50, &hiddenwarp::draw, "warp mirror draw", &hiddenwarp::boot_tags},
     {"gimmick-tags", 0x82461BF8, 0x6F0, 0x6A8FBD997589DC29ull, 50, &hiddenwarp::prompt, "warp mirror prompt", &hiddenwarp::boot_tags},
     {"gimmick-tags", 0x825A0E88, 0x3F0, 0xE1455B417D1AC985ull, 50, &hiddenwarp::prompt_text, "button prompt text", &hiddenwarp::boot_tags},
-    {"gimmick-tags", 0x823AF7D0, 0x90, 0x1C91E909276A8C4Bull, 50, &hiddenwarp::message, "warp mirror messages (switched)", &hiddenwarp::boot_tags},
+    {"gimmick-tags", 0x823AF7D0, 0x90, 0x1C91E909276A8C4Bull, 50, &hiddenwarp::message, "warp mirror messages (switched)", &hiddenwarp::boot_tags, "switched"},
     // the engine kind boss_rules (bossrules.h, MULTI_BOSS.md §5): Target tags and required enemies by placement
     {"boss-rules", 0x8224C478, 0x13F0, 0x5FB2612296D9556Bull, 50, &bossrules::spawn, "enemy spawn (placements)", &bossrules::boot},
     {"boss-rules", 0x825950B0, 0x1C50, 0x594A5F9465CED50Aull, 50, &bossrules::stage_update, "stage update (clear)", &bossrules::boot},
     {"boss-rules", 0x82479998, 0xB210, 0x57DEC369C96F9A07ull, 50, &bossrules::hud, "HUD flow (intro tags)", &bossrules::boot},
-    {"boss-rules", 0x8238F070, 0x100, 0xDF83BD9375A8AC2Eull, 50, &bossrules::switch_params, "enemy switch parameters (groups)", &bossrules::boot},
-    {"boss-rules", 0x8238F0A8, 0xBF0, 0x07409B515ED56232ull, 50, &bossrules::switch_update, "enemy switch update (groups)", &bossrules::boot},
+    {"boss-rules", 0x8238F070, 0x100, 0xDF83BD9375A8AC2Eull, 50, &bossrules::switch_params, "enemy switch parameters (groups)", &bossrules::boot, "switch-groups"},
+    {"boss-rules", 0x8238F0A8, 0xBF0, 0x07409B515ED56232ull, 50, &bossrules::switch_update, "enemy switch update (groups)", &bossrules::boot, "switch-groups"},
+    {"boss-rules", 0x82240538, 0x1EB0, 0x3A6B90832B66D35Cull, 50, &bossrules::hp_setter, "enemy HP setter (stage boss byte)", &bossrules::boot_boss},
     // the engine kind enemy_paths (enemypaths.h, ENEMY_PATROL_PATHS.md): patrol paths while the class is idle; no rows,
     // no hook (enemypaths::boot)
     {"enemy-paths", 0x8224C478, 0x13F0, 0x5FB2612296D9556Bull, 51, &enemypaths::spawn, "enemy spawn (path placements)", &enemypaths::boot},
     {"enemy-paths", 0x82241F10, 0x1380, 0x496D7C6F2A810A84ull, 50, &enemypaths::integrate, "enemy integrate (patrol paths)", &enemypaths::boot},
     // one-way walls on the player's walk (oneway_walk_check above; implied by the proxy when the kind file has one)
     {"oneway-walls", 0x82455AD0, 0x2A70, 0xE55C2DB405AD438Aull, 50, &oneway_walk_check, "walk check (one-way walls)"},
+    // Menace copies' player rects on an online host (menace_rects above; implied with base clones)
+    {"menace-rects", 0x822ABC00, 0x7C0, 0x4FB8026099D185BAull, 50, &menace_rects, "rect test (Menace copies online)"},
 };
 
 static const hub::ThunkSpec kThunks[] = {
@@ -5870,6 +6273,7 @@ static const hub::ThunkSpec kThunks[] = {
     {"behaviour", "char_exit", &charhost_thunk_exit},       // (vt 2)
     {"behaviour", "char_command", &charhost_thunk_command},   // (the martial query's ctrl vtable word)
     {"behaviour", "char_id", &charhost_thunk_id},   // (a host seat's id word: base_id_sites, charhost.h)
+    {"behaviour", "char_voice", &charhost_thunk_voice},   // (the voice cue's ctrl vtable word: hod.mute_native_voice)
     {"behaviour", "char_setstate", &charhost_thunk_setstate},   // (setState's ctrl vtable word: `held` rules)
     {"behaviour", "char_borrow_enter", &charhost_thunk_borrow_enter},   // (a borrowed move's vtable copy: vt 0, v0.31)
     {"behaviour", "char_borrow_exit", &charhost_thunk_borrow_exit},     // (and vt 2)

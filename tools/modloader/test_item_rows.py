@@ -142,9 +142,9 @@ check(sids["speed-boots"]["kind"] == "consumable" and sids["speed-boots"]["teste
       sids["speed-boots"]["set"] == [[0x34, "u16", make_hodmods.SPEED_BOOTS_ICON_CELL]] and
       make_hodmods.SPEED_BOOTS_ICON_CELL != make_hodmods.JUMP_BOOTS_ICON_CELL,
       "the ELEF has the Speed Boots as a second consumable with its own icon cell")
-check([s["id"] for s in sm["behaviour"]["scripts"]] == ["jump-boots", "speed-boots"] and
+check([s["id"] for s in sm["behaviour"]["scripts"]] == ["jump-boots", "speed-boots", "music-zones"] and
       sm["behaviour"]["items"]["speed-boots"] == {"item": "speed-boots"},
-      "the behaviour block runs both scripts and names the speed item")
+      "the behaviour block runs both boots scripts (and the music-zones script, v11) and names the speed item")
 sfiles = make_hodmods.jump_boots_files()
 check(make_hodmods.SPEED_BOOTS_SCRIPT in sfiles and make_hodmods.SPEED_BOOTS_ICON in sfiles and
       sfiles[make_hodmods.SPEED_BOOTS_ICON][:4] == b"\x89PNG", "the speed script and icon are carried")

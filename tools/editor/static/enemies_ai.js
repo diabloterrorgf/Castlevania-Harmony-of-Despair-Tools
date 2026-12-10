@@ -222,7 +222,7 @@ function setPath(path, v) {
   const o = ks.reduce((x, k) => x[k], aiOf());
   o[last] = v;
 }
-function changed(rerender) { edit(() => {}); if (rerender) aiRender(); else aiCheckSoon(); }
+function changed(rerender) { edit(() => {}); sndNoAi(); if (rerender) aiRender(); else aiCheckSoon(); }
 function onField(ev) {
   const t = ev.target, path = t.dataset.path;
   if (!path) return;
@@ -754,7 +754,9 @@ function simLoop(now) {
     for (const ev of row[4] || []) {
       if (ev[0] !== 'shoot') continue;
       const face = (row[5] && row[5].face) || -1, ang = (ev[3] || 0) * Math.PI / 180, sp = (ev[2] || 0) * 60 * age;
-      const x = row[1] + face * (box[2] - box[0]) / 2 + face * Math.cos(ang) * sp, y = row[2] + (box[1] + box[3]) / 2 - Math.sin(ang) * sp;
+      const frm = Array.isArray(ev[4]) ? ev[4] : null;   // (`shoot ... from X, Y`: px ahead, px down of its position)
+      const x = row[1] + face * (frm ? frm[0] : (box[2] - box[0]) / 2) + face * Math.cos(ang) * sp,
+        y = row[2] + (frm ? frm[1] : (box[1] + box[3]) / 2) - Math.sin(ang) * sp;
       const glow = ctx.createRadialGradient(x, y, 0, x, y, 7);
       glow.addColorStop(0, 'rgba(255,214,120,1)'); glow.addColorStop(1, 'rgba(255,140,40,0)');
       ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();

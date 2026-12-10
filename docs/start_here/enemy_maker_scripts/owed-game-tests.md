@@ -1,5 +1,7 @@
 # Game tests owed by the Enemy Maker session (no launches until the user says so, 2026-11-14)
 
+**Frozen 2026-12-06 (to-do migration M5, `docs/research/TODO_TRACKING.md` §7): history only.** Its still-open items are rows `C-em-<n>` in `docs/research/TEST_STATUS_INDEX.md`; add new owed checks there, not here. Nothing below is deleted or updated any more.
+
 1. (clone-kit part tested 2026-12-05: bat PASS, Gaibon no box under a ceiling lower than its 72 px box, flew on through a wall meanwhile as designed; re-check with a ceiling at row 40 PASS 2026-12-05 slot 21, Dracula mode 1/2 stand PASS; Legion not run; see results) (triage 2026-12-05: STILL OWED, single PC (never run; walls-off items 151/163/169 are not this check)) Flyer walls box check: a bat/Gaibon/Legion clone turning walls on at floor level, beside a wall, under a low
    ceiling; landing with gravity on; walls off/on retry; Dracula (mode 1 and 2) standing on floors.
 2. (triage 2026-12-05: still owed, low priority (never run: the presets need DLC modules)) Official-AI presets: Medusa Head wave, Count Dracula, Merman leap, shot angles/speeds (skeleton, axe armor,

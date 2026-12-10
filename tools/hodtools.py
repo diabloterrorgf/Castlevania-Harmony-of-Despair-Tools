@@ -1,4 +1,4 @@
-"""HoD tools as one program: what the release package's launchers start (compiled into hodtools.exe with Nuitka by
+r"""HoD tools as one program: what the release package's launchers start (compiled into hodtools.exe with Nuitka by
 tools/build_exe.py; in this checkout `python tools/hodtools.py <command>` does the same).
 
   hodtools editor [--port 8765] [--no-browser]     the level editor (builds its library from the game's files first)
@@ -12,6 +12,11 @@ tools/build_exe.py; in this checkout `python tools/hodtools.py <command>` does t
   hodtools test <mod folder | file.hodmod> [-v]   the mod's behaviour scripts run offline (no game) against its
                                                    tests/*.json; --from-log <hodproxy.log> makes a test from a
                                                    hod.debug.record recording (hodlib/modtest.py has the details)
+
+  hodtools items [--type T] [--find TEXT] [--package N] [--json]   the item catalog: type, row, id, name
+  hodtools hodsense [--selftest all | --help | COMMAND ...]   Game-sense: reads the running game (players, enemies,
+                                                   hits, menus, the save) and presses a ViGEm pad, to check a mod
+                                                   without judging screenshots (docs\HODSENSE_FOR_MOD_CREATORS.md)
 
 The editor and the loader also run these themselves: editor-server, loader-server, extract-library,
 extract-portraits, extract-sprites, extract-gimmick-sprites.
@@ -42,6 +47,14 @@ def main():
     if cmd == "play":
         import play_chapter
         return _run(play_chapter.main, "play_chapter", rest)
+    if cmd in ("hodsense", "hodsense-pad"):   # (tools/hodsense: its modules sit next to this file when compiled)
+        if cmd == "hodsense-pad":
+            sys.argv = ["paddaemon"] + rest
+            import paddaemon   # noqa: F401  (a script: it plugs the pad and serves 127.0.0.1:47615 until 'quit')
+            return 0
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hodsense"))   # (checkout: the files)
+        import hodsense
+        return hodsense.main(rest)
     if cmd == "extract-library":
         import extract_library
         return _run(extract_library.main, "extract_library", rest)
@@ -60,6 +73,9 @@ def main():
     if cmd == "test":   # (follow-up B part 6: the offline runner, spec v0.20 F)
         from hodlib import modtest
         return modtest.main(rest)
+    if cmd == "items":   # (T-loader-items-dump)
+        from hodlib import itemsdump
+        return itemsdump.main(rest)
     if cmd == "use-game":
         import use_game
         return _run(lambda: use_game.main(sys.argv[1:]), "use_game", rest)   # (its main takes the arguments)

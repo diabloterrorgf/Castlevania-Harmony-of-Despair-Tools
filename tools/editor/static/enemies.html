@@ -26,7 +26,7 @@
   <button id="em-new">New enemy</button>
   <label class="btn-like" title="Add an enemy someone shared (.hodenemy)">Import…<input type="file" id="em-import" accept=".hodenemy,.zip" hidden></label>
   <button id="em-kit" class="hidden" title="Get what building cloned enemies' modules needs for the game in use (Wrexxial's release build tools), with a question before each download">Set up clone building…</button>
-  <button id="em-cleanup" title="Remove built modules that no enemy in your library, no level and no installed package uses (each one holds one of the 32 guest addresses for cloned enemies)">Clean up builds</button>
+  <button id="em-cleanup" title="Remove built modules that no enemy in your library, no level and no installed package uses (each one holds one of the 64 guest addresses for cloned enemies)">Clean up builds</button>
   <a href="/" class="small">Level editor</a>
   <a href="/music" class="small">Music packs</a>
   <a href="/hodmods" class="small">HoD Mods</a>
@@ -108,6 +108,7 @@
         <p class="muted small" id="f-snd-na" hidden>Not available for this kind of enemy (only clones with a module of their own, enemies made from scratch and copies of base-game enemies, not bosses).</p>
         <div id="f-snd-body">
           <ul id="f-snd-list" class="em-snd-list"></ul>
+          <p class="small" id="f-snd-noai" hidden>This enemy has no AI of yours, so it never plays these sounds, yet they still take sound memory in its stage. Add an AI with a <code>sound "NAME"</code> line, or delete them.</p>
           <div class="em-row">
             <label class="btn-like">Import sound…<input type="file" id="f-snd-file" accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,.wma,.opus,.aif,.aiff,audio/*" hidden></label>
             <button type="button" id="f-snd-rom" class="ghost small hidden" title="A sound of the ROM its art comes from (drawn from each player's own copy, never shared)">From the ROM…</button>

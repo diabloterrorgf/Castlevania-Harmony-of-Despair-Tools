@@ -524,6 +524,8 @@ static void test_input_trace() {
             !*trace_add(f, &nf, "nothere", 7) && !*trace_add(f, &nf, "hp", 2) && nf == 4,
         "trace: four fields (a repeat once)");
   CHECK(*trace_add(f, &nf, "int", 3) && *trace_add(f, &nf, "Bad", 3), "trace: game calls and bad names refused");
+  CHECK(*trace_add(f, &nf, "str", 3) && *trace_add(f, &nf, "lck", 3), "trace: the v0.55 stat getters are game calls too");
+  CHECK(*trace_add(f, &nf, "con", 3) && *trace_add(f, &nf, "mnd", 3) && nf == 4, "trace: v0.60 con and mnd too");
   CHECK(trace_set(&tm, 0, 0x2000, 2, f, nf), "trace: set for 2 updates");
   trace_tick(0x2000, 0);
   trace_tick(0x2000, 0);

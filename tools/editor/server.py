@@ -1232,16 +1232,7 @@ def _trim_previews(keep=40):
 
 
 def music_cues():
-    cues = set()
-    for f in glob.glob(os.path.join(glob.escape(library.GAME_DATA), "data", "sound", "BGM_*.xsb")):
-        cues.add(os.path.splitext(os.path.basename(f))[0])
-    for f in (g for d in library.official_folders() for g in glob.glob(os.path.join(glob.escape(d), "data", "sound", "bgm*_def.dat"))):
-        b = open(f, "rb").read()
-        for o in range(0, len(b) - 0x23, 0x24):
-            name = b[o + 4:o + 0x24].split(b"\0")[0].decode("ascii", "replace")
-            if name:
-                cues.add(name)
-    return sorted(cues)
+    return music.game_cues(library.GAME_DATA, library.official_folders())
 
 
 def build_index():
@@ -1331,6 +1322,8 @@ def build_index():
     index["drops"] = items.enemy_drops()
     # (the DLC enemies a custom enemy can borrow, and the base-game ones, which need the HoD proxy)
     index["custom_enemy_bases"] = customenemies.bases(library.CONTENT, basegame=True) + mod_enemy_bases()
+    from hodlib import bossbyte   # (the classes a Stage boss placement gives the boss byte: tools/hodproxy/bossbyte.h)
+    index["boss_byte_classes"] = list(bossbyte.NAMES)
     gm = game_mods()   # (the tools' own game mods: which are on; chests name the items of those on, L5)
     index["game_mods"] = {k: {"title": v["title"], "on": v["on"]} for k, v in gm.items()}
     index["collision_shapes"] = collision_shape_catalogue()   # (the Collision list's Shapes: shapes.js)

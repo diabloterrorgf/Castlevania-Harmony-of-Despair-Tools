@@ -18,8 +18,10 @@ LUCK.md: **[code]** read in the code, **[data]** read in the game's files, **[in
 - **Who sums.** `8245ABE8` runs after every equip change (the equip setter `8245A400`), item pickups (`82460F40`),
   the special state's end, and the player's setup (`8244ECE0` and its neighbour). Entering the special state calls
   `8245AD10` with an empty record. **[code]** Another machine's copy of a player gets its record from
-  `8245F690`, which fills it from signed bytes (`extsb`) and calls `8245B008` directly. That these bytes are the
-  owner's record sent over the network is **[inferred]**.
+  `8245F690`, which fills it from signed bytes (`extsb`) and calls `8245B008` directly. These bytes are the
+  owner's message type 2 (`8245F528`, ONLINE_SYNC_AND_DESYNC.md §1.2) **[code]**; the game sends it only at the
+  start countdown and when the menu book closes, so the proxy sends it again after a mid-stage grant
+  (B-online-midstage-abilities, 2026-12-08).
 - **The readers.** `82452ED0(player, id)` (0 in the special state) and the status `vt+340(id)` both return
   `stat[+404 + 4 id]` (= record `+96 +44 +4 id`), ids 0-43 (`831C4C40`). **[code]**
 

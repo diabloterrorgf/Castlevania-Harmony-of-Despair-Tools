@@ -23,8 +23,8 @@ Nothing else fixes a range; placement() models all three checks.
 In the v0.6.0 game (every module of recomps/wrexxial/HarmonyRecomp/generated: REX_IMAGE_BASE/SIZE from the
 *_init.h headers, REX_FUNC_TABLE_BASE from build.ninja) the player modules' images run 0x83000000-0x836B0000 (dllfuma
 the last, 0x83630000-0x836B0000; dllsimon 0x835A0000-0x83620000), the shot modules' images 0x83800000-0x85700000,
-the enemy clone slots (a convention of our tools) 0x86000000-0x88000000, the DLC enemies 0x88080000-0x89380000 and
-the big bosses 0x8BF00000-0x8BF80000; every module's table (with its thunk reserve) is packed by codegen into
+the enemy clone slots (a convention of our tools) 0x86000000-0x88000000 and 0x89F00000-0x8BF00000, the DLC enemies
+0x88080000-0x89380000 and the big bosses 0x8BF00000-0x8BF80000; every module's table (with its thunk reserve) is packed by codegen into
 0x8C000000-0x8F50A330 (dllsimon's at 0x8D2A0000). So the gap 0x836B0000-0x83800000 is free: the image
 0x836C0000-0x83740000 and the table right after it, 0x83740000 + (0x1BED4 + 0x10000) * 2 = 0x83797DA8 (allocated
 up to 0x837A0000, the next 64 KB), both fit (0x60000 bytes to spare before the first shot module); the module's code
@@ -117,8 +117,9 @@ V060_RANGES = (
     (0x82000000, 0x82980000, "default.xex image"),
     (0x83000000, 0x836B0000, "player module images (dllalucard .. dllfuma)"),
     (0x83800000, 0x85700000, "shot module images (dllshotregionfire .. dllshotfcdramaku)"),
-    (0x86000000, 0x88000000, "enemy clone slots (hodlib/enemyclone.py SLOT_FIRST..SLOT_LAST + SLOT_SIZE)"),
+    (0x86000000, 0x88000000, "enemy clone slots 0-31 (hodlib/enemyclone.py SLOTS)"),
     (0x88080000, 0x89380000, "DLC enemy module images (dll_fcaxe .. dll_fuhbsr)"),
+    (0x89F00000, 0x8BF00000, "enemy clone slots 32-63 (hodlib/enemyclone.py SLOTS)"),
     (0x8BF00000, 0x8BF80000, "big boss module images (dll_fcdracula, dll_psbeel, dll_region, dll_ryukotsu)"),
     (0x8C000000, 0x8F510000, "every module's indirect-call table (packed by codegen)"),
 )

@@ -277,12 +277,20 @@ function renderBoss() {
     : e.kind === 'own' ? 'Built into its module: build it again after a change. A boss needs a boss chest in the level (it appears when the boss is beaten).'
     : 'Set by the HoD proxy on this enemy only, never on the original.';
   $('f-boss').checked = boss;
-  $('f-boss-note').textContent = (boss
+  // (a base-game copy whose class is not on the boss-byte list, hodlib/bossbyte.py: the proxy writes no boss byte)
+  const caps = e.kind === 'basegame' ? bgCaps(e.base) : null, noByte = boss && !baseBoss && !!caps && caps.boss_byte === false;
+  $('f-boss-note').textContent = noByte
+    ? `The boss byte doesn't apply to ${baseName(e.base)}'s class: it is a normal enemy to the game: normal HP, and no intro, boss slot or stage clear from this setting. To make its class the stage's boss, tick Stage boss on its placement in the Level Editor).`
+    : (boss
     ? (baseBoss ? 'Like its base: the boss of the stage (beating it clears the stage). '
       : 'Made a boss: the first boss the stage creates is its boss (the intro and its Boss tag, and beating it clears the stage). ' +
         'Put it first among the bosses of the level, in a room players walk into. ')
     : (baseBoss ? 'A mini-boss: it fights like its base but is a normal enemy to the game. Beating it does not clear the stage, and a stage can have several. '
-      : e.kind === 'own' ? 'A normal enemy. ' : 'A normal enemy, like its base. ')) + how;
+      : e.kind === 'own' ? 'A normal enemy. ' : 'A normal enemy, like its base. ')) + how +
+    // (Puppet Master copies run his own code: iron maidens report to the stage's boss only, docs/research/ai_copies/puppet.md)
+    (e.kind === 'basegame' && e.base === 'puppet' ? (boss
+      ? ' In the level he needs iron maidens (Boss uses it on) on the floor about 100 px to each side of him; Check level in the Level Editor tells you.'
+      : ' Iron maidens serve only the stage\'s boss, so as a mini-boss he never gets one and stops attacking after his first iron-maiden try (3 picks in 5).') : '');
   const fl = e.kind === 'basegame' && e.base === 'fafni';
   $('f-floor-lbl').classList.toggle('hidden', !fl);
   if (fl) $('f-floor').checked = e.floor_break !== false;
@@ -367,6 +375,11 @@ async function sndInfo() {
   } catch (err) { if (tok === OWN_SND.tok) OWN_SND.error = err.message; }
   if (tok === OWN_SND.tok) renderSounds(true);
 }
+// a clone or base-game copy plays its sounds only from its AI script's `sound` lines: say so while it has none
+function sndNoAi() {
+  const e = S.cur;
+  if (e) $('f-snd-noai').hidden = !((e.sounds || []).length && e.kind !== 'own' && (!e.ai || (e.ai.mode || 'original') === 'original'));
+}
 function renderSounds(infoOnly) {
   const e = S.cur;
   if (!e) return;
@@ -374,6 +387,7 @@ function renderSounds(infoOnly) {
   $('f-snd-na').hidden = can;
   $('f-snd-body').hidden = !can;
   if (!can) return;
+  sndNoAi();
   const list = e.sounds || [];
   $('f-snd-rom').classList.toggle('hidden', !(e.kind === 'own' && e.own && e.own.rom));   // (enemies_own.js "From a ROM…")
   const sndKey = (s) => (s.rom ? 'rom:' + s.name : s.file);   // (a ROM sound {name, rom}: drawn from the player's ROM)
@@ -633,7 +647,7 @@ $('em-delete').onclick = async () => {
   const b = r.build;   // (its built modules, still in projects/enemymods: removed only when nothing uses them, and on a yes)
   if (!b) return;
   if (b.users.length) { status(`${e.name} deleted. Its built modules stay: ${b.users.slice(0, 3).join(', ')}${b.users.length > 3 ? '…' : ''} still use${b.users.length > 1 ? '' : 's'} them`); return; }
-  if (!confirm(`No level and no installed package uses ${e.name}'s built modules. Remove them too? That frees its guest address for a new cloned enemy (there are 32). This can't be undone.`)) {
+  if (!confirm(`No level and no installed package uses ${e.name}'s built modules. Remove them too? That frees its guest address for a new cloned enemy (there are 64). This can't be undone.`)) {
     status(`${e.name} deleted. Its built modules stay (Clean up builds removes them later)`); return;
   }
   try {
@@ -647,11 +661,11 @@ $('em-cleanup').onclick = async () => {
   const workMb = Math.round((r.work_bytes || 0) / 1e6);   // (build folders earlier builds left in work\enemy_modules)
   const workLine = workMb ? `Temporary files earlier module builds left behind (about ${workMb} MB) go too: they are never needed again.` : '';
   if (!r.builds.length) {
-    if (!workMb) { status(`No unused builds: every built module is used by an enemy in your library, a level or an installed package (${r.slots_used} of 32 guest addresses in use)`); return; }
-    if (!confirm(`No unused builds: every built module is in use (${r.slots_used} of 32 guest addresses in use).\n\n${workLine}\n\nRemove them?`)) return;
+    if (!workMb) { status(`No unused builds: every built module is used by an enemy in your library, a level or an installed package (${r.slots_used} of 64 guest addresses in use)`); return; }
+    if (!confirm(`No unused builds: every built module is in use (${r.slots_used} of 64 guest addresses in use).\n\n${workLine}\n\nRemove them?`)) return;
   } else {
     const list = r.builds.map((b) => `${b.name} (${b.profiles.join(', ') || 'empty'})`).join('\n');
-    if (!confirm(`These built modules are not used by any enemy in your library, any level or any installed package:\n\n${list}\n\nRemove them? That frees ${r.builds.length} guest address${r.builds.length > 1 ? 'es' : ''} (${r.slots_used} of 32 in use now). This can't be undone.` + (workLine ? `\n\n${workLine}` : ''))) return;
+    if (!confirm(`These built modules are not used by any enemy in your library, any level or any installed package:\n\n${list}\n\nRemove them? That frees ${r.builds.length} guest address${r.builds.length > 1 ? 'es' : ''} (${r.slots_used} of 64 in use now). This can't be undone.` + (workLine ? `\n\n${workLine}` : ''))) return;
   }
   try {
     const x = await post('/api/enemylib/remove_builds', { names: r.builds.map((b) => b.name), work: workMb > 0 });

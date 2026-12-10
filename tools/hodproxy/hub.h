@@ -11,7 +11,8 @@
 // How (at the proxy's first-registration hook, after Extended collision, before any guest thread runs):
 //   - each feature lists its hooks in kSpecs (guest address, the host function's size and FNV-1a 64 for Wrexxial
 //     v0.6.0, chain order, handler). A hook's host function comes from the runtime's dispatcher (GetFunction); it must
-//     lie in the exe and its prologue must be movable, else that feature is off (the others go on). Its fingerprint
+//     lie in the exe and its prologue must be movable, else that feature is off (the others go on; a hook that names
+//     a part, Spec::part, turns off only that part's hooks: "features: warning: <id>: part <p> off (why) ..."). Its fingerprint
 //     (raw, else AOB-style: hubmasks.h) is only counted when it differs: one info line "features: N of M checked game
 //     functions are compiled differently ..." (a Setup build compiles the game on each PC with that PC's compiler, so
 //     its host code differs while the game's code is the same: PLAYER_LOG_2026-12-02.md 1.7);
@@ -69,6 +70,10 @@ struct Spec {
   const char* name;
   bool (*when)() = nullptr;   // optional: asked once at boot, after the fingerprint checks; false = this one hook is
                               // not installed (its feature stays on), e.g. a draw hook for art that isn't there
+  const char* part = nullptr;   // optional: the part of its feature this hook belongs to. A part's hook that can't be
+                                // installed here (not a function of the exe, a prologue the hub does not move) turns
+                                // off that part's hooks only, not the whole feature; the feature asks part_on() and
+                                // leaves the game's own behaviour in place (B-proxy-feature-id-sharing)
 };
 
 // kMaxHooks: hooked game functions at once (2026-11-30: 64 -> 256; every spec in features.h names 64 distinct
@@ -161,6 +166,21 @@ static std::wstring data_path(const char* id) {
   std::wstring p(g_data);
   for (const char* q = id; *q; q++) p += (wchar_t)(unsigned char)*q;
   return p.insert(wcslen(g_data), L"\\");
+}
+
+// ---- parts (Spec::part): the parts boot turned off, set before any guest thread runs and fixed afterwards
+constexpr int kMaxPartsOff = 16;
+static struct {
+  const char* feature;
+  const char* part;
+} g_parts_off[kMaxPartsOff];
+static int g_nparts_off;
+// false when boot turned that part of the feature off (its hooks are not installed); true otherwise
+static bool part_on(const char* feature, const char* part) {
+  if (!feature || !part) return true;
+  for (int i = 0; i < g_nparts_off; i++)
+    if (!strcmp(g_parts_off[i].feature, feature) && !strcmp(g_parts_off[i].part, part)) return false;
+  return true;
 }
 
 // HOD_FEATURES names this feature id (comma separated, spaces around ids ignored)
@@ -577,8 +597,8 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     std::string id(p, e ? e - p : strlen(p));
     while (!id.empty() && (id.back() == ' ' || id.back() == '\t')) id.pop_back();
     while (!id.empty() && (id[0] == ' ' || id[0] == '\t')) id.erase(0, 1);
-    if (!id.empty() && id != "pad-message-box") wanted.push_back(id);   // (host-side, no hook here: padbox.h,
-    p = e ? e + 1 : p + strlen(p);                                       // installed by hodproxy.cpp)
+    if (!id.empty() && id != "pad-message-box" && id != "stage-list-99") wanted.push_back(id);   // (host-side, no
+    p = e ? e + 1 : p + strlen(p);   // hook here: padbox.h and stagelist.h, run by hodproxy.cpp)
   }
   if (wanted.empty()) return;   // (only host-side features asked for: the hub has nothing to run, nothing is logged)
   std::vector<wchar_t> data(32768);
@@ -646,22 +666,29 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
           f.ok = false;
         }
       uint8_t* host = (uint8_t*)get(disp, s.guest);
-      if (!f.ok) {
+      char hw[160] = "";   // (why this hook can't be installed here: its part off, or else its feature)
+      if (!f.ok || !part_on(f.id, s.part)) {
       } else if (!s.fn) {
         snprintf(f.why, sizeof f.why, "its hook on sub_%08X has no handler", (unsigned)s.guest);
         f.ok = false;
       } else if (!host || host < lo || host + 32 > hi || !readable(host, 32)) {   // (only what can't be hooked at all; the
         // prologue decoder reads up to ~25 bytes)
-        snprintf(f.why, sizeof f.why, "sub_%08X is not a function of the exe here", (unsigned)s.guest);
-        f.ok = false;
+        snprintf(hw, sizeof hw, "sub_%08X is not a function of the exe here", (unsigned)s.guest);
       } else if (port_of && port_of(s.guest)) {
         // (Extended collision runs this function: it checked the bytes itself; the chain ends in its port)
       } else if (!prologue_len(host, (std::min)(s.size, (uint32_t)(hi - host)))) {
-        snprintf(f.why, sizeof f.why, "sub_%08X starts with an instruction the hub does not move", (unsigned)s.guest);
-        f.ok = false;
+        snprintf(hw, sizeof hw, "sub_%08X starts with an instruction the hub does not move", (unsigned)s.guest);
       } else if (add_once(checked, s.guest) && !fingerprint_ok(host, s, hi)) {   // (counted, never blocks: the game's
         // own code decides the warnings, at the first chain call: guest_check)
         add_once(differ, s.guest);
+      }
+      if (!hw[0]) continue;
+      if (s.part && g_nparts_off < kMaxPartsOff) {   // (only that part's hooks left out; a warning the loader shows)
+        g_parts_off[g_nparts_off++] = {f.id, s.part};
+        logf("features: warning: %s: part %s off (%s): its hooks are left out, the rest of %s runs", f.id, s.part, hw, f.id);
+      } else {
+        snprintf(f.why, sizeof f.why, "%s", hw);
+        f.ok = false;
       }
     }
   }
@@ -704,6 +731,10 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
     for (auto& x : feats)
       if (s.feature && !strcmp(x.id, s.feature)) f = &x;
     if (!f || !f->ok) continue;
+    if (!part_on(s.feature, s.part)) {   // (a part turned off in 1: every hook of it left out, the ones before too)
+      skip[i] = 1;
+      continue;
+    }
     if (s.when && !s.when()) {
       skip[i] = 1;
       continue;

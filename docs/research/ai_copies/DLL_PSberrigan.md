@@ -36,3 +36,9 @@ DLL image base 0x88D00000. Offsets decimal (DLL mirror object). [seen] unless ma
 
 - Slogra spear: shot type 11, id 2 (DLC "Slogra" pack, `DLL_PSberrigan`): the far thrust's projectile. In the script
   as `# shoot "slogra spear"`.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Far thrust 0x88D126D8: (x + side * 72, y - 7) (0x88D01D1C = 72, 0x88D01D58 = 7): `from 72, -7`.

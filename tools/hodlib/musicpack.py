@@ -1121,9 +1121,17 @@ def convert(data, name="", into=None, progress=None):
     return convert_files(files, name, into, info.get("display_name"), progress)
 
 
-@_locked
 def convert_files(files, name="", into=None, display_name=None, progress=None):
-    """convert() for a pack's files already read ({path: bytes}, as read_source gives them)."""
+    """convert() for a pack's files already read ({path: bytes}, as read_source gives them). Adding `into` an existing
+    draft holds the draft lock throughout; a new pack's draft is this call's own, so other packs' saves don't wait for
+    the conversion (the previews can take minutes)."""
+    if into:
+        with _DRAFT_LOCK:
+            return _convert_files(files, name, into, display_name, progress)
+    return _convert_files(files, name, into, display_name, progress)
+
+
+def _convert_files(files, name, into, display_name, progress):
     if progress:
         progress("Checking its tracks", 0, 0)
     parsed = parse_files(files, name)
@@ -1189,12 +1197,16 @@ def _convert_into(d, parsed, written, progress=None):
         written.append(p)
         open(p, "wb").write(v)
     raw = os.path.join(_draft_dir(d["id"]), "pack.json")
-    meta = safejson.load(open(raw, encoding="utf-8"))
-    meta.update(tracks=[{k: v for k, v in t.items() if k != "banks"} for t in d["tracks"]],
-                converted_from=d.get("converted_from") or meta.get("converted_from", ""),
-                modified=time.strftime("%Y-%m-%d %H:%M:%S"))
-    _write_json(raw, meta)
-    return load_draft(d["id"])
+    with _DRAFT_LOCK:   # (a new pack is listed while it is converted: what was saved to it meanwhile stays)
+        with open(raw, encoding="utf-8") as f:
+            meta = safejson.load(f)
+        new = [{k: v for k, v in t.items() if k != "banks"} for t in d["tracks"][-n:]] if n else []
+        cues = {t["cue"].lower() for t in new}
+        meta.update(tracks=[t for t in meta.get("tracks", []) if str(t.get("cue", "")).lower() not in cues] + new,
+                    converted_from=d.get("converted_from") or meta.get("converted_from", ""),
+                    modified=time.strftime("%Y-%m-%d %H:%M:%S"))
+        _write_json(raw, meta)
+        return load_draft(d["id"])
 
 
 def draft_banks(d):

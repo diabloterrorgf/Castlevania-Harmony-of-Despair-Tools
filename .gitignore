@@ -69,3 +69,9 @@ __pycache__/
 /tools/hodproxy/tests/harness/out/
 /tools/hodproxy/tests/harness/*/out/
 /tools/hodproxy/tests/harness/__pycache__/
+# hodsense (tools/hodsense): this PC's settings, its shots and the item-name cache stay local
+/tools/hodsense/hodsense.local.json
+/tools/hodsense/shots/
+/tools/hodsense/data/item_names.json
+/tools/hodsense/runs/
+/tools/hodsense/data/selftest_overlay.png

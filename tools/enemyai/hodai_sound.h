@@ -61,6 +61,27 @@ bool code_ok(CodeIs code_is) {
   return true;
 }
 
+// `voice "VX_NAME"` (EXT 49, AI_ENGINE_SHARED_RULES.md §9): the game's sound table, 0x1683 names of 0x80 bytes
+// (sub_82591790 builds its address at 0x825917AC / 0x825917B4: lis r11,0x8211; addi r11,r11,-0x6E40). The engines
+// pass an entry's address to kPlay (82239218 -> 825993B0: a 'V' name goes through 825919B0, which copies it with
+// VX_ / VXJ_ swapped to the voice language into its own buffer): the entry is only read.
+constexpr uint32_t kSoundTable = 0x821091C0, kSoundTableN = 0x1683, kSoundTableRec = 0x80;
+template <typename CodeIs>
+bool table_ok(CodeIs code_is) {
+  return code_is(0x825917ACu, 0x3D608211u) && code_is(0x825917B4u, 0x396B91C0u);
+}
+// the entry at a starts "VX_" and ends within its 0x80 bytes (Ok: bool(uint32_t guest address, uint32_t n), readable;
+// the table is below 0xE0000000: no host offset)
+template <typename Ok>
+bool voice_entry_ok(const uint8_t* base, uint32_t a, Ok ok) {
+  if (!ok(a, kSoundTableRec)) return false;
+  const uint8_t* p = base + a;
+  if (p[0] != 'V' || p[1] != 'X' || p[2] != '_') return false;
+  for (uint32_t i = 3; i < kSoundTableRec; i++)
+    if (!p[i]) return i > 3;
+  return false;
+}
+
 inline bool tag_ok(const char* tag) {
   size_t n = strnlen(tag, kTagMax + 1);
   if (n == 0 || n > kTagMax) return false;

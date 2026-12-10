@@ -64,6 +64,7 @@ PROXY_MARK2 = b"hodkinds 2"         # (the proxy also builds v2 bodies: collisio
 PROXY_MARK3 = b"hodkinds 3"         # (... and shapes made by a cell_height pure function: "kinds 3", "pure:<id>")
 PROXY_MARK4 = b"hodkinds 4"         # (... and the one-way kinds: "kinds 4", ONE_WAY_COLLISION.md §2)
 GATES_MARK = b"hodgates 1"          # (... and "switched" mirror tags and enemy-switch groups: ENEMY_GATES.md)
+BOSS_MARK = b"hodboss 1"            # (... and Stage boss rows, boss_rules.txt "kinds 3": hodlib/bossrules.py, ANY_ENEMY_BOSS.md)
 LABELS_MARK = b"hodlabels 1"        # (... and menu_labels.txt: the equipment list's header per character, cardicon.h)
 PURE_KIND = "cell_height"
 FOLDER = "kinds"                     # HOD_FEATURE_DATA\kinds\ (a folder of its own: no mod id clashes with it)
@@ -264,6 +265,8 @@ def column_offset(mask, x, prof):
 
 # The stand-in table (§8.4; spec v0.28 B): (kind, water) -> profile -> (code at rows < 8, code at rows >= 8). The solid
 # column is today's cell_standin for the six blocks (tested in game 2026-11-22): T is 0x03 in all rows, B 0x33 below.
+# (The proxy gives T's open rows under the body the empty code instead, to every caller but the player's walk check:
+# collshapes.h cell(), B-editor-floating-quarter 2026-12-08. These tables stay the walk check's.)
 STANDINS = {
     ("solid", False): {"E": (0x00, 0x00), "F": (0x03, 0x03), "T": (0x03, 0x03), "B": (0x00, 0x33)},
     ("solid", True): {"E": (0x08, 0x08), "F": (0x0B, 0x0B), "T": (0x0B, 0x0B), "B": (0x08, 0x3B)},

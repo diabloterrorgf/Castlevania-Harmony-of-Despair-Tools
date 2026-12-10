@@ -237,7 +237,7 @@ def blocks():
                            {"id": "beam", "kind": "wasm", "file": "files/behaviour/beam.wasm", "compile": "auto"}] and
           b["data"] == [{"name": "spells", "file": "files/behaviour/spells.json"}] and b["rows"] == [(5, 300, False)] and
           b["api"] == 1 and b["families"] == ["wrexxial"], "parse_block: %r" % b)
-    bad = [("assets", {"textures": []}), ("api", 2), ("api", 0), ("api", True), ("scripts", []),
+    bad = [("assets", {"textures": [{"id": "a", "png": "files/behaviour/missing.png"}]}), ("api", 2), ("api", 0), ("api", True), ("scripts", []),
            ("scripts", [{"id": "a", "lua": "files/behaviour/rod.lua", "wasm": "files/behaviour/beam.wasm"}]),
            ("scripts", [{"id": "a"}]), ("scripts", [{"id": "A", "lua": "files/behaviour/rod.lua"}]),
            ("scripts", [{"id": "a", "lua": "files/behaviour/x.lua"}]), ("scripts", [{"id": "a", "lua": "files/rod.lua"}]),
@@ -363,7 +363,10 @@ def enemies():
     check(bt.manifest_text(1, [("w", "lua")]) == "api 1\nlua w\n", "no enemy lines without enemies")
     check(len(bt.parse_enemies([dict(plain, id="e%d" % i, slot=0x86000000 + i * 0x100000) for i in range(16)])) == 16,
           "16 enemies")
-    bad = [[dict(plain, slot=s)] for s in ("0x85F00000", "0x88000000", "0x86080000", "nope", -1, True, None, "0x1_00")] + [
+    check(bt.parse_enemies([dict(plain, slot="0x89F00000")])[0]["slot"] == 0x89F00000 and
+          bt.parse_enemies([dict(plain, slot="0x8BE00000")])[0]["slot"] == 0x8BE00000, "slots 32 and 63 are clone slots")
+    bad = [[dict(plain, slot=s)] for s in ("0x85F00000", "0x88000000", "0x86080000", "nope", -1, True, None, "0x1_00",
+                                           "0x89E00000", "0x8BF00000", "0x89F80000")] + [
         [dict(plain, id="Bad")], [dict(plain, id="x" * 41)], [dict(plain, think="over")], [dict(plain, think=None)],
         [plain, dict(plain, slot="0x86100000")], [plain, dict(plain, id="other")],
         [dict(plain, base="skeleton")], [dict(plain, options={"floor_walker": True})],
@@ -393,12 +396,8 @@ def enemies():
               "%s refusal names where it lives: %r" % (key, m))
     check("enemy_kit.enemies.DLL_ab123.stats" in msg(stats={}, module="DLL_ab123"),
           "stats with a module names that module")
-    try:
-        bt.parse_assets({"textures": []})
-        check(False, "assets.textures is refused")
-    except bt.BehaviourError as ex:
-        check("one-frame .opd" in str(ex) and "{sprite, frame}" in str(ex) and "spec v0.36" in str(ex),
-              "textures refusal says what to do: %s" % ex)
+    check(bt.parse_assets({"textures": []}) == {"sprites": [], "sounds": [], "textures": []},
+          "assets.textures is taken (spec v0.52; v0.36's refusal gone)")
     check(refused(bt.parse_enemies, [dict(plain, id="s2", touch={"status": ["curse"]})], shots=[
         {"id": "sh", "slot": "0x87A00000", "think": "beside", "touch": {"status": ["curse"]}}]),
           "touch on a shot is refused")
@@ -455,6 +454,8 @@ def enemies():
     many = lambda n, base: bt.parse_enemies([dict(plain, id="e%d" % i, slot=base + i * 0x100000) for i in range(n)])
     c = bt.enemy_clashes([("a", many(16, 0x86000000)), ("b", many(16, 0x87000000))])
     check(c == {}, "all 32 clone slots, two mods: fine")
+    c = bt.enemy_clashes([("a", many(16, 0x89F00000)), ("b", many(16, 0x8AF00000))])
+    check(c == {}, "slots 32-63 (0x89F00000-0x8BE00000), two mods: fine")
     fake = lambda mid, n: [{"id": "e%d" % i, "slot": 0x80000000 + (ord(mid) & 0x7) * 0x10000000 + i, "instead": False,
                             "options": []} for i in range(n)]   # (distinct slots for the ids a-d, the same every run: only the count matters here)
     c = bt.enemy_clashes([("a", fake("a", 16)), ("b", fake("b", 16)), ("c", fake("c", 16)), ("d", fake("d", 1))])
@@ -676,7 +677,31 @@ def assets_characters():
 
     def so(**k):
         return {"sounds": [dict({"id": "a", "bank": "data/sound/a.xsb"}, **k)]}
-    for what, v in [("textures", {"textures": []}), ("an unknown key", {"music": []}), ("a list", []),
+    tx = {"textures": [{"id": "glow", "png": "files/behaviour/glow.png"}, {"id": "dot", "png": "files/art/dot.PNG"}]}
+    got = bt.parse_assets(tx, names={"files/behaviour/glow.png", "files/art/dot.PNG"})
+    check(got["textures"] == tx["textures"], "textures: parsed in order")
+    info = {"glow": {"path": "data/opd/skill/p_tx000000.opd", "frame": 0, "w": 2, "h": 2},
+            "dot": {"path": "data/opd/skill/p_tx000000.opd", "frame": 1, "w": 2, "h": 2}}
+    check(bt.assets_data(got, info)["textures"] == info, "assets_data: the check's textures")
+    check(refused(bt.assets_data, got) and refused(bt.assets_data, got, {"glow": info["glow"]}),
+          "assets_data: textures without the check's frames are refused")
+    check("textures" not in bt.assets_data(bt.parse_assets({"sprites": []})), "assets_data: no textures key without them")
+
+    def tx1(**k):
+        return {"textures": [dict({"id": "a", "png": "files/behaviour/a.png"}, **k)]}
+    for what, v in [("a texture not in the mod", tx1()), ("a texture outside files/", tx1(png="behaviour/a.png")),
+                    ("a texture not .png", tx1(png="files/behaviour/a.bmp")), ("a texture with a bad id", tx1(id="A")),
+                    ("a texture with another key", tx1(frames=2)), ("a texture without png", {"textures": [{"id": "a"}]}),
+                    ("17 textures", {"textures": [{"id": "t%d" % i, "png": "files/behaviour/a.png"} for i in range(17)]}),
+                    ("a texture id twice", {"textures": [{"id": "a", "png": "files/behaviour/a.png"}] * 2}),
+                    ("16 sprites and textures", dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"}
+                                                                     for i in range(16)]))]:
+        check(refused(lambda x: bt.parse_assets(x, names={"files/behaviour/a.png", "behaviour/a.png",
+                                                          "files/behaviour/a.bmp"}) if what != "a texture not in the mod"
+                      else bt.parse_assets(x, names=set()), v), "assets refused: " + what)
+    check(bt.parse_assets(dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"} for i in range(15)]),
+                          names={"files/behaviour/a.png"}), "15 sprites and textures fit (one more sprite)")
+    for what, v in [("an unknown key", {"music": []}), ("a list", []),
                     ("upper case", sp(path="data/opd/A.opd")), ("no data/", sp(path="opd/a.opd")),
                     ("not .opd", sp(path="data/opd/a.dds")), ("dlc: form", sp(path="dlc:07/data/opd/a.opd")),
                     ("..", sp(path="data/opd/../a.opd")), ("//", sp(path="data//a.opd")),
@@ -963,8 +988,8 @@ def hodmod_side():
         check(False, "a mod whose tables add 65 rows is refused when read")
     except hodmod.PatchError as e:
         check("more than the proxy's 64" in str(e), "65 rows: %s" % e)
-    # hod.grant_item: a .hodmod naming a data file `items` (the Mod Loader's, read as its declared items) is refused
-    # when read; a script naming grant_item is found (the Mod Loader's notice and saves backup)
+    # hod.modify_item: a .hodmod naming a data file `items` (the Mod Loader's, read as its declared items) is refused
+    # when read; a script naming modify_item is found (the Mod Loader's notice and saves backup)
     for name in bt.LOADER_DATA:
         try:
             hodmod.Patch(hodmod.build_patch(dict(m, behaviour=dict(bh, data={name: "files/behaviour/x.json"})),
@@ -972,9 +997,14 @@ def hodmod_side():
             check(False, "a .hodmod's data file named %s is refused" % name)
         except hodmod.PatchError as e:
             check("the Mod Loader's own data file" in str(e), "a .hodmod's data file named %s: %s" % (name, e))
-    check(not bt.grants_items(p.m["behaviour"], p.files), "grants_items: a script without grant_item")
-    pg = hodmod.Patch(hodmod.build_patch(m, {"files/behaviour/rod.lua": LUA + b"\nhod.grant_item(nil, 1, 1)\n"}))
-    check(bt.grants_items(pg.m["behaviour"], pg.files), "grants_items: a script naming grant_item")
+    check(not bt.grants_items(p.m["behaviour"], p.files), "grants_items: a script without modify_item")
+    pg = hodmod.Patch(hodmod.build_patch(m, {"files/behaviour/rod.lua": LUA + b"\nhod.modify_item(nil, 1, 1)\n"}))
+    check(bt.grants_items(pg.m["behaviour"], pg.files), "grants_items: a script naming modify_item")
+    po = hodmod.Patch(hodmod.build_patch(dict(m, behaviour=dict(bh, items={"potion": {"official": 2,
+                                                                                     "kind": "consumable"}})),
+                                         {"files/behaviour/rod.lua": LUA + b"\nhod.modify_item(nil, 1, 1)\n"}))
+    check(po.m["behaviour"]["items"] == {"potion": {"official": 2, "kind": "consumable"}} and
+          bt.grants_items(po.m["behaviour"], po.files), "an official item entry reads; the grant notice applies")
     if not os.path.isfile(exe):
         print("(no dev Wrexxial game here: check() was skipped)")
         return

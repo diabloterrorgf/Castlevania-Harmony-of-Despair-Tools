@@ -1,5 +1,5 @@
 """PC games read as a ROM-art source: the player's own install of a GameMaker game (Touhou Luna Nights, Steam) or a
-Unity game (Gestalt: Steam & Cinder, Steam), docs/research/ROM_ART_RECIPES.md section 16.
+Unity game (Gestalt: Steam & Cinder, La-Mulana 2, Steam), docs/research/ROM_ART_RECIPES.md section 16.
 
 Only reads: nothing in the game's folder is changed or run, and every count, size and offset read from a file is
 checked before it is used (the files are untrusted input).
@@ -13,8 +13,12 @@ game's data, where it gives the art as frames (FRAMES below, the same for both e
                                           items, TPAG, cut out of the PNG pages of TXTR); each frame's origin is
                                           the sprite's origin
   <file>.assets/sprites/<prefix>          a Unity file's Sprite objects named <prefix><n> (n 0, 1, 2 ...: the
-                                          frames in that order), each cut out of its own texture at its rect, the
-                                          origin at its pivot
+                                          frames in that order), each cut out of its own texture at its rect (or
+                                          its Sprite Atlas's texture), the origin at its pivot; spaces in names
+                                          are written "_"
+  <file>.assets/sprites/<prefix>/<set>    the same, of one set: when sprites of the same names were cut from
+                                          several pictures (La-Mulana 2's costumes), the first 8 hex digits of
+                                          their render data key (the message refusing <prefix> lists them)
   <file>.assets/textures/<name>           a Unity Texture2D whole, one frame (icons are cut out of it by rect)
   data.win/sounds/<name>                  a GameMaker sound's RIFF WAVE as data.win holds it (SOND, AUDO; a sound
                                           played from an .ogg next to data.win is not read)
@@ -31,14 +35,23 @@ pointer list of TPAG items). TPAG: 22-byte items (u16 source x, y, w, h on the p
 bounding w, h, page). TXTR: a pointer list of pages, each pointing to its PNG (pages packed with QOI or bzip2 by
 GameMaker 2022 and later are not read).
 
-Unity (Gestalt: 2021.3.29f1): serialized files version 22 without type trees, so the class layouts here are 2021.3's
-(another Unity version is refused). Texture2D (class 28): name, fallback format, the flags, width, height, size,
-mips stripped, format, mip count, readable and streaming flags, mip priority, image count, dimension, the sampler,
-lightmap format, colour space, platform blob, image data, then the stream data (u64 offset, u32 size, the .resS
-file's name next to the .assets). Formats read: Alpha8 (1), RGB24 (3), RGBA32 (4), ARGB32 (5), DXT1 (10), DXT5
+Unity (Gestalt: 2021.3.29f1, serialized file version 22; La-Mulana 2: 2017.2.2f1, version 17), without type trees,
+so the class layouts here are those two versions' (another Unity version is refused). Version 17's header is u32
+metadata size, file size, version, data offset and the endianness, the metadata from byte 20, its objects' offsets
+u32; version 22's has u64 sizes and the metadata from byte 48. Texture2D (class 28): name, (2021.3: fallback format,
+two flags), width, height, size, (2021.3: mips stripped), format, mip count, flags (2021.3: four, then mip priority;
+2017.2: one), image count, dimension, the sampler, lightmap format, colour space, (2021.3: platform blob), image
+data, then the stream data (offset, u64 in 2021.3 and u32 in 2017.2, u32 size, the .resS file's name next to the
+.assets; only the top mip is read). Formats read: Alpha8 (1), RGB24 (3), RGBA32 (4), ARGB32 (5), DXT1 (10), DXT5
 (12); rows are stored bottom up. Sprite (class 213): name, rect, offset, border, pixels to units, pivot, extrude,
-is polygon, the render data key, atlas tags, the sprite atlas, then the render data's texture. Sprites packed in a
-Sprite Atlas or rotated are not read.
+is polygon, the render data key, atlas tags, the sprite atlas, then the render data (texture, alpha texture,
+(2021.3: secondary textures), sub-meshes (48 bytes; 2017.2: 44), the u16 index buffer, the vertex data ((2017.2:
+current channels), vertex count, channels, bytes), (2021.3: bind poses)), texture rect, its offset, atlas rect
+offset, settings. A sprite in a SpriteAtlas (class 687078895: name, packed sprites, their names, then the render data
+map: the sprite's key -> texture, alpha texture, texture rect, its offset in the sprite's rect, atlas rect offset, uv
+transform, downscale, settings, (2021.3: secondary textures)) is cut from the atlas's texture at that rect and put at
+that offset in a frame of its rect's size; packed tight, only the pixels whose centres its mesh's triangles cover are
+kept (another sprite may lie in its rect). Rotated sprites, and sprites packed without an atlas, are not read.
 
 FRAMES (what read_file gives for a path into the game's data; the same bytes every time for the same game files):
 b"HODFRM1\\0", u32 header size, the header (JSON: {"frames": [{"name", "w", "h", "ox", "oy"}]}: each frame's size
@@ -64,11 +77,17 @@ MAX_LIST = 100000
 MAX_NAME = 256
 PATH_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}(/[A-Za-z0-9_.\-]{1,64}){0,15}\Z")
 MAGIC = b"HODFRM1\0"
-UNITY_VERSIONS = ("2021.3.",)
+SET_RE = re.compile(r"[0-9a-f]{8}\Z")   # (a set of Unity sprites: their render data key's first 8 hex digits)
+# (the Unity versions read: serialized file version -> the Unity version's start; the class layouts below are these
+# versions'. 2017.2: La-Mulana 2; 2021.3: Gestalt)
+UNITY_VERSIONS = {17: "2017.2.", 22: "2021.3."}
+MAX_ASSETS = 128 << 20       # (a Unity .assets file, read whole: La-Mulana 2's resources.assets is 88 MB)
+ATLAS_CLASS = 687078895      # (SpriteAtlas)
 TEXTURE_FORMATS = {1: "Alpha8", 3: "RGB24", 4: "RGBA32", 5: "ARGB32", 10: "DXT1", 12: "DXT5"}
-# (the programs this reader knows by name, for the loader's message; any other GameMaker or Unity 2021.3 game's
-# folder reads the same way)
-GAMES = {"touhou_luna_nights.exe": "Touhou Luna Nights (Steam)", "gestalt.exe": "Gestalt: Steam & Cinder (Steam)"}
+# (the programs this reader knows by name, for the loader's message; any other GameMaker game's, or Unity 2017.2 or
+# 2021.3 game's, folder reads the same way)
+GAMES = {"touhou_luna_nights.exe": "Touhou Luna Nights (Steam)", "gestalt.exe": "Gestalt: Steam & Cinder (Steam)",
+         "lamulana2.exe": "La-Mulana 2 (Steam)"}
 ORIGINS = ("game", "bottom-center", "center", "top-left")
 
 
@@ -338,6 +357,75 @@ def _dxt(data, w, h, alpha):
     return bytes(out)
 
 
+# (a vertex channel's format -> bytes of one of its values: 2017.2's and 2021.3's lists)
+_VERTEX_SIZES = {17: {0: 4, 1: 2, 2: 1, 3: 1, 4: 4},
+                 22: {0: 4, 1: 2, 2: 1, 3: 1, 4: 2, 5: 2, 6: 1, 7: 1, 8: 2, 9: 2, 10: 4, 11: 4}}
+
+
+def _sprite_mesh(index, nv, channels, vdata, ppu, s, new, what):
+    """A Sprite's triangles in its rect, in pixels from its bottom left: [(x0, y0, x1, y1, x2, y2)]. Its positions
+    are channel 0 (float x, y, z in units from the pivot); the streams follow each other, each aligned to 16."""
+    sizes = _VERTEX_SIZES[22 if new else 17]
+    _need(channels and nv >= 3 and len(index) >= 6, "%s: its mesh is empty" % what)
+    _need(nv <= 65536 and len(index) // 2 <= 3 * MAX_LIST and 0 < ppu < 1e6, "%s: its mesh is damaged" % what)
+    ch = [(c[0], c[1], c[2], c[3] & 15) for c in channels]
+    _need(ch[0][2] == 0 and ch[0][3] >= 2 and all(c[2] in sizes for c in ch if c[3]), "%s: its mesh's vertices are "
+          "not read" % what)
+    strides = {}
+    for st, off, fmt, dim in ch:
+        if dim:
+            strides[st] = strides.get(st, 0) + sizes[fmt] * dim
+    start = sum((strides[k] * nv + 15) & ~15 for k in strides if k < ch[0][0])
+    stride = strides[ch[0][0]]
+    _need(ch[0][1] + 8 <= stride and start + stride * nv <= len(vdata), "%s: its mesh's vertices are damaged" % what)
+    w, h = s["rect"][2], s["rect"][3]
+    bx, by = s["pivot"][0] * w, s["pivot"][1] * h
+    pos = []
+    for i in range(nv):
+        x, y = struct.unpack_from("<ff", vdata, start + i * stride + ch[0][1])
+        pos.append((x * ppu + bx, y * ppu + by))
+    _need(all(-1e6 < v < 1e6 for p in pos for v in p), "%s: its mesh's vertices are damaged" % what)
+    ids = struct.unpack("<%dH" % (len(index) // 2), index[:len(index) // 2 * 2])
+    _need(all(i < nv for i in ids), "%s: its mesh's triangles are damaged" % what)
+    return [pos[ids[k]] + pos[ids[k + 1]] + pos[ids[k + 2]] for k in range(0, len(ids) - 2, 3)]
+
+
+def _mesh_mask(pix, w, h, mesh):
+    """pix (RGBA, top down, w x h) with every pixel whose centre is outside the triangles cleared."""
+    keep = bytearray(w * h)
+    work = sum(max(0, min(w, int(max(t[0::2])) + 1) - max(0, int(min(t[0::2])))) *
+               max(0, min(h, int(max(t[1::2])) + 1) - max(0, int(min(t[1::2])))) for t in mesh)
+    _need(work <= min(8 * w * h + 65536, 16 << 20), "a sprite's mesh is damaged (its triangles cover its rect %d "
+          "times over)" % (work // max(1, w * h)))
+    for x0, y0, x1, y1, x2, y2 in mesh:
+        d = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(d) < 1e-9:
+            continue
+        for py in range(max(0, int(min(y0, y1, y2))), min(h, int(max(y0, y1, y2)) + 1)):
+            cy = py + 0.5
+            for px in range(max(0, int(min(x0, x1, x2))), min(w, int(max(x0, x1, x2)) + 1)):
+                cx = px + 0.5
+                a = ((y1 - y2) * (cx - x2) + (x2 - x1) * (cy - y2)) / d
+                b = ((y2 - y0) * (cx - x2) + (x0 - x2) * (cy - y2)) / d
+                if a >= -1e-4 and b >= -1e-4 and 1 - a - b >= -1e-4:
+                    keep[(h - 1 - py) * w + px] = 1
+    out = bytearray(pix)
+    for i, k in enumerate(keep):
+        if not k:
+            out[4 * i:4 * i + 4] = b"\0\0\0\0"
+    return bytes(out)
+
+
+def _top_mip(fmt, w, h):
+    """The bytes of a texture's top mip in a format read (None for another format)."""
+    bpp = {1: 1, 3: 3, 4: 4, 5: 4}.get(fmt)
+    if bpp:
+        return w * h * bpp
+    if fmt in (10, 12):
+        return ((w + 3) // 4) * ((h + 3) // 4) * (8 if fmt == 10 else 16)
+    return None
+
+
 def _texture_rgba(fmt, w, h, data, what):
     """A texture's top mip as RGBA bytes, top down (Unity stores rows bottom up)."""
     _need(fmt in TEXTURE_FORMATS, "%s: texture format %d is not read (%s)" % (
@@ -360,24 +448,32 @@ def _texture_rgba(fmt, w, h, data, what):
 
 
 class UnityFile:
-    """A Unity serialized file (.assets, bytes) of 2021.3 without type trees: its Texture2D and Sprite objects.
-    resource(name, offset, size) -> bytes of a stream file next to it (the .resS)."""
+    """A Unity serialized file (.assets, bytes) of 2017.2 (version 17) or 2021.3 (version 22) without type trees:
+    its Texture2D, Sprite and AudioClip objects. resource(name, offset, size) -> bytes of a stream file next to it
+    (the .resS, the .resource)."""
 
     def __init__(self, data, what, resource):
         self.d, self.what, self.resource = data, what, resource
         _need(len(data) >= 48, "%s is not a Unity file" % what)
         ver = struct.unpack_from(">I", data, 8)[0]
-        _need(ver == 22, "%s: Unity serialized file version %d is not read (22: Unity 2020 to 2022)" % (what, ver))
+        _need(ver in UNITY_VERSIONS, "%s: Unity serialized file version %d is not read (%s)" % (
+            what, ver, ", ".join("%d: Unity %sx" % kv for kv in sorted(UNITY_VERSIONS.items()))))
         _need(data[16] == 0, "%s: a big-endian Unity file is not read" % what)
-        meta, size, start = struct.unpack_from(">IQQ", data, 20)
-        _need(size == len(data) and start <= len(data) and 48 + meta <= len(data), "%s: damaged (its size)" % what)
-        r = _R(data, 48, what, 48 + meta)
+        self.v = ver
+        if ver >= 22:   # (header: u32 x2, version, u32, endianness, 3 bytes, u32 metadata size, u64 file size, u64
+            meta, size, start = struct.unpack_from(">IQQ", data, 20)   # data offset, u64; metadata from 48)
+            head = 48
+        else:           # (header: u32 metadata size, file size, version, data offset, endianness, 3 bytes; from 20)
+            meta, size, _v, start = struct.unpack_from(">IIII", data, 0)
+            head = 20
+        _need(size == len(data) and start <= len(data) and head + meta <= len(data), "%s: damaged (its size)" % what)
+        r = _R(data, head, what, head + meta)
         e = self.d.find(b"\0", r.i, r.i + 64)
         _need(e > 0, "%s: damaged (no Unity version)" % what)
         self.unity = data[r.i:e].decode("ascii", "replace")
         r.i = e + 1
-        _need(self.unity.startswith(UNITY_VERSIONS), "%s: Unity %s; this reader knows Unity %s's layouts" % (
-            what, self.unity, ", ".join(v + "x" for v in UNITY_VERSIONS)))
+        _need(self.unity.startswith(UNITY_VERSIONS[ver]), "%s: Unity %s; this reader knows Unity %s's layouts" % (
+            what, self.unity, ", ".join(v + "x" for _k, v in sorted(UNITY_VERSIONS.items()))))
         r.u("I")
         _need(r.u("B") == 0, "%s: a file with type trees is not read" % what)
         types = []
@@ -389,47 +485,96 @@ class UnityFile:
         self.objects = []
         for _ in range(r.count(MAX_OBJECTS)):
             r.align()
-            pid, at, n, ti = r.u("qQIi")
+            pid, at, n, ti = r.u("qQIi" if ver >= 22 else "qIIi")
             _need(0 <= ti < len(types) and start + at + n <= len(data), "%s: damaged object table" % what)
             self.objects.append((pid, start + at, n, types[ti]))
         self._by_id = {o[0]: o for o in self.objects}
+        self._atlases = {}
 
     def _name(self, o):
         r = _R(self.d, o[1], self.what, o[1] + o[2])
         return r.string()
 
     def named(self, cls):
-        """{name: [objects]} of a class (28 Texture2D, 213 Sprite)."""
+        """{name: [objects]} of a class (28 Texture2D, 213 Sprite), spaces in the names written "_" (a path cannot
+        hold a space)."""
         out = {}
         for o in self.objects:
             if o[3] == cls:
-                out.setdefault(self._name(o), []).append(o)
+                out.setdefault(self._name(o).replace(" ", "_"), []).append(o)
         return out
+
+    def _key(self, o):
+        """A Sprite's render data key (24 bytes: its source picture's GUID and the sprite's id there)."""
+        r = _R(self.d, o[1], self.what, o[1] + o[2])
+        r.string()
+        r.take(57)    # (rect, offset, border, pixels to units, pivot, extrude, is polygon)
+        r.align()
+        return r.take(24)
+
+    def _atlas(self, pid):
+        """A SpriteAtlas's render data: {sprite's render data key: (texture file, texture id, texture rect (x, y, w, h:
+        y from the bottom), texture rect offset (x, y in the sprite's rect, from its bottom left), settings)}."""
+        if pid not in self._atlases:
+            o = self._by_id[pid]
+            r = _R(self.d, o[1], "%s sprite atlas" % self.what, o[1] + o[2])
+            r.string()
+            r.take(12 * r.count(MAX_LIST, 12))   # (packed sprites)
+            for _ in range(r.count(MAX_LIST)):   # (their names)
+                r.string()
+            m = {}
+            for _ in range(r.count(MAX_LIST, 104)):
+                key = r.take(24)
+                tf, tid = r.u("iq")
+                r.u("iq")                        # (alpha texture)
+                rect, off = r.u("ffff"), r.u("ff")
+                r.u("ff")                        # (atlas rect offset)
+                r.u("ffff")                      # (uv transform)
+                r.u("f")                         # (downscale)
+                settings = r.u("I")
+                if self.v >= 22:
+                    for _ in range(r.count(64)):     # (secondary textures: 2021.3)
+                        r.u("iq")
+                        r.string()
+                m[key] = (tf, tid, rect, off, settings)
+            self._atlases = {pid: m}   # (one atlas held at once)
+        return self._atlases[pid]
 
     def texture(self, o):
         """(w, h, rgba top down) of a Texture2D object."""
         what = "%s texture %s" % (self.what, self._name(o))
         r = _R(self.d, o[1], what, o[1] + o[2])
         r.string()
-        r.u("i")
-        r.u("BB")
-        r.align()
-        w, h, _size, _strip, fmt, _mips = r.u("iiiiii")
+        if self.v >= 22:   # (2021.3: fallback format, two flags; mips stripped)
+            r.u("i")
+            r.u("BB")
+            r.align()
+            w, h, _size, _strip, fmt, _mips = r.u("iiiiii")
+        else:              # (2017.2: neither)
+            w, h, _size, fmt, _mips = r.u("iiiii")
         _need(1 <= w <= MAX_SIDE and 1 <= h <= MAX_SIDE and w * h <= MAX_PIXELS, "%s is %dx%d: over %d a side" % (
             what, w, h, MAX_SIDE))
-        r.u("BBBB")
-        r.align()
-        r.u("iiiiifiiiii")
-        r.take(r.count(MAX_FILE))
-        r.align()
+        if self.v >= 22:   # (four flags; mip priority, image count, dimension, the sampler, lightmap format, colour
+            r.u("BBBB")    # space; the platform blob)
+            r.align()
+            r.u("iiiiifiiiii")
+            r.take(r.count(MAX_FILE))
+            r.align()
+        else:              # (readable; image count, dimension, the sampler, lightmap format, colour space)
+            r.u("B")
+            r.align()
+            r.u("iiiifiiiii")
         n = r.count(MAX_FILE)
         inline = r.take(n)
         r.align()
-        off, size = r.u("QI")
+        off, size = r.u("QI" if self.v >= 22 else "II")
         path = r.string()
         if size:
             _need(not inline and re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}\.resS?", path or ""), "%s: its pixels are in %r, "
                   "which this reader does not open" % (what, path))
+            top = _top_mip(fmt, w, h)   # (only the top mip is read: the mips after it are not used)
+            if top:
+                size = min(size, top)
             _need(size <= MAX_FILE, "%s: over %d MB" % (what, MAX_FILE >> 20))
             data = self.resource(path, off, size)
         else:
@@ -437,7 +582,9 @@ class UnityFile:
         return w, h, _texture_rgba(fmt, w, h, data, what)
 
     def sprite(self, o):
-        """{name, rect (x, y, w, h: y from the bottom), pivot (x, y: 0-1, y up), texture (an object here)}."""
+        """{name, rect (x, y, w, h: y from the bottom), pivot (x, y: 0-1, y up), texture (an object here)}; a sprite
+        packed in a Sprite Atlas also atlas_rect and atlas_offset (atlas_rect in the texture, atlas_offset in the
+        rect) and, packed tight, mesh (its triangles in the rect, pixels from its bottom left)."""
         what = "%s sprite" % self.what
         r = _R(self.d, o[1], what, o[1] + o[2])
         s = {"name": r.string()}
@@ -445,48 +592,81 @@ class UnityFile:
         s["rect"] = r.u("ffff")
         r.u("ff")
         r.u("ffff")
-        r.u("f")
+        ppu = r.u("f")
         s["pivot"] = r.u("ff")
         r.u("I")
         r.u("B")
         r.align()
-        r.take(24)                       # (the render data key)
+        s["key"] = r.take(24)            # (the render data key)
         for _ in range(r.count(1024)):   # (atlas tags)
             r.string()
         atlas_file, atlas = r.u("iq")
-        _need(atlas == 0, "%s is in a Sprite Atlas: not read" % what)
-        tf, tid = r.u("iq")
-        _need(tf == 0 and tid in self._by_id and self._by_id[tid][3] == 28, "%s: its texture is in another file: "
-              "not read" % what)
-        s["texture"] = self._by_id[tid]
+        packed = 0
+        if atlas:   # (packed in a Sprite Atlas: the atlas holds its texture and where it is in it)
+            _need(atlas_file == 0 and atlas in self._by_id and self._by_id[atlas][3] == ATLAS_CLASS, "%s: its "
+                  "Sprite Atlas is in another file: not read" % what)
+            d = self._atlas(atlas).get(s["key"])
+            _need(d, "%s: its Sprite Atlas has no picture of it" % what)
+            tf, tid, s["atlas_rect"], s["atlas_offset"], packed = d
+            _need(tf == 0 and tid in self._by_id and self._by_id[tid][3] == 28, "%s: its atlas texture is in "
+                  "another file: not read" % what)
+            _need(not (packed >> 2) & 15, "%s is rotated in its Sprite Atlas: not read" % what)
+            s["texture"] = self._by_id[tid]
+            r.u("iq")                    # (its own texture: the atlas's)
+        else:
+            tf, tid = r.u("iq")
+            _need(tf == 0 and tid in self._by_id and self._by_id[tid][3] == 28, "%s: its texture is in another "
+                  "file: not read" % what)
+            s["texture"] = self._by_id[tid]
         r.u("iq")                        # (alpha texture)
-        for _ in range(r.count(64)):     # (secondary textures)
-            r.u("iq")
-            r.string()
-        r.take(48 * r.count(MAX_LIST, 48))   # (sub-meshes)
-        r.take(r.count(MAX_FILE))            # (index buffer)
+        new = self.v >= 22
+        if new:
+            for _ in range(r.count(64)):     # (secondary textures: 2021.3)
+                r.u("iq")
+                r.string()
+        sub = 48 if new else 44              # (2017.2's sub-meshes have no base vertex)
+        r.take(sub * r.count(MAX_LIST, sub))   # (sub-meshes)
+        index = r.take(r.count(MAX_FILE))    # (index buffer: u16)
         r.align()
-        r.u("I")
-        r.take(4 * r.count(64, 4))           # (vertex channels)
-        r.take(r.count(MAX_FILE))            # (vertex data)
+        nv = r.u("I") if new else r.u("II")[1]   # (vertex count; 2017.2: the current channels first)
+        channels = [r.take(4) for _ in range(r.count(64, 4))]   # (stream, offset, format, dimension)
+        vdata = r.take(r.count(MAX_FILE))    # (vertex data)
         r.align()
-        r.take(64 * r.count(MAX_LIST, 64))   # (bind poses)
+        if new:
+            r.take(64 * r.count(MAX_LIST, 64))   # (bind poses: 2021.3)
         r.u("ffff")
         r.u("ff")
         r.u("ff")
         settings = r.u("I")
-        _need(not (settings & 1) and not (settings >> 2) & 15, "%s is packed tight or rotated: not read" % what)
+        if atlas:
+            if not packed & 2:   # (packed tight: other sprites may lie in its rect, so only its mesh is its own)
+                s["mesh"] = _sprite_mesh(index, nv, channels, vdata, ppu, s, new, what)
+        else:
+            _need(not (settings & 1) and not (settings >> 2) & 15, "%s is packed tight or rotated: not read" % what)
         return s
 
-    def sprite_frames(self, prefix):
+    def sprite_frames(self, prefix, group=None):
+        """The frames of the Sprites named <prefix><n>, in the order of n. group: the first 8 hex digits of their
+        render data key (the picture they were cut from), when two sets of sprites have the same names."""
         groups = self.named(213)
         found = []
         for name, objs in groups.items():
             m = re.fullmatch(re.escape(prefix) + r"(\d{1,4})", name)
             if m:
-                _need(len(objs) == 1, "%s: two sprites are named %s" % (self.what, name))
+                if group is not None:
+                    objs = [o for o in objs if self._key(o)[:4].hex() == group.lower()]
+                    if not objs:
+                        continue
+                if len(objs) != 1:
+                    sets = sorted({self._key(o)[:4].hex() for o in objs})
+                    _need(group is None and len(sets) == len(objs), "%s: %d sprites are named %s, not told apart by "
+                          "their pictures" % (self.what, len(objs), name))
+                    raise PcGameError("%s: %d sprites are named %s, cut from %d pictures: name one after the prefix, "
+                                      "sprites/%s/<set> (sets %s)" % (self.what, len(objs), name, len(sets), prefix,
+                                                                      ", ".join(sets)))
                 found.append((int(m.group(1)), name, objs[0]))
-        _need(found, "%s has no sprites %s0, %s1 ..." % (self.what, prefix, prefix))
+        _need(found, "%s has no sprites %s0, %s1 ...%s" % (self.what, prefix, prefix, "" if group is None else
+                                                            " of the set %s" % group))
         _need(len(found) <= MAX_FRAMES, "%s: over %d sprites %s<n>" % (self.what, MAX_FRAMES, prefix))
         found.sort()
         tex, out, total = {}, [], 0
@@ -499,24 +679,42 @@ class UnityFile:
                 tex[t[0]] = self.texture(t)
             tw, th, rgba = tex[t[0]]
             x, y, w, h = s["rect"]
+            _need(all(-1e6 < v < 1e6 for v in (x, y, w, h)), "%s sprite %s: its rect is damaged" % (self.what, name))
             ix, iy, iw, ih = (round(v) for v in (x, y, w, h))
             _need(all(abs(a - b) < 0.01 for a, b in zip((x, y, w, h), (ix, iy, iw, ih))), "%s sprite %s: its rect "
                   "is not whole pixels" % (self.what, name))
             total += 4 * max(iw, 0) * max(ih, 0)
             _need(total <= MAX_OUT, "%s sprites %s: their frames are over %d MB" % (self.what, prefix, MAX_OUT >> 20))
-            top = th - iy - ih
             px, py = s["pivot"]
             _need(all(-4 <= v <= 5 for v in (px, py)), "%s sprite %s: its pivot is far outside it" % (self.what, name))
-            out.append((name, iw, ih, round(px * iw), round((1 - py) * ih),
-                        _crop(tw, th, rgba, ix, top, iw, ih, "%s sprite %s" % (self.what, name))))
+            if "atlas_rect" in s:   # (its picture, trimmed, at atlas_rect in the atlas texture; atlas_offset in it)
+                vals = s["atlas_rect"] + s["atlas_offset"]
+                _need(all(-1e6 < v < 1e6 for v in vals), "%s sprite %s: its place in its Sprite Atlas is damaged" % (
+                    self.what, name))
+                ax, ay, aw, ah, ox, oy = (round(v) for v in vals)
+                _need(all(abs(a - b) < 0.01 for a, b in zip(vals, (ax, ay, aw, ah, ox, oy))) and 0 <= ox and
+                      0 <= oy and ox + aw <= iw and oy + ah <= ih, "%s sprite %s: its place in its Sprite Atlas is "
+                      "not whole pixels inside its rect" % (self.what, name))
+                part = _crop(tw, th, rgba, ax, th - ay - ah, aw, ah, "%s sprite %s" % (self.what, name))
+                pix = bytearray(4 * iw * ih)
+                top = ih - oy - ah
+                for row in range(ah):
+                    at = 4 * ((top + row) * iw + ox)
+                    pix[at:at + 4 * aw] = part[4 * aw * row:4 * aw * (row + 1)]
+                pix = bytes(pix)
+                if "mesh" in s:   # (packed tight: only what its mesh covers is its own)
+                    pix = _mesh_mask(pix, iw, ih, s["mesh"])
+            else:
+                pix = _crop(tw, th, rgba, ix, th - iy - ih, iw, ih, "%s sprite %s" % (self.what, name))
+            out.append((name, iw, ih, round(px * iw), round((1 - py) * ih), pix))
         return out
 
     def audio(self, key):
         """The AudioClip (class 83) whose name, spaces as "_", is key: its FSB5 bank in the .resource file next to the
         .assets (one sample) as fsb5_sound gives it (a WAVE of 16-bit PCM, or an Ogg file of Vorbis)."""
         what = "%s sound %s" % (self.what, key)
-        objs = [o for o in self.objects if o[3] == 83 and self._name(o).replace(" ", "_") == key]
-        _need(objs, "%s has no sound %s (names with spaces are written with _)" % (self.what, key))
+        objs = self.named(83).get(key)
+        _need(objs, "%s has no sound %s (spaces in names are written _)" % (self.what, key))
         _need(len(objs) == 1, "%s: %d sounds are named %s" % (self.what, len(objs), key))
         r = _R(self.d, objs[0][1], what, objs[0][1] + objs[0][2])
         r.string()
@@ -536,7 +734,7 @@ class UnityFile:
 
     def texture_frame(self, name):
         objs = self.named(28).get(name)
-        _need(objs, "%s has no texture %s" % (self.what, name))
+        _need(objs, "%s has no texture %s (spaces in names are written _)" % (self.what, name))
         _need(len(objs) == 1, "%s: %d textures are named %s" % (self.what, len(objs), name))
         w, h, rgba = self.texture(objs[0])
         return [(name, w, h, 0, 0, rgba)]
@@ -672,7 +870,7 @@ class Game:
         key = "/".join(parts)
         if key not in self._unity:
             folder = parts[:-1]
-            self._unity = {key: UnityFile(self._whole(parts, MAX_FILE), key,
+            self._unity = {key: UnityFile(self._whole(parts, MAX_ASSETS), key,
                                           lambda name, off, size: self._range(folder + [name], off, size))}
         return self._unity[key]
 
@@ -691,13 +889,14 @@ class Game:
                 if self._gm is None:
                     self._gm = GmData(self._whole(parts[:k], MAX_DATA), "/".join(parts[:k]))
                 return self._gm.sound(parts[k + 1])
-            if parts[k - 1].lower().endswith(".assets") and self.engine == "unity" and len(parts) == k + 2 and \
-                    parts[k] in ("sprites", "textures", "sounds"):
+            if parts[k - 1].lower().endswith(".assets") and self.engine == "unity" and (
+                    (len(parts) == k + 2 and parts[k] in ("sprites", "textures", "sounds")) or
+                    (len(parts) == k + 3 and parts[k] == "sprites" and SET_RE.match(parts[k + 2]))):
                 u = self._unity_file(parts[:k])
                 if parts[k] == "sounds":
                     return u.audio(parts[k + 1])
-                return pack_frames(u.sprite_frames(parts[k + 1]) if parts[k] == "sprites"
-                                   else u.texture_frame(parts[k + 1]))
+                return pack_frames(u.sprite_frames(parts[k + 1], parts[k + 2] if len(parts) == k + 3 else None)
+                                   if parts[k] == "sprites" else u.texture_frame(parts[k + 1]))
         return self._whole(parts, MAX_FILE)
 
     def read_range(self, offset, size):
@@ -719,7 +918,9 @@ def frames_path(path):
         return False
     parts = path.split("/")
     return len(parts) >= 3 and ((parts[-3].lower() == "data.win" and parts[-2] == "sprites") or
-                                (parts[-3].lower().endswith(".assets") and parts[-2] in ("sprites", "textures")))
+                                (parts[-3].lower().endswith(".assets") and parts[-2] in ("sprites", "textures")) or
+                                (len(parts) >= 4 and parts[-4].lower().endswith(".assets") and parts[-3] == "sprites"
+                                 and bool(SET_RE.match(parts[-1]))))
 
 
 def sound_path(path):

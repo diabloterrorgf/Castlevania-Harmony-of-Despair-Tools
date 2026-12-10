@@ -41,6 +41,7 @@
 
 #include "../enemyai/hodai_exe.h"   // (the AI of base clones: hodai_vm.h's VM on exe objects)
 #include "../enemyai/hodai_sound.h" // (custom enemies' own sounds: their banks, loaded once a stage, cues by name)
+#include "bcxkeep.h"                // (which base-game copies keep their settings: bcx_read_settings)
 #include "modlines.h"               // (modules.txt rules across lines: the shot-module pool, names, slots)
 #include "collshapes.h"             // (the game mod Extended collision: half and quarter blocks)
 #include "gameport.h"               // (HOD_GAME_PORT, copyopts.h: two copies of the game on one PC)
@@ -206,7 +207,7 @@ static const char kMarkShotModules2[] = "hodshotmodules 2";            // (any d
 // The shot-module pool (modlines.h): dll/shot/dllshot<1-24 of a-z 0-9>.dll, a clone line's optional fourth field (its
 // clone slot), one name or slot offered twice refused, at most this many shot modules (keep it modlines::kShotPool).
 static const char kMarkShotModules3[] = "hodshotmodules 3";
-static const char kMarkShotPool[] = "hodshotpool 32";
+static const char kMarkShotPool[] = "hodshotpool 64";   // (64: the 64 clone slots too, 2026-12-08; 32 before)
 
 // Whether the exe registers this guest module path itself: its readable, non-exec, non-discardable sections hold the
 // path (any case, NUL-terminated: the string itself, or the tail of a folded one; the registry's strings are data, so
@@ -474,6 +475,7 @@ static bool menu_step_due(MenuStep& s, uint8_t* base) {
 
 static void base_clones_sync(void* ctx, uint8_t* base);
 static void cs_stage_enter(uint8_t* base);   // (the engine kind collision_shapes: this stage's code table)
+static void room_values_reset(uint8_t* base, const char* when);   // (boss copies' room words back to stock: RoomScope)
 #if defined(HOD_FEATURE_HUB) && defined(HOD_FEATURE_BEHAVIOUR)
 namespace roster {
 static void stage_enter(void* ctx, uint8_t* base);   // (roster.h: the room's holders come in before the stage loads)
@@ -485,6 +487,7 @@ static void stage_enter(void* ctx, uint8_t* base);   // (roster.h: the room's ho
 static void h_stage_enter(void* ctx, uint8_t* base) {
   if (g_fast && !g_menus_done) logf("fastplay: the stage started: menu steps off");
   g_menus_done = true;
+  room_values_reset(base, "stage start");
 #if defined(HOD_FEATURE_HUB) && defined(HOD_FEATURE_BEHAVIOUR)
   roster::stage_enter(ctx, base);   // (online: a swap the room made, before the stage loads its modules and files)
 #endif
@@ -496,17 +499,24 @@ static void h_stage_enter(void* ctx, uint8_t* base) {
 #endif
 }
 
-#ifdef HOD_FEATURE_BEHAVIOUR
-// The behaviour engine's first game events (behaviour/bh_events.h), hooked only when behaviour mods loaded: the
-// stage task's leave and update (stage vtable 0x821E9E34, FAST_PLAY.md: leave sub_82479568, update sub_82479620).
-// The player update sub_8244FFF8 is the hub's implied feature "behaviour" (features.h): a dispatcher hook there
-// never ran in the game (its callers reach it directly).
-constexpr uint32_t kStageLeave = 0x82479568, kStageUpdate = 0x82479620;
-static PPCFunc o_stage_leave, o_stage_update;
+// The stage task's leave (stage vtable 0x821E9E34, FAST_PLAY.md: leave sub_82479568): always hooked, for the boss
+// copies' room words (put back at each stage end); the behaviour engine's stage end when behaviour mods loaded
+constexpr uint32_t kStageLeave = 0x82479568;
+static PPCFunc o_stage_leave;
 static void h_stage_leave(void* ctx, uint8_t* base) {
+  room_values_reset(base, "stage end");
+#ifdef HOD_FEATURE_BEHAVIOUR
   bh::ev_stage_end();   // (before the game's leave: the stage's objects are still there)
+#endif
   o_stage_leave(ctx, base);
 }
+#ifdef HOD_FEATURE_BEHAVIOUR
+// The behaviour engine's first game events (behaviour/bh_events.h), hooked only when behaviour mods loaded: the
+// stage task's leave (above) and update (FAST_PLAY.md: update sub_82479620).
+// The player update sub_8244FFF8 is the hub's implied feature "behaviour" (features.h): a dispatcher hook there
+// never ran in the game (its callers reach it directly).
+constexpr uint32_t kStageUpdate = 0x82479620;
+static PPCFunc o_stage_update;
 static void h_stage_update(void* ctx, uint8_t* base) {
   static volatile LONG s_first = 0;
   if (!InterlockedExchange(&s_first, 1)) logf("behaviour: first stage task update (thread %lu)", GetCurrentThreadId());
@@ -805,6 +815,9 @@ constexpr uint32_t kHeapHolder = 0x828F5778, kPkgTable = 0x8291D9D4, kSpriteVtab
 constexpr uint32_t kFnAlloc = 0x825FC4B0, kFnStrMake = 0x82249098, kFnStrAssign = 0x822490E8, kFnStrFree = 0x82371AF8,
                    kFnSprMake = 0x8223FA60, kFnVecInsert = 0x823916C0, kFnPkgEntry = 0x8259B9C0, kFnSetAnim = 0x8225CEC0,
                    kFnOnGround = 0x82240348, kFnLoadMain = 0x82240B88, kFnSprLoad = 0x8225BF80;
+// the game's own online test (enemysync.h kFnOnline, read only; & 0xFF: a session with more than one member): the AI
+// copies' seeds (hodai_exe.h Services::online, AI_ENGINE_SHARED_RULES.md §1)
+constexpr uint32_t kFnNetOnline = 0x8243F6D0;
 // the AI's collision probes (the stage-guarded services a DLC enemy gets: x, y [, slopes] -> push, read only) and the
 // DLC shot path of a stand-in's queue drain sub_82252A68 (index, a 460-byte heap block, the full shot's constructor)
 constexpr uint32_t kFnWallL = 0x8225B080, kFnWallR = 0x8225B0C8, kFnFloor = 0x8225B150, kFnShotIndex = 0x82486AB0,
@@ -885,7 +898,7 @@ constexpr uint32_t kLwzVt70 = 0x816B0070;   // lwz r11,0x70(r11): a sprite's vt+
 static constexpr uint32_t bl_word(uint32_t pc, uint32_t target) { return 0x48000001u | ((target - pc) & 0x03FFFFFCu); }
 struct TurnSite { uint32_t at, word; };
 using CI = hodexe::ClassInfo;
-enum { TF_COPY_B0 = 1, TF_AXE = 2, TF_MAZE = 4 };
+enum { TF_COPY_B0 = 1, TF_AXE = 2, TF_MAZE = 4, TF_DM = 8 };   // (TF_DM: ClassInfo::dm_sync, with kDmSync's words)
 // what a few classes need beyond the common fields (hodai_exe.h ClassInfo: its defaults when absent)
 struct TurnMore {
   uint32_t face_list = 260, face_idx = 0, face_field = 0, right_byte = 0;
@@ -988,9 +1001,9 @@ static const TurnClass kTurn[] = {
     // fn: the call site of its own turn function in its code; the side field the function writes (written with the
     // flips alone when the function can't be called)
     {"frank", CI::TURN_FN, 3, 1, 0, 0, 2, {{0xF3F0, F32}}, kFnFrankTurn, {{0x82318080, 0}}, nullptr},
-    {"frdm", CI::TURN_FN, 1, 1, CI::EXTRA_DM_PART, 0, 2, {{0xF3C0, F32}}, kFnDmTurn, {{0x8231C688, 0}}, nullptr},
-    {"thdm", CI::TURN_FN, 1, 1, CI::EXTRA_DM_PART, 0, 2, {{0xF3C0, F32}}, kFnDmTurn, {{0x8235F2B0, 0}}, nullptr},
-    {"sedm", CI::TURN_FN, 1, 1, CI::EXTRA_DM_PART, 0, 2, {{0xF3C0, F32}}, kFnDmTurn, {{0x8234D8A8, 0}}, nullptr},
+    {"frdm", CI::TURN_FN, 1, 1, CI::EXTRA_DM_PART, TF_DM, 2, {{0xF3C0, F32}}, kFnDmTurn, {{0x8231C688, 0}}, nullptr},
+    {"thdm", CI::TURN_FN, 1, 1, CI::EXTRA_DM_PART, TF_DM, 2, {{0xF3C0, F32}}, kFnDmTurn, {{0x8235F2B0, 0}}, nullptr},
+    {"sedm", CI::TURN_FN, 1, 1, CI::EXTRA_DM_PART, TF_DM, 2, {{0xF3C0, F32}}, kFnDmTurn, {{0x8234D8A8, 0}}, nullptr},
     // flips: the vt+0x70 loads of its inline turn and the stores made with it. halfh's think 0x82323EB0..0x82323F68:
     // +260's and +244's first; its walking direction +0xF58C (r30 = obj+0xF58C at 0x82323D98 / 0x82323DA4, r29 =
     // 0x821030C8 at 0x82323DC4 / 0x82323DCC): 1.0 (lfs f0,-0xEC(r29)) with flip 0, -1.0 (lfs f0,0(r29)) with flip 2,
@@ -1446,8 +1459,132 @@ static const ReplaceClass kReplace[] = {
     // bat: 0 hanging, 1, 2 flying (all looped)
     {"armc02", true, false, {1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}},
     // imp: its code plays no animation on its body (its only SetAnimation call is animation 1 on its second sprite, the
-    // catch: docs/research/ai_copies/imp.md), so its body keeps animation 0, looped; it flies (no collision of its own)
-    {"imp", true, false, {1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}},
+    // catch: docs/research/ai_copies/imp.md), so its body keeps animation 0, looped; it flies (no collision of its own).
+    // show_at_start: with "Idle" 0 / 2 (+0xF440 clear) its activation hides its body and only its think's fade
+    // (sub_8232D750) shows it (imp.md "Fade"); with "Idle" 1 the activation already showed it (the show is then a no-op)
+    {"imp", true, true, {1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}},
+    // Moldy Corpse: every call loops (0 buried, 1-5 its rise, 6 walk, 7 gas, 8 turn, 9 death; all on +260[0]); its
+    // activation (0x8232E910, shared with halfh) leaves its body shown and its box from its sprite: it collides and
+    // walks (docs/research/ai_copies/matan0_MODE2.md)
+    {"matan0", false, false, {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1}},
+    // Frozen Shade: 0 float, 1-3 its breath, 4 turn, all looped; shown by its activation; no collision of its own. Its
+    // state needs kStartWrite (oferia_MODE2.md)
+    {"oferia", true, false, {1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}},
+    // Amalaric Sniper: 0 idle, 1 rise, 2 shot, 3 appear, 5 special (4 never played), all looped; its setup hides every
+    // sprite; no collision of its own. Its touch box needs kStartWrite (amala_MODE2.md)
+    {"amala", true, true, {1, 1, 1, 1, -1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}},
+    // Fire / Thunder / Sea Demon: their body is the jointed part +0xF3A8 (ClassInfo::dm_sync, kDmSync): `anim N` is a
+    // part request, numbered as the part's: 0 hover, 1 climb, 2 close in, 6 death, 8 looped; 3 wind-up, 4 dive, 7, 9,
+    // 10 (its strike steps) once (their handlers' +0x74, thdm 0x823617D8..; frdm's 0x8231DD00..0x8231F838 the same).
+    // They fly (no collision of their own); a placement flag +0xF3A4 set hides them at their activation
+    // (thdm_MODE2.md / sedm_MODE2.md "Build")
+    {"frdm", true, true, {1, 1, 1, 0, 0, -1, 1, 0, 1, 0, 0, -1, -1, -1, -1, -1}},
+    {"thdm", true, true, {1, 1, 1, 0, 0, -1, 1, 0, 1, 0, 0, -1, -1, -1, -1, -1}},
+    {"sedm", true, true, {1, 1, 1, 0, 0, -1, 1, 0, 1, 0, 0, -1, -1, -1, -1, -1}},
+};
+// "only my AI": the kReplace classes whose show_at_start waits until a player is in their room (hodai_exe.h
+// ClassInfo::hidden_start, AI_ENGINE_SHARED_RULES.md §4): the zombie, whose own think raises it when one is near, and
+// the imp ("Idle" 0 / 2: shown 2 s after it notices a player in its room; imp.md "Only my AI"), and the Amalaric
+// Sniper (its own appear waits for a player in its 400-px box, or none with "Hidden" 0: amala_MODE2.md), and the three
+// demons (their own wait B waits for a player in the room before their appear; held, their joints' boxes stay
+// harmless: the hold keeps their attack +0xA8 off, which those boxes use)
+static const char* const kHiddenStart[] = {"zombi", "imp", "amala", "frdm", "thdm", "sedm"};
+
+// "only my AI": a state its own think would leave at once, written by the proxy before each mode-2 think while the
+// field still holds `from` (bcx_start_write). Checked at the first stage, each class fail closed (a word off: no write,
+// and its mode-2 copies run its own AI instead, logged once). docs/research/ai_copies/*_MODE2.md
+//   oferia: its vt+0x6C (0x82340788) makes a 0x1B0 breath object (sub_8249A4C8, stored at +0xF594 with no test of it)
+//     on every call while its state +0xF3A4 is 0 (0x823407A8..0x823407B0 -> 0x82340E04..0x82340EB8); its think's state
+//     0 (0x82340FC0..0x82340FCC -> 0x82341F2C) plays anim 0 and stores 1 (0x82341F4C / 0x82341F54) in the first frame.
+//     Mode 2 never runs that think: without the write a new object every frame
+//   amala: its touch box vt+0x9C (0x822F1918) returns while +0xF3A4 < 4 (0x822F1920..0x822F1930), else the base box
+//     0x82245AF8; its state 5 is its aim, where vt+0x6C (states 8 / 9) and vt+0x84 (state 4) do nothing. Without the
+//     write its copy never hurts by touch.
+//     `wait` (amala 1): its set-target vt+0x48 (0x822EE1D0, called by the nearest-player pass sub_8224BB40 for every
+//     enemy each frame) stores the player handle +0x2C only while +0xF3A4 is 1 or 4 (0x822EE1DC..0x822EE1EC), and
+//     sub_822438F0 fills its target +96/+100 from that handle (or (0, 0) when the handle is dead). In state 5 it
+//     never got a target: +96/+100 stayed (0, 0), so the hold (hodai_exe.h player_in_room) never let go (GTC 4:
+//     unseen, attack 0, a player in its room) and every target sense read "none". So: `wait` until its target is
+//     filled, then `to`; back to `wait` whenever it reads (0, 0) again (its player gone). In state 1 its touch box is
+//     off too (< 4): only until the next pass, and the start hold keeps it harmless then anyway
+struct StartWrite { const char* name; uint32_t off, from, to; TurnSite site[16]; uint32_t wait = 0; };
+static const StartWrite kStartWrite[] = {
+    {"oferia", 0xF3A4, 0, 1,
+     {{0x823407A4, 0x3BBDF3A4u}, {0x823407A8, 0x817D0000u}, {0x823407AC, 0x2B0B0000u}, {0x823407B0, 0x419A0654u},
+      {0x82340EB8, 0x7C7F592Eu}, {0x82340FC0, 0x3AB5F3A4u}, {0x82341F4C, 0x39600001u}, {0x82341F54, 0x91750000u}}},
+    {"amala", 0xF3A4, 0, 5,
+     {{0x822F1920, 0x616BF3A4u}, {0x822F1928, 0x7D63582Eu}, {0x822F192C, 0x2B0B0004u}, {0x822F1930, 0x4D980020u},
+      {0x822F1934, 0x4BF541C4u},
+      // (its set-target: vt+0x48 of 0x821E3A48, and its state test and store)
+      {0x821E3A90, 0x822EE1D0u}, {0x822EE1D4, 0x616BF3A4u}, {0x822EE1D8, 0x7D63582Eu}, {0x822EE1DC, 0x2B0B0004u},
+      {0x822EE1E0, 0x419A000Cu}, {0x822EE1E4, 0x2B0B0001u}, {0x822EE1E8, 0x4C9A0020u}, {0x822EE1EC, 0x9083002Cu}},
+     1},
+};
+
+// "only my AI" for the demons (TF_DM, hodai_exe.h ExeHost::dm_sync / dm_request; thdm_MODE2.md "Build"): what
+// dm_sync copies of each think, read in the image 2026-12-09. Per class: its vtable's think slot (vt+0x70), the think's
+// two calls (bl sub_82360348 the touch latch, bl sub_823CEEA0 the part step), its placement code (addi r4,r31,0x58; the
+// constants' base; addi r28,r28,-0xC2C (+0xF3D4, the bob); the second base) and its four constants (0, -40) / (0, -5).
+// Checked at the first stage with kDmShared; any word off: its mode-2 copies run its own AI (bcx_dm_ok), logged once
+constexpr uint32_t kFnDmLatch = 0x82360348, kFnDmStep = 0x823CEEA0;
+struct DmClass { const char* name; TurnSite site[11]; };
+static const DmClass kDmSync[] = {
+    {"frdm",
+     {{0x821E41F8, 0x8231CCE0u}, {0x8231CF50, bl_word(0x8231CF50, kFnDmLatch)}, {0x8231CF70, bl_word(0x8231CF70, kFnDmStep)},
+      {0x8231CE18, 0x389F0058u}, {0x8231CE1C, 0x3B4B09B4u}, {0x8231CE34, 0x3B9CF3D4u}, {0x8231CE90, 0x38A509A4u},
+      {0x829209B8, 0xC2200000u}, {0x829209A8, 0xC0A00000u}, {0x829209B4, 0}, {0x829209A4, 0}}},
+    {"sedm",
+     {{0x821E4EA0, 0x8234E1B0u}, {0x8234E420, bl_word(0x8234E420, kFnDmLatch)}, {0x8234E440, bl_word(0x8234E440, kFnDmStep)},
+      {0x8234E2E8, 0x389F0058u}, {0x8234E2EC, 0x3B4B10F8u}, {0x8234E304, 0x3B9CF3D4u}, {0x8234E360, 0x38A510E8u},
+      {0x829210FC, 0xC2200000u}, {0x829210EC, 0xC0A00000u}, {0x829210F8, 0}, {0x829210E8, 0}}},
+    {"thdm",
+     {{0x821E52A8, 0x8235F9F0u}, {0x8235FC60, bl_word(0x8235FC60, kFnDmLatch)}, {0x8235FC80, bl_word(0x8235FC80, kFnDmStep)},
+      {0x8235FB28, 0x389F0058u}, {0x8235FB2C, 0x3B4B1310u}, {0x8235FB44, 0x3B9CF3D4u}, {0x8235FBA0, 0x38A51300u},
+      {0x82921314, 0xC2200000u}, {0x82921304, 0xC0A00000u}, {0x82921310, 0}, {0x82921300, 0}}},
+};
+// the code all three share: the latch (its part load test, +0xF3E9, the box flags 0x40000003 and its store), the part
+// step (its load test, +0x10, the pending bit's clear, bl sub_823D13F8), sub_823D13F8's count test (+0x8C, byte +0x2C),
+// the draw hooks' +0x14 test, a handler's request form (+0x6C / +0x70 / +0x74 / byte +0x78: what dm_request writes), and
+// the sprite offset store (what the +260[0] offset relies on, beside place_ok's offset_sprite check)
+static const TurnSite kDmShared[] = {
+    {0x82360364, 0x3F230001u}, {0x8236036C, 0x3B39F3E9u}, {0x8236045C, 0x3CA04000u}, {0x82360464, 0x60A50003u},
+    {0x82360478, 0x99790000u}, {0x823CEEC4, 0x2F0B0003u}, {0x823CEECC, 0x817F0010u}, {0x823CEED0, 0x556AF7FFu},
+    {0x823CEF00, bl_word(0x823CEF00, 0x823D13F8)}, {0x823D141C, 0x8123008Cu}, {0x823D1420, 0x8969002Cu},
+    {0x8231D2A8, 0x89630014u}, {0x8234E778, 0x89630014u}, {0x823617D0, 0x912B006Cu}, {0x823617D4, 0x93CB0070u},
+    {0x823617D8, 0x93CB0074u}, {0x823617DC, 0x9BCB0078u}, {0x8223F8C8, 0x81640000u}, {0x8223F8CC, 0x91630010u},
+    {0x8223F8D0, 0x81640004u}, {0x8223F8D4, 0x91630014u}};
+// the part's looks (hodai_exe.h kDmScale / kDmAngle / kDmJointColor, ExeHost::dm_looks; T-em-ai-dm-part-looks): the pose
+// solve's angle reads of +0x30 (root, unlinked joint), its scale reads of +0x20 / +0x24, the draw's scale reads and its
+// joint colour read, the joint vector +0xCC and its count (byte +0x26 of the data) as the pose solve reads them, and the
+// key +0x58 / key count +0x88 as the step's wrap compares them. Checked with kDmShared; off: `opacity` / `scale` /
+// `rotate` leave the part alone and `anim_frame` answers as for any class (dm_look_ok)
+static const TurnSite kDmLook[] = {
+    {0x823D0068, 0xA1660030u}, {0x823D0100, 0xA1460030u}, {0x823D00B8, 0xC0060020u}, {0x823D00D4, 0xC0060024u},
+    {0x823D03CC, 0xC01E0020u}, {0x823D03D8, 0xC01E0024u}, {0x823D0444, 0x811F001Cu}, {0x823D0004, 0x816600CCu},
+    {0x823D0118, 0x896B0026u}, {0x823D11C0, 0x817F0058u}, {0x823D11C4, 0x815F0088u}};
+
+// Bodies of more than one sprite (hodai_exe.h ClassInfo::body_a / body_b / anim_idx, AI_ENGINE_SHARED_RULES.md §3):
+// bit i = sprite i of +260 / +244, and the +260 sprite its own code plays its animations on. Read in TU2's image
+// 2026-12-08 (sprite set-up in each vt+8, its sub_8225CEC0 calls and vt+0x20 swaps in its think). The +244 sprites
+// here are pose sprites: the base sprite class (sub_82242C88 -> sub_8223F810), +8 a frame of the same opd (their vt+4
+// 0x8225BA78 `sth r4,8(r3)` sets it), which its think shows instead of the animated one. Every other class: +260's
+// first for both
+struct BodyClass { const char* name; uint32_t body_a, body_b; uint8_t anim_idx; };
+static const BodyClass kBody[] = {
+    // Cave Troll: vt+8 0x822FD460 hides +260's first (animated), adds +260[1] (anim 6) and [2] (anim 7) hidden (its
+    // flail's second part and an effect) and +244[0] (frame 0) shown; its think shows +244[0] with frames 0-5 / 11 /
+    // 15 / 18 / 19 and swaps to +260[0] for its animations 2, 3, 4, 5 (0x822FEC2C, 0x822FF34C, 0x822FF838, 0x822FFA74)
+    {"cyupa", 0x1, 0x1, 0},
+    // Dead Warrior: vt+8 0x823236C0 adds +244[0] (frame 14) and [1..13] (frames 17-29, its 13 death pieces), all
+    // hidden; it walks on +260[0] (animations 0-2) and shows +244[0] (frames 14 / 15 / 16) only in its leap
+    // (0x8232398C..0x82323A40, back at 0x82323AA4)
+    {"halfh", 0x1, 0x1, 0},
+    // Aliorumnas: vt+8 0x823313E0 hides +260[0] (it only keeps the facing) and +260[1] (anim 0), shows +260[2] (anim 6,
+    // alpha 0x66: its glow, placed by maze_sync) and +244[0]; +244[0..3] are its poses (frames 0, 2, 3, 4), [4..7] their
+    // death copies (its death shows 4 + the pose shown, 0x82334540..0x82334674), [8] / [9] frames 5 / 40. Its
+    // animations play on +260[1] (1-5: 0x823335FC, 0x823334EC, 0x823334BC, 0x8233331C, 0x82332C18), each after
+    // +244 hidden and +260[1] shown
+    {"maze", 0x2, 0xF, 1},
 };
 
 // `attack own` (hodai_exe.h AttackOwn, ENEMY_AI.md "attack own"; hodlib/enemyai.ATTACK_OWN says the same per class: a
@@ -2347,6 +2484,7 @@ struct Bcx {
   PPCFunc alloc = nullptr, str_make = nullptr, str_assign = nullptr, str_free = nullptr, spr_make = nullptr,
           vec_insert = nullptr, pkg_entry = nullptr, set_anim = nullptr, on_ground = nullptr,
           spr_load = nullptr;   // the sprite's load (vt+0x34 of kSpriteVtable = kFnSprLoad), resolved at the first stage
+  PPCFunc online = nullptr;     // kFnNetOnline (hodexe::Services::online: the AI seeds' online test)
   PPCFunc wall_l = nullptr, wall_r = nullptr, floor_q = nullptr, shot_index = nullptr, shot_make = nullptr, cell = nullptr,
           floor_flag = nullptr;
   bool sprites_ok = false;      // the loader's strings, its call of the name and the sprite's load are as read
@@ -2366,6 +2504,7 @@ struct Bcx {
           fx_pos = nullptr, fx_del = nullptr;
   PPCFunc snd_load = nullptr, snd_play = nullptr;   // (own sounds: sub_825912B8, sub_82239218, hodai_sound.h)
   bool snd_ok = false;
+  bool voice_ok = false;   // (snd_ok and the sound table's address words: `voice "VX_NAME"`, Services::voice)
   bool sound_ok = false, scale_ok = false, water_ok = false, sight_ok = false, fx_ok = false, pic_ok = false,
        hard_ok = false;
   bool turn_ok[kNumBase] = {};
@@ -2376,6 +2515,13 @@ struct Bcx {
   float air_g2[kNumBase] = {};      // (kAirG add2: the gravity added again in one of its states; 0)
   float air_f[kNumBase] = {};       // (kAirG per_frame: px/s its think adds each airborne frame; 0)
   bool vy_keep_ok[kNumBase] = {};   // (kVyKeepHalfh: halfh's skid words checked)
+  uint8_t start_wr[kNumBase] = {};  // (kStartWrite: its index + 1 when its words checked; 0 none or not checked yet)
+  bool start_wr_logged[kNumBase] = {};
+  bool start_tgt_logged[kNumBase] = {};   // (kStartWrite's `wait`: its first target logged)
+  bool dm_sync_ok[kNumBase] = {};   // (kDmSync: its words and kDmShared checked, the latch and part step resolved)
+  bool dm_sync_logged[kNumBase] = {};
+  bool dm_look_ok = false;   // (kDmLook: the part's look reads as known)
+  PPCFunc dm_latch = nullptr, dm_step = nullptr;   // (sub_82360348, sub_823CEEA0: ExeHost::dm_sync)
   bool wait_ok[kNumBase] = {};      // (kOwnWait: its wait mask's words checked)
   bool anim_keep = false;           // (SetAnimation's repeat rule as read: `anim` asks with force 0)
   bool air_tmr_ok[kNumBase] = {};   // (kAirTimer: its own timer turn in an air-noise state, when its words checked)
@@ -2460,12 +2606,21 @@ static const hodexe::ClassInfo& bcx_info(int c) {
         t[i].copy_b0 = (tc->flags & TF_COPY_B0) != 0;
         t[i].axe_sync = (tc->flags & TF_AXE) != 0;
         t[i].maze_sync = (tc->flags & TF_MAZE) != 0;
+        t[i].dm_sync = (tc->flags & TF_DM) != 0;
       }
       if (const ReplaceClass* r = bcx_replace(i)) {
         t[i].flyer = r->flyer;
         t[i].show_at_start = r->show_at_start;
+        for (const char* n : kHiddenStart)
+          if (!strcmp(n, r->name)) t[i].hidden_start = r->show_at_start;
         memcpy(t[i].loop, r->loop, sizeof t[i].loop);
       }
+      for (const BodyClass& b : kBody)
+        if (!strcmp(b.name, kBaseClasses[i].name)) {
+          t[i].body_a = b.body_a;
+          t[i].body_b = b.body_b;
+          t[i].anim_idx = b.anim_idx;
+        }
     }
     return t;
   }();
@@ -2628,6 +2783,12 @@ static void bcx_turn_services(hodexe::Services& s, int c) {
   s.turn_ok = t && g_bcx.turn_ok[c];
   if (s.turn_ok && t->fn == kFnFrankTurn && g_bcx.frank_ok) s.turn_fn = g_bcx.frank_turn;
   if (s.turn_ok && t->fn == kFnDmTurn && g_bcx.dm_ok) s.turn_fn = g_bcx.dm_turn;
+  if (g_bcx.dm_sync_ok[c]) {   // (the demons' part: kDmSync checked; else nothing of dm_sync / dm_request)
+    s.dm_ok = true;
+    s.dm_look = g_bcx.dm_look_ok;
+    s.dm_latch = g_bcx.dm_latch;
+    s.dm_step = g_bcx.dm_step;
+  }
   // (the axe knight's preamble: its words and the place calls; maze's: its words, in its kTurn sites, and the place
   // calls. Without them nothing of the preamble is done, its side factor included)
   if (s.turn_ok && (((t->flags & TF_AXE) && g_bcx.axe_ok) || ((t->flags & TF_MAZE) && g_bcx.place_ok))) {
@@ -2788,6 +2949,7 @@ static hodexe::Services bcx_services() {
   s.path_step = g_ep_path_step;   // (enemy patrol paths: `move path`, null without a path file)
   s.path_has = g_ep_path_has;
   s.path_anim = g_ep_path_anim;
+  s.online = g_bcx.online;   // (the AI seeds: null is taken as online, the shared seed)
   if (g_bcx.show_ok) s.spr_show = g_bcx.spr_show;   // (else the zombie's body is not shown at a mode-2 start)
   // format 2 (else each does nothing / answers 0)
   if (g_bcx.sound_ok) s.sound = g_bcx.sound;
@@ -2798,6 +2960,7 @@ static hodexe::Services bcx_services() {
   if (g_bcx.fx_ok) s.effect = bcx_effect;
   if (g_bcx.sight_ok) s.sight = bcx_sight;
   if (g_bcx.snd_ok) s.own_sound = bcx_own_sound;
+  if (g_bcx.voice_ok) s.voice = g_bcx.snd_play;   // (sub_82239218 with a sound-table entry: hodai_exe.h EXT 49)
   s.call2 = [](void* ctx, uint8_t* base, hodexe::GuestFn fn, const uint64_t* a, int n, double f1, double f2, uint64_t* r3) {
     return bcx_call(ctx, base, fn, a, n, &f1, r3, &f2);
   };
@@ -3195,13 +3358,15 @@ static void bcx_read_settings(uint8_t* base) {
            cf.sprites ? ", own sprites" : "");
     g_bcx.cfg.push_back(std::move(cf));
   }
-  // the clones with nothing of their own (no AI, no sprites, no gravity): data only, as before gravity lines existed
+  // the clones with nothing of their own (no AI, sprites, gravity, boss poke, sounds; bcxkeep.h): data only, as before
+  // gravity lines existed
   for (size_t i = 0; i < g_bcx.cfg.size();) {
     const BcxCfg& cf = g_bcx.cfg[i];
     // (a Dracula copy is always kept: its net ids, bcx_factory)
-    if (cf.mode || cf.sprites || cf.gravity != 1.0f || cf.boss >= 0 || cf.fall_done ||
-        !strcmp(kBaseClasses[cf.cls].name, "x1dr00")) {
+    if (bcxkeep::kept(cf, !strcmp(kBaseClasses[cf.cls].name, "x1dr00"))) {
       if (!cf.mode && !cf.sprites && cf.gravity != 1.0f) logf("bcx: %s: no AI, gravity x%.2f", cf.name, cf.gravity);
+      if (cf.snd_n) logf("bcx: %s: own sounds VX_ENEMY_%s (%d)%s", cf.name, cf.snd_tag, cf.snd_n,
+                         cf.mode ? "" : " (no AI: its bank loads, nothing plays its cues)");
       if (cf.boss >= 0 || cf.fall_done)
         logf("bcx: %s:%s%s", cf.name, cf.boss == 0 ? " a mini-boss" : cf.boss == 1 ? " a boss" : "",
              cf.fall_done ? " (keeps the floor)" : "");
@@ -3455,8 +3620,1052 @@ static void bcx_axe_paths(void* ctx, uint8_t* base, int c, uint32_t obj, const B
 // (enemy patrol paths, hub builds: enemypaths.h sets it while it has recorded objects; an "extend" AI's first move
 // hands its enemy back to that AI for good)
 static void (*g_ep_ai_moved)(uint32_t obj) = nullptr;
+
+// ---- Boss copies: their stock fight room's fixed x / y values made relative to the copy's own room
+// (BOSS_STAGE_DEPENDENCIES.md §4, §6.1-6.2; T-proxy-gergoth-room-x, T-proxy-boss-room-consts)
+// Gergoth, Menace, Brauner and Dracula's later forms compare positions with floats of their stock stage [code,
+// 2026-12-06]: Gergoth's attack axis 3280/3360 and charge stops 3100/3530 (no attacks away from Ch1's tower), Menace's
+// arena bands, clamps, aim points and target rects, Brauner's intro rect (his fight never starts), Dracula's 2nd form's
+// side test and DRA3's walk to x 320 (his three big attacks never fire). For a copy only (the stock bosses never come
+// here: the copies' think wrapper and their vt+0x6C / vt+0x1C), each word of its class's table is written for the
+// length of the copy's own code and put back right after: `copy room edge + (stock value - stock room edge)` on the
+// row's axis and anchor (centre: from the room's centre). A copy in a room of the stock size gets the stock behaviour;
+// a copy in the stock room maps onto the stock values. No room found (no stage, room 0): the stock values stay.
+// Only words no other code reads are written (review F1, 2026-12-07): a word some other class's function also reads
+// (whole-exe scan of lfs / lvx loads built from lis/addi, work/live_checks_1206/menace_analysis: scan_reads.py, the
+// readers list reads_all.txt) would be seen at the copy's values by that code on another worker thread, or through a
+// virtual call, for as long as the scope is live. Those exe-wide literals are left stock; where the boss's own code
+// only turns them into a field of its object, the field is worked out again after the call with the copy's room
+// values, as the code does (copy the engine). What a copy loses (stock world values where its code reads them):
+//   - Menace: his decision's two `x > 700` tests of his position. His think's edge bands (+0xF4E8: x 700 / 3000 and
+//     1400 against his body points) are made again offline by running his decision after the think in the stock
+//     frame (last_band_run, lastband.h). His target pick 822AB0C0 tests player rects (floor 570,1800-2930,2000, left
+//     ledge 550,1250-900,1800, rooms above 2189,270-2625,450 and 1460,270-1615,450) only on an online host [code,
+//     2026-12-07: offline it returns the position of his target handle +44]: there 2000, 550, 1250, 900, 270, 450 and
+//     1460 stay stock (shared; 2189 / 2625 / 1615 stay with them), and the four rect tests get the copy's rects from
+//     the hub hook "menace-rects" on 822ABC00 (lastrects.h; the game's code decides flags, rolls and mode). Made
+//     again: the floor flag +0xF762 (vt+0x1C) and, offline, the ledge flag +0xF763 and the target clamp 1050..2650
+//     (vt+0x6C; last_vt6c). Online the clamp words are the table's (they follow the room).
+//   - Brauner: his intro rect (3169, 464)-(3808, 624) is tested again after his think (brau_gate): the gate's step is
+//     run as his code runs it. A copy whose intro point stands inside the stock rect starts there as well. His falling
+//     children (class 821EA800, made by vt+0x6C) get the shared 624 as their landing y (+404): they land at the stock
+//     height (not his position; left stock).
+//   - Dracula's 2nd form (200, 450, vector 320) and DRA3 (vector 320, also read by 823BBD48): every word is shared, so
+//     their tables write nothing. Made again for the copy's room centre: the 2nd form's move pick after vt+0x6C when
+//     the copy's band differs (dra2_pick), DRA3's brain slide before its think (dra3_brain; both drapick.h, offline
+//     only), and DRA3's walk to x 320 before its big attacks (states 7, 8 and 10) after its think and vt+0x6C
+//     (dra3walk.h).
+// Locking (roomscope.h): one group per set of tables that share a word, one recursive lock each with a bounded wait;
+// a call that times out runs without its own values (counted and logged). Each stage start and end puts every word
+// back (room_values_reset) and logs the groups' calls and overlaps.
+#include "roomscope.h"
+#include "dra3walk.h"   // (Dracula copies' 3rd form: its walks aim at its room's centre)
+#include "drapick.h"    // (Dracula copies' 2nd-form pick and 3rd-form brain slide: their room's centre)
+#include "lastband.h"   // (Menace copies' edge bands: his room's)
+#include "lastrects.h"  // (Menace copies' player rects on an online host: his room's)
+using RoomWord = roomx::Word;     // anchor 'L' 'C' 'R' / 'T' 'C' 'B'
+using RoomTable = roomx::Table;
+constinit static roomx::Group g_rg_fafni{"Gergoth", {"bcx: Gergoth room values", roomx::kWaitMs, 0}};
+constinit static roomx::Group g_rg_last{"Menace", {"bcx: Menace room values", roomx::kWaitMs, 0}};
+constinit static roomx::Group g_rg_brau{"Brauner", {"bcx: Brauner room values", roomx::kWaitMs, 0}};
+// Gergoth: stage00_00 room 4 (x 3056-3568, y 64-400); the vector 3320 steers his fall (floor-breaking copies). Every
+// word is read by his functions only (82295D68, 82297470, 82298E38, 82299608).
+static const RoomWord kFafniW[] = {
+    {0x821DCFE0, 3280, 1, 'x', 'C'}, {0x821DCFE4, 3360, 1, 'x', 'C'}, {0x821DCFE8, 3320, 1, 'x', 'C'},
+    {0x821E0138, 3100, 1, 'x', 'L'}, {0x821E013C, 3530, 1, 'x', 'R'}, {0x821F9930, 3320, 4, 'x', 'C'}};
+// Menace: stage00_02 room 16 (x 560-3152, y 656-1984); x from the left edge, y from the bottom (his floor). One table
+// for his think, vt+0x6C (the target pick 8229EBA8 -> 822AB0C0) and vt+0x1C (8229E898, the floor flag): words read by
+// his functions only (8229E898, 8229EBA8, 822A53D8, 822A5AF8, 822A67D0, 822A7700, 822A9770, 822AB0C0). Left stock,
+// read elsewhere too: 700 821EFA70, 1400 821DC7C4, 3000 821EE0B8, 2000 82103664, 450 82103C28, 900 821BD808, 550
+// 821DC908, 1250 821DC910, 270 821DC8F0, 1460 821DC8E8 (and with them 2189 821DC8F8, 2625 821DC8FC, 1615 821DC8EC).
+static const RoomWord kLastW[] = {
+    {0x821DC928, 1050, 1, 'x', 'L'}, {0x821DC7CC, 2350, 1, 'x', 'L'}, {0x821DC7D0, 2650, 1, 'x', 'L'},
+    {0x821DC7D8, 1875, 1, 'x', 'L'}, {0x821DFEF0, 1170, 1, 'x', 'L'}, {0x821F9600, 1050, 4, 'x', 'L'},
+    {0x821F9610, 1020, 4, 'x', 'L'}, {0x821F9620, 1360, 4, 'y', 'B'}, {0x821F95C0, 2410, 4, 'x', 'L'},
+    {0x821F95D0, 430, 4, 'y', 'B'},  {0x821F95F0, 1540, 4, 'x', 'L'}, {0x821F95E0, 415, 4, 'y', 'B'},
+    {0x821DC918, 570, 1, 'x', 'L'},  {0x821DC920, 1800, 1, 'y', 'B'}, {0x821DC91C, 2930, 1, 'x', 'L'},
+    {0x821DFA74, 1987, 1, 'y', 'B'}, {0x821DF9A8, 1937, 1, 'y', 'B'}};
+// Brauner: stage00_05 room 26 (x 3152-3824, y 448-640); x from the left edge, y from the bottom. 8226B498's words
+// (594, vector 464); his intro rect's words (3169 821DD554, 464 821DD55C and 624 821DD560 are read elsewhere; 3808
+// 821DD558 stays stock with them) are tested by brau_gate. And his arena's centres (B-proxy-brauner-copy-leaves-room,
+// [code, 2026-12-07]): four .bss floats the exe's static initialisers make once at boot from those rect words
+// (827D33B8..827D3430: centre = size * 0.5 + corner, sizes 828F6084..90 = 480 160 639 160 from 821DD544 3328 / 821DD54C
+// 464 and 821DD554 3169 / 821DD55C 464): 8291F514 3568 and 8291F518 544 (his paintings' draw point, vt+0x24 82269628;
+// 82271420 from his think), 8291F51C 3488.5 and 8291F520 544 (his moves' and float's centre: 8226B498 goes to
+// 3488.5 +- 639 * k (x 3285 / 3692 live) and 464..624; the target clamp of vt+0x6C 82269CC0; 8226AD30). Nothing
+// else reads them (whole-exe scan of lis/addi loads; only the static initialisers write them), so they are written
+// for his calls like the rest: think, vt+0x24 and vt+0x6C (brau_vt24, brau_vt6c). And his two perches (second live
+// FAIL, 11:43: every think mapped, yet state 2 flew him to x 3276): .bss point pairs 8291F54C (3696, 550) and 8291F554
+// (3281, 550), made at boot by 827D3570 / 827D35B8 from the vectors 821F9B20 / 821F9B30 / 821F9B10. 8226AD30 (from
+// his think) copies one of them with an `ld` into his target +0xF52C (the side away from 8291F51C), and state 2's
+// steps 3-4 fly him there (82534650 smooths +0xF4DC toward it). Read only by 8226AD30 (whole-exe scan, all load ops).
+static const RoomWord kBrauW[] = {{0x821E01F4, 594, 1, 'y', 'B'},    {0x821F8BC0, 464, 4, 'y', 'B'},
+                                  {0x8291F514, 3568, 1, 'x', 'L'},   {0x8291F518, 544, 1, 'y', 'B'},
+                                  {0x8291F51C, 3488.5f, 1, 'x', 'L'}, {0x8291F520, 544, 1, 'y', 'B'},
+                                  {0x8291F54C, 3696, 1, 'x', 'L'},   {0x8291F550, 550, 1, 'y', 'B'},
+                                  {0x8291F554, 3281, 1, 'x', 'L'},   {0x8291F558, 550, 1, 'y', 'B'}};
+static RoomTable g_rt_fafni{"Gergoth", &g_rg_fafni, 3056, 64, 3568, 400, kFafniW, (int)std::size(kFafniW), 0, false, 3088, 3536, true};
+static RoomTable g_rt_last{"Menace", &g_rg_last, 560, 656, 3152, 1984, kLastW, (int)std::size(kLastW)};
+static RoomTable g_rt_brau{"Brauner", &g_rg_brau, 3152, 448, 3824, 640, kBrauW, (int)std::size(kBrauW),
+                           0, false, 0, 0, false, 0, true};   // (home: copy_home)
+// Dracula: stage00_08 room 2 (x 64-576, y 208-512), x from the room's centre (320). Empty: the 2nd form's 200 821D7AA4,
+// 450 82103C28 and vector 320 821F90C0 and DRA3's vector 320 are all read by other code (823BBD48 reads the 320).
+static RoomTable g_rt_dra2{"Dracula (2nd form)", &g_rg_last, 64, 208, 576, 512, nullptr, 0};
+static RoomTable g_rt_dra3{"Dracula (3rd form)", &g_rg_last, 64, 208, 576, 512, nullptr, 0};
+static_assert(4 * std::size(kLastW) <= roomx::kMaxPut, "a scope's write stack holds every lane of a table");
+// The AI view (hod.ai_view, AI_VIEW_OVERLAY_DESIGN.md §2): the shapes each table's copies decide with, labelled. Each
+// coordinate is a word of the table (w >= 0: its value as the call reads it, lane 0), a stock value mapped as the proxy
+// maps it (w == -1: v, by the spec's anchors; the rects the proxy tests again itself) or the copy's room edge (w == -2:
+// left / top for coordinates 0 / 1, right / bottom for 2 / 3). Read only while a script asked (bhav::armed).
+struct AiShapeSpec { const char* label; uint8_t kind; int8_t w[4]; float v[4]; };   // (kind as bhav::Shape)
+struct AiSpec { const RoomTable* t; char ax, ay; const AiShapeSpec* s; int n; };
+static const AiShapeSpec kLastAi[] = {
+    {"FLOOR", 1, {12, 13, 14, -1}, {0, 0, 0, 2000}},   {"LEDGE", 1, {-1, -1, -1, -1}, {550, 1250, 900, 1800}},
+    {"UP-R", 1, {-1, -1, -1, -1}, {2189, 270, 2625, 450}}, {"UP-L", 1, {-1, -1, -1, -1}, {1460, 270, 1615, 450}},
+    {"CLAMP", 1, {0, -2, 2, -2}, {}},                   {"LEDGE PT", 2, {5, 7, 5, 7}, {}},
+    {"UP-R PT", 2, {8, 9, 8, 9}, {}},                    {"UP-L PT", 2, {10, 11, 10, 11}, {}}};
+static const AiShapeSpec kFafniAi[] = {{"ATTACK", 1, {0, -2, 1, -2}, {}}, {"FALL", 3, {2, -2, 2, -2}, {}},
+                                       {"WALL L", 3, {3, -2, 3, -2}, {}}, {"WALL R", 3, {4, -2, 4, -2}, {}}};
+static const AiShapeSpec kBrauAi[] = {{"INTRO", 1, {-1, -1, -1, -1}, {3169, 464, 3808, 624}},
+                                      {"CENTRE", 2, {4, 5, 4, 5}, {}}, {"PAINT", 2, {2, 3, 2, 3}, {}},
+                                      {"PERCH R", 2, {6, 7, 6, 7}, {}}, {"PERCH L", 2, {8, 9, 8, 9}, {}}};
+static const AiSpec kAiSpecs[] = {{&g_rt_last, 'L', 'B', kLastAi, (int)std::size(kLastAi)},
+                                  {&g_rt_fafni, 'C', 'C', kFafniAi, (int)std::size(kFafniAi)},
+                                  {&g_rt_brau, 'L', 'B', kBrauAi, (int)std::size(kBrauAi)}};
+static const AiSpec* ai_spec(const RoomTable* t) {
+  for (const AiSpec& a : kAiSpecs)
+    if (a.t == t) return &a;
+  return nullptr;
+}
+static RoomTable* room_table_of(int c) {
+  const char* n = kBaseClasses[c].name;
+  return !strcmp(n, "fafni") ? &g_rt_fafni : !strcmp(n, "last") ? &g_rt_last : !strcmp(n, "brau") ? &g_rt_brau : nullptr;
+}
+static float bcx_ldf(uint8_t* base, uint32_t a) {
+  uint32_t v = ld32(base, a);
+  float f;
+  memcpy(&f, &v, 4);
+  return f;
+}
+static void bcx_stf(uint8_t* base, uint32_t a, float f) {
+  uint32_t v;
+  memcpy(&v, &f, 4);
+  st32(base, a, v);
+}
+static bool room_table_check(uint8_t* base, RoomTable& t) {
+  if (t.ok) return t.ok > 0;
+  t.ok = -1;
+  for (int i = 0; i < t.n; i++)
+    for (int k = 0; k < t.w[i].lanes; k++)
+      if (!gok(base, t.w[i].a + 4 * k, 4) || bcx_ldf(base, t.w[i].a + 4 * k) != t.w[i].v) {
+        logf("bcx: %s copies' room values: off (word %08X is not %.0f: another exe version?)", t.who,
+             (unsigned)(t.w[i].a + 4 * k), t.w[i].v);
+        return false;
+      }
+  // (the image's data pages may be mapped read-only: each page holding a word is made writable once and kept so)
+  for (int i = 0; i < t.n; i++)
+    for (uint32_t pg = t.w[i].a & ~0xFFFu; pg <= ((t.w[i].a + 4u * t.w[i].lanes - 1) & ~0xFFFu); pg += 0x1000) {
+      MEMORY_BASIC_INFORMATION mi = {};
+      const DWORD writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+      DWORD old = 0;
+      if (!VirtualQuery(base + pg, &mi, sizeof mi) || mi.State != MEM_COMMIT) {
+        logf("bcx: %s copies' room values: off (page %08X not committed)", t.who, (unsigned)pg);
+        return false;
+      }
+      if (!(mi.Protect & writable) && !VirtualProtect(base + pg, 0x1000, PAGE_READWRITE, &old)) {
+        logf("bcx: %s copies' room values: off (page %08X stays read-only)", t.who, (unsigned)pg);
+        return false;
+      }
+    }
+  t.ok = 1;
+  logf("bcx: %s copies' room values: ready (%d words)", t.who, t.n);
+  return true;
+}
+// The room at (x, y) (the stage cell word's high byte, as sub_823C3150): its x extent [*l, *r) along that cell row and
+// its y extent [*t, *b) along that cell column.
+static bool stage_room_rect(uint8_t* base, float x, float y, float* l, float* t, float* r, float* b) {
+  const uint32_t st = ld32(base, kStageVar);
+  if (!st || !gok(base, st, 24)) return false;
+  const uint32_t hdr = ld32(base, st + 16), cells = ld32(base, st + 20);
+  if (!hdr || !cells || !gok(base, hdr + 4, 4)) return false;
+  const int w = _byteswap_ushort(*(uint16_t*)(base + hdr + 4)), h = _byteswap_ushort(*(uint16_t*)(base + hdr + 6));
+  if (!(x >= 0 && y >= 0 && x < 1048576.0f && y < 1048576.0f)) return false;   // (also NaN)
+  const int cx = (int)(x / 16.0f), cy = (int)(y / 16.0f);
+  if (w <= 0 || h <= 0 || cx >= w || cy >= h || !gok(base, cells, (uint32_t)(w * h * 2), 2)) return false;
+  // (big-endian u16 cells: the room, the high byte, comes first)
+  auto room = [&](int i, int j) { return base[cells + (uint32_t)(j * w + i) * 2]; };
+  const uint8_t rm = room(cx, cy);
+  if (!rm) return false;
+  int a = cx, c = cx, u = cy, d = cy;
+  while (a > 0 && room(a - 1, cy) == rm) a--;
+  while (c < w - 1 && room(c + 1, cy) == rm) c++;
+  while (u > 0 && room(cx, u - 1) == rm) u--;
+  while (d < h - 1 && room(cx, d + 1) == rm) d++;
+  *l = a * 16.0f;
+  *r = (c + 1) * 16.0f;
+  *t = u * 16.0f;
+  *b = (d + 1) * 16.0f;
+  return true;
+}
+// A span table's x anchors (Gergoth): the free span along his feet rows between the nearest walls or room ends. His
+// moves walk toward the side with more room (82298E38's mode 1: wall distances from 8224E890, a collision ray), so he
+// paces around his span's centre, not the room's: a 3-cell step inside a wide room splits it (live, 2026-12-06: room
+// 1600-3584, step at 3040, he paced around 2320 and never reached a room-centred window at 2560-2640). The rows 8, 24,
+// 40 and 56 px above his feet (a row through his own cell's wall is skipped); the tightest walls win. Stock Chapter 1
+// room 4: walls at x 3088 and 3536 [stage cells, projects/ch1_remake.json].
+static bool stage_x_span(uint8_t* base, float x, float y, float rl, float rr, float* l, float* r) {
+  const uint32_t st = ld32(base, kStageVar);
+  if (!st || !gok(base, st, 24)) return false;
+  const uint32_t hdr = ld32(base, st + 16), cells = ld32(base, st + 20);
+  if (!hdr || !cells || !gok(base, hdr + 4, 4)) return false;
+  const int w = _byteswap_ushort(*(uint16_t*)(base + hdr + 4)), h = _byteswap_ushort(*(uint16_t*)(base + hdr + 6));
+  if (!(x >= 0 && y >= 0 && x < 1048576.0f && y < 1048576.0f)) return false;
+  if (w <= 0 || h <= 0 || !gok(base, cells, (uint32_t)(w * h * 2), 2)) return false;
+  const int cx = (int)(x / 16.0f);
+  if (cx >= w) return false;
+  // (the cell word: room byte, then the collision byte; a wall: bit 0x02 on a non-slope code, below 0x40)
+  auto room = [&](int i, int j) { return base[cells + (uint32_t)(j * w + i) * 2]; };
+  auto wall = [&](int i, int j) {
+    const uint8_t k = base[cells + (uint32_t)(j * w + i) * 2 + 1];
+    return (k & 0x02) && k < 0x40;
+  };
+  float bl = rl, br = rr;
+  bool any = false;
+  for (int up = 8; up <= 56; up += 16) {
+    const int cy = (int)((y - up) / 16.0f);
+    if (y - up < 0 || cy >= h || wall(cx, cy)) continue;
+    const uint8_t rm = room(cx, cy);
+    int a = cx, c = cx;
+    while (a > 0 && room(a - 1, cy) == rm && !wall(a - 1, cy)) a--;
+    while (c < w - 1 && room(c + 1, cy) == rm && !wall(c + 1, cy)) c++;
+    bl = (std::max)(bl, a * 16.0f);
+    br = (std::min)(br, (c + 1) * 16.0f);
+    any = true;
+  }
+  if (!any || br - bl < 64) return false;
+  *l = bl;
+  *r = br;
+  return true;
+}
+// A copy's room: the room at its position, found again at each wrapped call (no cache: an object address the heap gives
+// a new boss, or a new level at the same stage address, can never reuse an old room; a few hundred cell reads). A copy
+// still parked at (0, 0) (not yet placed: its draw and think run there first) has no room: the room at the map origin
+// is not its own (BRC-M 2026-12-07: the first log line named room x 0-1600; T-proxy-copy-room-parked-origin).
+static bool copy_parked(uint8_t* base, uint32_t obj) {
+  return bcx_ldf(base, obj + 0x58) == 0.0f && bcx_ldf(base, obj + 0x5C) == 0.0f;
+}
+static bool copy_room(uint8_t* base, uint32_t obj, float* l, float* t, float* r, float* b) {
+  if (!gok(base, obj + 0x58, 8) || copy_parked(base, obj)) return false;
+  const float x = bcx_ldf(base, obj + 0x58), y = bcx_ldf(base, obj + 0x5C);
+  return stage_room_rect(base, x, y, l, t, r, b) || stage_room_rect(base, x, y + 32, l, t, r, b) ||
+         stage_room_rect(base, x, y - 32, l, t, r, b);
+}
+// A home-room table's copies (Brauner, B-proxy-brauner-copy-leaves-room, live 2026-12-07 11:18): the room a copy is
+// first found in, kept for its life. Found again at each call from his position, one call with no room (his position
+// outside the stage's cells, or not yet placed: his draw runs at (0, 0) first) writes no values, so his moves aim at
+// the STOCK centre (x 3488.5); once he has crossed the stage's last cell (x 1600 in BRC-B) no later call finds a room
+// and he stays in the stock arena (live: x 3276..3692 from t 60 s on). The entry belongs to the object (its handle) on
+// this stage (the stage and cell pointers); stage start and end clear the list (room_values_reset).
+struct HomeRoom { uint32_t obj, handle, stage, cells; float l, t, r, b; };
+static SRWLOCK g_home_lk = SRWLOCK_INIT;
+static HomeRoom g_home[8] = {};
+static uint32_t g_home_next = 0;
+static volatile LONG g_home_logs = 0;
+static void home_rooms_clear() {
+  AcquireSRWLockExclusive(&g_home_lk);
+  memset(g_home, 0, sizeof g_home);
+  g_home_next = 0;
+  ReleaseSRWLockExclusive(&g_home_lk);
+}
+// found: the room at its position now (*l..*b); answers the copy's home room in *l..*b, or false (no home yet and none
+// found: the stock values stay for this call)
+static bool copy_home(uint8_t* base, uint32_t obj, const char* who, bool found, float* l, float* t, float* r, float* b) {
+  if (!gok(base, obj + hodexe::kHandle, 4) || !gok(base, kStageVar, 4) || !gok(base, obj + 0x58, 8)) return false;
+  const uint32_t h = ld32(base, obj + hodexe::kHandle), st = ld32(base, kStageVar);
+  const uint32_t cells = st && gok(base, st + 20, 4) ? ld32(base, st + 20) : 0;
+  const float px = bcx_ldf(base, obj + 0x58), py = bcx_ldf(base, obj + 0x5C);
+  AcquireSRWLockExclusive(&g_home_lk);
+  HomeRoom* e = nullptr;
+  for (HomeRoom& x : g_home)
+    if (x.obj == obj && x.handle == h && x.stage == st && x.cells == cells) e = &x;
+  bool ok = false, moved = false, fresh = false;
+  float ol = 0, or_ = 0;
+  if (e) {
+    moved = !found || *l != e->l || *r != e->r || *t != e->t || *b != e->b;
+    ol = found ? *l : -1, or_ = found ? *r : -1;
+    *l = e->l, *t = e->t, *r = e->r, *b = e->b;
+    ok = true;
+  } else if (found) {   // (not yet placed, (0, 0): copy_room finds no room there)
+    HomeRoom& n = g_home[g_home_next++ % std::size(g_home)];
+    n = {obj, h, st, cells, *l, *t, *r, *b};
+    ok = fresh = true;
+  }
+  ReleaseSRWLockExclusive(&g_home_lk);
+  // (his draw runs at (0, 0) for a while before he is placed: that case is logged once; live 11:43 it used all 16)
+  static volatile LONG unplaced_logs = 0;
+  const bool unplaced = !ok && px == 0 && py == 0;
+  if ((fresh || moved || !ok) && (!unplaced || InterlockedIncrement(&unplaced_logs) == 1) &&
+      (unplaced || InterlockedIncrement(&g_home_logs) <= 16)) {
+    if (fresh)
+      logf("bcx: a %s copy %08X at (%.0f, %.0f): its home room x %.0f-%.0f y %.0f-%.0f", who, (unsigned)obj, px, py, *l,
+           *r, *t, *b);
+    else if (moved)
+      logf("bcx: a %s copy %08X at (%.0f, %.0f) %s (room there %s%.0f-%.0f): its home room x %.0f-%.0f kept", who,
+           (unsigned)obj, px, py, found ? "is in another room" : "is in no room", found ? "x " : "", ol, or_, *l, *r);
+    else
+      logf("bcx: a %s copy %08X at (%.0f, %.0f): no home room yet (%s): stock values for this call", who,
+           (unsigned)obj, px, py, unplaced ? "not placed" : "no room there");
+  }
+  return ok;
+}
+// Gergoth's body x as 82298E38 builds it: his position x + the root bone x of his model (*(*(*(obj+0xF418)+0xCC)+0x14)+4).
+static bool gergoth_body_x(uint8_t* b, uint32_t obj, float* bx, float* bone) {
+  if (!gok(b, obj + 0xF418, 4)) return false;
+  const uint32_t m = ld32(b, obj + 0xF418);
+  if (!m || !gok(b, m + 0xCC, 4)) return false;
+  const uint32_t sk = ld32(b, m + 0xCC);
+  if (!sk || !gok(b, sk + 0x14, 4)) return false;
+  const uint32_t q = ld32(b, sk + 0x14);
+  if (!q || !gok(b, q + 4, 4)) return false;
+  const float off = bcx_ldf(b, q + 4), px = bcx_ldf(b, obj + 0x58);
+  if (!(std::fabs(off) < 4096.0f && std::fabs(px) < 1048576.0f)) return false;   // (also NaN)
+  *bone = off;
+  *bx = px + off;
+  return true;
+}
+struct RoomScope {   // writes a copy's mapped values for one wrapped call, puts the values back when it ends
+  uint8_t* base = nullptr;
+  const RoomTable* tab = nullptr;
+  roomx::Lease lease;
+  bool room = false;     // the copy's room was found: map() gives its values
+  bool mapped = false;   // the table's words hold this copy's values (written by this call or by an outer one)
+  float xl = 0, xr = 0, kl = 0, kr = 0, rt = 0, rb = 0;   // (x anchors: the room or the span, and the stock ones)
+  // decide: Gergoth only, the call may reach his mode-0 attack gate (fafni_vt6c); the window then follows his body x
+  RoomScope(uint8_t* b, uint32_t obj, RoomTable* t, bool decide = false) : base(b), tab(t) {
+    if (!t || !t->n || t->ok < 0) return;
+    struct { float l, tp, r, b; } rc = {};
+    const bool found = copy_room(b, obj, &rc.l, &rc.tp, &rc.r, &rc.b);
+    if (t->home ? !copy_home(b, obj, t->who, found, &rc.l, &rc.tp, &rc.r, &rc.b) : !found) return;
+    // (x anchors: the room's x extent, or for a span table his floor span and the stock span; no span found: the room)
+    xl = rc.l, xr = rc.r, kl = t->l, kr = t->r, rt = rc.tp, rb = rc.b;
+    bool span = false;
+    if (t->sr > t->sl && stage_x_span(b, bcx_ldf(b, obj + 0x58), bcx_ldf(b, obj + 0x5C), rc.l, rc.r, &xl, &xr)) {
+      kl = t->sl;
+      kr = t->sr;
+      span = true;
+    }
+    room = true;
+    if (!roomx::open(lease, *t->g)) return;   // (another thread kept the group past the wait: counted and logged)
+    if (!room_table_check(b, *t)) return;     // (under the group's lock: ok, logged and follow_logs too)
+    if (roomx::in_place(lease, t, obj)) {     // (a nested call of the same copy: the outer call's values stay)
+      mapped = true;
+      return;
+    }
+    const float cx = (xl + xr) * 0.5f, sx = (kl + kr) * 0.5f;
+    bool all = true;
+    for (int i = 0; i < t->n; i++) {
+      const RoomWord& k = t->w[i];
+      const float v = map(k.v, k.axis, k.anchor);
+      for (int j = 0; j < k.lanes; j++) all = roomx::put(lease, b, k.a + 4 * j, v, k.v) && all;
+    }
+    // (Gergoth: the mode-0 gate of 82298E38 lets him attack (mode 2) only when his BODY x (position + the model's root
+    // bone x, +0xF418 -> +0xCC -> +0x14 -> +4) lies inside the window 3280-3360 after a move (+0xF3B4 = 1). Mapped to his
+    // span's centre the window still never caught him live (2026-12-06 22:30: floor span 1600-3040, window 2288-2368,
+    // modes 0/1/3 only): his body x is not his position, and where he settles depends on the room. So for a copy
+    // that is not in the stock tower the window follows his body: centred on it for each call that can reach the gate
+    // (vt+0x6C with mode 0, a pause running, or a state-14 end; fafni_vt6c). Walks (mode 3, which ends on the same
+    // words against his position x) and the think keep the span-mapped window. A copy in the stock room keeps the
+    // stock window.)
+    bool follow_on = false;
+    float body_x = 0, bone_x = 0;
+    if (decide && t->follow && t->n >= 2 && !(std::fabs(cx - sx) < 0.5f && std::fabs((xr - xl) - (kr - kl)) < 0.5f) &&
+        gergoth_body_x(b, obj, &body_x, &bone_x)) {
+      const float half = (t->w[1].v - t->w[0].v) * 0.5f;
+      all = roomx::put(lease, b, t->w[0].a, body_x - half, t->w[0].v) && all;
+      all = roomx::put(lease, b, t->w[1].a, body_x + half, t->w[1].v) && all;
+      follow_on = true;
+    }
+    roomx::mark(lease, t, obj);
+    mapped = all;
+    if (mapped) ai_view(obj);
+    if (follow_on && t->follow_logs < 4) {
+      t->follow_logs++;
+      logf("bcx: a %s copy: body x %.1f (position %.1f + bone %.1f): attack window %.0f-%.0f follows it", t->who,
+           body_x, bcx_ldf(b, obj + 0x58), bone_x, body_x - (t->w[1].v - t->w[0].v) * 0.5f,
+           body_x + (t->w[1].v - t->w[0].v) * 0.5f);
+    }
+    if (!t->logged) {
+      t->logged = true;
+      logf("bcx: a %s copy at (%.0f, %.0f): room x %.0f-%.0f y %.0f-%.0f (stock room x %.0f-%.0f y %.0f-%.0f)%s; first word %.0f -> %.0f",
+           t->who, bcx_ldf(b, obj + 0x58), bcx_ldf(b, obj + 0x5C), rc.l, rc.r, rc.tp, rc.b, t->l, t->r, t->t,
+           t->b, span ? (" floor span " + std::to_string((int)xl) + "-" + std::to_string((int)xr)).c_str() : "",
+           t->w[0].v, bcx_ldf(b, t->w[0].a));
+    }
+  }
+  // A stock value of this table's stock room in the copy's room (room must be true): words the table can't write (read
+  // by other code too) are worked out with this after the call
+  float map(float v, char axis, char anchor) const {
+    if (axis == 'x') {
+      const float cx = (xl + xr) * 0.5f, sx = (kl + kr) * 0.5f;
+      return anchor == 'L' ? xl + (v - kl) : anchor == 'R' ? xr - (kr - v) : cx + (v - sx);
+    }
+    const float cy = (rt + rb) * 0.5f, sy = (tab->t + tab->b) * 0.5f;
+    return anchor == 'T' ? rt + (v - tab->t) : anchor == 'B' ? rb - (tab->b - v) : cy + (v - sy);
+  }
+  // The AI view's record of this copy (a mapped scope, a script asking): its room, the stock room and its table's
+  // shapes as this call reads them (hod.ai_view)
+  void ai_view(uint32_t obj) const {
+#ifdef HOD_FEATURE_BEHAVIOUR
+    if (!bhav::armed(GetTickCount64())) return;
+    const AiSpec* sp = ai_spec(tab);
+    if (!sp || !gok(base, obj + 0x58, 8)) return;
+    bhav::Rec r = {};
+    r.obj = obj;
+    r.handle = gok(base, obj + hodexe::kHandle, 4) ? ld32(base, obj + hodexe::kHandle) : 0;
+    strncpy(r.who, tab->who, sizeof r.who - 1);
+    r.x = bcx_ldf(base, obj + 0x58), r.y = bcx_ldf(base, obj + 0x5C);
+    // (room / stock x: the x anchors the values are mapped by: the room's, or a span table's floor span and stock span)
+    r.has_room = 1, r.room[0] = xl, r.room[1] = rt, r.room[2] = xr, r.room[3] = rb;
+    r.has_stock = 1, r.stock[0] = kl, r.stock[1] = tab->t, r.stock[2] = kr, r.stock[3] = tab->b;   // (x: the anchors)
+    for (int i = 0; i < sp->n; i++) {
+      const AiShapeSpec& q = sp->s[i];
+      float c[4];
+      for (int k = 0; k < 4; k++) {
+        const bool x = (k & 1) == 0;
+        const int w = q.w[k];
+        c[k] = w >= 0 && w < tab->n   ? bcx_ldf(base, tab->w[w].a)
+               : w == -2              ? (x ? (k == 0 ? xl : xr) : (k == 1 ? rt : rb))
+                                      : map(q.v[k], x ? 'x' : 'y', x ? sp->ax : sp->ay);
+      }
+      bhav::add(r, q.label, q.kind, c[0], c[1], c[2], c[3]);
+    }
+    bhav::record(bh::g_frame_no.load(std::memory_order_relaxed), r);
+#else
+    (void)obj;
+#endif
+  }
+  // One more word for this call only (a mapped scope; the stock value comes back at the end)
+  bool put(uint32_t a, float v, float stock) { return mapped && roomx::put(lease, base, a, v, stock); }
+  // Ends the call's hold early (its values put back, the lock let go); map() still answers
+  void end() {
+    roomx::close(lease, base);
+    mapped = false;
+  }
+  ~RoomScope() { roomx::close(lease, base); }
+  RoomScope(const RoomScope&) = delete;
+  RoomScope& operator=(const RoomScope&) = delete;
+};
+// Each stage start and end (h_stage_enter, h_stage_leave): each group's calls and overlaps since the last one logged,
+// and every checked word back to its stock value when no call holds the group (a live call puts its own back)
+static void room_values_reset(uint8_t* base, const char* when) {
+  struct G { roomx::Group* g; RoomTable* t[3]; int n; };
+  static const G kGroups[] = {{&g_rg_fafni, {&g_rt_fafni}, 1},
+                              {&g_rg_last, {&g_rt_last, &g_rt_dra2, &g_rt_dra3}, 3},
+                              {&g_rg_brau, {&g_rt_brau}, 1}};
+  if (!base) return;
+  home_rooms_clear();   // (copies' home rooms belong to one stage)
+  for (const G& x : kGroups) {
+    roomx::report(*x.g, when);
+    const int n = roomx::reset(*x.g, base, x.t, x.n);
+    if (n == -1) logf("bcx: %s room values at %s: a call of this thread holds them (it puts them back)", x.g->name, when);
+  }
+}
+
+// Dracula's later forms: the copy controller (x1dr00, a base class) builds them with the stock vtables. Each update
+// (vt+0x14, dra_ctl_vt14; the controller never thinks) of a copy controller looks up its 2nd and 3rd forms through its handles (+0xF3BC x1dr01, +0xF3C0 DRA3: the forms of
+// this copy only) and gives each our copy of its vtable, whose vt+0x6C (and DRA3's think, vt+0x70) run the form's
+// own function inside a RoomScope. The stock Dracula's forms keep the stock vtables.
+// (walk: DRA3's walks are made again after its calls (dra3_walk); pick: x1dr01's band pick is made again after its
+// vt+0x6C (dra2_pick). Either gives the form our vtable even with no room words; B-proxy-dra2-pick-unhooked)
+struct DraForm { uint32_t vt, slot_a, slot_b; RoomTable* t; bool walk, pick; };
+static const DraForm kDraForms[2] = {{0x821E22E0, 0x6C, 0, &g_rt_dra2, false, true},
+                                     {0x821E2478, 0x6C, 0x70, &g_rt_dra3, true, false}};
+struct DraFormState {
+  uint32_t th[2][2] = {};       // thunks: [form][0 vt+0x6C, 1 think]
+  PPCFunc o[2][2] = {};         // the stock functions
+  uint32_t copy[2] = {};        // our vtable copies (0: none)
+  uint32_t slots[2] = {};
+  bool logged_swap[2] = {};
+  uint32_t done[16] = {};       // handles of forms already given our vtable (a ring)
+  uint32_t next = 0;
+} g_dra;
+// DRA3's walks (dra3walk.h): after its think (states 7, 8) or vt+0x6C (state 10), a walk that started aims at the
+// copy's room centre, and one that reached it runs the arrival branch there (8228D3D0; state 7's Hard-mode byte from
+// 82223348) [code, 2026-12-07]. Its room is looked up only while a walk step runs.
+struct Dra3Walk { PPCFunc walk = nullptr, hard = nullptr; bool logged[2] = {}; } g_d3w;
+static constexpr uint32_t kFnDra3Walk = 0x8228D3D0, kFnDra3Hard = 0x82223348;
+static constexpr uint32_t kDra3Zero = 0x821030C4, kDra3One = 0x82102FDC, kDra3Five = 0x821D8700;   // (0.0, 1.0, 5.0)
+static constexpr uint32_t kDra3Size = 0xF740;   // (its fields up to the Hard-mode byte +0xF737)
+static void dra3_walk(void* ctx, uint8_t* base, uint32_t obj, bool think, const dra3w::Snap& before) {
+  if (!gok(base, obj, kDra3Size)) return;
+  const dra3w::Snap now = dra3w::snap(base, obj);
+  if (!dra3w::walk_state(think, now.state) || now.step != 1) return;
+  float l, t, r, b;
+  if (!copy_room(base, obj, &l, &t, &r, &b)) return;
+  const float mc = (l + r) * 0.5f, x = bcx_ldf(base, obj + dra3w::kX);
+  const dra3w::Act a = dra3w::decide(think, before, now, x, mc);
+  if (a == dra3w::Act::start) {
+    dra3w::start(base, obj, mc);
+    if (!g_d3w.logged[0]) {
+      g_d3w.logged[0] = true;
+      logf("bcx: a Dracula copy's 3rd form (state %u) walks from x %.0f to its room's centre %.0f (room x %.0f-%.0f)",
+           (unsigned)now.state, x, mc, l, r);
+    }
+    return;
+  }
+  if (a != dra3w::Act::arrive || !g_d3w.walk || !gok(base, kDra3One, 4) || !gok(base, kDra3Zero, 4) ||
+      !gok(base, kDra3Five, 4))
+    return;
+  const dra3w::Consts c{bcx_ldf(base, kDra3Zero), bcx_ldf(base, kDra3One), bcx_ldf(base, kDra3Five)};
+  auto walk = [&](int k, float f) {
+    uint8_t minus1[4] = {0xFF, 0xFF, 0xFF, 0xFF};   // (the int -1 it is given by address)
+    const uint64_t args[5] = {obj, obj + 0x58, 0, (uint64_t)k, hodexe::kArgData};
+    const double f1 = f;
+    const bool ok = bcx_call_data(ctx, base, g_d3w.walk, args, 5, &f1, minus1, 4, nullptr);
+    bcx_ok_drop();
+    return ok;
+  };
+  auto hard = [&]() {
+    uint64_t p = 0;
+    if (!g_d3w.hard || !bcx_call(ctx, base, g_d3w.hard, nullptr, 0, nullptr, &p)) return false;
+    return p && p < 0x100000000ull && gok(base, (uint32_t)p + 4036, 1, 1) && base[(uint32_t)p + 4036] != 0;
+  };
+  const bool ok = dra3w::arrive(base, obj, c, walk, hard);
+  if (!g_d3w.logged[1]) {
+    g_d3w.logged[1] = true;
+    logf("bcx: a Dracula copy's 3rd form (state %u) reached its room's centre %.0f at x %.0f: its attack starts%s",
+         (unsigned)now.state, mc, x, ok ? "" : " (the call found no stack room)");
+  }
+}
+// Dracula copies' 2nd-form pick and 3rd-form brain slide (drapick.h; T-proxy-dra2-pick, T-proxy-dra3-brain-slide):
+// the game's functions they use, offline only (online the host sends the picked state to the other players inside the
+// game's call: those stay stock).
+struct DraPick {
+  PPCFunc ray = nullptr, wall_r = nullptr, wall_l = nullptr, roll = nullptr, tpos = nullptr, set2 = nullptr,
+          set3 = nullptr;
+  bool logged[2] = {};
+} g_dpk;
+static constexpr uint32_t kFnDraRay = 0x823C37D0, kFnDraWallR = 0x823C2720, kFnDraWallL = 0x823C2468,
+                          kFnDraRoll = 0x825C08C8, kFnDraTpos = 0x8224F358, kFnDra2Set = 0x82279FF0,
+                          kFnDra3Set = 0x82281D60;
+static constexpr uint32_t kDraRayOn = 0x8291D918, kDraRayInit = 0x82931AC0, kDraRayOne = 0x828F5D90,
+                          kDraEyeX = 0x821F8AD0, kDraEyeY = 0x821F8ED0;
+static constexpr uint32_t kDra2Size = 0xF4C0;   // (its fields up to the pick history +0xF4B4)
+static constexpr uint32_t kDraSession = 0x8291D95C;   // (the session object 8243F6D0 reads: 0 offline)
+static bool dra_offline(uint8_t* base) { return gok(base, kDraSession, 4) && !ld32(base, kDraSession); }
+// The room to the right and left wall as 822808F8 / 82285360 measure it: rays of 2048 px from (x, y - 64) (823C37D0
+// on a 48-byte probe: 0, 0, 8 bytes of [82931AC0], the vector [828F5D90] with its signs flipped, 0), then the wall
+// cell's edge (823C2720 right / 823C2468 left) from the hit; the distance from the point to it. Only while [8291D918]
+// (the stage's collision) is set; nothing hit: 2048.
+static void dra_rays(void* ctx, uint8_t* base, uint32_t obj, float* R, float* L) {
+  *R = *L = 2048.0f;
+  if (!g_dpk.ray || !g_dpk.wall_r || !g_dpk.wall_l || !gok(base, kDraRayOn, 4) || !ld32(base, kDraRayOn) ||
+      !gok(base, kDraRayInit, 8) || !gok(base, kDraRayOne, 16) || !gok(base, kDraEyeX, 4) || !gok(base, kDraEyeY, 4))
+    return;
+  const float px = bcx_ldf(base, obj + 0x58) + bcx_ldf(base, kDraEyeX),
+              py = bcx_ldf(base, obj + 0x5C) + bcx_ldf(base, kDraEyeY);
+  if (!(std::fabs(px) < 1048576.0f && std::fabs(py) < 1048576.0f)) return;
+  const uint32_t ix = (uint32_t)(int32_t)px, iy = (uint32_t)(int32_t)py;
+  uint8_t probe[48] = {};
+  memcpy(probe + 8, base + kDraRayInit, 8);
+  memcpy(probe + 16, base + kDraRayOne, 16);
+  for (int i = 0; i < 4; i++) probe[16 + 4 * i] ^= 0x80;   // (big-endian words: the sign bit leads)
+  for (int side = 0; side < 2; side++) {
+    const uint64_t a[6] = {hodexe::kArgData, ix, iy, (uint32_t)(ix + (side ? -2048 : 2048)), iy, 3};
+    uint64_t hit = 0;
+    if (!bcx_call_data(ctx, base, g_dpk.ray, a, 6, nullptr, probe, sizeof probe, &hit)) return;
+    bcx_ok_drop();
+    if (!(hit & 0xFF)) continue;
+    float hxf, hyf;
+    uint32_t w;
+    memcpy(&w, probe + 8, 4), w = _byteswap_ulong(w), memcpy(&hxf, &w, 4);
+    memcpy(&w, probe + 12, 4), w = _byteswap_ulong(w), memcpy(&hyf, &w, 4);
+    if (!(std::fabs(hxf) < 1048576.0f && std::fabs(hyf) < 1048576.0f)) continue;
+    const int32_t hx = (int32_t)hxf, hy = (int32_t)hyf;
+    const uint64_t wa[4] = {(uint32_t)hx, (uint32_t)hy, 0, 0};
+    uint64_t dx = 0;
+    if (!bcx_call(ctx, base, side ? g_dpk.wall_l : g_dpk.wall_r, wa, 4, nullptr, &dx)) return;
+    const float qx = (float)(int32_t)((uint32_t)dx + (uint32_t)hx) - px, qy = (float)hy - py;
+    (side ? *L : *R) = std::sqrt(qx * qx + qy * qy);
+  }
+}
+// r = the game's random(0, 10000) % 10, as both picks roll it (825C08C8 with [obj+4])
+static uint32_t dra_roll(void* ctx, uint8_t* base, uint32_t obj) {
+  uint64_t r = 0;
+  const uint64_t a[3] = {0, 10000, ld32(base, obj + 4)};
+  if (!g_dpk.roll || !bcx_call(ctx, base, g_dpk.roll, a, 3, nullptr, &r)) return 0;
+  return (uint32_t)r % 10u;
+}
+// After the 2nd form's vt+0x6C: its pick made again for the copy's band (drapick.h)
+static void dra2_pick(void* ctx, uint8_t* base, uint32_t obj, const drapk::PickSnap& before) {
+  if (!drapk::pick_ran(before, base, obj) || !g_dpk.set2 || !gok(base, kDra3One, 4)) return;
+  float l, t, r, b;
+  if (!copy_room(base, obj, &l, &t, &r, &b)) return;
+  const float mc = (l + r) * 0.5f, x = bcx_ldf(base, obj + drapk::kX);
+  if (!drapk::pick_redo(x, mc)) return;
+  const uint32_t stock = ld32(base, obj + drapk::kState);
+  const drapk::Band bd = drapk::band(x, mc);
+  float d = 0;
+  if (bd == drapk::Band::side && g_dpk.tpos && gok(base, obj + 0xF3F8, 4)) {   // (d: the decision's distance)
+    uint8_t tp[16] = {};
+    const uint64_t a[2] = {hodexe::kArgData, ld32(base, obj + 0xF3F8)};
+    if (bcx_call_data(ctx, base, g_dpk.tpos, a, 2, nullptr, tp, sizeof tp, nullptr)) {
+      float tx, ty;
+      uint32_t w;
+      memcpy(&w, tp, 4), w = _byteswap_ulong(w), memcpy(&tx, &w, 4);
+      memcpy(&w, tp + 4, 4), w = _byteswap_ulong(w), memcpy(&ty, &w, 4);
+      const float dx = tx - x, dy = ty - bcx_ldf(base, obj + drapk::kY);
+      d = std::sqrt(dx * dx + dy * dy);
+    }
+    bcx_ok_drop();
+  }
+  auto roll = [&]() { return dra_roll(ctx, base, obj); };
+  auto rays = [&](float* R, float* L) { dra_rays(ctx, base, obj, R, L); };
+  drapk::pick_undo(base, obj, before);
+  const uint32_t raw = drapk::pick_raw(bd, std::fabs(x - mc), bcx_ldf(base, obj + drapk::kFacing), d, roll, rays);
+  const uint32_t p = drapk::keep(base, obj, raw, roll);
+  const uint64_t a[4] = {obj, p, 0, 0};
+  const double one = bcx_ldf(base, kDra3One);
+  const bool ok = bcx_call(ctx, base, g_dpk.set2, a, 4, &one, nullptr);
+  bcx_ok_drop();
+  if (!ok) st32(base, obj + drapk::kState, stock);   // (no stack room: the game's pick stands)
+  if (!g_dpk.logged[0]) {
+    g_dpk.logged[0] = true;
+    logf("bcx: a Dracula copy's 2nd form at x %.0f (room centre %.0f, band %d) picks %u (the game's: %u)%s", x, mc,
+         (int)bd, (unsigned)p, (unsigned)stock, ok ? "" : " (no stack room: the game's pick kept)");
+  }
+}
+// Before the 3rd form's think: its brain's mode 1 with the copy's room centre, when that decides otherwise
+// (drapick.h); answers the sub-state to put back after the think (or ~0u: nothing done)
+static uint32_t dra3_brain(void* ctx, uint8_t* base, uint32_t obj) {
+  if (!g_dpk.set3 || !gok(base, kDra3Zero, 4) || !gok(base, kDra3One, 4) || !dra_offline(base)) return ~0u;
+  if (!base[obj + drapk::kBrainOn] || ld32(base, obj + drapk::kSub) != 1) return ~0u;   // (cheap tests first)
+  float l, t, r, b;
+  if (!copy_room(base, obj, &l, &t, &r, &b)) return ~0u;
+  const float mc = (l + r) * 0.5f;
+  const drapk::BrainPlan p = drapk::brain_plan(base, obj, mc);
+  if (!p.run) return ~0u;
+  double dt = 0;
+  memcpy(&dt, (uint8_t*)ctx + 0x158, 8);   // (the think's f1, which it passes on to its brain)
+  auto rays = [&](float* R, float* L) { dra_rays(ctx, base, obj, R, L); };
+  bool ok = true;
+  auto slide = [&](uint32_t st) {
+    const uint64_t a[4] = {obj, st, 0, 0};
+    const double one = bcx_ldf(base, kDra3One);
+    ok = bcx_call(ctx, base, g_dpk.set3, a, 4, &one, nullptr);
+    bcx_ok_drop();
+  };
+  const uint32_t sub = drapk::brain_run(base, obj, p, (float)dt, bcx_ldf(base, kDra3Zero), rays, slide);
+  st32(base, obj + drapk::kSub, drapk::kParked);
+  if (!g_dpk.logged[1]) {
+    g_dpk.logged[1] = true;
+    logf("bcx: a Dracula copy's 3rd form at x %.0f (room centre %.0f): its brain %s (the game's would %s)%s",
+         bcx_ldf(base, obj + drapk::kX), mc, p.slide ? "slides" : "stays", p.slide ? "stay" : "slide",
+         ok ? "" : " (no stack room for the slide)");
+  }
+  return sub;
+}
+// The AI view's record of a Dracula copy (its table has no words, so RoomScope records none): its room and the room's
+// centre x, which its pick, brain slide and walks aim at (drapick.h, dra3walk.h)
+static void dra_ai_view(uint8_t* base, uint32_t obj, const RoomTable* t) {
+#ifdef HOD_FEATURE_BEHAVIOUR
+  float l, tp, r, b;
+  if (!bhav::armed(GetTickCount64()) || !copy_room(base, obj, &l, &tp, &r, &b)) return;
+  bhav::Rec v = {};
+  v.obj = obj;
+  v.handle = gok(base, obj + hodexe::kHandle, 4) ? ld32(base, obj + hodexe::kHandle) : 0;
+  strncpy(v.who, t->who, sizeof v.who - 1);
+  v.x = bcx_ldf(base, obj + 0x58), v.y = bcx_ldf(base, obj + 0x5C);
+  v.has_room = 1, v.room[0] = l, v.room[1] = tp, v.room[2] = r, v.room[3] = b;
+  v.has_stock = 1, v.stock[0] = t->l, v.stock[1] = t->t, v.stock[2] = t->r, v.stock[3] = t->b;
+  bhav::add(v, "CENTRE", 3, (l + r) * 0.5f, tp, (l + r) * 0.5f, b);
+  bhav::record(bh::g_frame_no.load(std::memory_order_relaxed), v);
+#else
+  (void)base, (void)obj, (void)t;
+#endif
+}
+// The AI view's record of a base clone the AI engine thought for (hodexe::Services::view, filled this think): what its
+// senses read, as labelled shapes (src 1): "TARGET" (+96 / +100), the sight ray to it ("SIGHT" clear, "NO SIGHT"
+// blocked) when the AI asked, each side's wall and ledge probe it asked ("WALL" / "NO WALL", "LEDGE" / "NO LEDGE" at
+// the point asked) and patrol's side ("PATROL", a 24 px line). Nothing the AI did not ask this think
+static void bcx_ai_view(uint8_t* base, uint32_t obj, int c, const hodexe::Senses& s) {
+#ifdef HOD_FEATURE_BEHAVIOUR
+  if (!s.filled) return;
+  bhav::Rec v = {};
+  v.obj = obj;
+  v.src = 1;
+  v.handle = gok(base, obj + hodexe::kHandle, 4) ? ld32(base, obj + hodexe::kHandle) : 0;
+  strncpy(v.who, kBaseClasses[c].name, sizeof v.who - 1);
+  v.x = (float)s.x, v.y = (float)s.y;
+  if (s.target) {
+    bhav::add(v, "TARGET", 2, (float)s.tx, (float)s.ty);
+    if (s.sight >= 0) bhav::add(v, s.sight ? "SIGHT" : "NO SIGHT", 3, v.x, v.y, (float)s.tx, (float)s.ty);
+  }
+  for (int i = 0; i < 2; i++) {
+    if (s.wall[i] >= 0) bhav::add(v, s.wall[i] ? "WALL" : "NO WALL", 2, (float)s.wp[i][0], (float)s.wp[i][1]);
+    if (s.ledge[i] >= 0) bhav::add(v, s.ledge[i] ? "LEDGE" : "NO LEDGE", 2, (float)s.lp[i][0], (float)s.lp[i][1]);
+  }
+  if (s.pdir) bhav::add(v, "PATROL", 3, v.x, v.y, v.x + 24.0f * (s.pdir > 0 ? 1 : -1), v.y);
+  bhav::record(bh::g_frame_no.load(std::memory_order_relaxed), v);
+#else
+  (void)base, (void)obj, (void)c, (void)s;
+#endif
+}
+static void dra_form_call(int f, int k, void* ctx, uint8_t* base) {
+  const uint32_t obj = (uint32_t)reg(ctx, 3);
+  const bool walk = kDraForms[f].walk && gok(base, obj, kDra3Size);
+  const dra3w::Snap before = walk ? dra3w::snap(base, obj) : dra3w::Snap{};
+  const bool pick = kDraForms[f].pick && k == 0 && gok(base, obj, kDra2Size) && dra_offline(base);
+  const drapk::PickSnap pb = pick ? drapk::pick_snap(base, obj) : drapk::PickSnap{};
+  const uint32_t sub = walk && k == 1 ? dra3_brain(ctx, base, obj) : ~0u;
+  {
+    RoomScope s(base, obj, kDraForms[f].t);
+    g_dra.o[f][k](ctx, base);
+  }
+  if (sub != ~0u && gok(base, obj, kDra3Size) && ld32(base, obj + drapk::kSub) == drapk::kParked)
+    st32(base, obj + drapk::kSub, sub);
+  if (pick && gok(base, obj, kDra2Size)) dra2_pick(ctx, base, obj, pb);
+  if (walk) dra3_walk(ctx, base, obj, k == 1, before);
+  dra_ai_view(base, obj, kDraForms[f].t);
+}
+static void dra2_vt6c(void* ctx, uint8_t* base) { dra_form_call(0, 0, ctx, base); }
+static void dra3_vt6c(void* ctx, uint8_t* base) { dra_form_call(1, 0, ctx, base); }
+static void dra3_think(void* ctx, uint8_t* base) { dra_form_call(1, 1, ctx, base); }
+
+// Gergoth copies' move decision. His per-frame decision 82298E38 (modes 0-3: the mode-0 attack gate and mode 3's walk
+// end read 821DCFE0/E4) and through it the attack chooser 82299608 run from his vt+0x6C, 8228F3B8 (bl at 8228FACC),
+// NOT from his think (vt+0x70, 8228FE90, which reaches the other two readers 82295D68 / 82297470) [code, 2026-12-06].
+// A RoomScope around the think alone left the stock 3280/3360 in place when the gate read them: three live runs saw no
+// mode 2. Our copy of his vtable runs vt+0x6C inside a RoomScope too; `decide` (the window follows his body x) when this
+// call can reach the gate: mode 0, the pause +0xF3C8 running (which forces mode 0), or mode 3 in state 14 (ends at once).
+struct FafniVt6c { uint32_t th = 0; PPCFunc o = nullptr; bool logged = false; } g_fv6c;
+static constexpr uint32_t kFafniVt6c = 0x8228F3B8;   // the stock vt+0x6C (calls 82298E38)
+static void fafni_vt6c(void* ctx, uint8_t* base) {
+  const uint32_t obj = (uint32_t)reg(ctx, 3);
+  bool decide = false;
+  if (gok(base, obj + 0xF3A4, 0x28)) {
+    const uint32_t st = ld32(base, obj + 0xF3A4), mode = ld32(base, obj + 0xF3B0);
+    const float pause = bcx_ldf(base, obj + 0xF3C8);
+    decide = mode == 0 || pause > 0.0f || (mode == 3 && st == 14);
+  }
+  RoomScope s(base, obj, &g_rt_fafni, decide);
+  if (!g_fv6c.logged) {
+    g_fv6c.logged = true;
+    logf("bcx: a Gergoth copy's decision (vt+0x6C %08X -> 82298E38) runs in its room too", (unsigned)kFafniVt6c);
+  }
+  g_fv6c.o(ctx, base);
+}
+// Menace copies: his target pick (vt+0x6C) and floor flag update (vt+0x1C) run in the copy's room too; without them the
+// target clamp, the ledge rects and +0xF762/+0xF763 stay stock and he walks out of his room (BRC-M run 4)
+struct LastVt { uint32_t th = 0; PPCFunc o = nullptr; bool logged = false; };
+static LastVt g_lv6c, g_lv1c;
+static constexpr uint32_t kLastVt6c = 0x8229EBA8, kLastVt1c = 0x8229E898;
+// (the session object 8243F6D0 reads first: 0, and it answers 0 without a call: an offline game)
+static constexpr uint32_t kSessionObj = 0x8291D95C;
+static constexpr uint32_t kLastClampLo = 0x821DC928, kLastClampHi = 0x821DC7D0;   // (1050, 2650: kLastW words)
+static constexpr float kOpen = 3.0e38f;   // (no clamp: every finite x is inside)
+// vt+0x6C, offline (8229EBA8 at 8229F03C; reached while +0xF3F8 is set, else it makes that object and returns): target
+// (+0xF414, +0xF418) = 822AB0C0(), ledge flag +0xF763 = the target inside (550,1250)-(900,1800) (822ABC00: inclusive
+// edges), then tx clamped to 1050..2650. 550, 1250 and 900 are exe-wide literals: the clamp words are opened for the
+// call (its only readers there [code, the vt+0x6C closure]), and flag and clamp are done again here on the unclamped
+// target with the copy's values. Online (a session object) the pick's player loop makes the flag itself: the copy's
+// four rects are published for the call, for the hub hook on the rect test 822ABC00 (lastrects.h).
+static bool g_lr_logged;
+static void last_vt6c(void* ctx, uint8_t* base) {
+  const uint32_t obj = (uint32_t)reg(ctx, 3);
+  RoomScope s(base, obj, &g_rt_last);
+  const bool session = gok(base, kSessionObj, 4) && ld32(base, kSessionObj);
+  const bool fix = s.mapped && gok(base, kSessionObj, 4) && !session && gok(base, obj + 0xF3F8, 4) &&
+                   ld32(base, obj + 0xF3F8) && gok(base, obj + 0xF414, 8) && gok(base, obj + 0xF763, 1, 1) &&
+                   s.put(kLastClampLo, -kOpen, 1050) && s.put(kLastClampHi, kOpen, 2650);
+  const uint32_t hits = lastr::g_hits.load();
+  const int slot = s.mapped && session ? lastr::publish(obj, [&](float v, char a) { return s.map(v, a, a == 'x' ? 'L' : 'B'); }) : -1;
+  g_lv6c.o(ctx, base);
+  lastr::clear(slot);
+  if (slot >= 0 && !g_lr_logged && lastr::g_hits.load() != hits) {
+    g_lr_logged = true;
+    logf("bcx: a Menace copy's online target rects follow its room (ledge %.0f,%.0f-%.0f,%.0f)", s.map(550, 'x', 'L'),
+         s.map(1250, 'y', 'B'), s.map(900, 'x', 'L'), s.map(1800, 'y', 'B'));
+  }
+  if (!fix) return;
+  const float tx = bcx_ldf(base, obj + 0xF414), ty = bcx_ldf(base, obj + 0xF418);
+  base[obj + 0xF763] = tx >= s.map(550, 'x', 'L') && tx <= s.map(900, 'x', 'L') && ty >= s.map(1250, 'y', 'B') &&
+                       ty <= s.map(1800, 'y', 'B');
+  const float lo = s.map(1050, 'x', 'L'), hi = s.map(2650, 'x', 'L');
+  if (tx < lo) bcx_stf(base, obj + 0xF414, lo);
+  else if (tx > hi) bcx_stf(base, obj + 0xF414, hi);
+  if (!g_lv6c.logged) {
+    g_lv6c.logged = true;
+    logf("bcx: a Menace copy's target (%.0f, %.0f): ledge flag %d, clamp %.0f-%.0f (its room's)", tx, ty,
+         (int)base[obj + 0xF763], lo, hi);
+  }
+}
+// vt+0x1C (8229E898): when +0x116 is set and the object at +0xF3F8 has +8 == 3, floor flag +0xF762 = the target inside
+// (570,1800)-(2930,2000). 2000 is an exe-wide literal: the flag is made again here with the copy's values. (The game
+// skips the update while 82242798 answers true; the flag is still refreshed then, to what the next update writes.)
+static void last_vt1c(void* ctx, uint8_t* base) {
+  const uint32_t obj = (uint32_t)reg(ctx, 3);
+  RoomScope s(base, obj, &g_rt_last);
+  g_lv1c.o(ctx, base);
+  if (!s.room || g_rt_last.ok <= 0 || !gok(base, obj + 0x116, 1, 1) || !base[obj + 0x116] || !gok(base, obj + 0xF3F8, 4) ||
+      !gok(base, obj + 0xF414, 8) || !gok(base, obj + 0xF762, 1, 1))
+    return;
+  const uint32_t p = ld32(base, obj + 0xF3F8);
+  if (!p || !gok(base, p + 8, 4) || ld32(base, p + 8) != 3) return;
+  const float tx = bcx_ldf(base, obj + 0xF414), ty = bcx_ldf(base, obj + 0xF418);
+  base[obj + 0xF762] = tx >= s.map(570, 'x', 'L') && tx <= s.map(2930, 'x', 'L') && ty >= s.map(1800, 'y', 'B') &&
+                       ty <= s.map(2000, 'y', 'B');
+  if (!g_lv1c.logged) {
+    g_lv1c.logged = true;
+    logf("bcx: a Menace copy's floor flag %d (target %.0f, %.0f; its room's floor rect)", (int)base[obj + 0xF762], tx, ty);
+  }
+}
+// Brauner copies' intro gate (8226B0B0, think state +0xF3A4 == 0, intro step +0xF3A8 == 2): once [[obj+264]+0]'s vt+8
+// answers 0 (low 16 bits) and the point at obj+96 stands inside (3169,464)-(3808,624), the step goes to 3, 82599F08(0)
+// runs when [8291D9D0] is set, then 82224210(5, 0) starts the fight. 3169, 464 and 624 are exe-wide literals, so his
+// code tests the stock rect; when that step stayed at 2, it is run again here with the copy's rect, as his code runs it.
+struct BrauGate { PPCFunc bgm = nullptr, start = nullptr; bool logged = false; } g_bg;
+static constexpr uint32_t kBrauBgmFlag = 0x8291D9D0, kFnBrauBgm = 0x82599F08, kFnBrauStart = 0x82224210;
+static bool brau_gate_armed(uint8_t* base, uint32_t obj) {
+  return gok(base, obj + 0xF3A4, 8) && ld32(base, obj + 0xF3A4) == 0 && ld32(base, obj + 0xF3A8) == 2;
+}
+static void brau_gate(void* ctx, uint8_t* base, uint32_t obj, const RoomScope& s) {
+  if (!s.room || g_rt_brau.ok <= 0 || !g_bg.start || !brau_gate_armed(base, obj) || !gok(base, obj + 96, 8) ||
+      !gok(base, obj + 264, 4))
+    return;
+  const float px = bcx_ldf(base, obj + 96), py = bcx_ldf(base, obj + 100);
+  if (!(px >= s.map(3169, 'x', 'L') && px <= s.map(3808, 'x', 'L') && py >= s.map(464, 'y', 'B') &&
+        py <= s.map(624, 'y', 'B')))
+    return;
+  const uint32_t holder = ld32(base, obj + 264);
+  if (!holder || !gok(base, holder, 4)) return;
+  const uint32_t o = ld32(base, holder);
+  if (!o || !gok(base, o, 4) || !gok(base, ld32(base, o) + 8, 4)) return;
+  const PPCFunc done = g_get(g_disp, ld32(base, ld32(base, o) + 8));
+  uint64_t a1[1] = {o}, r = 1;
+  if (!done || !bcx_call(ctx, base, done, a1, 1, nullptr, &r) || (r & 0xFFFF)) return;
+  bcx_ok_drop();
+  if (!brau_gate_armed(base, obj)) return;
+  st32(base, obj + 0xF3A8, 3);
+  if (gok(base, kBrauBgmFlag, 4) && ld32(base, kBrauBgmFlag) && g_bg.bgm) {
+    uint64_t a0[1] = {0};
+    bcx_call(ctx, base, g_bg.bgm, a0, 1, nullptr, nullptr);
+  }
+  uint64_t a2[2] = {5, 0};
+  const bool ok = bcx_call(ctx, base, g_bg.start, a2, 2, nullptr, nullptr);
+  bcx_ok_drop();
+  if (!g_bg.logged) {
+    g_bg.logged = true;
+    logf("bcx: a Brauner copy's intro point (%.0f, %.0f) is inside its room's rect: his fight starts%s", px, py,
+         ok ? "" : " (the start call found no stack room)");
+  }
+}
+// Brauner copies' draw (vt+0x24 82269628: his paintings at 8291F514/18) and update (vt+0x6C 82269CC0: a clamp to
+// 8291F51C +- 639 * 0.35, his children) run in the copy's room too: the engine calls them apart from his think, and with
+// the stock centres his paintings stay at the stock place (B-proxy-brauner-copy-leaves-room)
+struct BrauVt { uint32_t th = 0; PPCFunc o = nullptr; bool logged = false; };
+static BrauVt g_bv24, g_bv6c;
+static constexpr uint32_t kBrauVt24 = 0x82269628, kBrauVt6c = 0x82269CC0;
+static void brau_vt_call(BrauVt& v, const char* what, void* ctx, uint8_t* base) {
+  RoomScope s(base, (uint32_t)reg(ctx, 3), &g_rt_brau);
+  if (!v.logged && s.mapped) {
+    v.logged = true;
+    logf("bcx: a Brauner copy's %s runs in its room too (centre x %.1f)", what, bcx_ldf(base, 0x8291F51C));
+  }
+  v.o(ctx, base);
+}
+static void brau_vt24(void* ctx, uint8_t* base) { brau_vt_call(g_bv24, "draw (vt+0x24)", ctx, base); }
+static void brau_vt6c(void* ctx, uint8_t* base) { brau_vt_call(g_bv6c, "update (vt+0x6C)", ctx, base); }
+// The forms' handles (+0xF3B8..+0xF3C0: each form's own +4, 8225D300) are object-table handles, resolved as the
+// controller's update does it inline (8225DB38..8225DB84): entry = table + (h & 0xFFFF) * 16 with the table at
+// *(*(0x8291D9F0) + 0xAC); entry +0 == h: the object is entry +4. (Not 82232BA0: that resolves another registry,
+// *(0x8291D8F0)'s map, and found none of them: the 10:11 and 10:20 runs, B-proxy-dra2-pick-unhooked.) [code, 2026-12-08]
+static constexpr uint32_t kObjTableRoot = 0x8291D9F0;
+static uint32_t dra_handle_obj(uint8_t* base, uint32_t h) {
+  if (!gok(base, kObjTableRoot, 4)) return 0;
+  const uint32_t g = ld32(base, kObjTableRoot);
+  if (!g || !gok(base, g + 0xAC, 4)) return 0;
+  const uint32_t tab = ld32(base, g + 0xAC);
+  const uint32_t e = tab + ((h << 4) & 0x000FFFF0u);
+  if (!tab || !gok(base, e, 8) || ld32(base, e) != h) return 0;
+  return ld32(base, e + 4);
+}
+static void dra_forms_adopt(void* ctx, uint8_t* base, uint32_t ctl) {
+  (void)ctx;
+  static const uint32_t kHandle[2] = {0xF3BC, 0xF3C0};
+  for (int f = 0; f < 2; f++) {
+    if (!g_dra.copy[f] || !gok(base, ctl + kHandle[f], 4)) continue;
+    const uint32_t h = ld32(base, ctl + kHandle[f]);
+    if (h == 0xFFFFFFFFu || !h) continue;
+    // (a handle already given our vtable is skipped; a handle names one object's life, so a new form gets a new handle
+    // and is looked up)
+    bool done = false;
+    for (uint32_t d : g_dra.done) done = done || d == h;
+    if (done) continue;
+    const uint32_t form = dra_handle_obj(base, h);
+    if (!form || !gok(base, form, 4)) continue;
+    if (ld32(base, form) == g_dra.copy[f]) {   // (already ours)
+      g_dra.done[g_dra.next++ % std::size(g_dra.done)] = h;
+      continue;
+    }
+    if (ld32(base, form) != kDraForms[f].vt) continue;   // (not that form)
+    st32(base, form, g_dra.copy[f]);
+    g_dra.done[g_dra.next++ % std::size(g_dra.done)] = h;
+    if (!g_dra.logged_swap[f]) {
+      g_dra.logged_swap[f] = true;
+      logf("bcx: a Dracula copy's %s form %08X runs in its own room (vtable %08X)", f ? "3rd" : "2nd", (unsigned)form,
+           (unsigned)g_dra.copy[f]);
+    }
+  }
+}
+// Dracula's controller never thinks: its vt+0x10 is its own start (8225D988), not the base activation 82240CB0 that sets
+// "active" +0x116, and the think dispatcher 822417E0 (vt+0x1C) returns at once while +0x116 is 0 (0x822417F4), so its
+// vt+0x70 never runs [code, 2026-12-08]. Its update vt+0x14 (8225DAE8: the phase changes, x1dr00.md) runs every frame,
+// so a copy's forms are adopted after it (B-proxy-dra2-pick-unhooked: before, from the think, they never were).
+struct DraCtl { uint32_t th = 0; PPCFunc o = nullptr; bool logged = false; } g_dctl;
+static constexpr uint32_t kDraCtlVt14 = 0x8225DAE8;
+static void dra_ctl_vt14(void* ctx, uint8_t* base) {
+  const uint32_t obj = (uint32_t)reg(ctx, 3);
+  g_dctl.o(ctx, base);
+  if (!g_dctl.logged) {
+    g_dctl.logged = true;
+    logf("bcx: a Dracula copy's controller %08X updates through our vtable: its forms are adopted there", (unsigned)obj);
+  }
+  dra_forms_adopt(ctx, base, obj);
+}
+
+// Menace copies' edge bands (lastband.h; T-proxy-menace-edge-bands), offline: when the copy's band differs from the
+// one his decision would work out, his think's state-0 decision is parked (step kPark) and run here after the think
+// with his body points in the stock room's frame and his table's three band words at their stock values.
+struct LastBand { PPCFunc decide = nullptr; bool logged = false; } g_lb;
+static constexpr uint32_t kFnLastDecide = 0x822A67D0;
+static constexpr uint32_t kLastBandW[3] = {0x821DC928, 0x821DC7D0, 0x821DC7CC};   // (1050, 2650, 2350: kLastW)
+static constexpr float kLastBandV[3] = {1050, 2650, 2350};
+static bool last_band_park(uint8_t* base, uint32_t obj, const RoomScope& s) {
+  using namespace lastb;
+  if (s.tab != &g_rt_last || !s.mapped || !g_lb.decide || !dra_offline(base) || !gok(base, obj + kState, 8) ||
+      !gok(base, obj + kL, 12) || ld32(base, obj + kState) != 0 || ld32(base, obj + kStep) != 1)
+    return false;
+  if (!differs(bcx_ldf(base, obj + kL), bcx_ldf(base, obj + kR), s.xl - s.kl)) return false;
+  st32(base, obj + kStep, kPark);
+  return true;
+}
+static void last_band_run(void* ctx, uint8_t* base, uint32_t obj, RoomScope& s) {
+  using namespace lastb;
+  if (!gok(base, obj + kState, 8) || ld32(base, obj + kState) != 0 || ld32(base, obj + kStep) != kPark) return;
+  st32(base, obj + kStep, 1);   // (the think left the parked step: put back, then the case's own test)
+  const uint32_t anim = gok(base, obj + kAnim, 4) ? ld32(base, obj + kAnim) : 0;
+  if (!anim || !gok(base, anim + 72, 4) || !(ld32(base, anim + 72) & 4) || !gok(base, obj + kL, 12)) return;
+  const float shift = s.xl - s.kl, l = bcx_ldf(base, obj + kL), r = bcx_ldf(base, obj + kR);
+  const uint32_t lw = ld32(base, obj + kL), rw = ld32(base, obj + kR);
+  bool stock = s.mapped;
+  for (int i = 0; i < 3; i++) stock = stock && s.put(kLastBandW[i], kLastBandV[i], kLastBandV[i]);
+  if (stock) {
+    bcx_stf(base, obj + kL, l - shift);
+    bcx_stf(base, obj + kR, r - shift);
+  }
+  const uint64_t a[1] = {obj};
+  const bool ok = bcx_call(ctx, base, g_lb.decide, a, 1, nullptr, nullptr);
+  bcx_ok_drop();
+  if (stock && gok(base, obj + kL, 12)) {
+    st32(base, obj + kL, lw);
+    st32(base, obj + kR, rw);
+  }
+  for (int i = 0; i < 3 && s.mapped; i++) s.put(kLastBandW[i], s.map(kLastBandV[i], 'x', 'L'), kLastBandV[i]);
+  if (!g_lb.logged) {
+    g_lb.logged = true;
+    logf("bcx: a Menace copy's edge band (body x %.0f-%.0f, room shift %.0f): %u, not the game's %u%s", l, r, shift,
+         gok(base, obj + kBand, 4) ? (unsigned)ld32(base, obj + kBand) : 99u, band(l, r, game(shift)),
+         !ok ? " (no stack room: decided next frame)" : stock ? "" : " (its words could not be set: game's band)");
+  }
+}
+
+// "only my AI": kStartWrite's state for class c, written while the field still holds `from` (before each mode-2 think,
+// so before the next vt+0x6C). False: c has a kStartWrite entry whose words are off or not checked (its mode-2 copy then
+// runs its own AI); true otherwise (written, not needed, or the field not readable: nothing written)
+static bool bcx_start_write(int c, uint8_t* base, uint32_t obj) {
+  const uint8_t k = g_bcx.start_wr[c];
+  if (!k) {
+    for (const StartWrite& sw : kStartWrite)
+      if (!strcmp(sw.name, kBaseClasses[c].name)) {
+        if (!g_bcx.start_wr_logged[c]) {
+          g_bcx.start_wr_logged[c] = true;
+          logf("bcx: %s: \"only my AI\" refused (its start state's words were not checked as known): its own AI runs",
+               kBaseClasses[c].name);
+        }
+        return false;
+      }
+    return true;
+  }
+  const StartWrite& sw = kStartWrite[k - 1];
+  if (!gok(base, obj + sw.off, 4)) return true;
+  const uint32_t s = ld32(base, obj + sw.off);
+  if (sw.wait) {   // (`wait` until its target +96/+100 is filled: see kStartWrite)
+    if (s != sw.from && s != sw.wait && s != sw.to) return true;
+    const bool tgt = gok(base, obj + 96, 8) && (bcx_ldf(base, obj + 96) != 0 || bcx_ldf(base, obj + 100) != 0);
+    const uint32_t want = tgt ? sw.to : sw.wait;
+    if (s == want) return true;
+    st32(base, obj + sw.off, want);
+    if (want == sw.to && !g_bcx.start_tgt_logged[c]) {   // (its first target, once: the log below has its first write)
+      g_bcx.start_tgt_logged[c] = true;
+      logf("bcx: %s object %08X: only my AI: a target (%.0f, %.0f): its state +0x%X %u -> %u (kStartWrite)", sw.name,
+           (unsigned)obj, bcx_ldf(base, obj + 96), bcx_ldf(base, obj + 100), (unsigned)sw.off, (unsigned)s,
+           (unsigned)sw.to);
+    }
+  } else {
+    if (s != sw.from) return true;
+    st32(base, obj + sw.off, sw.to);
+  }
+  if (!g_bcx.start_wr_logged[c]) {
+    g_bcx.start_wr_logged[c] = true;
+    logf("bcx: %s object %08X: only my AI: its state +0x%X %u -> %u (kStartWrite)", sw.name, (unsigned)obj,
+         (unsigned)sw.off, (unsigned)s, (unsigned)ld32(base, obj + sw.off));
+  }
+  return true;
+}
+
+// "only my AI" for a TF_DM class (the demons): false when its kDmSync words were off or not checked (its mode-2 copy
+// then runs its own AI, logged once: without dm_sync its part would never be placed, stepped or posed)
+static bool bcx_dm_ok(int c) {
+  const TurnClass* t = bcx_turn(c);
+  if (!t || !(t->flags & TF_DM) || g_bcx.dm_sync_ok[c]) return true;
+  if (!g_bcx.dm_sync_logged[c]) {
+    g_bcx.dm_sync_logged[c] = true;
+    logf("bcx: %s: \"only my AI\" refused (its part's think words were not checked as known): its own AI runs",
+         kBaseClasses[c].name);
+  }
+  return false;
+}
+
+static void bcx_think_in(int c, void* ctx, uint8_t* base, uint32_t obj);
 static void bcx_think(int c, void* ctx, uint8_t* base) {
-  uint32_t obj = (uint32_t)reg(ctx, 3);
+  const uint32_t obj = (uint32_t)reg(ctx, 3);
+  RoomScope room_x(base, obj, room_table_of(c));   // (Gergoth, Menace, Brauner copies: their stock room values follow their own room)
+  const bool brau = room_x.tab == &g_rt_brau && brau_gate_armed(base, obj);   // (his intro gate this call: brau_gate)
+  const bool lpark = last_band_park(base, obj, room_x);   // (Menace copies' edge bands: lastband.h)
+  bcx_think_in(c, ctx, base, obj);
+  if (lpark) last_band_run(ctx, base, obj, room_x);
+  if (room_x.tab == &g_rt_brau) {   // (live check aid, B-proxy-brauner-copy-leaves-room: every 240th think, 24 lines)
+    static volatile LONG n_think = 0, n_logged = 0;
+    const LONG k = InterlockedIncrement(&n_think);
+    // (+ his flight target +0xF52C (set by 8226AD30 from a perch 8291F54C / 8291F554) and the smoothed point +0xF4DC)
+    if ((k == 1 || k % 240 == 0) && gok(base, obj + 0xF3A8, 4) && gok(base, obj + 0xF4DC, 8) &&
+        gok(base, obj + 0xF52C, 8) && InterlockedIncrement(&n_logged) <= 24)
+      logf("bcx: Brauner copy %08X think %ld: at (%.1f, %.1f) state %u step %u, room %d mapped %d, centre (%.1f, %.1f), "
+           "perches %.1f / %.1f, target (%.1f, %.1f), path point (%.1f, %.1f)",
+           (unsigned)obj, (long)k, bcx_ldf(base, obj + 0x58), bcx_ldf(base, obj + 0x5C), ld32(base, obj + 0xF3A4),
+           ld32(base, obj + 0xF3A8), (int)room_x.room, (int)room_x.mapped, bcx_ldf(base, 0x8291F51C),
+           bcx_ldf(base, 0x8291F520), bcx_ldf(base, 0x8291F54C), bcx_ldf(base, 0x8291F554), bcx_ldf(base, obj + 0xF52C),
+           bcx_ldf(base, obj + 0xF530), bcx_ldf(base, obj + 0xF4DC), bcx_ldf(base, obj + 0xF4E0));
+  }
+  room_x.end();   // (the gate's game calls run with the stock values and without the lock)
+  if (brau) brau_gate(ctx, base, obj, room_x);
+}
+static void bcx_think_in(int c, void* ctx, uint8_t* base, uint32_t obj) {
+  // (a Dracula copy's later forms are adopted from its controller's update, dra_ctl_vt14: the controller never thinks.
+  // The two hooks below never run for a Dracula copy either, and it needs neither: x1dr00 is data only, so its only boss
+  // poke is EC 00 (a mini-boss, never +467; the stock update ends the stage on DRA3's death), and the tools give no boss
+  // copy own sounds (customenemies.py: "not bosses"). B-proxy-dra-ctl-think-hooks, 2026-12-08)
   BcxEnemy* e = bcx_enemy(c, obj, base);
   const BcxCfg* cf = e && e->cfg >= 0 ? &g_bcx.cfg[e->cfg] : nullptr;
   if (cf && cf->snd_n && g_bcx.snd_ok) bcx_snd_think(ctx, base, g_bcx.cfg[e->cfg]);   // (its own sounds' bank)
@@ -3482,6 +4691,13 @@ static void bcx_think(int c, void* ctx, uint8_t* base) {
     bcx_axe_paths(ctx, base, c, obj, e, cf);
     return;
   }
+  if (cf->mode == 2 && (!bcx_dm_ok(c) || !bcx_start_write(c, base, obj))) {   // (its words not as known: its own AI)
+    if (e->g_mul != 0) bcx_grav_own(base, obj, *e);
+    g_bcx.o_think[c](ctx, base);
+    bcx_ok_drop();
+    if (e->g_mul != 0) bcx_grav_after(c, base, obj, *e);
+    return bcx_axe_paths(ctx, base, c, obj, e, cf);
+  }
   if (!g_bcx.logged_think[c]) {
     g_bcx.logged_think[c] = true;
     logf("bcx: %s's AI runs (%s, mode %d)", cf->name, kBaseClasses[c].name, cf->mode);
@@ -3504,9 +4720,14 @@ static void bcx_think(int c, void* ctx, uint8_t* base) {
   hodexe::Services sv = bcx_services();
   bcx_turn_services(sv, c);
   bcx_ok_drop();
+  hodexe::Senses view;   // (the AI view: only while a script asks, bhav::armed)
+#ifdef HOD_FEATURE_BEHAVIOUR
+  if (bhav::armed(GetTickCount64())) sv.view = &view;
+#endif
   t_okc.on = true;   // (the region cache for this think's checks)
   hodexe::think(ctx, base, obj, dt, cf->mode, *cf->prg, e->ai, sv, bcx_info(c), own);
   t_okc.on = false;
+  if (sv.view) bcx_ai_view(base, obj, c, view);
   if (g_ep_ai_moved && e->ai.move >= 0) g_ep_ai_moved(obj);
   bcx_ok_drop();
   uint8_t fpcache[4];
@@ -3719,6 +4940,93 @@ static void bcx_boot(AllocThunkFn alloc) {
     g_bcx.th_think[c] = b;
     g_bcx.th_vt8[c] = d;
   }
+  // Dracula copies' later forms (dra_forms_adopt): three more thunks; without them the forms keep the stock vtables
+  {
+    const PPCFunc want[3] = {&dra2_vt6c, &dra3_vt6c, &dra3_think};
+    uint32_t t3[3] = {};
+    bool ok = want[0] != want[1] && want[1] != want[2] && want[0] != want[2];
+    for (PPCFunc fn : fns) ok = ok && fn != want[0] && fn != want[1] && fn != want[2];
+    for (int i = 0; ok && i < 3; i++) {
+      t3[i] = alloc(g_disp, want[i], 0);
+      bool dup = false;
+      for (uint32_t s : seen) dup = dup || s == t3[i];
+      ok = t3[i] && !(t3[i] & 3) && !dup && g_get(g_disp, t3[i]) == want[i];
+      seen.push_back(t3[i]);
+    }
+    if (ok) {
+      g_dra.th[0][0] = t3[0];
+      g_dra.th[1][0] = t3[1];
+      g_dra.th[1][1] = t3[2];
+    } else {
+      logf("bcx: the Dracula form thunks were refused: a Dracula copy's later forms use the stock room values");
+    }
+  }
+  // Gergoth copies' vt+0x6C (fafni_vt6c): one more thunk; without it their decision reads the stock attack window
+  {
+    const PPCFunc want = &fafni_vt6c;
+    bool ok = want != &dra2_vt6c && want != &dra3_vt6c && want != &dra3_think;
+    for (PPCFunc fn : fns) ok = ok && fn != want;
+    uint32_t t = ok ? alloc(g_disp, want, 0) : 0;
+    for (uint32_t s : seen) ok = ok && s != t;
+    ok = ok && t && !(t & 3) && g_get(g_disp, t) == want;
+    if (ok) {
+      seen.push_back(t);
+      g_fv6c.th = t;
+    } else {
+      logf("bcx: the Gergoth decision thunk was refused: Gergoth copies away from Chapter 1's tower never attack");
+    }
+  }
+  // Menace copies' vt+0x6C and vt+0x1C (last_vt6c, last_vt1c): two more thunks
+  for (int w = 0; w < 2; w++) {
+    const PPCFunc want = w ? &last_vt1c : &last_vt6c;
+    bool ok = want != &fafni_vt6c && want != &dra2_vt6c && want != &dra3_vt6c && want != &dra3_think;
+    for (PPCFunc fn : fns) ok = ok && fn != want;
+    if (w) ok = ok && want != &last_vt6c;
+    uint32_t t = ok ? alloc(g_disp, want, 0) : 0;
+    for (uint32_t sn : seen) ok = ok && sn != t;
+    ok = ok && t && !(t & 3) && g_get(g_disp, t) == want;
+    if (ok) {
+      seen.push_back(t);
+      (w ? g_lv1c : g_lv6c).th = t;
+    } else {
+      logf("bcx: a Menace thunk (%s) was refused: Menace copies away from room 16 keep the stock target clamp",
+           w ? "vt+0x1C" : "vt+0x6C");
+    }
+  }
+  // Brauner copies' vt+0x24 and vt+0x6C (brau_vt24, brau_vt6c): two more thunks
+  for (int w = 0; w < 2; w++) {
+    const PPCFunc want = w ? &brau_vt6c : &brau_vt24;
+    bool ok = want != &fafni_vt6c && want != &last_vt6c && want != &last_vt1c && want != &dra2_vt6c &&
+              want != &dra3_vt6c && want != &dra3_think;
+    for (PPCFunc fn : fns) ok = ok && fn != want;
+    if (w) ok = ok && want != &brau_vt24;
+    uint32_t t = ok ? alloc(g_disp, want, 0) : 0;
+    for (uint32_t sn : seen) ok = ok && sn != t;
+    ok = ok && t && !(t & 3) && g_get(g_disp, t) == want;
+    if (ok) {
+      seen.push_back(t);
+      (w ? g_bv6c : g_bv24).th = t;
+    } else {
+      logf("bcx: a Brauner thunk (%s) was refused: Brauner copies there use his stock arena centre",
+           w ? "vt+0x6C" : "vt+0x24");
+    }
+  }
+  // Dracula copies' controller update vt+0x14 (dra_ctl_vt14): one more thunk; without it the forms keep the stock vtables
+  {
+    const PPCFunc want = &dra_ctl_vt14;
+    bool ok = want != &fafni_vt6c && want != &last_vt6c && want != &last_vt1c && want != &brau_vt24 &&
+              want != &brau_vt6c && want != &dra2_vt6c && want != &dra3_vt6c && want != &dra3_think;
+    for (PPCFunc fn : fns) ok = ok && fn != want;
+    uint32_t t = ok ? alloc(g_disp, want, 0) : 0;
+    for (uint32_t sn : seen) ok = ok && sn != t;
+    ok = ok && t && !(t & 3) && g_get(g_disp, t) == want;
+    if (ok) {
+      seen.push_back(t);
+      g_dctl.th = t;
+    } else {
+      logf("bcx: the Dracula controller thunk was refused: a Dracula copy's later forms use the stock room values");
+    }
+  }
   g_bcx.alloc = g_get(g_disp, kFnAlloc);
   g_bcx.str_make = g_get(g_disp, kFnStrMake);
   g_bcx.str_assign = g_get(g_disp, kFnStrAssign);
@@ -3728,6 +5036,7 @@ static void bcx_boot(AllocThunkFn alloc) {
   g_bcx.pkg_entry = g_get(g_disp, kFnPkgEntry);
   g_bcx.set_anim = g_get(g_disp, kFnSetAnim);
   g_bcx.on_ground = g_get(g_disp, kFnOnGround);
+  g_bcx.online = g_get(g_disp, kFnNetOnline);
   g_bcx.wall_l = g_get(g_disp, kFnWallL);
   g_bcx.wall_r = g_get(g_disp, kFnWallR);
   g_bcx.floor_q = g_get(g_disp, kFnFloor);
@@ -3739,7 +5048,21 @@ static void bcx_boot(AllocThunkFn alloc) {
   g_bcx.spr_place = g_get(g_disp, kFnSprPlace);
   g_bcx.frank_turn = g_get(g_disp, kFnFrankTurn);
   g_bcx.dm_turn = g_get(g_disp, kFnDmTurn);
+  g_bcx.dm_latch = g_get(g_disp, kFnDmLatch);
+  g_bcx.dm_step = g_get(g_disp, kFnDmStep);
   g_bcx.handle_obj = g_get(g_disp, kFnHandleObj);
+  g_bg.bgm = g_get(g_disp, kFnBrauBgm);       // (Brauner copies' intro gate: brau_gate)
+  g_bg.start = g_get(g_disp, kFnBrauStart);
+  g_d3w.walk = g_get(g_disp, kFnDra3Walk);    // (Dracula copies' 3rd form: dra3_walk)
+  g_d3w.hard = g_get(g_disp, kFnDra3Hard);
+  g_dpk.ray = g_get(g_disp, kFnDraRay);       // (Dracula copies' 2nd-form pick and 3rd-form brain: drapick.h)
+  g_dpk.wall_r = g_get(g_disp, kFnDraWallR);
+  g_dpk.wall_l = g_get(g_disp, kFnDraWallL);
+  g_dpk.roll = g_get(g_disp, kFnDraRoll);
+  g_dpk.tpos = g_get(g_disp, kFnDraTpos);
+  g_dpk.set2 = g_get(g_disp, kFnDra2Set);
+  g_dpk.set3 = g_get(g_disp, kFnDra3Set);
+  g_lb.decide = g_get(g_disp, kFnLastDecide);   // (Menace copies' edge bands: lastband.h)
   g_bcx.spr_off = g_get(g_disp, kFnSprOff);
   g_bcx.spr_show = g_get(g_disp, kFnSprShow);
   g_bcx.shot_index = g_get(g_disp, kFnShotIndex);
@@ -3874,6 +5197,28 @@ static void bcx_check_turns(CodeIs code_is) {
     g_bcx.vy_keep_ok[c] = ok;
     if (!ok) logf("bcx: halfh's skid is not as the tools know it: its AI jumps are not kept through the skid");
   }
+  for (size_t i = 0; i < sizeof kStartWrite / sizeof kStartWrite[0]; i++) {   // ("only my AI"'s start state: its words)
+    const StartWrite& sw = kStartWrite[i];
+    int c = bcx_class(sw.name);
+    if (c < 0) continue;
+    bool ok = true;
+    for (const TurnSite& st : sw.site) ok = ok && (!st.at || code_is(st.at, st.word));
+    g_bcx.start_wr[c] = ok ? uint8_t(i + 1) : 0;
+    if (!ok) logf("bcx: %s's start state is not as the tools know it: its \"only my AI\" copies run its own AI", sw.name);
+  }
+  bool dm_shared = g_bcx.dm_latch && g_bcx.dm_step;   // (the demons' part: kDmSync, kDmShared)
+  for (const TurnSite& st : kDmShared) dm_shared = dm_shared && code_is(st.at, st.word);
+  g_bcx.dm_look_ok = dm_shared;
+  for (const TurnSite& st : kDmLook) g_bcx.dm_look_ok = g_bcx.dm_look_ok && code_is(st.at, st.word);
+  if (dm_shared && !g_bcx.dm_look_ok) logf("bcx: the demons' part look code is not as the tools know it: opacity / scale / rotate leave their part alone");
+  for (const DmClass& dc : kDmSync) {
+    int c = bcx_class(dc.name);
+    if (c < 0) continue;
+    bool ok = dm_shared;
+    for (const TurnSite& st : dc.site) ok = ok && code_is(st.at, st.word);
+    g_bcx.dm_sync_ok[c] = ok;
+    if (!ok) logf("bcx: %s's part code is not as the tools know it: its \"only my AI\" copies run its own AI", dc.name);
+  }
   for (const AirTimerClass& at : kAirTimer) {   // (its own timer turn in an air-noise state: its words)
     int c = bcx_class(at.name);
     if (c < 0) continue;
@@ -3971,6 +5316,7 @@ static void bcx_make_copies(void* ctx, uint8_t* base, uint32_t head) {
   g_bcx.sound_ok = g_bcx.sound && code_is(kFnSound + 0xC, 0x7C8B07B4u) && code_is(kFnSound + 0x10, 0x7CAA07B4u);
   g_bcx.snd_ok = g_bcx.snd_load && g_bcx.snd_play && hodsnd::code_ok(code_is);
   if (!g_bcx.snd_ok) logf("bcx: the game's bank load / cue play are not as the tools know them: no own sounds");
+  g_bcx.voice_ok = g_bcx.snd_ok && hodsnd::table_ok(code_is);   // (`voice "VX_NAME"`: the sound table's entry by name)
   g_bcx.water_ok = g_bcx.water && code_is(kFnWater + 0x20, 0x83EBD918u) && code_is(kFnWater + 0x34, bl_word(kFnWater + 0x34, 0x823C3F30));
   g_bcx.sight_ok = g_bcx.sight && code_is(kFnSight + 0xC, 0xC0030000u) && code_is(kFnSight + 0x14, 0xC1A30004u);
   g_bcx.hard_ok = code_is(0x82223358, 0x3D008294u) && code_is(0x8222335C, 0x3D608293u) && code_is(0x82223360, 0x3BEB3588u) &&
@@ -4025,6 +5371,31 @@ static void bcx_make_copies(void* ctx, uint8_t* base, uint32_t head) {
     slots[c] = n;
     total += 4 * n;
   }
+  // (Dracula copies' 2nd and 3rd forms: their vtables copied too, when the controller's class was and the thunks were made)
+  int dra_c = -1;
+  for (int c = 0; c < kNumBase; c++)
+    if (!strcmp(kBaseClasses[c].name, "x1dr00")) dra_c = c;
+  for (int f = 0; f < 2; f++) {
+    g_dra.slots[f] = 0;
+    if (dra_c < 0 || !slots[dra_c] || !g_dra.th[f][0]) continue;
+    if (!drapk::form_hooked(kDraForms[f].t->n, kDraForms[f].walk, kDraForms[f].pick)) {   // (nothing to map or redo)
+      logf("bcx: Dracula's %s form: its room words are exe-wide literals: its copies keep the stock room values",
+           f ? "3rd" : "2nd");
+      continue;
+    }
+    uint32_t n = 0, vt = kDraForms[f].vt;
+    while (n < kVtMax && gok(base, vt + 4 * n, 4)) {
+      uint32_t w = ld32(base, vt + 4 * n);
+      if (w < kCodeLo || w >= kCodeHi) break;
+      n++;
+    }
+    if (n * 4 <= 0x70 || n >= kVtMax) {
+      logf("bcx: Dracula's %s form's vtable has %u code slots: its copies use the stock room values", f ? "3rd" : "2nd", (unsigned)n);
+      continue;
+    }
+    g_dra.slots[f] = n;
+    total += 4 * n;
+  }
   uint32_t heap = gok(base, kHeapHolder, 0x30) ? ld32(base, kHeapHolder + 0x2C) : 0;
   uint64_t a[3] = {heap, total, 0}, r = 0;
   if (!total || !heap || !bcx_call(ctx, base, g_bcx.alloc, a, 3, nullptr, &r) || !r || !gok(base, (uint32_t)r, total)) {
@@ -4051,8 +5422,81 @@ static void bcx_make_copies(void* ctx, uint8_t* base, uint32_t head) {
     st32(base, cp + 112, g_bcx.th_think[c]);
     g_bcx.o_vt8[c] = ov8;
     g_bcx.o_think[c] = oth;
+    if (!strcmp(k.name, "fafni") && g_fv6c.th) {   // (Gergoth: his decision at vt+0x6C in his room too, fafni_vt6c)
+      const uint32_t live6c = ld32(base, k.vtable + 0x6C);
+      const PPCFunc o6 = live6c == kFafniVt6c ? g_get(g_disp, live6c) : nullptr;
+      if (o6 && slots[c] * 4 > 0x6C) {
+        st32(base, cp + 0x6C, g_fv6c.th);
+        g_fv6c.o = o6;
+      } else {
+        logf("bcx: Gergoth's vt+0x6C is %08X, not %08X: his copies' decision reads the stock attack window",
+             (unsigned)live6c, (unsigned)kFafniVt6c);
+      }
+    }
+    if (!strcmp(k.name, "last")) {   // (Menace: his target pick and floor flag in his room too)
+      for (int w = 0; w < 2; w++) {
+        LastVt& lv = w ? g_lv1c : g_lv6c;
+        const uint32_t off = w ? 0x1C : 0x6C, want = w ? kLastVt1c : kLastVt6c;
+        const uint32_t live = ld32(base, k.vtable + off);
+        const PPCFunc o = live == want ? g_get(g_disp, live) : nullptr;
+        if (lv.th && o && slots[c] * 4 > off) {
+          st32(base, cp + off, lv.th);
+          lv.o = o;
+        } else {
+          logf("bcx: Menace's vt+0x%X is %08X, not %08X: his copies keep the stock room values there", (unsigned)off,
+               (unsigned)live, (unsigned)want);
+        }
+      }
+    }
+    if (!strcmp(k.name, "brau")) {   // (Brauner: his draw and update in his room too, brau_vt_call)
+      for (int w = 0; w < 2; w++) {
+        BrauVt& bv = w ? g_bv6c : g_bv24;
+        const uint32_t off = w ? 0x6C : 0x24, want = w ? kBrauVt6c : kBrauVt24;
+        const uint32_t live = ld32(base, k.vtable + off);
+        const PPCFunc o = live == want ? g_get(g_disp, live) : nullptr;
+        if (bv.th && o && slots[c] * 4 > off) {
+          st32(base, cp + off, bv.th);
+          bv.o = o;
+        } else {
+          logf("bcx: Brauner's vt+0x%X is %08X, not %08X: his copies keep the stock arena centre there", (unsigned)off,
+               (unsigned)live, (unsigned)want);
+        }
+      }
+    }
+    if (!strcmp(k.name, "x1dr00")) {   // (Dracula: his controller's update adopts the copy's forms, dra_ctl_vt14)
+      const uint32_t live = ld32(base, k.vtable + 0x14);
+      const PPCFunc o = live == kDraCtlVt14 ? g_get(g_disp, live) : nullptr;
+      if (g_dctl.th && o && slots[c] * 4 > 0x14) {
+        st32(base, cp + 0x14, g_dctl.th);
+        g_dctl.o = o;
+      } else {
+        logf("bcx: Dracula's controller vt+0x14 is %08X, not %08X: his copies' later forms use the stock room values",
+             (unsigned)live, (unsigned)kDraCtlVt14);
+      }
+    }
     g_bcx.copy[c] = cp;
     g_bcx.copy_slots[c] = slots[c];
+    made++;
+  }
+  for (int f = 0; f < 2; f++) {
+    g_dra.copy[f] = 0;
+    if (!g_dra.slots[f]) continue;
+    const DraForm& k = kDraForms[f];
+    const uint32_t cp = at, bytes = 4 * g_dra.slots[f];
+    at += bytes;
+    PPCFunc oa = g_get(g_disp, ld32(base, k.vt + k.slot_a)), ob = k.slot_b ? g_get(g_disp, ld32(base, k.vt + k.slot_b)) : nullptr;
+    if (!oa || (k.slot_b && !ob)) {
+      logf("bcx: Dracula's %s form: its update is not a function here: its copies use the stock room values", f ? "3rd" : "2nd");
+      continue;
+    }
+    memcpy(base + cp, base + k.vt, bytes);   // (read only from the original)
+    st32(base, cp + k.slot_a, g_dra.th[f][0]);
+    g_dra.o[f][0] = oa;
+    if (k.slot_b) {
+      st32(base, cp + k.slot_b, g_dra.th[f][1]);
+      g_dra.o[f][1] = ob;
+    }
+    g_dra.copy[f] = cp;
     made++;
   }
   logf("bcx: %d vtables copied into %08X (%u bytes)", made, (unsigned)g_bcx.block, (unsigned)total);
@@ -4060,7 +5504,9 @@ static void bcx_make_copies(void* ctx, uint8_t* base, uint32_t head) {
 
 // the class map value a clone of class c with settings `cfg` (-1: none) should have
 static uint32_t bcx_want(int c, int cfg) {
-  if (g_bcx.off || !g_bcx.thunks || cfg < 0 || !g_bcx.copy[c]) return kBaseClasses[c].factory;
+  // (a copy of a class with a room table (Gergoth, Menace, Brauner) gets our factory without any settings line: the tools
+  // write a clone line only for a copy with settings, and our vtable copy is what runs its RoomScope in its own room)
+  if (g_bcx.off || !g_bcx.thunks || (cfg < 0 && !room_table_of(c)) || !g_bcx.copy[c]) return kBaseClasses[c].factory;
   return g_bcx.th_factory[c];
 }
 
@@ -4322,10 +5768,9 @@ static void collshapes_boot() {
     bool full = p + k.size <= (BYTE*)exe + size && readable(p, k.size);
     if (!full || (collshapes::fnv64(p, k.size) != k.fnv && !(e && e->size == k.size && hubmasks::masked_fnv(p, *e) == e->fnv)))
       logf(i < 5 ? "collshapes: warning: sub_%08X differs from Wrexxial v0.6.0's (compiled differently from the tools' reference build: expected with Wrexxial's Setup, which compiles the game on each PC): the self-check decides"
-                 : "collshapes: warning: sub_%08X differs from Wrexxial v0.6.0's (compiled differently from the tools' reference build: expected with Wrexxial's Setup, which compiles the game on each PC): not covered by the self-check, used anyway",
-           (unsigned)k.guest);   // (5..7: the object lookup and the circle/quad depths the ports call; the self-check runs
-                                 //  with no objects: it calls the lookup on both sides, so can't validate it, and never
-                                 //  reaches the depths)
+                 : "collshapes: warning: sub_%08X differs from Wrexxial v0.6.0's (compiled differently from the tools' reference build: expected with Wrexxial's Setup, which compiles the game on each PC): not checked itself (the ports call it on both sides of the self-check), used anyway",
+           (unsigned)k.guest);   // (5..7: the object lookup and the circle/quad depths the ports call; the self-check's
+                                 //  object pass runs them on both sides, so it checks the ports around them, not them)
     fn[i] = p;
   }
   collshapes::g_call.findobj = (collshapes::Fn)fn[5];
@@ -4335,8 +5780,10 @@ static void collshapes_boot() {
                           (collshapes::Fn)fn[4]};
   static char why[512];
   uint64_t n = 0;
+  int objs = 0;
   ULONGLONG t0 = GetTickCount64();
-  if (!collshapes::selfcheck(o, why, sizeof why, &n)) return logf("collshapes: off (the self-check failed: %s)", why);
+  if (!collshapes::selfcheck(o, why, sizeof why, &n, false, false, &objs))
+    return logf("collshapes: off (the self-check failed: %s)", why);
   unsigned ms = (unsigned)(GetTickCount64() - t0);
   void* to[5] = {(void*)&cs_cell, (void*)&cs_floor, (void*)&cs_ceil, (void*)&cs_wall_l, (void*)&cs_wall_r};
   int spans = 0, unrestored = 0;
@@ -4344,8 +5791,8 @@ static void collshapes_boot() {
     return logf("collshapes: off (the game's code could not be made writable)");
   if (unrestored) logf("collshapes: warning: %d code page(s) stay writable (their protection could not be put back)", unrestored);
   g_cs_on = true;
-  logf("collshapes: on (self-check: %llu comparisons equal in %u ms; the cell read and the four probes run the ports; "
-       "%d of the 5 jumps span two pages)", (unsigned long long)n, ms, spans);
+  logf("collshapes: on (self-check: %llu comparisons equal in %u ms, %d of them on collision objects; the cell read and "
+       "the four probes run the ports; %d of the 5 jumps span two pages)", (unsigned long long)n, ms, objs, spans);
   {
     int used = 0;
     for (const auto& st : g_kinds.stages) used += st->t.nshapes;
@@ -4386,6 +5833,61 @@ static int ep_copy_mode(const char* name) {
 }
 #define ENEMYPATHS_HOST 1
 #include "features.h"
+#include "stagelist.h"   // (stage-list-99: Select a Chapter holds 99 entries, DLC_99_AND_HODPATCH.md §7.2)
+// stage-list-99 is wanted: named in HOD_FEATURES (the Mod Loader's Start), or hodmods\stagelist.keep next to the game
+// (the Mod Loader writes it while more than 32 stages are installed, so a start from Steam, the exe or another launcher,
+// with no HOD_FEATURES, still gets the grown screen: CHAPTERS99_REVIEW_1208 F3)
+static bool stagelist_wanted(const char** why = nullptr) {
+  if (hub::named(stagelist::kId)) return why && (*why = "named"), true;
+  if (GetFileAttributesW((std::wstring(g_dir) + L"hodmods\\stagelist.keep").c_str()) != INVALID_FILE_ATTRIBUTES)
+    return why && (*why = "hodmods\\stagelist.keep"), true;
+  return false;
+}
+// The hub never booted (why): its "features: off" line; and stage-list-99, when wanted, never ran either, so the game
+// is stopped (more than 32 stages installed: the unpatched screen would write past its object)
+static void hub_off_asked(const char* why, bool implied) {
+  hub::off_if_asked(why, implied);
+  if (stagelist_wanted()) stagelist::stop(why);
+}
+// The same from DllMain (patch_exe): no message box or TerminateProcess under the loader lock. The reason is kept and
+// the stop runs at the first CreateDXGIFactory* call (the runtime's graphics start, before any guest code runs): their
+// export pointers are swapped for the stopping wrappers below, the real ones kept for a build without the stop.
+static char g_sl_pending[200];
+static void* g_sl_real[3];
+static volatile LONG g_sl_stopping;
+static void stagelist_pending_stop() {
+  if (InterlockedExchange(&g_sl_stopping, 1)) {   // (a second caller waits for the first one's stop)
+#ifndef STAGELIST_NO_STOP
+    Sleep(INFINITE);
+#endif
+    return;
+  }
+  stagelist::stop(g_sl_pending);
+}
+static long WINAPI sl_factory(const GUID& riid, void** out) {
+  stagelist_pending_stop();
+  auto f = (long(WINAPI*)(const GUID&, void**))g_sl_real[0];
+  return f ? f(riid, out) : hod_missing();
+}
+static long WINAPI sl_factory1(const GUID& riid, void** out) {
+  stagelist_pending_stop();
+  auto f = (long(WINAPI*)(const GUID&, void**))g_sl_real[1];
+  return f ? f(riid, out) : hod_missing();
+}
+static long WINAPI sl_factory2(UINT flags, const GUID& riid, void** out) {
+  stagelist_pending_stop();
+  auto f = (long(WINAPI*)(UINT, const GUID&, void**))g_sl_real[2];
+  return f ? f(flags, riid, out) : hod_missing();
+}
+static void hub_off_asked_attach(const char* why, bool implied) {
+  hub::off_if_asked(why, implied);
+  if (!stagelist_wanted() || g_sl_pending[0]) return;
+  snprintf(g_sl_pending, sizeof g_sl_pending, "%s", why);
+  logf("stage-list-99: off (%s): the game is stopped at its first CreateDXGIFactory call (not from DllMain)", why);
+  g_sl_real[0] = hod_real_CreateDXGIFactory, hod_real_CreateDXGIFactory = (void*)&sl_factory;
+  g_sl_real[1] = hod_real_CreateDXGIFactory1, hod_real_CreateDXGIFactory1 = (void*)&sl_factory1;
+  g_sl_real[2] = hod_real_CreateDXGIFactory2, hod_real_CreateDXGIFactory2 = (void*)&sl_factory2;
+}
 static hub::Fn cs_port_of(uint32_t guest) {   // (the Extended collision port running at that function, when it is on)
   if (!g_cs_on) return nullptr;
   const hub::Fn ports[5] = {&cs_cell, &cs_floor, &cs_ceil, &cs_wall_l, &cs_wall_r};
@@ -4430,6 +5932,7 @@ static const char kAllocThunkName[] = "?AllocateThunk@FunctionDispatcher@runtime
 // The hub's implied features: the collision guard when a game mod's module registered (its colliders need the lock),
 // "behaviour" when behaviour mods loaded (bh::boot runs first in install_hooks)
 // "oneway-walls" (features.h oneway_walk_check): the collision ports on and a one-way wall in the kind file
+// "menace-rects" (lastrects.h): a start with base clones (hodmods\baseclones.txt, bcx_boot's own test)
 static bool cs_oneway_walls() {
   if (!g_cs_on || g_cs_mode != 2) return false;
   for (const auto& s : g_kinds.shapes)
@@ -4440,8 +5943,12 @@ static const char* hub_implied_base();
 static const char* hub_implied() {
   static std::string s;
   const char* base = hub_implied_base();
-  if (!cs_oneway_walls()) return base;
-  s = base ? std::string(base) + ",oneway-walls" : std::string("oneway-walls");
+  std::string add;
+  if (cs_oneway_walls()) add += ",oneway-walls";
+  if (GetFileAttributesW((std::wstring(g_dir) + L"hodmods\\baseclones.txt").c_str()) != INVALID_FILE_ATTRIBUTES)
+    add += ",menace-rects";
+  if (add.empty()) return base;
+  s = base ? std::string(base) + add : add.substr(1);
   return s.c_str();
 }
 static const char* hub_implied_base() {
@@ -4485,7 +5992,7 @@ static void install_hooks() {
     logf("%s: the runtime lacks Runtime::instance / GetFunction / SetFunction: off", who);
     if (cs) logf("collshapes: off (the runtime lacks the function dispatcher's exports)");
 #ifdef HOD_FEATURE_HUB
-    hub::off_if_asked("the runtime lacks the function dispatcher's exports", g_mod_modules);
+    hub_off_asked("the runtime lacks the function dispatcher's exports", g_mod_modules);
 #endif
     return;
   }
@@ -4494,7 +6001,7 @@ static void install_hooks() {
     logf("%s: no runtime instance yet: off", who);
     if (cs) logf("collshapes: off (no runtime instance yet)");
 #ifdef HOD_FEATURE_HUB
-    hub::off_if_asked("no runtime instance yet", g_mod_modules);
+    hub_off_asked("no runtime instance yet", g_mod_modules);
 #endif
     return;
   }
@@ -4515,13 +6022,19 @@ static void install_hooks() {
     logf("%s: the function dispatcher was not found: off", who);
     if (cs) logf("collshapes: off (the function dispatcher was not found)");
 #ifdef HOD_FEATURE_HUB
-    hub::off_if_asked("the function dispatcher was not found", g_mod_modules);
+    hub_off_asked("the function dispatcher was not found", g_mod_modules);
 #endif
     return;
   }
   if (cs) collshapes_boot();   // (first: its check runs on scratch memory, its jumps go in before any guest thread)
   if (g_cs_mode == 2 && !g_cs_on) logf("kinds: collision_shapes off (the collision ports are off: see the collshapes line)");
 #ifdef HOD_FEATURE_HUB
+  // (host code immediates, before the hub's jumps and before any guest thread: the screen is never built unpatched)
+  const char* sl_why = nullptr;
+  if (stagelist_wanted(&sl_why)) {
+    if (strcmp(sl_why, "named")) logf("stage-list-99: asked by %s (no HOD_FEATURES naming it: a direct start)", sl_why);
+    stagelist::boot(g_get, g_disp);
+  }
   hub::boot((hub::GetFn)g_get, g_disp, &cs_port_of, features::kSpecs,
             (int)(sizeof features::kSpecs / sizeof features::kSpecs[0]),
             hub::Services{&hub_call, &hub_alloc, &hub_call_ex}, features::kThunks,
@@ -4534,14 +6047,16 @@ static void install_hooks() {
   PPCFunc insert = g_get(g_disp, kMapInsert);
   bool h5 = o_stage_enter && set(g_disp, kStageEnter, &h_stage_enter);
   g_insert = h5 ? insert : nullptr;
+  // the stage leave (after the hub, so its chains stay inside): the boss copies' room words, and behaviour's stage end
+  o_stage_leave = g_get(g_disp, kStageLeave);
+  const bool leave_ok = o_stage_leave && set(g_disp, kStageLeave, &h_stage_leave);
+  if (!leave_ok) logf("bcx: the stage leave hook is not in place: boss copies' room values are put back at stage start only");
 #ifdef HOD_FEATURE_BEHAVIOUR
   if (bh::g_nmods) {   // (behaviour mods loaded: the event hooks; after the hub, so its chains stay inside)
-    o_stage_leave = g_get(g_disp, kStageLeave);
     o_stage_update = g_get(g_disp, kStageUpdate);
-    bool a = o_stage_leave && set(g_disp, kStageLeave, &h_stage_leave);
     bool b = o_stage_update && set(g_disp, kStageUpdate, &h_stage_update);
     logf("behaviour: event hooks: stage enter %s, leave %s, update %s (the player update: the hub's \"behaviour\")",
-         h5 ? "ok" : "MISSING", a ? "ok" : "MISSING", b ? "ok" : "MISSING");
+         h5 ? "ok" : "MISSING", leave_ok ? "ok" : "MISSING", b ? "ok" : "MISSING");
   }
 #endif
   logf("baseclones: %s", g_insert ? "stage hook in place" : h5 ? "the map insert is missing: off" : "the stage hook is NOT in place: off");
@@ -4621,7 +6136,7 @@ static void patch_exe() {
         logf("hook: %s import slot not bound yet (%p vs %p): no modules added", name, (void*)slots->u1.Function, target);
         if (cs_wanted()) logf("collshapes: off (proxy hooks not installed)");
 #ifdef HOD_FEATURE_HUB
-        hub::off_if_asked("proxy hooks not installed", g_mod_modules);
+        hub_off_asked_attach("proxy hooks not installed", g_mod_modules);
 #endif
 #ifdef HOD_FEATURE_REDIRECTS
         redirects::off_if_asked("proxy hooks not installed");
@@ -4646,7 +6161,7 @@ static void patch_exe() {
         logf("hook: %s import slot could not be made writable: no modules added", name);
         if (cs_wanted()) logf("collshapes: off (proxy hooks not installed)");
 #ifdef HOD_FEATURE_HUB
-        hub::off_if_asked("proxy hooks not installed", g_mod_modules);
+        hub_off_asked_attach("proxy hooks not installed", g_mod_modules);
 #endif
         // (no redirects::off_if_asked here: redirects::install already ran above, on its own import slots, so the
         //  redirects are on; only the module registration hook failed)
@@ -4657,7 +6172,7 @@ static void patch_exe() {
   logf("hook: the exe does not import RegisterRecompiledModule (not a HarmonyRecomp exe?): nothing done");
   if (cs_wanted()) logf("collshapes: off (proxy hooks not installed)");
 #ifdef HOD_FEATURE_HUB
-  hub::off_if_asked("proxy hooks not installed", g_mod_modules);
+  hub_off_asked_attach("proxy hooks not installed", g_mod_modules);
 #endif
 #ifdef HOD_FEATURE_REDIRECTS
   redirects::off_if_asked("proxy hooks not installed");

@@ -88,7 +88,7 @@ Do NOT expose: owner+0xA64 (remote guard slot), owner+0x9CC (item lists).
 | equipment[slot] | u32 item id | owner+0x9C8 -> array, slot*4, 15 slots | r (w: card swap) | Item id in each slot | A:218-232, S:395-410, F~1274, nd, ncs | **Slot meaning is per character.** Alucard: 0/1 = X/Y weapons, 13 = Enchanted (familiar card). Nathan: 0 whip, 1 Y (Card Swap), 8..11 B variants, 12 action card, 13 attribute card (nd). Shanoa: weapons 0/1, glyphs later. Expose named slots per character, plus `equipment_any(item)`. |
 | item.is_equipped(id) | bool | scan 15 slots | r | | A:218, S:929 | Convenience built-in. |
 | item.copies_owned(id) | u32 0..9 | game->+0x1018 (save) + 0x3E8 + id, high nibble | r | Cards owned | F:424, ng:188, ncs:23 | Low bits = "acquired" flags. ids < 0x208B. |
-| item.grant(id) | action | same byte, plus game fn 82459868 | w (nt:48, ncs) | | | **act** only (`grant_item`). |
+| item.grant(id) | action | same byte, plus game fn 82459868 | w (nt:48, ncs) | | | **act** only (`modify_item`). |
 | item.row(id).category | u32 | game fns 823C8BE8 (id->row), 8246C700 (row->category) | r | category 14 = shield | S:203-204 | Call, not field. Item id ranges (weapons 0x33..0x226; glyph item = 0x80D + glyph idx, A:220) belong in the item catalogue (data), not here. |
 | equip_slot_class(id) / usable_by(char, id) | call | 823C96C8 / 823C98B0 | r | Card swap eligibility | ncs:32-34 | Not generic; skip unless card-swap becomes an API. |
 
@@ -233,7 +233,7 @@ Enemy/actor sprites (Catacombs): per-layer `frame` (+0x00), `apply` (+0x1C), `sh
 | entity+0x17 on hazards (nc:328) | Deletes the object | `remove(entity)` limited to hazards in range |
 | enemy +0xC0 record pointer (PW:205) | Drops/souls/Compendium off | spawn option `drops=false` |
 | actor +0xAC/+0xB0 velocity, +0x229 and terrain mask/floats (PW:563 GiveGravity, SB, CB) | Raw physics of a DLL object | `set_velocity`, `gravity(on)`, `walls(on)`, `move_to` for scripted actors; **allowed directly only on actors the script owns** |
-| equipment[slot] and save inventory byte (ncs EquipCard, GrantOwned; nt:48) | Save corruption risk, replicates wrongly online | `equip(slot, item)`, `grant_item(item)` (engine copies to the save model) |
+| equipment[slot] and save inventory byte (ncs EquipCard, GrantOwned; nt:48) | Save corruption risk, replicates wrongly online | `equip(slot, item)`, `modify_item(item)` (engine copies to the save model) |
 | collider fields (everything in section 7) | Native object lifecycle, tags, generations | `attack{...}` action only |
 | sprite copy fields (section 8) and packet vertices | Renderer internals | `draw_sprite{...}`, `draw_quad{...}` |
 | mastery table (npr:34, 261-306) and 8245D008 use | Needs Master Ring factor | `add_mastery(kind, index)` |

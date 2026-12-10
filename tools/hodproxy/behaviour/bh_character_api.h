@@ -32,8 +32,10 @@ static bool char_line_init(HostChar& c, char* why, size_t whyn) {
   c.hurt_bad_said.store(0);
   c.hurt_busy_said.store(false);
   c.nborrow = 0;
-  c.mute_voice.store(false);
-  for (auto& e : c.mmap) e.store(0);
+  AcquireSRWLockExclusive(&g_char_mmap_lk);
+  for (auto& g : c.mute_guest) g.store(0);
+  for (CharPlayerMap& r : c.pmap) r = CharPlayerMap{};
+  ReleaseSRWLockExclusive(&g_char_mmap_lk);
   if (c.tmpl_index < 0) {
     snprintf(why, whyn, "character %s: this proxy has no character host template '%s'", c.name, c.tmpl);
     return false;
@@ -484,6 +486,24 @@ static bool char_select_voice(Mod& m, HostChar& c, uint32_t sv, char* why, size_
   return true;
 }
 
+// The entry's "menu_column" {"as_character": a base character's number 1-11} (spec v0.50 "menu_column"): the
+// equipment screens' icon columns draw as that character's while the seat's character is the current one (features.h
+// behaviour_menu_column). false and *why: another shape
+static bool char_menu_column(const DataSet* ds, HostChar& c, uint32_t mc, char* why, size_t whyn) {
+  double v = 0;
+  bool ok = dn_type(ds->nodes[mc]) == DT_OBJ && ds->nodes[mc].u.b == 1;   // (one key)
+  uint32_t x = ok ? ds_obj_get(ds, mc, "as_character", 12) : kNoNode;
+  ok = x != kNoNode && ds_number_of(ds, x, &v) && v == std::floor(v) && v >= 1 && v <= 11;
+  if (!ok) {
+    snprintf(why, whyn, "character %s: \"menu_column\" must be {\"as_character\": a base character's number 1-11}",
+             c.name);
+    return false;
+  }
+  c.menu_as = (uint8_t)v;
+  g_menucol_any.store(true);
+  return true;
+}
+
 static bool char_menu_palettes(Mod& m, HostChar& c, uint32_t mp, char* why, size_t whyn);   // (bh_menupal.h)
 static void menu_palette_drop(const Mod* mod);
 // The `characters` data entry of each host character (after the data is parsed, before any script): false and *why on
@@ -496,6 +516,7 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
     HostChar& c = m.chars[i];
     const charhost::Template& t = *char_template(c);
     c.select_voice[0][0] = c.select_voice[1][0] = 0;
+    c.menu_as = 0;
     uint32_t e = root != kNoNode && dn_type(ds->nodes[root]) == DT_OBJ ? ds_obj_get(ds, root, c.name, strlen(c.name)) : kNoNode;
     const char *cmd_file = nullptr, *mo_file = nullptr;
     char cmd_name[41] = {}, mo_name[41] = {};
@@ -585,6 +606,8 @@ static bool char_config(Mod& m, char* why, size_t whyn) {
       if (sv != kNoNode && dn_type(ds->nodes[sv]) != DT_NULL && !char_select_voice(m, c, sv, why, whyn)) return false;
       uint32_t mp = ds_obj_get(ds, e, "menu_palettes", 13);
       if (mp != kNoNode && !char_menu_palettes(m, c, mp, why, whyn)) return false;
+      uint32_t mc = ds_obj_get(ds, e, "menu_column", 11);
+      if (mc != kNoNode && dn_type(ds->nodes[mc]) != DT_NULL && !char_menu_column(ds, c, mc, why, whyn)) return false;
     }
     // (as "commands": a mod with one host character and a data file "motions", before the Mod Loader writes the key)
     if (!mo_file && m.nchars == 1 && ds_root_of(ds, "motions") != kNoNode) mo_file = "motions";
@@ -829,6 +852,8 @@ static ScriptStateDecl& char_state_put(HostChar& c, int slot, const char* id, si
   d.id[n] = 0;
   d.slot = (int8_t)slot;
   d.air = air;
+  d.mirror = false;
+  d.stream = 0;
   d.motion = motion ? motion->id : (int16_t)-1;
   d.enter = d.update = d.exit = d.display = d.motion_end = LUA_NOREF;
   d.wmod = nullptr;
@@ -838,7 +863,7 @@ static ScriptStateDecl& char_state_put(HostChar& c, int slot, const char* id, si
   return d;
 }
 
-// hod.state{id, enter, update, exit, display, motion_end, motion, cancel, air, character}: at load only
+// hod.state{id, enter, update, exit, display, motion_end, motion, cancel, air, character, mirror}: at load only
 static int api_state(lua_State* L) {
   LuaMod* lm = lm_of(L);
   Mod& m = *lm->mod;
@@ -848,7 +873,7 @@ static int api_state(lua_State* L) {
   lua_pushnil(L);
   while (lua_next(L, 1)) {   // (only known keys: a typo is an error)
     static const char* const kKeys[] = {"id",     "enter",  "update", "exit", "display", "motion_end",
-                                        "motion", "cancel", "air",    "character"};
+                                        "motion", "cancel", "air",    "character", "mirror"};
     bool known = false;
     if (lua_type(L, -2) == LUA_TSTRING)
       for (const char* k : kKeys) known = known || !strcmp(k, lua_tostring(L, -2));
@@ -882,6 +907,17 @@ static int api_state(lua_State* L) {
   lua_getfield(L, 1, "air");
   bool air = lua_toboolean(L, -1);
   lua_pop(L, 1);
+  ty = lua_getfield(L, 1, "mirror");   // (true / false: v0.59 M1 + M2; "stream" / "buttons": v0.68 M3, mirror too)
+  uint8_t stream = 0;
+  if (ty == LUA_TSTRING) {
+    const char* ms = lua_tostring(L, -1);
+    stream = !strcmp(ms, "stream") ? 1 : !strcmp(ms, "buttons") ? 2 : 0;
+    if (!stream) return luaL_error(L, "hod.state: mirror must be true, false, \"stream\" or \"buttons\"");
+  } else if (ty != LUA_TNIL && ty != LUA_TBOOLEAN) {
+    return luaL_error(L, "hod.state: mirror must be true, false, \"stream\" or \"buttons\"");
+  }
+  bool mirror = stream || lua_toboolean(L, -1);
+  lua_pop(L, 1);
   // phase 1 done: the references (luaL_ref may raise: before anything is kept)
   int refs[5];
   for (int k = 0; k < 5; k++) {
@@ -895,6 +931,8 @@ static int api_state(lua_State* L) {
   lm->char_id_refs[c - m.chars][c->nstates] = id_ref;
   ScriptStateDecl& d = char_state_put(*c, slot, id, n, motion, air);
   d.enter = refs[0], d.update = refs[1], d.exit = refs[2], d.display = refs[3], d.motion_end = refs[4];
+  d.mirror = mirror;
+  d.stream = stream;
   bh_engine_leave(L);
   return 0;
 }
@@ -931,6 +969,17 @@ static bool char_owner(uint32_t g) {
   return game_field(g, PF_LOCAL, &v) && v != 0;
 }
 
+// Is player g in one of the template's hurt states (its knock-back list, Simon 26-30) or its death state? There the
+// game's own state update sends a new state straight back (Gunner feedback 2026-12-06: a script state entered and left
+// in one frame, the player left floating in the knock-back), so hod.set_state answers false until it leaves
+static bool char_in_hurt(uint32_t g, const HostChar& c) {
+  const charhost::Template* t = char_template(c);
+  double v;
+  if (!t || !char_read_named(g, *t, "state", &v)) return false;
+  int s = (int)v;
+  return charhost::in_list(t->hurt, t->nhurt, s) || (t->death > 0 && s == t->death);
+}
+
 // hod.set_state(p, id | n) -> bool: the mod's own character, this machine's player
 static int api_set_state(lua_State* L) {
   LuaMod* lm = lm_of(L);
@@ -944,7 +993,8 @@ static int api_set_state(lua_State* L) {
   uint32_t g = 0;
   HostChar* c = char_of_player(*lm->mod, h, &g);
   int target = c && !c->fallen.load() ? char_state_target(L, *c, 2) : 0;
-  bool ok = target && char_owner(g) && game_host_wr(g, charhost::FO_CTRL, 580, charhost::FT_I32, target) &&
+  bool ok = target && char_owner(g) && !char_in_hurt(g, *c) &&
+            game_host_wr(g, charhost::FO_CTRL, 580, charhost::FT_I32, target) &&
             game_host_wr(g, charhost::FO_CTRL, 588, charhost::FT_I32, 0);
   bh_engine_leave(L);
   if (!c && lm->mod->nchars == 0) return luaL_error(L, "hod.set_state: this mod has no host character");
@@ -1100,8 +1150,53 @@ static int api_play_motion(lua_State* L) {
   return 1;
 }
 
+// Player object guest's hod.motion_map row of character c: ent[kMaxMotionMap] (n: entries given; 0 frees the row).
+// Each player object has its own row (B-proxy-motion-map-per-seat, 2026-12-07: two players on one host character no
+// longer share one map). A new player takes a free row, else the row of a player object that is gone, else the oldest.
+static uint64_t g_char_mmap_tick = 0;   // (under g_char_mmap_lk)
+static void char_mmap_put(HostChar& c, uint32_t guest, const uint32_t* ent, int n) {
+  if (!guest) return;
+  AcquireSRWLockExclusive(&g_char_mmap_lk);
+  CharPlayerMap* row = nullptr;
+  for (CharPlayerMap& r : c.pmap)
+    if (r.guest == guest) row = &r;
+  if (!row && n) {
+    for (CharPlayerMap& r : c.pmap)
+      if (!row && !r.guest) row = &r;
+    for (CharPlayerMap& r : c.pmap)   // (a gone player object: no live player handle at its address)
+      if (!row) {
+        Kind k = K_NONE;
+        if (!obj_find(r.guest, &k) || k != K_PLAYER) row = &r;
+      }
+    if (!row) {
+      row = &c.pmap[0];
+      for (CharPlayerMap& r : c.pmap)
+        if (r.at < row->at) row = &r;
+    }
+  }
+  if (row && n) {
+    row->guest = guest, row->at = ++g_char_mmap_tick;
+    for (int i = 0; i < kMaxMotionMap; i++) row->e[i] = i < n ? ent[i] : 0;
+  } else if (row) {
+    *row = CharPlayerMap{};
+  }
+  ReleaseSRWLockExclusive(&g_char_mmap_lk);
+}
+// Player object guest's entries: n (id, anim) pairs into id / anim (at most max)
+static int char_mmap_get(const HostChar& c, uint32_t guest, int32_t* id, int32_t* anim, int max) {
+  int n = 0;
+  if (!guest) return 0;
+  AcquireSRWLockShared(&g_char_mmap_lk);
+  for (const CharPlayerMap& r : c.pmap)
+    if (r.guest == guest)
+      for (int i = 0; i < kMaxMotionMap && n < max; i++)
+        if (uint32_t e = r.e[i]) id[n] = (int32_t)(e >> 16) - 1, anim[n] = (int32_t)(e & 0xFFFF), n++;
+  ReleaseSRWLockShared(&g_char_mmap_lk);
+  return n;
+}
+
 // hod.motion_map(p, {[motion id] = anim, ...} | nil) -> bool (K7 C4 prep, DSS_PLAN step 2): the mod's own character
-// (any copy): word 0 of the player's own motion table copy (the .opd animation a native motion id plays) for each id
+// (any copy; player p only: each player object has its own map): word 0 of the player's own motion table copy (the .opd animation a native motion id plays) for each id
 // in the map, held from the player's next hold (charhost.h, right after before_update: the same update when set there); the whole map is replaced by each call,
 // an id that leaves it (or nil: all) gets back the word it had before the first change; at most 16 entries, ids
 // within the template's motion table, anims 0-65535. Like Dana's Animations(), a motion already playing keeps its
@@ -1116,7 +1211,8 @@ static int api_motion_map(lua_State* L) {
   bool has_map = !lua_isnoneornil(L, 2);
   if (has_map) luaL_checktype(L, 2, LUA_TTABLE);
   bh_engine_enter(L);
-  HostChar* c = char_of_player(*lm->mod, h);
+  uint32_t g = 0;
+  HostChar* c = char_of_player(*lm->mod, h, &g);
   const charhost::Template* t = c ? char_template(*c) : nullptr;
   const char* bad = nullptr;
   if (c && t && has_map) {
@@ -1138,9 +1234,8 @@ static int api_motion_map(lua_State* L) {
       ent[n++] = ((uint32_t)(k + 1) << 16) | (uint32_t)v;
     }
   }
-  bool ok = c && t && !bad && !c->fallen.load();
-  if (ok)
-    for (int i = 0; i < kMaxMotionMap; i++) c->mmap[i].store(ent[i], std::memory_order_relaxed);
+  bool ok = c && t && g && !bad && !c->fallen.load();
+  if (ok) char_mmap_put(*c, g, ent, n);
   bh_engine_leave(L);
   if (!c && lm->mod->nchars == 0) return luaL_error(L, "%s: this mod has no host character", fn);
   if (bad) return luaL_error(L, "%s: %s", fn, bad);
@@ -1148,8 +1243,44 @@ static int api_motion_map(lua_State* L) {
   return 1;
 }
 
-// hod.mute_native_voice(p, on) -> bool: the mod's own character (any copy): the seat's voice cue (the template's
-// voice_cue slot) answers "silent" while on, for every copy of the character; the native voice is back once it falls
+// Player object guest's hod.mute_native_voice switch on character c (B-proxy-mute-voice-per-seat, 2026-12-07: per
+// player object, not per seat: two players on one host character each have their own). On takes a free entry, else
+// the entry of a player object that is gone; false: the table is full of live players (HoD seats at most 6)
+static bool char_mute_put(HostChar& c, uint32_t guest, bool on) {
+  if (!guest) return false;
+  AcquireSRWLockExclusive(&g_char_mmap_lk);
+  std::atomic<uint32_t>* e = nullptr;
+  for (auto& g : c.mute_guest)
+    if (g.load(std::memory_order_relaxed) == guest) e = &g;
+  if (!e && on) {
+    for (auto& g : c.mute_guest)
+      if (!e && !g.load(std::memory_order_relaxed)) e = &g;
+    for (auto& g : c.mute_guest)   // (a gone player object: no live player handle at its address)
+      if (!e) {
+        Kind k = K_NONE;
+        if (!obj_find(g.load(std::memory_order_relaxed), &k) || k != K_PLAYER) e = &g;
+      }
+  }
+  bool ok = on ? e != nullptr : true;
+  if (e) e->store(on ? guest : 0, std::memory_order_relaxed);
+  ReleaseSRWLockExclusive(&g_char_mmap_lk);
+  return ok;
+}
+static bool char_mute_has(const HostChar& c, uint32_t guest) {
+  if (!guest) return false;
+  for (const auto& g : c.mute_guest)
+    if (g.load(std::memory_order_relaxed) == guest) return true;
+  return false;
+}
+static bool char_mute_any(const HostChar& c) {
+  for (const auto& g : c.mute_guest)
+    if (g.load(std::memory_order_relaxed)) return true;
+  return false;
+}
+
+// hod.mute_native_voice(p, on) -> bool: the mod's own character (any copy; player p only: each player object has its
+// own switch): p's voice cue (the template's voice_cue slot, through the engine's thunk) answers "silent" while on; the
+// native voice is back once the character falls
 static int api_mute_native_voice(lua_State* L) {
   LuaMod* lm = lm_of(L);
   uint64_t h = lm_to_handle(L, 1, K_PLAYER);
@@ -1157,9 +1288,10 @@ static int api_mute_native_voice(lua_State* L) {
   bool on = lua_toboolean(L, 2);
   if (!h) return luaL_error(L, "hod.mute_native_voice: the first argument must be a player handle");
   bh_engine_enter(L);
-  HostChar* c = char_of_player(*lm->mod, h);
-  bool ok = c && !c->fallen.load() && char_template(*c)->voice_entry > 0;
-  if (ok) c->mute_voice.store(on);
+  uint32_t g = 0;
+  HostChar* c = char_of_player(*lm->mod, h, &g);
+  bool ok = c && g && !c->fallen.load() && char_template(*c)->voice_entry > 0;
+  if (ok) ok = char_mute_put(*c, g, on);
   bh_engine_leave(L);
   if (!c && lm->mod->nchars == 0) return luaL_error(L, "hod.mute_native_voice: this mod has no host character");
   lua_pushboolean(L, ok);
@@ -1186,10 +1318,390 @@ static int api_facing(lua_State* L) {
   return 1;
 }
 
+// hod.reset_attack(p) -> bool (v0.61): the mod's own character, this machine's player: the module's own attack reset,
+// ctrl vtable entry 122 in all 12 templates (gen_charhost.py checks the code): attack_kind = 6, attack_phase = 3,
+// attack_request = 6, stored in that order. The state objects' reset (vt[4]) that every landing runs stores the same;
+// no state change and no sound here. For a script that ends a native attack with hod.set_state: the next state starts
+// with no attack, as after a landing.
+static bool char_reset_attack(Mod& m, uint64_t h) {
+  static const char* const kName[3] = {"attack_kind", "attack_phase", "attack_request"};
+  static const int kValue[3] = {6, 3, 6};
+  uint32_t g = 0;
+  HostChar* c = char_of_player(m, h, &g);
+  const charhost::Template* t = c ? char_template(*c) : nullptr;
+  if (!t || c->fallen.load() || !char_owner(g)) return false;
+  const charhost::Field* f[3];
+  for (int i = 0; i < 3; i++) {
+    f[i] = charhost::field_named(*t, kName[i], strlen(kName[i]));
+    if (!f[i] || f[i]->obj != charhost::FO_CTRL || f[i]->type != charhost::FT_I32) return false;
+  }
+  bool ok = true;
+  for (int i = 0; i < 3; i++) ok = game_host_wr(g, f[i]->obj, f[i]->off, f[i]->type, kValue[i]) && ok;
+  return ok;
+}
+static int api_reset_attack(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  uint64_t h = lm_to_handle(L, 1, K_PLAYER);
+  if (!h) return luaL_error(L, "hod.reset_attack: the first argument must be a player handle");
+  if (lm->mod->nchars == 0) return luaL_error(L, "hod.reset_attack: this mod has no host character");
+  bh_engine_enter(L);
+  bool ok = char_reset_attack(*lm->mod, h);
+  bh_engine_leave(L);
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
 // hod.is_replay() -> bool: true inside a display handler (a remote copy's script state: draw and sounds only)
 static int api_is_replay(lua_State* L) {
   lua_pushboolean(L, lm_is_replay(L));
   return 1;
+}
+
+// --- the mirror bytes (v0.59) ------------------------------------------------------------------------------------------
+// Each host player's two record bytes for its current script state: on this machine's player the last hod.mirror (or
+// enter's return), sent as a new state record while `dirty` (bh_character.h's 8-a-second record pacing; the latest value wins); on a
+// remote copy the last record's. Reset at every script-state enter (owner: before enter; copy: at the state change,
+// then display sets the record's). Keyed by the player's
+// guest address; a 17th player takes the oldest entry.
+struct CharMirror {
+  uint32_t guest;
+  bool have, dirty;
+  uint8_t a, b;
+  uint64_t at;   // (the entry's last use: the oldest goes first)
+};
+static const int kMaxMirror = 16;   // (bh_events.h's kMaxPlayers, which comes later)
+static CharMirror g_mirror[kMaxMirror];
+static SRWLOCK g_mirror_lk = SRWLOCK_INIT;
+static uint64_t g_mirror_tick = 0;
+static CharMirror& char_mirror_at_locked(uint32_t guest) {   // (g_mirror_lk held exclusive)
+  int k = 0;
+  for (int i = 0; i < kMaxMirror; i++) {
+    if (g_mirror[i].guest == guest) return g_mirror[i].at = ++g_mirror_tick, g_mirror[i];
+    if (g_mirror[i].at < g_mirror[k].at) k = i;
+  }
+  g_mirror[k] = CharMirror{guest, false, false, 0, 0, ++g_mirror_tick};
+  return g_mirror[k];
+}
+// have false: nil (a reset); dirty: this machine's player wants it sent
+static void char_mirror_put(uint32_t guest, bool have, int a, int b, bool dirty) {
+  if (!guest) return;
+  AcquireSRWLockExclusive(&g_mirror_lk);
+  CharMirror& e = char_mirror_at_locked(guest);
+  e.have = have, e.dirty = have && dirty, e.a = (uint8_t)(have ? a : 0), e.b = (uint8_t)(have ? b : 0);
+  ReleaseSRWLockExclusive(&g_mirror_lk);
+}
+static bool char_mirror_get(uint32_t guest, int* a, int* b, bool* dirty = nullptr) {
+  bool have = false;
+  AcquireSRWLockShared(&g_mirror_lk);
+  for (const CharMirror& e : g_mirror)
+    if (guest && e.guest == guest && e.have) {
+      have = true, *a = e.a, *b = e.b;
+      if (dirty) *dirty = e.dirty;
+    }
+  ReleaseSRWLockShared(&g_mirror_lk);
+  return have;
+}
+static void char_mirror_sent(uint32_t guest, int a, int b) {   // (clears dirty only if no newer value came meanwhile)
+  AcquireSRWLockExclusive(&g_mirror_lk);
+  for (CharMirror& e : g_mirror)
+    if (guest && e.guest == guest && e.dirty && e.a == a && e.b == b) e.dirty = false;
+  ReleaseSRWLockExclusive(&g_mirror_lk);
+}
+// (v0.59) The mod's character p now in one of its `mirror` script states (base out), else null
+static HostChar* char_mirror_state(Mod& m, uint64_t h, uint32_t* g) {
+  HostChar* c = char_of_player(m, h, g);
+  double st = 0;
+  if (!c || c->fallen.load() || !game_host_rd(*g, charhost::FO_CTRL, 572, charhost::FT_U32, &st)) return nullptr;
+  const ScriptStateDecl* d = char_state_of_base(*c, (int)st);
+  return d && d->mirror ? c : nullptr;
+}
+// The mirror call's rule: this machine's player, in a `mirror` state, not a replay; 1 kept, 0 refused
+static int char_mirror_set(Mod& m, uint64_t h, int a, int b, bool replay) {
+  uint32_t g = 0;
+  if (replay || !char_mirror_state(m, h, &g) || !char_owner(g)) return 0;
+  char_mirror_put(g, true, a, b, true);
+  return 1;
+}
+// hod.mirror(p, a [, b]) -> bool (v0.59): this machine's player in one of the mod's `mirror` states: its two record
+// bytes (0-255; b 0 when left out), sent to the remote copies as a new state record when the 8-a-second pacing lets it
+// (the latest value wins). false: not this machine's player, not in a mirror state, or a replay
+static int api_mirror(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  uint64_t h = lm_to_handle(L, 1, K_PLAYER);
+  if (!h) return luaL_error(L, "hod.mirror: the first argument must be a player handle");
+  int ia = 0, ib = 1;
+  lua_Integer a = lua_tointegerx(L, 2, &ia), b = lua_isnoneornil(L, 3) ? 0 : lua_tointegerx(L, 3, &ib);
+  if (!ia || !ib || a < 0 || a > 255 || b < 0 || b > 255)
+    return luaL_error(L, "hod.mirror: a and b must be whole numbers 0-255");
+  if (!lm->mod->nchars) return luaL_error(L, "hod.mirror: this mod has no host character");
+  bh_engine_enter(L);
+  int ok = char_mirror_set(*lm->mod, h, (int)a, (int)b, lm_is_replay(L));
+  bh_engine_leave(L);
+  lua_pushboolean(L, ok);
+  return 1;
+}
+// hod.mirrored(p) -> a, b | nil (v0.59): p in one of the mod's `mirror` states: its two record bytes (this machine's
+// player: its last hod.mirror or enter's return; a remote copy: the owner's last record), nil before any
+static int api_mirrored(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  uint64_t h = lm_to_handle(L, 1, K_PLAYER);
+  if (!h) return luaL_error(L, "hod.mirrored: the first argument must be a player handle");
+  bh_engine_enter(L);
+  uint32_t g = 0;
+  int a = 0, b = 0;
+  bool have = char_mirror_state(*lm->mod, h, &g) && char_mirror_get(g, &a, &b);
+  bh_engine_leave(L);
+  if (!have) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, a);
+  lua_pushinteger(L, b);
+  return 2;
+}
+
+// --- the mirror stream (v0.68, M3) -------------------------------------------------------------------------------------
+// A `mirror = "stream"` or `"buttons"` script state sends one record a frame from this machine's player (bh_character.h
+// char_stream_send: the script's 16 bits from hod.stream, or the held buttons the game took this frame); a remote copy
+// queues what arrives (char_stream_push) and takes one a frame at its own update (char_stream_pop), so its replays run
+// at the owner's cadence. Keyed by the player's guest address, as the mirror bytes; a 17th player takes the oldest.
+static const int kStreamQueue = 16;       // records waiting on a copy (a full queue drops its oldest)
+static const int kStreamLag = 4;          // more than this waiting at a pop: the copy catches up to the newest 2
+static const uint64_t kStreamOldMs = 300;  // a queued record older than this is dropped at the pop (a past visit's)
+static const uint64_t kStreamSeqMs = 500;  // a sequence number is compared with the last one this long
+struct CharStream {
+  uint32_t guest;
+  uint64_t at;            // (the entry's last use: the oldest goes first)
+  // this machine's player
+  bool own_have;          // a hod.stream value in this state ("stream"; "buttons" always has the held buttons)
+  uint16_t own_word;
+  uint8_t seq;            // the last sent record's sequence number
+  bool sent_any;
+  uint32_t sent_frame;    // the engine frame (g_frame_no) it went in: at most one a frame
+  // a remote copy
+  uint16_t q_word[kStreamQueue];
+  uint8_t q_slot[kStreamQueue], q_mode[kStreamQueue];
+  uint64_t q_ms[kStreamQueue];
+  int qh, qn;             // the queue's head and length
+  bool rx_any;
+  uint8_t rx_seq;         // the newest received sequence number, at rx_ms
+  uint64_t rx_ms;
+  uint32_t rx_lost, rx_late;   // (gaps in the sequence; records older than the newest, dropped)
+  bool cur_have;          // the frame's record taken by the last pop (copy), for hod.streamed
+  uint8_t cur_mode;       // 1 stream, 2 buttons
+  uint16_t cur_word, cur_prev;   // (prev: the frame before's word, for pressed / released)
+};
+static CharStream g_stream[kMaxMirror];
+static SRWLOCK g_stream_lk = SRWLOCK_INIT;
+static uint64_t g_stream_tick = 0;
+static CharStream& char_stream_at_locked(uint32_t guest) {   // (g_stream_lk held exclusive)
+  int k = 0;
+  for (int i = 0; i < kMaxMirror; i++) {
+    if (g_stream[i].guest == guest) return g_stream[i].at = ++g_stream_tick, g_stream[i];
+    if (g_stream[i].at < g_stream[k].at) k = i;
+  }
+  g_stream[k] = CharStream{};
+  g_stream[k].guest = guest, g_stream[k].at = ++g_stream_tick;
+  return g_stream[k];
+}
+// A new script state (owner: before enter; copy: at PAMA's change): no hod.stream value, no frame word. The copy's
+// queue stays: records for the new state may have come ahead of the change (the pop drops other slots' and old ones)
+static void char_stream_reset(uint32_t guest) {
+  if (!guest) return;
+  AcquireSRWLockExclusive(&g_stream_lk);
+  for (CharStream& e : g_stream)
+    if (e.guest == guest) e.own_have = false, e.own_word = 0, e.cur_have = false, e.cur_word = e.cur_prev = 0;
+  ReleaseSRWLockExclusive(&g_stream_lk);
+}
+// The held buttons the game took this frame for each local player (features.h behaviour_input, after the input handlers,
+// hod.input.suppress and inject): a "buttons" state's word. A small table of its own: the input hook runs for every
+// local player every frame, host character or not
+struct CharLocalHeld {
+  uint32_t guest;
+  uint16_t held, prev;
+  uint64_t at;
+};
+static CharLocalHeld g_local_held[8];
+static SRWLOCK g_local_held_lk = SRWLOCK_INIT;
+static uint64_t g_local_held_tick = 0;
+static void char_stream_input(uint32_t guest, uint32_t held) {
+  if (!guest) return;
+  AcquireSRWLockExclusive(&g_local_held_lk);
+  int k = 0;
+  bool found = false;
+  for (int i = 0; i < 8 && !found; i++) {
+    if (g_local_held[i].guest == guest) k = i, found = true;
+    else if (g_local_held[i].at < g_local_held[k].at) k = i;
+  }
+  CharLocalHeld& e = g_local_held[k];
+  if (!found) e = CharLocalHeld{guest, 0, 0, 0};
+  e.prev = e.held, e.held = (uint16_t)(held & 0xFFFF), e.at = ++g_local_held_tick;
+  ReleaseSRWLockExclusive(&g_local_held_lk);
+}
+static bool char_stream_local_held(uint32_t guest, uint16_t* held, uint16_t* prev) {
+  bool have = false;
+  AcquireSRWLockShared(&g_local_held_lk);
+  for (const CharLocalHeld& e : g_local_held)
+    if (guest && e.guest == guest) have = true, *held = e.held, *prev = e.prev;
+  ReleaseSRWLockShared(&g_local_held_lk);
+  return have;
+}
+// The owner's word for this frame's record: the hod.stream value ("stream"; false before any) or the held buttons
+static bool char_stream_word(uint32_t guest, uint8_t mode, uint16_t* word) {
+  if (mode == 2) {
+    uint16_t prev = 0;
+    return char_stream_local_held(guest, word, &prev);
+  }
+  bool have = false;
+  AcquireSRWLockShared(&g_stream_lk);
+  for (const CharStream& e : g_stream)
+    if (guest && e.guest == guest && e.own_have) have = true, *word = e.own_word;
+  ReleaseSRWLockShared(&g_stream_lk);
+  return have;
+}
+// The owner's next sequence number, when one may go in this engine frame (one a frame: a second update in the same
+// frame sends none); false: already sent this frame
+static bool char_stream_turn(uint32_t guest, uint32_t frame, uint8_t* seq) {
+  bool ok = false;
+  AcquireSRWLockExclusive(&g_stream_lk);
+  CharStream& e = char_stream_at_locked(guest);
+  if (!e.sent_any || e.sent_frame != frame) ok = true, *seq = (uint8_t)(e.seq + 1);
+  ReleaseSRWLockExclusive(&g_stream_lk);
+  return ok;
+}
+static void char_stream_sent(uint32_t guest, uint8_t seq, uint32_t frame) {
+  AcquireSRWLockExclusive(&g_stream_lk);
+  CharStream& e = char_stream_at_locked(guest);
+  e.seq = seq, e.sent_any = true, e.sent_frame = frame;
+  ReleaseSRWLockExclusive(&g_stream_lk);
+}
+// A remote copy's record arrived (charhost.h): queued unless it is not newer than the newest one (a duplicate or a late
+// one: dropped); a gap counts as lost
+static void char_stream_push(uint32_t guest, int slot, uint8_t mode, uint8_t seq, uint16_t word, uint64_t now) {
+  if (!guest) return;
+  AcquireSRWLockExclusive(&g_stream_lk);
+  CharStream& e = char_stream_at_locked(guest);
+  bool recent = e.rx_any && (now <= e.rx_ms || now - e.rx_ms < kStreamSeqMs);   // (a clock read before the last: recent)
+  int8_t d = (int8_t)(uint8_t)(seq - e.rx_seq);
+  if (recent && d <= 0) {
+    e.rx_late++;
+  } else {
+    if (recent && d > 1) e.rx_lost += (uint32_t)(d - 1);
+    e.rx_any = true, e.rx_seq = seq, e.rx_ms = now;
+    if (e.qn == kStreamQueue) e.qh = (e.qh + 1) % kStreamQueue, e.qn--;
+    int k = (e.qh + e.qn) % kStreamQueue;
+    e.q_word[k] = word, e.q_slot[k] = (uint8_t)slot, e.q_mode[k] = mode, e.q_ms[k] = now;
+    e.qn++;
+  }
+  ReleaseSRWLockExclusive(&g_stream_lk);
+}
+// A remote copy's update in a stream state of slot `slot`: the frame's record (one a frame, catching up past kStreamLag;
+// other slots' and old records dropped). No record this frame: the last word stays (pressed and released 0). Out: the
+// word and the one before it; true when the copy has a word for this state
+static bool char_stream_pop(uint32_t guest, int slot, uint8_t mode, uint64_t now, uint16_t* word, uint16_t* prev) {
+  bool have = false;
+  AcquireSRWLockExclusive(&g_stream_lk);
+  for (CharStream& e : g_stream) {
+    if (!guest || e.guest != guest) continue;
+    auto drop = [&]() { e.qh = (e.qh + 1) % kStreamQueue, e.qn--; };
+    for (int n = e.qn; n > 0; n--) {   // (one pass: other slots', other modes' and old records go)
+      int k = e.qh;
+      bool keep = e.q_slot[k] == slot && e.q_mode[k] == mode && (now <= e.q_ms[k] || now - e.q_ms[k] <= kStreamOldMs);
+      drop();
+      if (keep) {
+        int t = (e.qh + e.qn) % kStreamQueue;
+        e.q_word[t] = e.q_word[k], e.q_slot[t] = e.q_slot[k], e.q_mode[t] = e.q_mode[k], e.q_ms[t] = e.q_ms[k];
+        e.qn++;
+      }
+    }
+    if (e.qn > kStreamLag)   // (behind, after a burst: down to the newest 2, a frame or two of delay)
+      while (e.qn > 2) drop();
+    e.cur_prev = e.cur_have ? e.cur_word : 0;
+    if (e.qn) {
+      e.cur_word = e.q_word[e.qh], e.cur_mode = mode, e.cur_have = true;
+      drop();
+    }
+    have = e.cur_have;
+    *word = e.cur_word, *prev = e.cur_prev;
+  }
+  ReleaseSRWLockExclusive(&g_stream_lk);
+  return have;
+}
+// (v0.68) The mod's character p now in one of its stream script states (out: the mode 1 / 2), else null
+static HostChar* char_stream_state(Mod& m, uint64_t h, uint32_t* g, uint8_t* mode) {
+  HostChar* c = char_of_player(m, h, g);
+  double st = 0;
+  if (!c || c->fallen.load() || !game_host_rd(*g, charhost::FO_CTRL, 572, charhost::FT_U32, &st)) return nullptr;
+  const ScriptStateDecl* d = char_state_of_base(*c, (int)st);
+  if (!d || !d->stream) return nullptr;
+  *mode = d->stream;
+  return c;
+}
+// hod.stream's rule: this machine's player, in a "stream" state, not a replay; 1 kept, 0 refused
+static int char_stream_set(Mod& m, uint64_t h, int v, bool replay) {
+  uint32_t g = 0;
+  uint8_t mode = 0;
+  if (replay || !char_stream_state(m, h, &g, &mode) || mode != 1 || !char_owner(g)) return 0;
+  AcquireSRWLockExclusive(&g_stream_lk);
+  CharStream& e = char_stream_at_locked(g);
+  e.own_have = true, e.own_word = (uint16_t)v;
+  ReleaseSRWLockExclusive(&g_stream_lk);
+  return 1;
+}
+// hod.streamed's answer: 0 none; 1 a "stream" word (out[0]); 2 "buttons" (out[0..2] = held, pressed, released)
+static int char_streamed(Mod& m, uint64_t h, uint32_t out[3]) {
+  uint32_t g = 0;
+  uint8_t mode = 0;
+  if (!char_stream_state(m, h, &g, &mode)) return 0;
+  uint16_t w = 0, prev = 0;
+  bool have = false;
+  if (char_owner(g)) {
+    if (mode == 2) have = char_stream_local_held(g, &w, &prev);
+    else have = char_stream_word(g, 1, &w);
+  } else {
+    AcquireSRWLockShared(&g_stream_lk);
+    for (const CharStream& e : g_stream)
+      if (e.guest == g && e.cur_have && e.cur_mode == mode) have = true, w = e.cur_word, prev = e.cur_prev;
+    ReleaseSRWLockShared(&g_stream_lk);
+  }
+  if (!have) return 0;
+  out[0] = w, out[1] = (uint32_t)(w & ~prev) & 0xFFFF, out[2] = (uint32_t)(prev & ~w) & 0xFFFF;
+  return mode;
+}
+// hod.stream(p, v) -> bool (v0.68): this machine's player in one of the mod's mirror = "stream" states: v (a whole
+// number 0-65535) goes to its remote copies in every frame's record from now on (the latest value). false: not this
+// machine's player, not in a "stream" state, or a replay
+static int api_stream(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  uint64_t h = lm_to_handle(L, 1, K_PLAYER);
+  if (!h) return luaL_error(L, "hod.stream: the first argument must be a player handle");
+  int iv = 0;
+  lua_Integer v = lua_tointegerx(L, 2, &iv);
+  if (!iv || v < 0 || v > 65535) return luaL_error(L, "hod.stream: v must be a whole number 0-65535");
+  if (!lm->mod->nchars) return luaL_error(L, "hod.stream: this mod has no host character");
+  bh_engine_enter(L);
+  int ok = char_stream_set(*lm->mod, h, (int)v, lm_is_replay(L));
+  bh_engine_leave(L);
+  lua_pushboolean(L, ok);
+  return 1;
+}
+// hod.streamed(p) -> v | held, pressed, released | nil (v0.68): p in one of the mod's stream states: "stream" the word
+// (this machine's player: its last hod.stream; a remote copy: the record of its frame), "buttons" the held buttons and
+// their edges against the frame before. nil before any, and for a player not in a stream state
+static int api_streamed(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  uint64_t h = lm_to_handle(L, 1, K_PLAYER);
+  if (!h) return luaL_error(L, "hod.streamed: the first argument must be a player handle");
+  bh_engine_enter(L);
+  uint32_t v[3] = {};
+  int mode = char_streamed(*lm->mod, h, v);
+  bh_engine_leave(L);
+  if (!mode) {
+    lua_pushnil(L);
+    return 1;
+  }
+  for (int i = 0; i < (mode == 2 ? 3 : 1); i++) lua_pushinteger(L, v[i]);
+  return mode == 2 ? 3 : 1;
 }
 
 // The host fields of hod.get / hod.set beyond the template's own: velocity, move.*, grounded/crouching/seat
@@ -1233,7 +1745,7 @@ static int char_field_get(Mod& m, uint64_t h, const char* name, size_t n, double
     const charhost::Field* sf = charhost::field_named(*t, kScaleField[x - CX_WALK], strlen(kScaleField[x - CX_WALK]));
     ok = sf && sf->def != 0 && char_read(g, *sf, v), *v = ok ? *v / sf->def : 0;
   } else if (x == CX_AIR_JUMPS) {
-    int8_t a = c->air_jumps_now.load();
+    int8_t a = char_owner(g) ? c->air_jumps_now.load() : c->air_jumps;   // (a remote copy: the load's, not ours)
     ok = true, *v = a < 0 ? t->aj_native : a, is_int = true;
   }
   *ty = is_bool ? 1 : is_int ? 2 : 0;
@@ -1335,6 +1847,7 @@ static void char_fallen_note(Mod& m) {
 //     every refusal traps (the load fails, as `on`'s).
 //   set_state(p, id ptr, len, n) -> i32: hod.set_state (len 0: the state number n)
 //   play_motion(p, name ptr, len) -> i32 (an unknown name traps); facing(p, dir) -> i32; is_replay() -> i32
+//   reset_attack(p) -> i32 (v0.61)
 
 static bool char_wasm_sig(IM3Function f, int ret, const char* args) {
   if (!f || (int)m3_GetRetCount(f) != ret || (ret && m3_GetRetType(f, 0) != c_m3Type_i32)) return false;
@@ -1349,7 +1862,8 @@ static bool char_wasm_sig(IM3Function f, int ret, const char* args) {
 struct CharWasmOpts {
   char id[41];
   size_t n;
-  bool air;
+  bool air, mirror;
+  uint8_t stream;   // (v0.68: 1 "stream", 2 "buttons")
   const CharMotion* motion;
   HostChar* c;
 };
@@ -1365,7 +1879,7 @@ static bool char_wasm_opts(Mod& m, const char* s, size_t len, CharWasmOpts* o, c
   for (uint32_t k = 0; ok && k < ds->nodes[root].u.b; k++) {   // (only known keys: a typo is an error, as Lua's)
     uint32_t kn;
     const char* ks = ds_str(ds, ds->nodes[ds->kids[ds->nodes[root].u.a + k]].key, &kn);
-    static const char* const kKeys[] = {"id", "motion", "air", "character", "cancel"};
+    static const char* const kKeys[] = {"id", "motion", "air", "character", "cancel", "mirror"};
     bool known = false;
     for (const char* kk : kKeys) known = known || (strlen(kk) == kn && !memcmp(kk, ks, kn));
     if (!known) ok = false, snprintf(why, whyn, "unknown key '%.*s'", (int)(kn > 40 ? 40 : kn), ks);
@@ -1407,6 +1921,14 @@ static bool char_wasm_opts(Mod& m, const char* s, size_t len, CharWasmOpts* o, c
     DType t = dn_type(ds->nodes[node("air")]);
     if (t != DT_TRUE && t != DT_FALSE) ok = false, snprintf(why, whyn, "air must be true or false");
     o->air = t == DT_TRUE;
+  }
+  if (ok && node("mirror") != kNoNode) {   // (v0.59; v0.68: "stream" / "buttons")
+    DType t = dn_type(ds->nodes[node("mirror")]);
+    const char* ms = t == DT_STR ? str("mirror", &n) : nullptr;
+    if (ms) o->stream = n == 6 && !memcmp(ms, "stream", 6) ? 1 : n == 7 && !memcmp(ms, "buttons", 7) ? 2 : 0;
+    if ((t != DT_TRUE && t != DT_FALSE && !o->stream))
+      ok = false, snprintf(why, whyn, "mirror must be true, false, \"stream\" or \"buttons\"");
+    o->mirror = t == DT_TRUE || o->stream;
   }
   if (ok && node("cancel") != kNoNode && dn_type(ds->nodes[node("cancel")]) != DT_OBJ)
     ok = false, snprintf(why, whyn, "cancel must be an object");
@@ -1457,6 +1979,8 @@ m3ApiRawFunction(wapi_hod_state) {
   ScriptStateDecl& d = char_state_put(*o.c, slot, o.id, o.n, o.motion, o.air);
   d.wmod = wm;
   d.wenter_args = enter_args;
+  d.mirror = o.mirror;
+  d.stream = o.stream;
   for (int k = 0; k < 4; k++) d.wfn[k] = f[k];
   m3ApiReturn(1);
 }
@@ -1478,7 +2002,8 @@ m3ApiRawFunction(wapi_char_set_state) {
   uint32_t g = 0;
   HostChar* c = char_of_player(*wm->mod, h, &g);
   int target = c && !c->fallen.load() ? char_target(*c, id, (size_t)len, len > 0, true, n) : 0;
-  bool ok = target && char_owner(g) && game_host_wr(g, charhost::FO_CTRL, 580, charhost::FT_I32, target) &&
+  bool ok = target && char_owner(g) && !char_in_hurt(g, *c) &&
+            game_host_wr(g, charhost::FO_CTRL, 580, charhost::FT_I32, target) &&
             game_host_wr(g, charhost::FO_CTRL, 588, charhost::FT_I32, 0);
   m3ApiReturn(ok ? 1 : 0);
 }
@@ -1523,6 +2048,85 @@ m3ApiRawFunction(wapi_char_facing) {
   bool ok = c && !c->fallen.load() && char_owner(g) &&
             game_host_wr(g, charhost::FO_CTRL, kCharFacingAt, charhost::FT_U32, dir == -1 ? 1 : 0);
   m3ApiReturn(ok ? 1 : 0);
+}
+// reset_attack(p) -> i32 (v0.61): hod.reset_attack's; 1 done, 0 refused (not this machine's player, a fallen mod)
+m3ApiRawFunction(wapi_char_reset_attack) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (!wm->mod->nchars) m3ApiTrap("hod.reset_attack: this mod has no host character");
+  if (!wh) m3ApiTrap("hod.reset_attack: the first argument must be a player");
+  uint64_t h = wg_player(wh);
+  if (!h) m3ApiReturn(0);
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  m3ApiReturn(char_reset_attack(*wm->mod, h) ? 1 : 0);
+}
+// mirror(p, a, b) -> i32 (v0.59): hod.mirror's; 1 kept, 0 refused; a or b outside 0-255 traps
+m3ApiRawFunction(wapi_char_mirror) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(int32_t, a);
+  m3ApiGetArg(int32_t, b);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (a < 0 || a > 255 || b < 0 || b > 255) m3ApiTrap("hod.mirror: a and b must be 0-255");
+  if (!wm->mod->nchars) m3ApiTrap("hod.mirror: this mod has no host character");
+  if (!wh) m3ApiTrap("hod.mirror: the first argument must be a player");
+  uint64_t h = wg_player(wh);
+  if (!h) m3ApiReturn(0);
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  m3ApiReturn(char_mirror_set(*wm->mod, h, a, b, wm_is_replay(wm)));
+}
+// mirrored(p, out*) -> i32 (v0.59): 1 and out[0..1] = a, b (i32); 0 none (out not written)
+m3ApiRawFunction(wapi_char_mirrored) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArgMem(int32_t*, out);
+  m3ApiCheckMem(out, 8);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (!wh) m3ApiTrap("hod.mirrored: the first argument must be a player");
+  uint64_t h = wg_player(wh);
+  if (!h) m3ApiReturn(0);
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint32_t g = 0;
+  int a = 0, b = 0;
+  if (!char_mirror_state(*wm->mod, h, &g) || !char_mirror_get(g, &a, &b)) m3ApiReturn(0);
+  int32_t v[2] = {a, b};
+  memcpy(out, v, sizeof v);   // (WASM memory is little-endian, as the host)
+  m3ApiReturn(1);
+}
+
+// stream(p, v) -> i32 (v0.68): hod.stream's; 1 kept, 0 refused; v outside 0-65535 traps
+m3ApiRawFunction(wapi_char_stream) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(int32_t, v);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (v < 0 || v > 65535) m3ApiTrap("hod.stream: v must be 0-65535");
+  if (!wm->mod->nchars) m3ApiTrap("hod.stream: this mod has no host character");
+  if (!wh) m3ApiTrap("hod.stream: the first argument must be a player");
+  uint64_t h = wg_player(wh);
+  if (!h) m3ApiReturn(0);
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  m3ApiReturn(char_stream_set(*wm->mod, h, v, wm_is_replay(wm)));
+}
+// streamed(p, out*) -> i32 (v0.68): 0 none (out not written); 1 "stream": out[0] = the word; 2 "buttons": out[0..2] =
+// held, pressed, released (i32 each; out has room for 3 always)
+m3ApiRawFunction(wapi_char_streamed) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArgMem(int32_t*, out);
+  m3ApiCheckMem(out, 12);
+  WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
+  if (!wh) m3ApiTrap("hod.streamed: the first argument must be a player");
+  uint64_t h = wg_player(wh);
+  if (!h) m3ApiReturn(0);
+  if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint32_t v[3] = {};
+  int mode = char_streamed(*wm->mod, h, v);
+  if (!mode) m3ApiReturn(0);
+  int32_t w[3] = {(int32_t)v[0], (int32_t)v[1], (int32_t)v[2]};
+  memcpy(out, w, mode == 2 ? 12 : 4);   // (WASM memory is little-endian, as the host)
+  m3ApiReturn(mode);
 }
 
 m3ApiRawFunction(wapi_char_is_replay) {
@@ -1635,7 +2239,8 @@ m3ApiRawFunction(wapi_motion_map) {
   uint64_t h = wg_player(wh);
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGetCost * (1 + (uint64_t)n))) m3ApiTrap(wm_pay_trap(runtime));
-  HostChar* c = char_of_player(*wm->mod, h);
+  uint32_t g = 0;
+  HostChar* c = char_of_player(*wm->mod, h, &g);
   const charhost::Template* t = c ? char_template(*c) : nullptr;
   uint32_t ent[kMaxMotionMap] = {};
   for (int i = 0; t && i < n; i++) {
@@ -1645,9 +2250,8 @@ m3ApiRawFunction(wapi_motion_map) {
       m3ApiTrap("hod.motion_map: entries are {motion id, anim}: ids within the template's motion table, anims 0-65535");
     ent[i] = ((uint32_t)(pair[0] + 1) << 16) | (uint32_t)pair[1];
   }
-  bool ok = c && t && !c->fallen.load();
-  if (ok)
-    for (int i = 0; i < kMaxMotionMap; i++) c->mmap[i].store(ent[i], std::memory_order_relaxed);
+  bool ok = c && t && g && !c->fallen.load();
+  if (ok) char_mmap_put(*c, g, ent, n);
   m3ApiReturn(ok ? 1 : 0);
 }
 m3ApiRawFunction(wapi_mute_native_voice) {
@@ -1661,8 +2265,9 @@ m3ApiRawFunction(wapi_mute_native_voice) {
   uint64_t h = wg_player(wh);
   if (!h) m3ApiReturn(0);
   if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
-  HostChar* c = char_of_player(*wm->mod, h);
-  bool ok = c && !c->fallen.load() && char_template(*c)->voice_entry > 0;
-  if (ok) c->mute_voice.store(on != 0);
+  uint32_t g = 0;
+  HostChar* c = char_of_player(*wm->mod, h, &g);
+  bool ok = c && g && !c->fallen.load() && char_template(*c)->voice_entry > 0;
+  if (ok) ok = char_mute_put(*c, g, on != 0);
   m3ApiReturn(ok ? 1 : 0);
 }

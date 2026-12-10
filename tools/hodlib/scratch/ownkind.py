@@ -42,8 +42,8 @@ SHOT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9 ]{0,14}\Z")
 
 def shot_key(image_base):
     """(M5) The registry key (type, id) of the shot module of the own enemy at image_base."""
-    from ..enemyclone import SLOT_FIRST, SLOT_SIZE
-    return SHOT_TYPE, SHOT_ID0 + (image_base - SLOT_FIRST) // SLOT_SIZE
+    from ..enemyclone import slot_index   # (0-63: slots 0-31 keep the ids they always had, 32-63 follow them)
+    return SHOT_TYPE, SHOT_ID0 + slot_index(image_base)
 
 
 def shot_module_name(name):
@@ -73,7 +73,7 @@ def own_shots(names, image_base):
 def clean(label, own):
     """The "own" part of a level's custom enemy, checked -> {"name", "image_base"} (+ "shots": its own projectiles'
     names, M5, when it has any; + "boss": True when it is a boss). Raises CustomEnemyError."""
-    from ..enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE
+    from ..enemyclone import is_slot
     if not isinstance(own, dict):
         raise ce.CustomEnemyError("%s: damaged data of an enemy made from scratch" % label)
     name = str(own.get("name", ""))
@@ -81,8 +81,7 @@ def clean(label, own):
     ib = int(ib, 16) if isinstance(ib, str) and re.fullmatch(r"0x[0-9A-Fa-f]{1,8}", ib) else ib
     if not ce.clone_letters_ok(name):
         raise ce.CustomEnemyError("%s: bad game name %r for an enemy made from scratch" % (label, name[:20]))
-    if not (isinstance(ib, int) and not isinstance(ib, bool) and SLOT_FIRST <= ib <= SLOT_LAST
-            and (ib - SLOT_FIRST) % SLOT_SIZE == 0):
+    if not is_slot(ib):
         raise ce.CustomEnemyError("%s: bad guest address for its module" % label)
     out = {"name": name, "image_base": ib}
     sh = own.get("shots")
@@ -252,12 +251,11 @@ def check_info(info, label):
         raise ce.CustomEnemyError("%s: its build record is damaged (portrait)" % label)
     sh = info.get("shot")   # (M5: its shot module)
     if sh is not None:
-        from ..enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE
+        from ..enemyclone import is_slot
         try:
             ok = isinstance(sh, dict) and sh.get("name") == shot_module_name(str(info.get("name"))) and \
                 sh.get("xex") == sh["name"] + ".xex" and sh["xex"] in info["sha256"] and \
-                SLOT_FIRST <= int(str(sh.get("image_base")), 16) <= SLOT_LAST and \
-                (int(str(sh.get("image_base")), 16) - SLOT_FIRST) % SLOT_SIZE == 0 and \
+                is_slot(int(str(sh.get("image_base")), 16)) and \
                 (sh.get("type"), sh.get("id")) == shot_key(int(str(info.get("image_base")), 16)) and                 int(str(sh.get("image_base")), 16) != int(str(info.get("image_base")), 16)
         except (ValueError, TypeError, KeyError):
             ok = False

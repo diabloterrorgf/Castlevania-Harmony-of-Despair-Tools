@@ -28,6 +28,9 @@ the think's preamble (ENEMY_AI.md 4.5, `ExeHost::maze_sync`).
   +0xF4BC = `sub_82334698` (a random one of the parts still set, -1 none).
 - **2 windup (0x82333608):** 0.5 s / 1 s timers and a floor query; then 0x823336A0: +0xF4BC = -1 -> state 3, else 4.
 - **3 cast (0x82333354):** faces; animations 1, 2 (an effect), 3 on its second sprite; sound 0x3C (0x8233347C); state 1.
+  Sub-steps (2026-12-08): 0 animation 1; 1 at its cycle's end animation 2 (looped); 2 sound 0x3C (60) once its tick
+  count passes 20 (0x82333420, latch +0xF4B5), animation 3 once it passes 60; 3 at its cycle's end state 1. The copy's
+  cast is `attack own 4`, its own code, which plays the sound itself: nothing to add (T-em-ai-tick-sounds).
 - **4 send a part (0x8233296C):** six sub-states that place, show and send out part +0xF4BC (voice "VX_ARIORU_ATK" by
   name at 0x82332F14), animation 5 (and 4); the part's flag cleared (0x82332F50..0x82332F8C); state 1.
 - **6 dying (0x82332668):** voice "VX_ARIORU_OUT" (0x823327E0), sound 0x3B (0x82332838), alpha down 4 a frame on its

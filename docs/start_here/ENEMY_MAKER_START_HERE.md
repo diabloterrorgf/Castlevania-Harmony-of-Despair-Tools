@@ -2,7 +2,7 @@
 
 **Status 2026-12-06 (HEAD 388752f9):** every kind is built offline: variants, clones, base-game copies, and enemies made from scratch (M1-M5: own art, AI, attack box, shots, sounds, boss setting). Packages 9, 10 and 17-99 are usable (`SAFE_PACKAGES`; ENEMY_DLLS.md "Kill counts").
 Newest, shipped in 0.8.0: ROM art and sound for from-scratch enemies (Enemy Maker "From a ROM…", Mod Loader prompt, `examples/rom_enemies`); game check PASS 2026-12-05 (game-test-results.md; FROM_SCRATCH_ENEMY_DESIGN.md "As built").
-Owed in game: `enemy_maker_scripts/owed-game-tests.md` items 233-238 (boss, own sounds, attack-box hit, packages), 207, 226/230/231.
+Game checks: the `C-em-*` rows of `docs/research/TEST_STATUS_INDEX.md` (the boss setting, attack box and packages passed 2026-12-03, runner 26; left from them: `C-em-235` and the tones in `C-em-scratch-sounds`; collision: `C-em-226`, `C-em-231`).
 History: `ENEMY_MAKER_HISTORY.md` (older status blocks, struck-through done items).
 
 Hand-over from the "Make-new-enemy tool for both recomps" session, 2026-11-22. Read this first, then the files it
@@ -61,24 +61,15 @@ projects/ (git-ignored or untracked), see section 7.
 - **In-game tests:** only with the user's go-ahead, through `C:\Users\<you>\Desktop\COMPUTER_TEST_LOCK.md`. Take it with a Log line, release with one, message the next session, close the game after every run, kill only your own PIDs.
   - Start Wrexxial through the editor's Play or `play_chapter.py --launch` with `gamepaths.launch_command`. NEVER through run-game.ps1, which refuses Wrexxial now.
   - Runner scripts: `docs/start_here/enemy_maker_scripts/` (gt.py: export + Play + per-frame memory reads; slot1.py: backup/restore of the game folder; run_coll.py, run168.py, run_slot9.py, run_m4.py). They have scratchpad paths inside, so adjust before use.
-- **Owed tests and past results:** `docs/start_here/enemy_maker_scripts/owed-game-tests.md` and `game-test-results.md`, copies of the group notes.
+- **Owed tests and past results:** `docs/research/TEST_STATUS_INDEX.md` (`C-em-*`; `owed-game-tests.md` is frozen history since 2026-12-06) and `docs/start_here/enemy_maker_scripts/game-test-results.md`.
 - **Reviews:** one Sonnet high reviewer per change, ~5 minutes; repeat until two rounds in a row have no MAJOR, at most 3 (global rules 2026-11-28); minor-only counts as clean. Opus max only for a release. Example brief: `docs/start_here/enemy_maker_scripts/review_brief_example.md`.
 
 ## 5. Open items, known issues, decisions
 
-**Open:**
-- M5 for from-scratch enemies: own projectiles and a separate attack box built 2026-11-30, offline only
-  (FROM_SCRATCH_ENEMY_DESIGN.md "M5"; shotlib.py; contract SHOT_MODULE_CONTRACT.md). The proxy's
-  `dll/shot/dllshot<5>.dll` modules.txt line is committed (07c6b60; boot passed, b1ba9af); game-checked 2026-11-30
-  but for the attack-box hit check (owed 237). Own sounds (shots too) built 2026-12-01 (028dfdb); the boss setting
-  built 2026-12-02. Both owed in game (233-236).
-- Owed in-game: 207 (compendium after a stage clear), 226/230/231 (collision: Ch1, online, setup copy).
-- Follow-up (2026-12-05, Reserve 23): a refused `walls on` box is now only warned at export (build_package.walls_room_notes: the start space vs enemyclone.FLY_BOX; test_walls_room.py). A runtime note in hodproxy.log when the engine's box check keeps refusing (hodai_engine.cpp lift_step / wait_retry) needs a channel from the enemy module to the proxy that does not exist yet (and nothing mod-specific in the proxy): not done; design it with the engine owner if wanted.
-
-**Known issues:**
-- An old proxy plus a renamed copy alone = invisible copy (only with a hand-swapped dxgi.dll).
-- Some own-AI states show the AI's anim briefly (items 155-157): mode 1 by design (both set animations); not the
-  glide's cause.
+- Open: `docs/start_here/TASKS.md` ## em; checks: `C-em-*` in `docs/research/TEST_STATUS_INDEX.md`; bugs and
+  limits: `B-em-*` in `docs/research/proxy_notes/KNOWN_BUGS.md` (to-do migration 2026-12-06).
+- A refused `walls on` box is warned at export (build_package.walls_room_notes: the start space vs
+  enemyclone.FLY_BOX; test_walls_room.py; Reserve 23, 2026-12-05). The runtime log note is `T-em-refused-box-note`.
 
 **User decisions (verbatim where given):**
 - From scratch: own C++/library engine; real PPC XEX; LLVM-only; no shooting until own projectiles.
@@ -92,7 +83,7 @@ projects/ (git-ignored or untracked), see section 7.
 
 - No exe rebuilds or patches. Runtime changes only via the proxy, which is the proxy owner's now.
 - Ask the user before committing (overnight windows may allow commits; follow what the user said then).
-- Commit through a PRIVATE index: `GIT_INDEX_FILE=<tmp>; git read-tree HEAD`, stage only your files or hunks, then a plain `git commit`, unset, and `git restore --staged -- <those paths>`. Never `git add -A`, `.`, `-a`, or `-- <paths>`; leave shared files to the main session.
+- Commits: `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4); leave shared files to the main session.
 - CHANGELOG.md is CRLF: edit with the Edit tool or byte-safe code, never `sed -i`.
 - Minor-only review rounds count as clean.
 - Wrexxial only.

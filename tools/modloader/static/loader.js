@@ -13,7 +13,7 @@ const L = { state: null, plan: [], base: {}, sel: null, selMod: null, ctxMod: nu
 
 // (the server's requests that change nothing: modloader.py READ_ONLY_POSTS; any other is this tab's own change, whose
 // result the page shows: not the note that a waiting Start was called off by it)
-const READ_ONLY = new Set(['/api/launch', '/api/state', '/api/window', '/api/setup/detect', '/api/saves', '/api/saves/clear', '/api/saves/clear_options', '/api/saves/clear_selected',
+const READ_ONLY = new Set(['/api/chaptermusic/set', '/api/launch','/api/state', '/api/window', '/api/setup/detect', '/api/saves', '/api/saves/clear', '/api/saves/clear_options', '/api/saves/clear_selected',
   '/api/list/current', '/api/list/export', '/api/hodmods/check', '/api/hodmods/resources/status', '/api/browse', '/api/chapter/rom', '/api/reveal',
   '/api/list/declined', '/api/stores/list', '/api/stores/view', '/api/stores/remove_note', '/api/stores/export',
   '/api/stores/import_plan', '/api/stores/import', '/api/stores/clear', '/api/stores/restore', '/api/stores/delete',
@@ -139,11 +139,12 @@ function fixedChapters() {   // chapter -> what has it (base game, official DLC,
   }
   return out;
 }
-const chapterOk = (c) => Number.isInteger(c) && c > L.state.reserved && c <= L.state.max_stages && c !== L.state.editor_chapter;
+const topChapter = () => L.state.top_chapter || L.state.max_stages;   // (33-99 with the HoD proxy's chapters feature)
+const chapterOk = (c) => Number.isInteger(c) && c > L.state.reserved && c <= topChapter() && c !== L.state.editor_chapter;
 function freeChapter(c, except) { return chapterOk(c) && !fixedChapters()[c] && !L.plan.some((x) => x.chapter === c && x.id !== except); }
 function firstFreeChapter(prefer, except) {
   if (prefer && freeChapter(prefer, except)) return prefer;
-  for (let c = L.state.reserved + 1; c <= L.state.max_stages; c++) if (freeChapter(c, except)) return c;
+  for (let c = L.state.reserved + 1; c <= topChapter(); c++) if (freeChapter(c, except)) return c;
   return null;
 }
 function ceFits(m) {   // the packages a level's custom enemies fit (their names), in the order to try them
@@ -170,9 +171,9 @@ function problems() {
   for (const x of L.plan) { (byC[x.chapter] = byC[x.chapter] || []).push(x); (byN[x.package] = byN[x.package] || []).push(x); }
   for (const x of L.plan) {
     const m = modOf(x.id) || {}, t = m.title || x.id, ch = changed(x), c = x.chapter, n = x.package;
-    if (!Number.isInteger(c)) add(x.id, `${t}: type the chapter it goes to (${st.reserved + 1}-${st.max_stages - 1})`);
+    if (!Number.isInteger(c)) add(x.id, `${t}: type the chapter it goes to (${st.reserved + 1}-${topChapter()}, not ${st.editor_chapter})`);
     else {
-      if (ch && !chapterOk(c)) add(x.id, `${t}: chapter ${c} cannot be used (${c === st.editor_chapter ? "kept for the level editor's Play" : `mods go to chapters ${st.reserved + 1}-${st.max_stages - 1}`})`);
+      if (ch && !chapterOk(c)) add(x.id, `${t}: chapter ${c} cannot be used (${c === st.editor_chapter ? "kept for the level editor's Play" : `mods go to chapters ${st.reserved + 1}-${topChapter()}, not ${st.editor_chapter}`})`);
       if (ch && fc[c] && c !== st.editor_chapter) add(x.id, `${t}: chapter ${c} is taken by ${fc[c]}`);
       if (byC[c].length > 1 && byC[c].some(changed)) add(x.id, `chapter ${c} is given to ${byC[c].map((y) => titleOf(y.id)).join(' and ')}`);
     }
@@ -610,7 +611,7 @@ function renderPkgs() {
         : keptWhy(n) ? `<span class="badge" title="package ${n} is ${esc(keptWhy(n))}: move it when you can">kept number</span>`
         : '<span class="badge mod">installed</span>';
       li.innerHTML = `<span class="num">${n}</span><span class="t" title="${esc(m.title || x.id)}">${esc(m.title || x.id)}</span>` +
-        `<input type="number" min="${st.reserved + 1}" max="${st.max_stages - 1}" value="${Number.isInteger(x.chapter) ? x.chapter : ''}" title="The chapter it goes to (type another one if you like)">${badge}`;
+        `<input type="number" min="${st.reserved + 1}" max="${topChapter()}" value="${Number.isInteger(x.chapter) ? x.chapter : ''}" title="The chapter it goes to (type another one if you like)">${badge}`;
       ol.appendChild(li);
     }
     if (!fixed.length && !here.length && n >= 1 && n <= st.max_packages) {
@@ -1044,6 +1045,16 @@ function fallbackLine(m) {
     `⚠ At the game's last start its scripts stopped and its character played on the host's own moves` +
     (m.fallback.why ? ` (${esc(m.fallback.why)})` : '') + '.</span>';
 }
+// The game's last start: the CPU time guard stopped some of its handlers (and maybe turned it off): Gunner feedback
+// 2026-12-06 (players only saw moves stop working)
+function stopsLine(m) {
+  const s = m.stops;
+  const n = s.count === 1 ? 'once' : `${s.count} times`;
+  const what = s.count ? `the CPU time guard stopped its scripts ${n}` + (s.last ? ` (last in ${esc(s.last)})` : '') : '';
+  const off = s.off ? `it was turned off for the rest of that start (${esc(s.off)})` : '';
+  return `<span class="meta warn" title="A behaviour mod's handler may use 20 ms of CPU a call; past it the handler is stopped, and the third stop within 10 seconds turns the mod off until the game starts again. hodmods\\hodproxy.log has the details.">` +
+    `⚠ At the game's last start ${what}${what && off ? '; ' : ''}${off}.</span>`;
+}
 // A chapter or music pack that still loads without a uuid (legacy, user 2026-12-06 "Warn for now"): the
 // server's no_uuid notes (identity.no_uuid_note), one line each.
 function noUuidLines(x) {
@@ -1079,6 +1090,7 @@ function renderMods(inPlan) {
       (m.proxy_note && on ? `<span class="meta warn">⚠ ${esc(m.proxy_note)}</span>` : '') +
       (m.budget && on ? budgetMeter(m.budget) : '') +
       (m.fallback && on ? fallbackLine(m) : '') +
+      (m.stops && on ? stopsLine(m) : '') +
       (m.needs_kit ? `<span class="meta"><a href="${esc(m.needs_kit.url)}" target="_blank" rel="noopener" title="Opens the level editor's Enemy Maker (start the level editor first)">${esc(m.needs_kit.text)}</a></span>` : '');
     // (a mod that takes files from the player's own games, or has settings: its gear opens them)
     const gear = !g.broken && (m.resources || (m.options || []).length) ? '<button type="button" class="hm-gear ghost" data-gear title="Settings and files">⚙</button>' : '';
@@ -1102,11 +1114,53 @@ function renderMods(inPlan) {
                          chapterHeapNote(m),
                          madeWith(m.made_with), esc(m.path.split(/[\\/]/).pop())].filter(Boolean).join(' · ')
       : esc(m.error || 'cannot read') + (m.exists ? '' : ' (file missing)');
-    li.innerHTML = `<span class="title">${esc(m.title || '?')}</span>${where}<span class="meta">${meta}</span>${m.ok ? romNeedLine(m) + noUuidLines(m) : ''}`;
+    li.innerHTML = `<span class="title">${esc(m.title || '?')}</span>${where}<span class="meta">${meta}</span>${m.ok ? romNeedLine(m) + noUuidLines(m) + cmBox(m) : ''}`;
     ul.appendChild(li);
   }
   $('drop-hint').classList.toggle('hidden', L.state.mods.length > 0 || hmList().some((g) => !g.builtin));
 }
+// Music for an installed chapter above 32 (hodlib/chaptermusic.py): the game's own music menu is 1-32 only, so the picks
+// for 33-99 are made here (loader_data/.../hodmods/_chapters/music.json, which the HoD proxy reads at the start of the game).
+const CM_SLOTS = [['stage', 'Stage'], ['boss', 'Boss'], ['extra', 'Extra']];
+function cmLoad() {
+  if (L.cmBusy || L.cmFor === L.stateText) return;
+  L.cmBusy = true; L.cmFor = L.stateText;
+  api('/api/chaptermusic').then((j) => { L.cm = j; }, (e) => status('Chapter music: ' + e.message, true))
+    .finally(() => { L.cmBusy = false; render(); });
+}
+function cmBox(m) {
+  const ch = m.installed && m.installed.chapter;
+  if (L.selMod !== m.id || !Number.isInteger(ch) || ch <= 32) return '';   // (the selected row's details; 33-99 only: 32 is the save's chapter count, not max_stages, which is 99 with stage-list-99)
+  cmLoad();   // (once per change of the page's state: the picks and tracks as they are now)
+  const row = L.cm && (L.cm.chapters || []).find((c) => c.chapter === ch);
+  if (!row) {
+    return `<span class="meta cm-box">Music: ${L.cmBusy ? 'loading the track list…' : 'not available'}</span>`;
+  }
+  const off = !!L.state.game_running, tracks = L.cm.tracks || [], groups = [...new Set(tracks.map((t) => t.group))];
+  const sel = CM_SLOTS.map(([k, label]) => {
+    const cur = (row.picks || {})[k] || '', known = !cur || tracks.some((t) => t.cue === cur);
+    const opts = `<option value=""${cur ? '' : ' selected'}>Level's own music</option>` +
+      (known ? '' : `<option value="${esc(cur)}" selected>${esc(cur)} (no installed track)</option>`) +
+      groups.map((g) => `<optgroup label="${esc(g)}">${tracks.filter((t) => t.group === g).map((t) =>
+        `<option value="${esc(t.cue)}"${t.cue === cur ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}</optgroup>`).join('');
+    return `<label>${label} <select data-cm="${k}" data-ch="${ch}"${off ? ' disabled' : ''}>${opts}</select></label>`;
+  }).join(' ');
+  return `<span class="meta cm-box" title="The game's own music menu covers chapters 1-32. These picks are used from the next start of the game.">` +
+    `Music: ${sel}${off ? ' <span class="warn">Close the game to change it.</span>' : ''}` +
+    `${L.cm.problem ? ` <span class="warn">${esc(L.cm.problem)}</span>` : ''}</span>`;
+}
+$('mods').addEventListener('change', async (e) => {
+  const s = e.target.closest('select[data-cm]');
+  if (!s) return;
+  const ch = +s.dataset.ch, row = L.cm && L.cm.chapters.find((c) => c.chapter === ch);
+  s.disabled = true;
+  try {
+    const r = await api('/api/chaptermusic/set', { chapter: ch, [s.dataset.cm]: s.value });
+    if (row) row.picks = r.picks;
+    status(`Chapter ${ch} music saved (from the next start of the game)` + (r.warnings && r.warnings.length ? ': ' + r.warnings.join('; ') : ''), !!(r.warnings && r.warnings.length));
+  } catch (err) { status('Chapter music: ' + err.message, true); L.cmFor = null; }
+  render();
+});
 // (2026-12-05) A chapter whose enemies are drawn from the player's own ROM (hodlib/scratch/ownrom.py): which ROM, and
 // "Choose your copy…" while it is not on this PC (Install refuses until then)
 function romNeedLine(m) {
@@ -1135,6 +1189,7 @@ function renderChapters() {   // the chapter list as it will be after Install
   for (const slot of st.slots || []) {
     const e = slot.entries.filter((x) => !(x.kind === 'mod' && x.mod_id && L.base[x.mod_id]))
       .concat(L.plan.filter((x) => x.chapter === slot.chapter).map((x) => ({ kind: 'mod', title: titleOf(x.id), planned: changed(x) })));
+    if (slot.chapter > st.max_stages && !e.length) continue;   // (33-99: only the ones used or planned)
     used += e.length;
     const k = !e.length ? 'empty' : e.length > 1 ? 'clash' : e[0].kind, li = document.createElement('li');
     li.className = k + (e.some((x) => x.planned) ? ' planned' : '');
@@ -1188,7 +1243,7 @@ $('mods').addEventListener('click', (e) => {
 });
 $('mods').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]');
-  if (!li) return;
+  if (!li || e.target.closest('.cm-box')) return;   // (the Music box's drop-downs: the selection stays)
   if (e.target.closest('[data-rom-pick]')) { romPick(); return; }   // (a chapter's "needs your own ROM": Pick ROM…)
   selectMod(L.selMod === li.dataset.id ? null : li.dataset.id);
   render();
@@ -2269,7 +2324,7 @@ function renderImport() {
   $('im-head').innerHTML = `<b>${esc(L.imp.name)}</b>: ${plural(l.chapters, 'chapter')}, ${plural(l.game_mods, 'game mod')}` +
     (l.files ? ', with their files' : ' (the list alone, without files)') + (l.made ? ` · made ${esc(l.made)}` : '') +
     `<br>Its set code <span class="code">${esc(l.set_code)}</span>, yours <span class="code">${esc(r.current_code)}</span>` +
-    (r.same ? ': the same, your setup matches this list' : '');
+    (r.same ? ': the same, your setup matches this list' : foldedNote(r) ? `<br>${esc(foldedNote(r))}` : '');
   $('im-items').innerHTML = r.chapters.map((c) => imItem(`<span class="num">${c.package}</span>${esc(c.title)}`, c.status, `chapter ${c.chapter}`, c.why)).join('') +
     r.game_mods.map((g) => imItem(`<span class="num">◆</span>${esc(g.title)}`, g.status === 'needs-files' && g.declined ? 'declined' : g.status,
       `game mod · v${g.version}`, g.why)).join('') ||
@@ -2289,6 +2344,12 @@ function renderImport() {
   $('im-install').textContent = imAdds(r) ? 'Add the files and install' : 'Install as in the list';
   $('im-install').disabled = L.state.game_running || r.same;
   $('im-plan').disabled = r.same;
+}
+// A list from older tools can name a game mod that is part of another now: its set code can't be reached here.
+function foldedNote(r) {
+  const f = r.folded || [];
+  return f.length ? `The list is from older tools: ${f.join(' and ')} ${f.length > 1 ? 'are' : 'is'} part of Enhanced Level Editor ` +
+    "Features now, so your set code can't be the list's. For the same code, ask its maker to save the list again with newer tools." : '';
 }
 async function imApply(install) {
   let r = L.imp.report;
@@ -2335,14 +2396,18 @@ async function imApply(install) {
     const want = r.list.set_code;
     // (what stays off because it lacks the player's own files, or can't run here: said plainly, every time)
     const cant = (r.cant || []).length ? ` Left off: ${r.cant.map((c) => c.text).join(' · ')}.` : '';
-    if (!install) { status(`Planned as in the list (set code ${want}): see what Install will do below, then Install.${cant}`, !!cant); return; }
+    const old = foldedNote(r);
+    if (!install) { status(`Planned as in the list${old ? '' : ` (set code ${want})`}: see what Install will do below, then Install.${cant}`, !!cant); return; }
     const res = await runInstall();
     if (!res.ok) return;
     const cur = L.current = await api('/api/list/current', {});
     L.codeKey = null; showCode();
+    // (r.complete: every chapter and game mod of the list was found here, so nothing but the folded ones differs)
+    const differs = cur.set_code !== want && !(old && r.complete);
     status((cur.set_code === want ? `${res.msg}. Your setup matches the list: set code ${want}`
-      : `${res.msg}. Your set code ${cur.set_code} is not the list's ${want}: import the list again to see what differs`) + cant,
-      cur.set_code !== want || !!cant);
+      : differs ? `${res.msg}. Your set code ${cur.set_code} is not the list's ${want}: import the list again to see what differs${old ? `. ${old}` : ''}`
+      : `${res.msg}. The list is set up; your set code is ${cur.set_code}, not the list's ${want}. ${old}`) + cant,
+      differs || !!cant);
   } catch (e) {
     $('im-msg').textContent = 'Import stopped: ' + e.message;
     status('Import stopped: ' + e.message, true);

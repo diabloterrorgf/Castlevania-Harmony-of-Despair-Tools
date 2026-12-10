@@ -41,7 +41,7 @@ dllshotFCbone (image base 0x83A80000, vtable 0x83A81DD0, base-class vtable 0x83A
 | Full ctor `sub_8248DB90(shot, owner, &req)` | after XexLoadImage + export 1 | s310; [s305 own handle if s310]; services s304/s303/s302 (rand 0x825C0958/08C8/0818), s276/277/278 (0x823C2300/2148/2178); s87(req+28), s88(req+32), s89(req+40 flags), s90(req+36 power), s91(req+44); s312(mode==2); s350(owner is player); **s3 Init**; **s300** queue → `sub_8248A690` each, then cleared |
 | Simple ctor `sub_8248E1C8` | ShotReq+48 ≠ 0, or sub-shots | same, without s87. Flags/power come from the player's spell functions (owner is a player: 82533088/82533878/82533C60) or else from the registry info +8/+12/+16 |
 | Wrapper s2 (vt+8), once | `sub_8248EC38` | push(9), **s4 Setup**, s120, pull(9), +0xC0 list (s240, s26); then per part: s211/s239 count, s203/s224 prefix flag, s202/s232 resource index → **s25 path**, s181/s213 anim, s196/s226, s185 loop … → exe sprites; s209/s210 anim change |
-| Wrapper s4 (vt+16), first frame | `sub_82482128` → wrapper s24 `8248F878` | part pushes, **s5 Activate**, part restarts (s184/s144, s215/s164), pulls; if wrapper+0xC0: wrapper s30 (box submit) |
+| Wrapper s4 (vt+16), every frame (corrected in §7 Q1) | `sub_82482128` | first call (+0x148 = 0) only: wrapper s24 `8248F878` → part pushes, **s5 Activate**, part restarts (s184/s144, s215/s164), pulls, no boxes; every later call: if wrapper+0xC0: wrapper s30 (box submit) |
 | Each frame A: wrapper s5 (vt+20, dt) | `sub_8248FAF8` | s20/s22 notifications (wrapper +0x165/+0x164); part restarts; owner follow (s31, s343/344, s347/348, s34, s36, s37); **s300 sub-shot queue** → spawned with owner = this shot's owner; s126 ? exe frame `824822B8` (→ wrapper s25: s339/s340, **s8**) : **s7**; pull(6) |
 | Each frame B: move, wrapper s7 (vt+0x1C) | `sub_824823A0` → wrapper s26 `82490310` | exe: **pos += vel·dt**; then push(1) and part pushes; s33/s38; **probes** s251..s254 → s72..s78 offsets → map query → s247..s250 results; **s9 Update(dt)**; pull(1); s337 speed clamp; s246 terrain box; request drains; **s112 killed?** → wrapper +0x17 = 1 |
 | Terrain contact (was read as "attack connected": see the correction below the table): wrapper s27 (vt+0x6C, r4 = flags) | `sub_82490B28` | s105/s106 (hit side values from flag bits 0xC0/0x02/0x04), s80+s244 → hit point → s70; push(7); **s14 OnAttackHit(flags)**; pull(7) |
@@ -295,18 +295,105 @@ s141..s143), unless our own code uses them.
 
 ## 7. Open questions (settle in game or by more reading)
 
-1. Which manager calls wrapper s5 / s7 / s30 / s9 each frame, and in what order. Does the per-frame hitbox submit
-   check +0xC0?
-2. (Mostly answered by the correction under §2: s27 is the terrain contact; s31..s34 come from the contact handler
-   `82484918`. Still open: the owner-death / room-change notices.) The callers of wrapper s27 (attack connected) and s31..s34. The meaning of the s14 flags and of the four contact
-   kinds. Is a shot told when its owner dies or the room changes (wrapper vt+0x58 / vt+0x5C)?
-3. Does the sprite's frame-box getter return only the opd's attack boxes? Are the boxes in sprite space, mirrored by
-   part+0x30?
+Questions 1-3 and 5-7 were answered by static reading on 2026-12-07 (below, with addresses); only 4 stays open.
+
+1. **Answered: the generic object manager, in this order each frame** [seen]. The scheduler setup `825C2280` chains
+   the channels in order (+0x18 → +0x1C → +0x20 → +0x24 → +0x28 → +0x2C → +0x30, at 0x825C2560..0x825C2620). The
+   manager ctor `825BDFE0` registers its handlers (0x825BE138..0x825BE1EC), and the base object ctor `825BD588` gives
+   every object two sub-handlers (+0x1C vtable 0x821F4930, +0x24 vtable 0x821F4938):
+   - **channel +0x20, `825BF680`** (skipped when dt ≤ the 0x8210378C threshold): first vt+8 (wrapper s2 → module
+     s4 Setup) on each object whose +0x14 is still 0, then `825BEF78` = **wrapper vt+0x10 (s4) on all**, then
+     `825BF068` = **wrapper vt+0x14 (s5 → module s7/s8) on all**;
+   - **channel +0x24, `825BD7D0`** per object: **wrapper vt+0x1C (s7: move, probes, module s9)**, then vt+0x20 (a nop
+     for shots);
+   - **channel +0x2C, `825BD850`**: **wrapper vt+0x24 (s9, draw)**;
+   - **channel +0x30, `825BF7C8` → `825BEB60`**: the reaper (question 7).
+   - Every pass skips an object with +0x17 or +0x16 set. The bits of object +0xC gate them: 0x1 vt+0x10, 0x2 vt+0x14,
+     0x4 vt+0x1C, 0x8 vt+0x24 (draw also needs +0x15 ≠ 0).
+   - **The box submit (wrapper s30, vt+0x78) is not a pass of its own.** Wrapper vt+0x10 (`82482128`) runs **every
+     frame**, not only on the first one as the §2 table says. On its first call (+0x148 = 0) it runs `82484DE0`,
+     sets +0x148, calls wrapper s24 (module **s5** Activate) and reads the room id into +0x15F, and it submits no
+     boxes. On every later call it resets the area id +0xAC = −1 and calls **vt+0x78 only when +0xC0 ≠ 0**
+     (0x8248227C). So **yes, the per-frame submit checks +0xC0**. The boxes go in before this frame's vt+0x14 and
+     vt+0x1C, so they use last frame's position and frame, and a shot's boxes start on its second frame.
+   - The pass at `825BEF78` also sets +0x17 on every object when the stage manager `[0x8291D9C8]` is null or its
+     +0xDC is 0 [seen; meaning of +0xDC guess: "stage running"]. That is a stage-wide teardown, not a room change.
+2. **Answered, the notices part:** there is **no generic owner-death or room-change notice** [seen]. Neither notice is
+   broadcast:
+   - **Wrapper vt+0x58** (`8248D988`) sets +0x164. The next wrapper s5 calls module **s22** (0x8248FB74), then the end
+     of wrapper s26 sets +0x17 = remove (0x82490AF8..0x82490B10). This is a **hard kill**.
+   - **Wrapper vt+0x5C** (`8248D978`) sets +0x165. Each later wrapper s5 calls module **s20** (0x8248FB54) and
+     nothing else, so the shot lives on and the module decides. This is a **soft notice**.
+   - Both bytes latch (only the ctors clear them, 0x8248E084/E08C), so s20 / s22 repeat every frame afterwards.
+   - They are sent only by handle, through `82487E90` (vt+0x58) and `82487E28` (vt+0x5C), from code that kept the
+     shot's handle itself:
+     - the player's destructor `82445C68` → `82446620` kills its tracked shots (+0xA08 ×4, +0xA80, +0xA84);
+     - the player's held items and guardian souls (`824501D0` / `824504F0`) and its shot queue (`8244CE88`);
+     - the destructors or updates of a few base enemy classes (`822DF2A8`, `822E3C48`, `822E6120`, `825296A8`,
+       `8254A740`, `82577BD8`).
+   - The DLC enemy stand-in (`8225xxxx`) is not among the callers. **A mod enemy's shot is not told when its
+     shooter dies or a room changes**, so its lifetime must come from the module itself (a timer, a wall, a hit). The
+     rest of question 2 is answered by the correction under §2 (s14 flags = the cell bits passed to `82482AC0`).
+3. **Answered: there is no attack-box type; every box of the current cell counts** [seen for the list-2 getters;
+   list 1 is inferred]. Part list 1 is wrapper +0xD4 and list 2 is +0xC4 (`824924B0` / `824929E8`). For list 2,
+   `824844B8` uses the sprite vtable 0x821E1408 (set by `8223FA60`):
+   - the count is vt+0x88 `8225C488` → `8225B9F0`, which returns u16 cell+0x27 of the sprite's current cell
+     (sprite+4 = opd, +8 = cell);
+   - the rect getter is vt+0x84 `8225C398`, which reads box i from opd+0x48[cell] + i·8 (x, y s16; w, h u16). The
+     record has no kind field, so every box the opd frame has becomes an attack area.
+   - **Space:** with wrapper +0x15A = 0 (the default), `823D34E0` returns the rect relative to the cell's anchor
+     (cell +0x21/+0x23) and the sprite offset (+0x74/+0x76). Then the wrapper's rect submit `82484180` adds the wrapper
+     position (+0x2C/+0x30). With +0x15A ≠ 0, `823D3700` also adds the sprite's own position (vt+0x3C).
+   - **Mirroring: yes.** The low byte of sprite+0x30 (copied from part+0x30 by the part pulls) is passed in.
+     **Bit 0x02 mirrors x** (x0 = anchor + offset − x − w) and **bit 0x01 mirrors y**. So part+0x30 = 2 mirrors the
+     boxes with the picture.
+   - List 1 (+0xD4) uses the parallel getters vt+0xE8 / vt+0xE0 (and vt+0xE4 [guess]), with the cell from
+     `823D4098`; they were not read.
 4. The exact package prefix text (`entry+0x154` = package name + ":") in front of `data/...`. Does our package path
    resolve for kind 3?
-5. The meaning of the s247..s250 values. Floor/ceiling are push-outs; the wall probes per the probe notes. Is a 0 from
-   a wall probe really "no wall"?
-6. Info +20/+24 (wrapper +0x118 = +24 + 0x745) and the ShotReq+28 handle-out: does the base class write the handle
-   there?
-7. Whether removal through +0x17 also hides the sprites in the same frame, and whether the wrapper frees the module's
-   parts before s0. The wrapper destructor calls s0 only once.
+5. **Answered** [seen for the walls; the floor and ceiling signs are taken from `FIELD_CATALOGUE.md` and
+   `COMPILED_MODS_TO_LUA_PLAN.md` §8.2, not re-read]. Wrapper s26 runs probe k only when s251+k is set (vt+0x3EC..
+   0x3F8). It queries at the int of pos + offset (s72/s74/s76/s78 = vt+0x120/0x128/0x130/0x138), passes r5 = r6 = 0,
+   and stores the result through s247..s250 (vt+0x3DC..0x3E8). With no stage map (`[0x8291D918]` null) it stores the
+   initial value instead.
+   - **probe 0 → +0x234**: floor `823C2D80`, ≤ 0 = px to move up, 0 = not in floor;
+   - **probe 1 → +0x238**: ceiling `823C29C8`, a push-out downwards;
+   - **probe 2 → +0x23C**: left wall `823C2468` (a wall at the point, push to the right). It returns **16 − (x & 15)**,
+     1..16 [seen];
+   - **probe 3 → +0x240**: right wall `823C2720` (push to the left). It returns **−1 − (x & 15)**, −1..−16 [seen].
+   - Both wall probes first ask the solid-object layer (`823C3F30` kind 2: moving platforms and the like) and return
+     its float push-out when one is there.
+   - **A wall 0 means "no wall-bit cell at that exact point"**, with three cases worth knowing:
+     - a cell without bit 0x02 gives 0;
+     - a half-block wall cell gives 0 when its half does not cover the point's row (y & 15 above or below 8);
+     - **a slope cell (bits 0xC0) always gives 0**, because the exe passes flag r6 = 0 and the slope rule runs only
+       with the flag.
+   - A point inside a full wall never gives 0: the smallest magnitude is 1. So a shot that ends at walls should test
+     `+0x23C != 0 || +0x240 != 0`, and use the floor probe for slopes.
+6. **Answered** [seen]:
+   - **Info +20 (u8) / +24 (u32) = a learnable spell.** When the registry entry's copy (+0x19C) is set, the full ctor
+     writes wrapper +0x118 = entry +0x1A0 + 0x745 (0x8248E090..0x8248E0A4). That is a learningset item id (type 8,
+     global 0x745 + n; `LUCK.md` "shot +280", `ITEM_SLOTS_SPEC.md`), which Charlotte can learn by absorbing the
+     shot. The exe's own shots set it the same way (e.g. 0x746 at 0x8248BE3C). For a shot with no spell, write +20 = 0.
+   - **Nobody writes the handle through ShotReq+28.** The full ctor only passes req+28 to s87 (0x8248DF54/5C, module
+     +0x288). The simple ctor never reads it. The spawners `82252A68` (the stand-in) and wrapper s5's sub-shot path
+     (0x824900CC) do not store the new handle there. In the dllshotCerbs recompile, +0x288 is written only by s87 and
+     zeroed by the base ctor `sub_87A12440`, and never read. So the "handle back" exists only if a module writes
+     `*(+0x288) = own handle` itself. The own handle is wrapper+4, which the module gets only through s305 when s310
+     (net-synced) is set.
+7. **Answered: yes, the sprites are hidden in the same frame, and the wrapper never frees the module's parts**
+   [seen]. +0x17 is set at the end of wrapper s26, on channel +0x24.
+   - The draw handler `825BD850` (channel +0x2C, after +0x24) skips an object with +0x17 (0x825BD85C), so wrapper s9
+     does not run that frame. The exe draws the sprites only from wrapper s9, which calls each sprite's vt+0x40 with
+     the wrapper position after the module's s129 visible check.
+   - In the same frame the reaper on channel +0x30 (`825BEB60`) calls **wrapper vt+0xC** (s3 release, `8248F758`) on
+     every +0x17 object, then each one's deleting destructor vt+0 (r4 = 1).
+   - Release order:
+     1. `82493D50` empties the module's request vectors s279..s283 (vt+0x45C..0x46C);
+     2. s310 → `825C0668` (net unregister) when it is set;
+     3. **s6**, then **s0**, then wrapper +0x180 = 0;
+     4. the wrapper's +0x184 records are freed (`825B5760`);
+     5. `82483410` deletes the exe's own sprites (wrapper +0xD4 and +0xC4 lists).
+   - The module's part vectors (+0x254/+0x264) are never touched by the exe. s0/s355 must free them.
+   - The wrapper destructor `8248E760` calls s0 only when +0x180 ≠ 0, so after a release s0 is not called twice.
+     Nothing calls the module after s0.

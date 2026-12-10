@@ -125,6 +125,8 @@ ROMS = {
                          "capability": "pcgame-convert", "formats": ("pc-frames",), "whole": None},
     "GESTALT-STEAM": {"source": "pc-game", "name": "Gestalt: Steam & Cinder (Steam)",
                       "capability": "pcgame-convert", "formats": ("pc-frames",), "whole": None},
+    "LAMULANA2-STEAM": {"source": "pc-game", "name": "La-Mulana 2 (Steam)",
+                        "capability": "pcgame-convert", "formats": ("pc-frames",), "whole": None},
     # (a PC game whose art is .png pages, its folder read as a png-game source; no game code: the names its accepts
     # give the game, the release told by its files' sha256. png-sheet cuts a page into cells, the recipe's rects or a
     # La-Mulana .mdd's rects. ROM_ART_RECIPES.md section 18)
@@ -382,7 +384,7 @@ def _pc_source(s, what):
     """A pc-frames source: the frames a path into a GameMaker or Unity game's data gives (hodlib/pcgames.py)."""
     _keys(s, what, ("format", "file"), ("origin", "palette", "colours"))
     f = _path(s["file"], pcgames.PATH_RE, what + " file")
-    _need(pcgames.frames_path(f), "%s: file is data.win/sprites/<name>, <file>.assets/sprites/<prefix> or "
+    _need(pcgames.frames_path(f), "%s: file is data.win/sprites/<name>, <file>.assets/sprites/<prefix>[/<set>] or "
           "<file>.assets/textures/<name>" % what)
     o = s.get("origin", pcgames.ORIGINS[0])
     _need(o in pcgames.ORIGINS or (isinstance(o, list) and len(o) == 2 and all(_whole(v, 0, pcgames.MAX_SIDE)

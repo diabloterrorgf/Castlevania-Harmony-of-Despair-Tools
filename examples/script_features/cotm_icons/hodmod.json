@@ -5,7 +5,7 @@
  "uuid": "0f4b6a52-2c7e-4d1a-9b3e-6a1d2c7e4f05",
  "version": 1,
  "title": "Example: item icons from Bloodstained: Curse of the Moon 1 and 2 (Steam)",
- "summary": "Example for mod makers: two inti-game sources (the player's own installed Curse of the Moon and Curse of the Moon 2, Steam) and two rom-icon recipes on the item sub sheet: the heart sub-weapon icon (IconWeapon00.osb frame 30, 16x16) in cell 92, the top of a portrait (Win/IconFace00.osb frame 4, crop [0, 2, 16, 16]) in cell 93. The cells are free ones: an item shows them once a mod points its icon number there. The first time, the Mod Loader asks to use Steamless (an optional download) on a copy of the program to find the game's file keys. Nothing is shipped; the installs are only read. Not a finished mod.",
+ "summary": "Example for mod makers: two inti-game sources (the player's own installed Curse of the Moon and Curse of the Moon 2, Steam) and two rom-icon recipes on the item sub sheet: the heart sub-weapon icon (IconWeapon00.osb frame 30, 16x16) in cell 92, the top of a portrait (Win/IconFace00.osb frame 4, crop [0, 2, 16, 16]) in cell 93 (free cells: they show once an item points its icon there). The first time, the Mod Loader asks to use Steamless (an optional download) on a copy of the program to find the game's file keys. Nothing is shipped; the installs are only read. Not a finished mod.",
  "author": "HoD Map Editor",
  "online": "safe",
  "needs": [

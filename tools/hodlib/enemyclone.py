@@ -26,9 +26,41 @@ import subprocess
 from . import library
 
 HODXEX = os.path.join(library.ROOT, "tools", "bin", "hodxex.exe")
-SLOT_FIRST = 0x86000000      # free guest range in both recomps: after the last shot DLL (0x85700000), before the
-SLOT_LAST = 0x87F00000       # first DLC enemy (0x88080000)
 SLOT_SIZE = 0x100000         # image (up to 0x80000), the AI area, then the indirect-call table (code size x 2)
+# 64 clone slots in two runs of 32 (docs/research/ENEMY_DLLS.md §6.4). Slots 0-31 stay where they always were,
+# 0x86000000-0x87F00000 (after the player pool, before the first DLC enemy 0x88080000), so every clone, library entry
+# and mod that names one keeps working. Slots 32-63 are 0x89F00000-0x8BE00000: the top 32 MB of the free gap between
+# the last DLC enemy (0x89380000) and the DLC bosses (0x8BF00000), leaving 0x89380000-0x89F00000 to modules other
+# mods place there (Dana's CVHDmods count up from 0x89380000).
+SLOT_RUNS = ((0x86000000, 32), (0x89F00000, 32))
+SLOTS = tuple(b + i * SLOT_SIZE for b, n in SLOT_RUNS for i in range(n))
+SLOT_COUNT = len(SLOTS)
+SLOT_FIRST = SLOTS[0]        # (slot 0)
+SLOT_LAST = 0x87F00000       # (slot 31, the end of the first run only: test a base with is_slot(), never a range)
+_SLOT_INDEX = {b: i for i, b in enumerate(SLOTS)}
+
+
+def is_slot(base):
+    """True when `base` (an int) is one of the 64 clone slots' image bases."""
+    return isinstance(base, int) and not isinstance(base, bool) and base in _SLOT_INDEX
+
+
+def slot_index(base):
+    """The 0-based index (0-63) of clone slot `base`, else None."""
+    return _SLOT_INDEX.get(base) if is_slot(base) else None
+
+
+def slot_of(addr):
+    """The clone slot whose 1 MB holds guest address `addr`, else None."""
+    if isinstance(addr, int) and not isinstance(addr, bool):
+        b = addr - addr % SLOT_SIZE
+        return b if is_slot(b) else None
+    return None
+
+
+def slot_text():
+    """The slots as people read them in a message."""
+    return "0x86000000-0x87F00000 or 0x89F00000-0x8BE00000, 1 MB steps"
 MAX_IMAGE = 0x80000
 AI_OFFSET = 0x80000          # the AI area (the enemy's compiled AI, written at install: tools/enemyai/hodai_engine.cpp)
 AI_SIZE = 0x10000
@@ -192,6 +224,16 @@ def turn_parts(base):
             sum(1 << i for i, c in enumerate(rule) if c == "V"), t[6])
 
 
+# Body parts (TURN's) that are effects its own code shows only at one moment, not its body's look: a mask, the engine's
+# HODAI_EFFECT_PARTS. A reveal (a `show` with no `hide` before it, a start-hidden copy's first `opacity`, an own state's
+# end) leaves them as they are; the picture actions and a hide / show pair still reach them (B-em-ai-show-hidden-parts,
+# code read 2026-12-09 for T-em-multipart-parts-states: every store to their shown byte and every s187 call):
+# R. Red Skeleton's part 1 is its death animation (shown only on entering its state 4, think 0x885917B0); the trio's
+# parts 1 / 2 are the partners' heads (shown only when a head's state goes 3 -> 4 after a partner died: 0x89193C10,
+# 0x892136C0, 0x89293A10). Each hides them in its Init / setup and its death.
+EFFECT_PARTS = {"DLL_FCredskl": 0b010, "DLL_FuDokugan": 0b110, "DLL_FuKyokotsu": 0b110, "DLL_FuRyukibi": 0b110}
+
+
 # Each DLC base's PushEffect(this, &request): the library's push_back for the 60-byte request vector +456 (with its
 # grow through the factory's allocator), linked into 22 of the 40 bases (the axe's 88093C60, found in the others by
 # tools/enemyai/map_library.py); the engine pushes a shot request through it (Lib::push_effect), else through its own
@@ -251,7 +293,35 @@ NO_FLIP = {
 # ("its own AI" and "plus mine"), the engine finds their partners anywhere in the level, or lets them fight alone
 # (hodai_engine.cpp fuma_link; docs/research/ai_copies/FUMA_TRIO_LINK.md).
 FUMA_TRIO = {"DLL_FuKyokotsu": 0, "DLL_FuRyukibi": 1, "DLL_FuDokugan": 2}
+# Bases whose own AI compares with fixed x of their stock stage (docs/research/BOSS_STAGE_DEPENDENCIES.md §6): built in
+# as HODAI_ROOM_X (the kind; the words and the stock room are hodai_engine.cpp's kRoomX): for the length of each clone's
+# think its image's words follow the room it stands in, so a clone anywhere vanishes, steps and drops rocks in its own
+# room. Ryukotsuki: vanish spots 3724 + n x 62.29, form 3's 4055 line, steps turning outside 3880-4170, rocks only at
+# 3710-4180 (stock room x 3664-4288).
+ROOM_X = {"DLL_Ryukotsu": 0}
 NO_PARTS = {"DLL_Region"}   # (no parts the engine can turn or animate: anim and attack's animation show nothing)
+# Bases whose own code keeps the body hidden and harmless until the fight starts (their own intro shows them): in
+# "Only my AI" the engine (HODAI_START_HIDDEN) leaves such a copy hidden, with its touch box off, until a player is in
+# its room or its AI has used show / hide / opacity (docs/research/AI_ENGINE_SHARED_RULES.md §4). R. The Count: his
+# Init zeroes his three faders (0x8BF11550) and only his rise (state 1, 0x8BF12EA0) shows him. The others (read
+# 2026-12-08, every DLC module's Init / activation / think: §4's table): R. Ghost (activation 0x88191650 hides parts 0
+# and 1; 0x88191CB8 wakes it), R. Zombie (0x88411678; rise 0x88411C80), R. Grim Reaper (0x88391920; appear 0x88391D90),
+# R. Merman (its state 0 0x889119B0 hides it; leap 0x88911B58) and R. Medusa Head (0x88811650; its own timer shows it,
+# not a player). Their own triggers are stricter than "a player in its room" (distance boxes): their presets keep them.
+START_HIDDEN = {"DLL_FcDracula", "DLL_FCghost", "DLL_FCzombi", "DLL_FCdeath", "DLL_FCfishman", "DLL_FCmeduhead"}
+# The attack-rectangle record a base's own code pushes into its vector +396 (`hitbox`, HODAI_HIT_FLAGS / HODAI_HIT_PT,
+# docs/research/AI_ENGINE_SHARED_RULES.md §7): (flags at +24, the point at +16 / +20) as that base writes them. Others:
+# its attack flags +476 (what the exe takes for 0 too) and no point (-1, -1).
+# Bases whose own states the AI can start (`own state N`, docs/research/AI_ENGINE_SHARED_RULES.md §8): base -> the
+# engine's kind (HODAI_OWN_STATE: its state, run flag, decider gate and per-state inputs are hodai_engine.cpp's
+# kOwn* for that kind). 1: R. The Count (docs/research/ai_copies/DLL_FcDracula_OWN_STATE.md). Each other base needs
+# its own read first (no shared offsets); the states the AI check allows are enemyai.OWN_STATES.
+# 2: Chimyriad (DLL_FuRyukibi_OWN_STATE.md), 3: R. Queen Medusa (DLL_FCmedusa_OWN_STATE.md), 4: Ryukotsuki
+# (DLL_Ryukotsu_OWN_STATE.md; its replace start also blanks his HP gates); 2026-12-09
+OWN_STATE = {"DLL_FcDracula": 1, "DLL_FuRyukibi": 2, "DLL_FCmedusa": 3, "DLL_Ryukotsu": 4}
+HIT_RECORD = {"DLL_FuSimon": (0x400000C1, -1),     # Hellmont's swing 0x88F11D74
+              "DLL_FuKetsugan": (0x40000081, -1),  # Peepilliary's attack 0x8909210C
+              "DLL_FuHbsr": (None, 0)}             # the Fire Pillar's flame 0x89311A98 (flags: its +476, vt+592)
 
 
 AI_MODES = {"extend": 1, "replace": 2}
@@ -554,7 +624,6 @@ def clone_fixes(base, img, img_base, boss=None):
 
 def slot_base(index):
     """Image base of clone slot `index` (0-based)."""
-    b = SLOT_FIRST + index * SLOT_SIZE
-    if b > SLOT_LAST:
-        raise CloneError("no clone slot %d (at most %d cloned enemies)" % (index, (SLOT_LAST - SLOT_FIRST) // SLOT_SIZE + 1))
-    return b
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < SLOT_COUNT:
+        raise CloneError("no clone slot %r (at most %d cloned enemies)" % (index, SLOT_COUNT))
+    return SLOTS[index]

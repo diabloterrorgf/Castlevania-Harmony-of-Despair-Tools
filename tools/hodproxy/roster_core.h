@@ -355,7 +355,9 @@ static int next_for_seat(const State& s, int si) {
 // (random per game start); the larger (seq, then nonce) wins, so every PC ends on the same holder whatever order the
 // messages came in. A PC whose own player stands on a seat (its character id is that seat) is that seat's authority:
 // a newer version naming another holder makes it answer with (seq + 1, its nonce, its holder), so its player is never
-// swapped from outside (and this PC's save rows for that seat never move: §2b). A seat's version names its holder by
+// swapped from outside (and this PC's save rows for that seat never move: §2b). It doesn't answer while another PC's
+// player stands on the same seat (two authorities with different holders would answer each other forever: review
+// MAJOR 2): the larger version stands for the room, each authority keeps its own holder. A seat's version names its holder by
 // the 8-byte hash; a PC that has that character (and may seat it: can_take) brings the seat to it. One that can't
 // (not on its bench, or can_take refuses) keeps its own holder on the seat's record, and a room member standing on
 // that seat is shown the way the game shows an official DLC character this PC doesn't own: as Axe Armor (id 16;
@@ -428,21 +430,26 @@ static bool net_set_online(const State& s, Net& n, bool on) {
       if (s.holder[i] >= 0 && s.holder[i] != s.home_of_seat[i]) net_claim(s, n, i, 0);
   return true;
 }
+// whether another PC's player stands on seat si (told by its own messages in the last kNetPeerMs)
+static bool net_remote_stands(const Net& n, int si, uint64_t now) {
+  for (const NetPeer& p : n.peer)
+    if (p.at && (now < p.at || now - p.at < kNetPeerMs) && p.stand == kFirstSeat + si) return true;   // (now < at:
+      // a receive on another thread after the caller read its clock)
+  return false;
+}
 // this PC's player's seat (its character id when 12-15, else 0). On it this PC is the authority: a version it took from
 // the room earlier that names another character than its holder is answered now (seq + 1, its own), so the room never
-// keeps a holder for this PC's player that this PC doesn't show
-static void net_set_stand(const State& s, Net& n, int id) {
+// keeps a holder for this PC's player that this PC doesn't show. Not while another PC's player stands on the seat too
+// (review MAJOR 2, B-proxy-roster-seat-pingpong): two authorities with different holders would answer each other
+// forever. Then the room's version order decides what the others show (the larger (seq, nonce)), each of the two keeps
+// its own holder for its own player (net_target, net_fallback), and the answer comes once the other one leaves the seat.
+static void net_set_stand(const State& s, Net& n, int id, uint64_t now) {
   int st = id >= kFirstSeat && id < kFirstSeat + kSeats ? id : 0;
   if (st != n.stand) n.stand = st, n.dirty = n.online;
   if (!st || !n.online) return;
   int si = st - kFirstSeat, h = s.holder[si];
-  if (h >= 0 && n.ver[si].seq && memcmp(n.ver[si].hash, s.ch[h].hash, 8)) net_claim(s, n, si, n.ver[si].seq);
-}
-// whether another PC's player stands on seat si (told by its own messages in the last kNetPeerMs)
-static bool net_remote_stands(const Net& n, int si, uint64_t now) {
-  for (const NetPeer& p : n.peer)
-    if (p.at && now - p.at < kNetPeerMs && p.stand == kFirstSeat + si) return true;
-  return false;
+  if (h >= 0 && n.ver[si].seq && memcmp(n.ver[si].hash, s.ch[h].hash, 8) && !net_remote_stands(n, si, now))
+    net_claim(s, n, si, n.ver[si].seq);
 }
 // whether to send now; after a true the caller sends net_encode's bytes and calls net_sent
 static bool net_due(const Net& n, uint64_t now) {
@@ -501,18 +508,25 @@ static bool net_receive(const State& s, Net& n, uint32_t sender, const uint8_t* 
     uint32_t nonce = (uint32_t)p[3] << 24 | (uint32_t)p[4] << 16 | (uint32_t)p[5] << 8 | p[6];
     if (!net_newer(seq, nonce, n.ver[si])) continue;
     int h = s.holder[si];
-    if (n.stand == kFirstSeat + si && h >= 0 && memcmp(p + 7, s.ch[h].hash, 8)) {   // (this PC's player is on it)
+    bool mine = n.stand == kFirstSeat + si && h >= 0 && memcmp(p + 7, s.ch[h].hash, 8);   // (this PC's player is on it)
+    if (mine && !net_remote_stands(n, si, now ? now : 1)) {
       net_claim(s, n, si, seq);
       snprintf(msg, sizeof msg, "roster: online: seat %d: this PC's player is on it: it stays %s (told the room)",
                kFirstSeat + si, s.ch[h].uuid);
       say(msg);
       continue;
     }
+    // (another PC's player is on it too, the sender or a third one: no answer, or the two would answer each other
+    // until seq saturates (review MAJOR 2); the version is taken as the room's record, this PC's player keeps its own)
     NetVer& v = n.ver[si];
     v.seq = seq, v.nonce = nonce;
     memcpy(v.hash, p + 7, 8);
     int k = char_by_hash(s, v.hash);
-    if (h >= 0 && k >= 0 && k != h) {
+    if (mine) {
+      snprintf(msg, sizeof msg, "roster: online: seat %d: another player in the room is on it too: this PC's player "
+               "stays %s, the room's record names another character", kFirstSeat + si, s.ch[h].uuid);
+      say(msg);
+    } else if (h >= 0 && k >= 0 && k != h) {
       snprintf(msg, sizeof msg, "roster: online: seat %d: the room swapped it to %s", kFirstSeat + si, s.ch[k].uuid);
       say(msg);
     }

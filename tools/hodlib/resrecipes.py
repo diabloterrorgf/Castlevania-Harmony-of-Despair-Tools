@@ -130,7 +130,8 @@ of the mod's author it carries, here Dana's).
                          Capability "sprite-edit"
   debug-font-art         {}   a white 8x8 block (frame 0) and a 5x7 font (frames 32-126, the ASCII code) for flat
                          colour quads and short text tinted by the drawer (hodlib/debug_font_art.py; the Hitbox
-                         overlay): new files data/opd/skill/dbg/p_dbg00.opd, f_dbg00.csr, c_dbg00.col in the game's
+                         overlay; a second sprite p_dbg01 holds a bold outlined font, frames 32-126): new files
+                         data/opd/skill/dbg/p_dbg00.opd, f_dbg00.csr, c_dbg00.col and the same for dbg01 in the game's
                          effect sprite container (the player's data/opd/skill/rbc/ files). Capability "sprite-edit"
   item-icon-art          {"files": {"item_icon.png": files/...}, "sheet": "item" | "sub" | "armor" | "weapon",
                          "cell": n}   (up to 8 drawings: files "item_icon2.png" ... "item_icon8.png", in order, and
@@ -211,7 +212,7 @@ ITEM_DRAWINGS = (ITEM_DRAWING,) + tuple("item_icon%d.png" % k for k in range(2, 
 ITEM_CELLS = ("cell",) + tuple("cell%d" % k for k in range(2, MAX_ITEM_DRAWINGS + 1))
 ITEM_IDS = ("id",) + tuple("id%d" % k for k in range(2, MAX_ITEM_DRAWINGS + 1))   # (optional: the drawing may move to a
 # free cell, and the mod's rows name it {"icon": id}: item_icons.place_icons)
-ICON_SHEETS, ICON_CELLS = ("item", "sub", "armor", "weapon"), 128   # (item_icons.SHEETS; 16 x 8 cells a base sheet)
+ICON_SHEETS = _ii.SHEETS   # (their cells: item_icons.SHEET_CELLS)
 SIMON_DATA = "dlc:15/data/"               # (Simon (8-bit)'s official DLC package, as hodmod.Stack reads it)
 CARRIED_RE = re.compile(r"files/[A-Za-z0-9_\-./]{1,200}\Z")
 # (the headers Nathan's module code includes, made by the art run: tools/nathanmodule ART_HEADERS, BODY_HEADERS; a
@@ -486,7 +487,8 @@ CODE_FILES = ("resrecipes.py", "sotn_sprites.py", "sotn_trace.py", "sotn_shieldr
               "item_icons.py", "romart.py", "rom_art/refectio.json", "rom_art/arma_custos.json", "rom_art/cotm_worm.json",
               "romsound.py", "pc98.py", "dxlib.py", "pcgames.py", "fsb5vorbis.py", "fsb5/vorbis_headers.bin", "cavestory_lamulana.py", "j2me.py", "inti.py", "nes_gfx.py", "nes_sound.py", "nes_cpu.py", "rom_art/nathan_bank.json", "rom_art/cotm_voices.json", "xact.py",
               "rom_art/shield_rod_bank.json", "rom_art/familiar_bank.json", "rom_art/sotn_card_icon.json",
-              "romweapon.py", "rom_art/shield_rod_sprite.json", "debug_font_art.py")
+              "romweapon.py", "rom_art/shield_rod_sprite.json", "debug_font_art.py",
+              "debug_font_bold.py")
 CODE_FILES += ("hostparts.py",)   # (host-body-art, host-voice-bank)
 CODE_FILES += ("../import_music.py",)   # (its built-in MIDI synthesizer renders rom-sound j2me-midi: hodlib/j2me.py)
 # (the old kinds that run rom-sprite, or rom-sound, with canned params: kind -> its file in rom_art/)
@@ -614,14 +616,14 @@ def parse(kind, p):
             raise RecipeError("item-icon-art: an icon id is used twice")
         if not 1 <= n <= MAX_ITEM_DRAWINGS or set(fl) != set(names) or \
                 set(p) != {"files", "sheet"} | set(cells) | set(ids) or \
-                sheet not in ICON_SHEETS or not all(_whole(p[c], 0, ICON_CELLS - 1) for c in cells) or \
+                sheet not in ICON_SHEETS or not all(_whole(p[c], 0, _ii.SHEET_CELLS[sheet] - 1) for c in cells) or \
                 len({p[c] for c in cells}) != n or \
                 not all(isinstance(fl[d], str) and CARRIED_RE.match(fl[d]) and
                         not any(x in ("", ".", "..") for x in fl[d].split("/")) for d in names):
-            raise RecipeError("item-icon-art: params are {files: {%s: the mod's file, files/...}, sheet: %s, cell: 0 "
-                              "to %d} and optionally id (up to %d drawings: %s ... %s with cell2 ... cell%d and id2 ... "
+            raise RecipeError("item-icon-art: params are {files: {%s: the mod's file, files/...}, sheet: %s, cell: %s} "
+                              "and optionally id (up to %d drawings: %s ... %s with cell2 ... cell%d and id2 ... "
                               "id%d, every cell different)" % (
-                                  ITEM_DRAWING, " | ".join(ICON_SHEETS), ICON_CELLS - 1, MAX_ITEM_DRAWINGS,
+                                  ITEM_DRAWING, " | ".join(ICON_SHEETS), _ii.SHEET_CELLS_TEXT, MAX_ITEM_DRAWINGS,
                                   ITEM_DRAWING2, ITEM_DRAWINGS[-1], MAX_ITEM_DRAWINGS, MAX_ITEM_DRAWINGS))
         return {"files": {d: fl[d] for d in names}, "sheet": sheet, **{c: p[c] for c in cells},
                 **{k: p[k] for k in ids}}

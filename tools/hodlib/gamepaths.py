@@ -53,8 +53,9 @@ FAMILY_MARKERS = (("dojutsu", b"Harmony chapter unlock: DLC chapters follow Chap
 # Content packages this project writes (editor levels, chapters installed by the mod loader, their work and
 # backup folders). They are never a source of assets: the editor's catalogs, sprites, items and music lists come
 # from the base game and official DLC only. They still count as installed chapters and taken package numbers.
-CUSTOM_PREFIXES = ("HoDEditor", "HoDMod_", "hodmod_", "HoDMusic_", "HoDGameMod_")   # (HoDMusic_NN: music packs,
-# hodlib/musicpack.py; HoDGameMod_NN: game mods' own packages, hodlib/modpackage.py)
+CUSTOM_PREFIXES = ("HoDEditor", "HoDMod_", "hodmod_", "HoDMusic_", "HoDGameMod_", "HoDTitles_")   # (HoDMusic_NN:
+# music packs, hodlib/musicpack.py; HoDGameMod_NN: game mods' own packages, hodlib/modpackage.py; HoDTitles_NN: the
+# Mod Loader's titles of chapters in packages 64-99, hodlib/titlepack.py)
 
 
 # The official DLC by package number (folder names follow the player's package files, so they differ per machine).
@@ -213,7 +214,7 @@ PRUNE_NOTE = ("this HarmonyRecomp build (Wrexxial's v0.3.2 or later) deletes, ev
               "missing from the dlc_packages.txt next to harmonyrecomp.exe. The editor and the Mod Loader list their "
               "packages there: start the game from the Mod Loader (Start the game), which puts the list right just "
               "before the game starts, also after you update or rebuild that game")
-OUR_PACKAGE_RE = re.compile(r"^(HoDMod_|HoDEditor_|HoDMusic_|HoDGameMod_)\d{2}\Z")
+OUR_PACKAGE_RE = re.compile(r"^(HoDMod_|HoDEditor_|HoDMusic_|HoDGameMod_|HoDTitles_)\d{2}\Z")
 _PRUNES = {}
 
 

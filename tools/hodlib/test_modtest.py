@@ -182,7 +182,7 @@ def test_runner():
         out = io.StringIO()
         p, f = mt.run(os.path.join(tmp, "m"), out=out, exe=exe)
         check(f == 1 and "stage_start: the mod went off" in out.getvalue(), "run: off at the stage start fails the test")
-    with tempfile.TemporaryDirectory() as tmp:   # (hod.grant_item: the runner's fake inventory, filled by the drain)
+    with tempfile.TemporaryDirectory() as tmp:   # (hod.modify_item: the runner's fake inventory, filled by the drain)
         os.makedirs(os.path.join(tmp, "g", "tests"))
         man = json.load(open(os.path.join(EXAMPLE, "hodmod.json")))
         man["behaviour"]["items"] = {"sword": {"item": "11111111-2222-4333-8444-555555555555", "kind": "weapon",
@@ -191,18 +191,32 @@ def test_runner():
             json.dump(man, fh)
         with open(os.path.join(tmp, "g", "main.lua"), "w") as fh:
             fh.write("local id = hod.data('items').sword.id\n"
-                     "hod.on('input', function(p) hod.log('info', 'queued ' .. tostring(hod.grant_item(p, id, 2))) end)\n"
+                     "hod.on('input', function(p) hod.log('info', 'queued ' .. tostring(hod.modify_item(p, id, 2))) end)\n"
                      "hod.on('after_update', function(p) hod.log('info', 'owned ' .. tostring(hod.owned(p, id))) end)\n")
         sword = {"kind": "weapon", "type": 3, "index": 5, "id": 56, "cast": 0, "uuid": None}
         with open(os.path.join(tmp, "g", "tests", "t.json"), "w") as fh:
             json.dump({"data": {"items": {"sword": sword}},
                        "steps": [{"event": "input", "held": 1, "expect": {"log": ["queued true"]}},
-                                 {"event": "update", "expect": {"calls": ["grant_item 56 +2 -> 2"]}},
+                                 {"event": "update", "expect": {"calls": ["modify_item 56 +2 -> 2"]}},
                                  {"event": "update", "expect": {"log": ["owned 2"]}}]}, fh)
         out = io.StringIO()
         p, f = mt.run(os.path.join(tmp, "g"), out=out, exe=exe)
         print(out.getvalue())
-        check(p == 1 and f == 0, "run: hod.grant_item gives at the drain; hod.owned reads the runner's inventory")
+        check(p == 1 and f == 0, "run: hod.modify_item gives at the drain; hod.owned reads the runner's inventory")
+        # an official entry: its real numbers with no data override; the other entry's offline id is its own
+        man["behaviour"]["items"]["potion"] = {"official": 2, "kind": "consumable"}
+        with open(os.path.join(tmp, "g", "hodmod.json"), "w") as fh:
+            json.dump(man, fh)
+        with open(os.path.join(tmp, "g", "main.lua"), "w") as fh:
+            fh.write("hod.on('input', function(p) hod.modify_item(p, 'consumable', 2, 1)\n"
+                     "  hod.log('info', 'ids ' .. hod.data('items').sword.id .. ' ' .. hod.data('items').potion.id) end)\n")
+        with open(os.path.join(tmp, "g", "tests", "t.json"), "w") as fh:
+            json.dump({"steps": [{"event": "input", "held": 1, "expect": {"log": ["ids 1 2323"]}},
+                                 {"event": "update", "expect": {"calls": ["modify_item 2323 +1 -> 1"]}}]}, fh)
+        out = io.StringIO()
+        p, f = mt.run(os.path.join(tmp, "g"), out=out, exe=exe)
+        print(out.getvalue())
+        check(p == 1 and f == 0, "run: an official entry is granted by its real number")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,14 @@ Read in TU2's image (`tools/ppc.py`, the scratchpad annotator) lined up with the
 ## The rest
 States 0-8 and the attack choice as the file's sources say (the earlier read). Her vacuum mode and states 9-16, 18-19
 were not read.
+- State 8 (creep, 0x82344250..): animation 5 kept playing (played again when another shows); vx 0 while her first
+  sprite's tick counter (inner +4, +0x14: ticks since the animation started, 1/60 s each, 0x821D4848) is <= 35
+  (0x823442C8), else 30.0 px/s (0x821BFA84). A tick count, not a frame number: the copy waits 36/60 s
+  (T-em-ai-anim-frame, 2026-12-08).
+- State 10: once the tick counter reaches 55 (0x82344B18; latch +0x127E1) voice VX_PROS_ATK (`sub_825993B0`) and sound
+  74 (0x4A) at her position, then her second sprite shown with its animation 7 (one-shot). Animation 6 is 66 ticks
+  (p_pros.opd), so tick 55 is the last tick of frame 25. The copy plays sound 74 55/60 s into its attack 0 (2026-12-08,
+  T-em-ai-tick-sounds); the voice (by name) and the second sprite's animation it can't play.
 
 ## Proxy needs
 None yet (touch only; her attacks are her frames' hit boxes).

@@ -39,3 +39,9 @@ No sound requests in its AI (only its death pushes one).
 
 - Ukoback fire: shot type 0, id 55 (DLC "Ukoback" pack, `DLL_PSukobach`): the fireball it throws once a second. In
   the script as `# shoot "ukoback fire"`.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Fire 0x88791ED8: at its position (+0xA4/+0xA8): `from 0, 0`.

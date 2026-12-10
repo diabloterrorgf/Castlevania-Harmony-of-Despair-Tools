@@ -809,6 +809,86 @@ static void test_version_guard() {
   rm(t);
 }
 
+// --- MOD_SAVE_DATA_DESIGN §8b.9's owed game checks, the parts the hooks' entry points decide (C-api-mod-save-data) ----
+// Check 3 (a new save): the title, a load that finds no save (op 3 -> 0x12: no store_on_loaded), the game's create
+// write (op 2 with +0xE8 == 0). Check 5 (the window closed during a commit): a store.json.tmp left by a killed write.
+// Check 6 (hodmods in the content root): the profile search skips it. The game's side of each stays a game check
+// (work/hodsense_1206/kits/mod_save_data.json).
+static void test_owed_8b9() {
+  fresh_root();
+  const char* src =
+      "function bump() local n = (hod.store.get('count') or 0) + 1; r_set = tostring(hod.store.set('count', n)) end\n"
+      "function look() r_ready = tostring(hod.store.ready()); r_status = hod.store.status(); "
+      "r_count = tostring(hod.store.get('count')) end";
+  T* t = mk(kU1, src);
+  use({t});
+  // check 6: a hodmods folder (lock files, -SAVES, a junk folder) beside the profile is never taken for a profile
+  wr(std::wstring(g_root) + L"\\hodmods\\store.lock", "");
+  CreateDirectoryW((std::wstring(g_root) + L"\\0000000000000000").c_str(), nullptr);   // (the DLC folder: no save)
+  g_log.clear();
+  load_and_deliver();
+  CHECK(g_store.resolved && !g_store.late_off && !wcscmp(g_store.xuid, L"B13EBABEBABEBABE") &&
+            logged("store: profile B13EBABEBABEBABE"),
+        "8b.9-6: hodmods and the DLC folder in the content root: the SDK profile is still the one");
+  call(t, "bump");
+  store_on_request();
+  store_on_written(true, false);
+  std::string first = rd(sdir(kU1) + L"\\store.json");
+  CHECK(first.find("\"count\":1") != std::string::npos, "8b.9: the first commit writes count 1");
+  // check 5: a commit killed after its tmp was made (the game closed mid-write): store.json stays the last whole one
+  wr(sdir(kU1) + L"\\store.json.tmp", "{\"format\":1,\"half");
+  store_on_title();
+  load_and_deliver();
+  call(t, "look");
+  CHECK(t->mod.store->status == SS_OK && gstr(t, "r_count") == "1", "8b.9-5: a leftover store.json.tmp is ignored at load");
+  call(t, "bump");
+  store_on_request();
+  store_on_written(true, false);
+  CHECK(rd(sdir(kU1) + L"\\store.json").find("\"count\":2") != std::string::npos &&
+            !store_exists((sdir(kU1) + L"\\store.json.tmp").c_str()) && rd(sdir(kU1) + L"\\store.json.bak") == first,
+        "8b.9-5: the next commit replaces it (tmp gone, the old store its .bak)");
+  // check 3: the next start finds no save (dchd_savedata renamed away); the title, op 3 -> 0x12 (no load hook)
+  std::wstring save = std::wstring(g_root) + L"\\B13EBABEBABEBABE\\58410A7A\\00000001\\dchd_savedata";
+  std::wstring aside = std::wstring(g_root) + L"\\msd_aside_dchd_savedata";
+  CHECK(MoveFileExW(save.c_str(), aside.c_str(), 0), "8b.9-3: the save moved aside");
+  g_store.resolved = false;   // (a new start)
+  g_store.late_off = false;
+  store_on_title();
+  call(t, "look");
+  call(t, "bump");
+  CHECK(gstr(t, "r_ready") == "false" && gstr(t, "r_set") == "false" && gstr(t, "r_count") == "nil",
+        "8b.9-3: no save loaded: not ready, set refused, nothing to read");
+  store_on_request();   // (the create answer asks for op 2; nothing ready, so no snapshot)
+  CHECK(!t->mod.store->snap, "8b.9-3: no snapshot without a load");
+  store_on_written(false, true);   // (a create that failed: nothing set aside, still not ready)
+  CHECK(count_prefix(std::wstring(g_root) + L"\\hodmods\\" + W(kU1) + L"-SAVES", L"B13EBABEBABEBABE.old-") == 0 &&
+            store_exists((sdir(kU1) + L"\\store.json").c_str()) && !t->mod.store->ready,
+        "8b.9-3: a failed create write: the old store stays, nothing set aside");
+  // the game's create write made the new save, then the hook's return
+  std::wstring p = std::wstring(g_root) + L"\\B13EBABEBABEBABE\\58410A7A\\00000001\\dchd_savedata";
+  CreateDirectoryW(p.c_str(), nullptr);
+  wr(p + L"\\savedata.dat", std::string(15104, 'N'));
+  g_log.clear();
+  store_on_written(true, true);
+  CHECK(logged("store: profile B13EBABEBABEBABE") && logged("a new game save: the old store set aside (B13EBABEBABEBABE.old-"),
+        "8b.9-3: create write ok with +0xE8 0: the profile found, the old store set aside (logged)");
+  CHECK(count_prefix(std::wstring(g_root) + L"\\hodmods\\" + W(kU1) + L"-SAVES", L"B13EBABEBABEBABE.old-") == 1 &&
+            !store_exists(sdir(kU1).c_str()) && t->mod.store->status == SS_NEW && g_store.pending,
+        "8b.9-3: ...the live folder gone, the store new, the store event pending");
+  bool which[64];
+  store_take_pending(which, 64);
+  call(t, "look");
+  CHECK(gstr(t, "r_ready") == "true" && gstr(t, "r_status") == "new" && gstr(t, "r_count") == "nil",
+        "8b.9-3: delivered: ready, status new, empty");
+  call(t, "bump");
+  store_on_request();
+  store_on_written(true, false);   // (the next commit: +0xE8 is set now)
+  std::string fresh = rd(sdir(kU1) + L"\\store.json");
+  CHECK(fresh.find("\"count\":1") != std::string::npos && !store_exists((sdir(kU1) + L"\\store.json.bak").c_str()),
+        "8b.9-3: the next commit starts the new store at count 1 (no .bak)");
+  rm(t);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   thread_init();
@@ -823,6 +903,7 @@ int main() {
   test_wasm();
   test_version_guard();
   test_event();
+  test_owed_8b9();
   test_boot_and_lock();
   printf("store tests: %d passed, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;

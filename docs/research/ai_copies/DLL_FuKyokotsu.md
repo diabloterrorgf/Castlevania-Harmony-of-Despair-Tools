@@ -30,3 +30,20 @@ only for "Only my AI".
 - Type 0, id 88 (its souls and pillars, through PushEffect 0x89216518), from the Fuma DLC's shot DLLs (not yet
   matched to a file by name). In the script as `# shoot "oxocutioner soul"` / `# shoot "oxocutioner pillar"`.
 - Type 0, id 89: the absorb sparkles (shared with Chimyriad's shots).
+- **Their argument (request +32, 2026-12-09) [code]:** the pillar 0x89212B88 sends 0/88 with **2** (the blade Ryukotsuki
+  also drops, DLL_Ryukotsu.md "Form 3 shots") at a spot of its list +17676 (16 spots 32 px apart, y from its room probe
+  +17700 plus 32); its regrowth 0x89213D48 sends each soul with **1** and its slot in +28 (side +24 by +17612), and the soul
+  then follows the boss's slot table (+17636, set by the throw 0x892128C8). 0 (the copy's until now) is a player's soul:
+  in Ryukotsuki's form-3 run it sat at the map's top-left corner. Now `"oxocutioner pillar"` sends 2 (`hodai_vm.h`
+  shot_arg) and the preset drops one over itself (`from 0, -160`, Ryukotsuki's height [inferred]); the souls stay
+  switched off in the preset (only its own code throws them).
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Souls: they hover at six spots (x, y) + table 0x89201D20 (not mirrored): (36, -16), (-36, -16), (36, -48),
+  (-36, -48), (22, -80), (-22, -80) (regrowth 0x89213D48); slots 4-5 only after a head. The throw 0x892128C8
+  sends one every 0.5 s in one of four orders (+17653, table 0x89201FB4: 0 1 2 3 4 5 / 1 0 3 2 5 4 /
+  5 4 3 2 1 0 / 4 5 2 3 0 1). The preset uses the first order per beat.
+- Pillars 0x89212B88: at a floor spot of its room (r4, the spot list +17676), not relative to it: no `from`.

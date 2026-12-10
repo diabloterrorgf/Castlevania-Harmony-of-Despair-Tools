@@ -296,6 +296,291 @@ static int api_cell_runs(lua_State* L) {
     for (int k = 0; k < 4; k++) lua_pushinteger(L, runs[i][k]), lua_rawseti(L, -2, i * 4 + k + 1);
   return 1;
 }
+// ---- rooms (the AI view overlay, AI_VIEW_OVERLAY_DESIGN.md §2): the grid word's room byte, as the game's room of a
+// point sub_823C3150 reads it (enemy AI compares rooms: e.g. Menace's target pick takes only players in his room).
+// Row runs of equal non-zero room bytes over dv_cells_args' rectangle: (cx, cy, n, room), up to max. Plain function:
+// the tests drive it with a fake reader.
+template <class Read>
+static int dv_room_runs(int32_t cx0, int32_t cy0, int32_t w, int32_t h, Read read, int32_t (*out)[4], int max) {
+  int n = 0;
+  for (int32_t y = 0; y < h && n < max; y++) {
+    int32_t start = 0, cur = 0;
+    for (int32_t x = 0; x <= w && n < max; x++) {
+      int v = x < w ? read(cx0 + x, cy0 + y) : 0;
+      if (v < 0) v = 0;
+      if (cur && v != cur) {
+        out[n][0] = cx0 + start, out[n][1] = cy0 + y, out[n][2] = x - start, out[n][3] = cur;
+        if (++n >= max) break;
+        cur = 0;
+      }
+      if (v && !cur) cur = v, start = x;
+    }
+  }
+  return n;
+}
+// The room at cell (cx, cy) and its extent along that cell row and column (stage pixels; stage_room_rect's rule in
+// hodproxy.cpp): 0 when the cell has no room. w, h: the map's size in cells (reads outside it are not made).
+template <class Read>
+static int dv_room_at(int32_t cx, int32_t cy, int32_t w, int32_t h, Read read, double r[4]) {
+  if (cx < 0 || cy < 0 || cx >= w || cy >= h) return 0;
+  const int rm = read(cx, cy);
+  if (rm <= 0) return 0;
+  int32_t a = cx, c = cx, u = cy, d = cy;
+  while (a > 0 && read(a - 1, cy) == rm) a--;
+  while (c < w - 1 && read(c + 1, cy) == rm) c++;
+  while (u > 0 && read(cx, u - 1) == rm) u--;
+  while (d < h - 1 && read(cx, d + 1) == rm) d++;
+  r[0] = a * 16.0, r[1] = u * 16.0, r[2] = (c + 1) * 16.0, r[3] = (d + 1) * 16.0;
+  return rm;
+}
+//   hod.rooms(x0, y0, x1, y1) -> runs or nil: the stage cells' room bytes over that area as row runs, a flat array
+//     {cx, cy, n, room, ...} (consecutive cells of one room merged; room 0 left out; <= 4096 runs; the cells read
+//     capped as hod.cells'). nil: no stage map, or nothing of the area on it.
+//   hod.room_at(x, y) -> room, x0, y0, x1, y1 or nil: the room byte at that point and its extent along that cell row
+//     and column (stage pixels); nil: no stage map, off the map, or a cell with no room (0).
+static int api_rooms(lua_State* L) {
+  DvCells c;
+  if (!dv_cells_args(L, "hod.rooms", &c)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  int32_t (*runs)[4] = (int32_t(*)[4])lua_newuserdatauv(L, sizeof(int32_t) * 4 * kMaxCellRuns, 0);
+  lm_charge(L, kGetCost + (size_t)c.w * (size_t)c.h / 8);
+  bh_engine_enter(L);
+  uint32_t stamp = 0;
+  uint8_t* base = c.base;
+  int n = dv_room_runs(c.cx0, c.cy0, c.w, c.h,
+                       [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_ROOM, x, y, &stamp); },
+                       runs, kMaxCellRuns);
+  bh_engine_leave(L);
+  lm_charge(L, (size_t)n * 4);
+  lua_createtable(L, n * 4, 0);
+  for (int i = 0; i < n; i++)
+    for (int k = 0; k < 4; k++) lua_pushinteger(L, runs[i][k]), lua_rawseti(L, -2, i * 4 + k + 1);
+  return 1;
+}
+static int api_room_at(lua_State* L) {
+  int okx = 0, oky = 0;
+  const double x = lua_tonumberx(L, 1, &okx), y = lua_tonumberx(L, 2, &oky);
+  if (!okx || !oky || !std::isfinite(x) || !std::isfinite(y) || fabs(x) > 1e7 || fabs(y) > 1e7)
+    return luaL_error(L, "hod.room_at: x, y must be numbers (stage pixels)");
+  lm_charge(L, kGetCost * 4);
+  double sw = 0, sh = 0;
+  uint8_t* base = game_read_base();
+  if (!base || !g_game.cell || !g_game.stage_size || !g_game.stage_size(base, &sw, &sh) || !(sw >= 16) || !(sh >= 16) ||
+      sw > 1e6 || sh > 1e6) {
+    lua_pushnil(L);
+    return 1;
+  }
+  double r[4];
+  bh_engine_enter(L);
+  uint32_t stamp = 0;
+  const int rm = dv_room_at(solid_div(x), solid_div(y), (int32_t)(sw / 16), (int32_t)(sh / 16),
+                            [base, &stamp](int32_t cx, int32_t cy) { return g_game.cell(base, SOLID_ROOM, cx, cy, &stamp); },
+                            r);
+  bh_engine_leave(L);
+  if (rm <= 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, rm);
+  for (int i = 0; i < 4; i++) lua_pushnumber(L, r[i]);
+  return 5;
+}
+//   hod.ai_view() -> array (<= 64): what the proxy's own enemy code decided about the room in the last complete
+//     frame, one record per enemy it ran for (bh_aiview.h): {x, y, who, handle (the game's), room = {x0, y0, x1, y1},
+//     stock = {x0, y0, x1, y1} (boss copies: the stock room their values were made for), shapes = {{label, kind =
+//     "rect" | "point" | "line", x0, y0, x1, y1}, ...} (<= 16), src = "room" (the room code: boss copies) | "engine"
+//     (the AI engine's senses: TARGET, SIGHT / NO SIGHT, WALL / NO WALL, LEDGE / NO LEDGE, PATROL)}; room / stock
+//     left out when unknown. Each call keeps
+//     the capture on for 0.5 s; the first call after a pause returns an empty array.
+static void dv_push_rect(lua_State* L, const float* v, const char* name) {
+  lua_createtable(L, 0, 4);
+  lua_pushnumber(L, v[0]), lua_setfield(L, -2, "x0");
+  lua_pushnumber(L, v[1]), lua_setfield(L, -2, "y0");
+  lua_pushnumber(L, v[2]), lua_setfield(L, -2, "x1");
+  lua_pushnumber(L, v[3]), lua_setfield(L, -2, "y1");
+  lua_setfield(L, -2, name);
+}
+static int api_ai_view(lua_State* L) {
+  bhav::ask(GetTickCount64());
+  // (scratch as a userdata under the result: a raise while the table is built leaks nothing)
+  bhav::Rec* got = (bhav::Rec*)lua_newuserdatauv(L, sizeof(bhav::Rec) * bhav::kRecs, 0);
+  const int n = bhav::take(g_frame_no.load(std::memory_order_relaxed), got, bhav::kRecs);
+  size_t shapes = 0;
+  for (int i = 0; i < n; i++) shapes += got[i].n;
+  lm_charge(L, kGetCost * (2 + 4 * (size_t)n + 2 * shapes));
+  static const char* const kKind[] = {"", "rect", "point", "line"};
+  lua_createtable(L, n, 0);
+  for (int i = 0; i < n; i++) {
+    const bhav::Rec& r = got[i];
+    lua_createtable(L, 0, 8);
+    lua_pushnumber(L, r.x), lua_setfield(L, -2, "x");
+    lua_pushnumber(L, r.y), lua_setfield(L, -2, "y");
+    lua_pushlstring(L, r.who, strnlen(r.who, sizeof r.who)), lua_setfield(L, -2, "who");
+    lua_pushinteger(L, (lua_Integer)r.handle), lua_setfield(L, -2, "handle");
+    lua_pushstring(L, r.src == 1 ? "engine" : "room"), lua_setfield(L, -2, "src");
+    if (r.has_room) dv_push_rect(L, r.room, "room");
+    if (r.has_stock) dv_push_rect(L, r.stock, "stock");
+    lua_createtable(L, r.n, 0);
+    for (int k = 0; k < r.n && k < bhav::kShapes; k++) {
+      const bhav::Shape& s = r.s[k];
+      lua_createtable(L, 0, 6);
+      lua_pushlstring(L, s.label, strnlen(s.label, sizeof s.label)), lua_setfield(L, -2, "label");
+      lua_pushstring(L, kKind[s.kind <= 3 ? s.kind : 0]), lua_setfield(L, -2, "kind");
+      lua_pushnumber(L, s.v[0]), lua_setfield(L, -2, "x0");
+      lua_pushnumber(L, s.v[1]), lua_setfield(L, -2, "y0");
+      lua_pushnumber(L, s.v[2]), lua_setfield(L, -2, "x1");
+      lua_pushnumber(L, s.v[3]), lua_setfield(L, -2, "y1");
+      lua_rawseti(L, -2, k + 1);
+    }
+    lua_setfield(L, -2, "shapes");
+    lua_rawseti(L, -2, i + 1);
+  }
+  return 1;
+}
+//   hod.debug_feed(name [, stamp [, max]]) -> shapes, stamp: the shapes an outside tool wrote to
+//     <exe folder>\hodmods\debug\<name>.txt (bh_feed.h: name 1-32 of A-Z a-z 0-9 _ -, a bad name raises), {{kind =
+//     "rect" | "point" | "line", x0,
+//     y0, x1, y1, color = 0xRRGGBB (left out for "-"), label}, ...} (<= 4096), and the feed's stamp; given the stamp of
+//     the shapes the script already has: false, stamp while it is the same (nothing built). nil: no such file (or too
+//     big). max (1-4096, default 4096): at most that many of the first shapes built (a frame handler's budget). The
+//     file is looked at again at most once a second and read again only when it changed.
+static int api_debug_feed(lua_State* L) {
+  size_t nlen = 0;
+  const char* name = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &nlen) : nullptr;
+  if (!name || !bhfeed::name_ok(name, nlen))
+    return luaL_error(L, "hod.debug_feed: name must be 1-32 of A-Z a-z 0-9 _ -");
+  int okh = 0;
+  const lua_Integer have = lua_isnoneornil(L, 2) ? -1 : lua_tointegerx(L, 2, &okh);
+  if (!lua_isnoneornil(L, 2) && !okh) return luaL_error(L, "hod.debug_feed: stamp must be an integer");
+  int okm = 1;
+  const lua_Integer mx = lua_isnoneornil(L, 3) ? bhfeed::kLines : lua_tointegerx(L, 3, &okm);
+  if (!okm || mx < 1 || mx > bhfeed::kLines) return luaL_error(L, "hod.debug_feed: max must be an integer 1-4096");
+  lm_charge(L, kGetCost * 4);
+  const uint32_t h = have >= 0 && have <= 0xFFFFFFFF ? (uint32_t)have : 0;
+  uint32_t stamp = 0;
+  bool copied = false;
+  int n = bhfeed::get(name, nlen, GetTickCount64(), h, nullptr, &stamp, &copied);   // (first: changed at all?)
+  if (n < 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  if (have >= 0 && stamp == h) {
+    lua_pushboolean(L, 0);
+    lua_pushinteger(L, (lua_Integer)stamp);
+    return 2;
+  }
+  // (scratch as a userdata under the result, only max shapes: a raise while the table is built leaks nothing)
+  bhfeed::Shape* got = (bhfeed::Shape*)lua_newuserdatauv(L, sizeof(bhfeed::Shape) * (size_t)mx, 0);
+  n = bhfeed::get(name, nlen, GetTickCount64(), h, got, &stamp, &copied, (int)mx);
+  if (n < 0 || !copied) {   // (gone, or the same again, between the two looks)
+    if (n < 0) lua_pushnil(L);
+    else lua_pushboolean(L, 0), lua_pushinteger(L, (lua_Integer)stamp);
+    return n < 0 ? 1 : 2;
+  }
+  if (n > mx) n = (int)mx;
+  lm_charge(L, kGetCost * (2 + 2 * (size_t)n));
+  static const char* const kKind[] = {"", "rect", "point", "line"};
+  lua_createtable(L, n, 0);
+  for (int i = 0; i < n; i++) {
+    const bhfeed::Shape& q = got[i];
+    lua_createtable(L, 0, 7);
+    lua_pushstring(L, kKind[q.kind <= 3 ? q.kind : 0]), lua_setfield(L, -2, "kind");
+    lua_pushnumber(L, q.v[0]), lua_setfield(L, -2, "x0");
+    lua_pushnumber(L, q.v[1]), lua_setfield(L, -2, "y0");
+    lua_pushnumber(L, q.v[2]), lua_setfield(L, -2, "x1");
+    lua_pushnumber(L, q.v[3]), lua_setfield(L, -2, "y1");
+    if (q.rgb != bhfeed::kNoColor) lua_pushinteger(L, (lua_Integer)q.rgb), lua_setfield(L, -2, "color");
+    lua_pushlstring(L, q.label, strnlen(q.label, sizeof q.label)), lua_setfield(L, -2, "label");
+    lua_rawseti(L, -2, i + 1);
+  }
+  lua_pushinteger(L, (lua_Integer)stamp);
+  return 2;
+}
+// ---- ray_cell (spec v0.56): the first stopping cell along a segment
+static const int32_t kMaxRayCells = 4096;
+// The default stop rule: the wall / ceiling bit (0x02) of a non-slope code (< 0x40): full and half solid blocks
+// (0x03, 0x23, 0x33, 0x07, 0x0B ...) and off the map (0x03); ledges, platforms, water and slopes let the ray on
+static inline bool dv_ray_stops_default(int code) { return code >= 0 && code < 0x40 && (code & 0x02); }
+// Walks the 16 px cells the segment (x0, y0) -> (x1, y1) crosses, in order from the start's cell (grid traversal; at
+// an exact corner the x neighbour first, so a ray never slips between two diagonal cells), until a cell stops it (cls:
+// class != 0, else the default rule), the end's cell is passed, or kMaxRayCells cells. 1: hit, out_c = cx, cy, code,
+// out_p = where the segment enters that cell (the start for the start's cell); 0: none; -1: the reader failed (no
+// stage). Plain function: the tests drive it with a fake reader.
+template <class Read>
+static int dv_ray(double x0, double y0, double x1, double y1, const uint8_t* cls, Read read, int32_t out_c[3],
+                  double out_p[2], int32_t* walked = nullptr) {
+  int32_t cx = solid_div(x0), cy = solid_div(y0), ex = solid_div(x1), ey = solid_div(y1);
+  double dx = x1 - x0, dy = y1 - y0, inf = HUGE_VAL;
+  int sx = dx > 0 ? 1 : dx < 0 ? -1 : 0, sy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+  double tmx = sx ? ((sx > 0 ? (cx + 1) * 16.0 : cx * 16.0) - x0) / dx : inf, tdx = sx ? 16.0 / fabs(dx) : inf;
+  double tmy = sy ? ((sy > 0 ? (cy + 1) * 16.0 : cy * 16.0) - y0) / dy : inf, tdy = sy ? 16.0 / fabs(dy) : inf;
+  double t = 0;
+  for (int32_t n = 0; n < kMaxRayCells; n++) {
+    if (walked) *walked = n + 1;
+    int v = read(cx, cy);
+    if (v < 0) return -1;
+    if (cls ? cls[v & 0xFF] != 0 : dv_ray_stops_default(v)) {
+      out_c[0] = cx, out_c[1] = cy, out_c[2] = v & 0xFF;
+      out_p[0] = x0 + dx * t, out_p[1] = y0 + dy * t;
+      return 1;
+    }
+    if ((cx == ex && cy == ey) || (!sx && !sy)) return 0;
+    double ax = cx == ex ? inf : tmx, ay = cy == ey ? inf : tmy;   // (an axis at the end's column / row stays: a
+    if (ax == inf && ay == inf) return 0;                           //  segment ending on a corner keeps its end cell)
+    if (ax <= ay) t = tmx, cx += sx, tmx += tdx;
+    else t = tmy, cy += sy, tmy += tdy;
+    if (t > 1) return 0;   // (rounding past the end)
+  }
+  return 0;
+}
+static int api_ray_cell(lua_State* L) {
+  double a[4];
+  for (int i = 0; i < 4; i++) {
+    int isnum = 0;
+    a[i] = lua_tonumberx(L, i + 1, &isnum);
+    if (!isnum || !std::isfinite(a[i]) || fabs(a[i]) > 1e7)
+      return luaL_error(L, "hod.ray_cell: x0, y0, x1, y1 must be numbers (stage pixels)");
+  }
+  uint8_t table[256];
+  bool use_cls = !lua_isnoneornil(L, 5);
+  if (use_cls) {
+    size_t len = 0;
+    const char* cls = lua_type(L, 5) == LUA_TSTRING ? lua_tolstring(L, 5, &len) : nullptr;
+    if (!cls || len != 256)
+      return luaL_error(L, "hod.ray_cell: classes must be a string of 256 bytes (non-zero: that code stops the ray) or nil");
+    memcpy(table, cls, 256);
+  }
+  uint8_t* base = game_read_base();
+  if (!base || !g_game.cell) {
+    lm_charge(L, kGetCost);
+    lua_pushnil(L);
+    return 1;
+  }
+  int32_t c[3] = {0, 0, 0}, walked = 0;
+  double p[2] = {0, 0};
+  uint32_t stamp = 0;
+  bh_engine_enter(L);
+  int r = dv_ray(a[0], a[1], a[2], a[3], use_cls ? table : nullptr,
+                 [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_READ, x, y, &stamp); }, c, p, &walked);
+  bh_engine_leave(L);
+  lm_charge(L, kGetCost + (size_t)walked / 8);
+  if (r < 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  if (r == 0) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_pushinteger(L, c[0]);
+  lua_pushinteger(L, c[1]);
+  lua_pushinteger(L, c[2]);
+  lua_pushnumber(L, p[0]);
+  lua_pushnumber(L, p[1]);
+  return 5;
+}
 static int api_cell_mask(lua_State* L) {
   double x, y;
   xy_args(L, "hod.cell_mask", &x, &y);
@@ -410,6 +695,39 @@ m3ApiRawFunction(wapi_cells) {
   const int32_t r4[4] = {c.cx0, c.cy0, c.w, c.h};
   memcpy(rect, r4, sizeof r4);
   m3ApiReturn((int32_t)n);
+}
+// ray_cell(x0, y0, x1, y1, classes, use_classes, out) -> 1 hit (out f64[5] = cx, cy, code, hx, hy), 0 none, -1 no stage
+m3ApiRawFunction(wapi_ray_cell) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(double, x0);
+  m3ApiGetArg(double, y0);
+  m3ApiGetArg(double, x1);
+  m3ApiGetArg(double, y1);
+  m3ApiGetArgMem(const uint8_t*, cls);
+  m3ApiGetArg(int32_t, use_cls);
+  m3ApiGetArgMem(double*, out);
+  if (!dv_area_ok(x0, y0, x1, y1)) m3ApiTrap("hod.ray_cell: x0, y0, x1, y1 must be numbers (stage pixels)");
+  if (use_cls != 0 && use_cls != 1) m3ApiTrap("hod.ray_cell: use_classes is 0 or 1");
+  if (use_cls) m3ApiCheckMem(cls, 256);
+  m3ApiCheckMem(out, 5 * sizeof(double));
+  uint8_t table[256];
+  if (use_cls) memcpy(table, cls, 256);
+  uint8_t* base = game_read_base();
+  if (!base || !g_game.cell) {
+    if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+    m3ApiReturn(-1);
+  }
+  int32_t c[3] = {0, 0, 0}, walked = 0;
+  double p[2] = {0, 0};
+  uint32_t stamp = 0;
+  int r = dv_ray(x0, y0, x1, y1, use_cls ? table : nullptr,
+                 [base, &stamp](int32_t x, int32_t y) { return g_game.cell(base, SOLID_READ, x, y, &stamp); }, c, p, &walked);
+  if (!wm_pay(runtime, kGetCost + walked / 8)) m3ApiTrap(wm_pay_trap(runtime));
+  if (r == 1) {
+    const double o[5] = {(double)c[0], (double)c[1], (double)c[2], p[0], p[1]};
+    memcpy(out, o, sizeof o);
+  }
+  m3ApiReturn(r);
 }
 m3ApiRawFunction(wapi_cell_runs) {
   m3ApiReturnType(int32_t);

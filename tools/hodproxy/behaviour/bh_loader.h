@@ -547,7 +547,7 @@ static bool manifest_parse(const char* text, size_t len, int engine_api, Manifes
       int got = sscanf(tmp, "%47s %lx %15s %c", eid, &slot, mode, &extra);
       bool instead = !strcmp(mode, "instead");
       if (got != 3 || !id_ok(eid, strlen(eid)) || !enemy_slot_ok((uint32_t)slot) || (!instead && strcmp(mode, "beside"))) {
-        snprintf(why, whyn, "behaviour.txt line %d: %s <id> <clone slot 86000000-87F00000> beside|instead", line_no,
+        snprintf(why, whyn, "behaviour.txt line %d: %s <id> <clone slot 86000000-87F00000 or 89F00000-8BE00000> beside|instead", line_no,
                  shot ? "shot" : "enemy");
         return false;
       }
@@ -992,8 +992,10 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       ok = false;
     }
   }
-  // hod.grant_item's declared items: the Mod Loader's `items` data file (bh_game_api.h grants_config)
+  // hod.modify_item's declared items: the Mod Loader's `items` data file (bh_game_api.h grants_config)
   if (ok && !grants_config(lm->mod, why, whyn)) ok = false;
+  // assets.textures: the Mod Loader's texture sprite joins the mod's sprites (bh_texture.h; v0.52)
+  if (ok && !texture_config(lm->mod, why, whyn)) ok = false;
   // host characters: the `characters` data entry of each (slot order, native_off, move, commands), before any script
   if (ok && lm->mod.nchars && !char_config(lm->mod, why, whyn)) ok = false;
   // Lua: every script's text, then one load (the first script is the entry)

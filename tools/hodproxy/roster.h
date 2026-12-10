@@ -91,8 +91,18 @@ struct Live {
   int logged_stands, logged_not_ready;       // (RB on a seat another PC's player is on; a swap that can't run: a few)
   volatile LONG logged_bad;                  // (messages dropped: a few)
   volatile LONG64 logged_fallback[kSeats];   // (the seat version last logged by id_lookup: once per version)
+  // bounded waits (srwwait.h): what a timed-out site leaves for the next tick that gets lk
+  volatile LONG owe_dirty;                   // (a failed send whose dirty mark couldn't be set: set it then)
+  SRWLOCK pend_lk;                           // (a leaf: the pending copies only; taken after lk, or alone)
+  int npend;                                 // (received messages kept while lk was held too long: applied then)
+  uint32_t pend_from[4], pend_len[4];
+  uint8_t pend[4][kNetMax];
 };
 static Live* g;                // (heap; null: off)
+// g->lk is held across game calls (82223348, 825B5568). The per-frame and network sites wait for it at most kRosterMs
+// (srwwait.h) and skip that tick (or answer as the game would) on a timeout; the table build and the save sites still
+// wait unbounded: a missed pull or save write loses data, and they run with no game section held (FINDINGS.md §3).
+static srwwait::Wait g_wait = {"roster", srwwait::kRosterMs, 0};
 static volatile LONG g_reload; // (a save was loaded: reload_now on the game thread)
 static void reload_now(uint8_t* b);
 static bool g_loaded;
@@ -163,6 +173,7 @@ static bool load() {
       [](const char* t) { logf("%s", t); });
   Live* l = new Live();
   InitializeSRWLock(&l->lk);
+  InitializeSRWLock(&l->pend_lk);
   l->st = std::move(s);
   l->committed = save_of(l->st);
   l->have_requested = false;
@@ -436,6 +447,23 @@ static void net_bring(void* c, uint8_t* b, uint32_t screen) {
 // Character Select run)
 // (Its game calls run outside g->lk: the receive hook takes g->lk on whatever thread the game dispatches messages on,
 // maybe holding the game's own network locks.)
+// the messages net_received kept while lk was held too long, and a send's owed dirty mark (under g->lk)
+static void net_catch_up() {
+  if (InterlockedExchange(&g->owe_dirty, 0)) g->net.dirty = g->net.online;
+  int n;
+  uint32_t from[4], len[4];
+  uint8_t msg[4][kNetMax];
+  AcquireSRWLockExclusive(&g->pend_lk);   // (copied out: pend_lk stays a leaf)
+  n = g->npend;
+  memcpy(from, g->pend_from, sizeof from), memcpy(len, g->pend_len, sizeof len), memcpy(msg, g->pend, sizeof msg);
+  g->npend = 0;
+  ReleaseSRWLockExclusive(&g->pend_lk);
+  for (int i = 0; i < n; i++)
+    if (!net_receive(g->st, g->net, from[i], msg[i], len[i], GetTickCount64(), [](const char* t) { logf("%s", t); }) &&
+        InterlockedIncrement(&g->logged_bad) <= 5)
+      logf("roster: online: a message from member %u is not a roster message this proxy reads (%u bytes): dropped",
+           from[i], len[i]);
+}
 static void net_tick(void* c, uint8_t* b) {
   uint64_t now = GetTickCount64();
   if (now - g->asked_at >= kOnlineAskMs || !g->asked_at) {   // (asked_at, gd: this game thread only)
@@ -447,15 +475,16 @@ static void net_tick(void* c, uint8_t* b) {
     uint64_t args[1] = {obj}, members = 0;
     bool asked = !fn || hub::call(c, b, fn, args, 1, &members);   // (a call that couldn't be made: no change)
     members = fn ? members & 0xFFFFFFFF : 0;
-    AcquireSRWLockExclusive(&g->lk);
+    if (!srwwait::srw_for(&g->lk, false, g_wait, "the online check skipped (asked again in 500 ms)")) return;
     bool online = asked ? members > 1 : g->net.online;
     if (net_set_online(g->st, g->net, online))
       logf("roster: online: %s (%u members)", online ? "in a room: swaps are told to it" : "off line", (unsigned)members);
-    if (g->gd) net_set_stand(g->st, g->net, hubcore::rd8(b, g->gd + kGdCharId));
+    if (g->gd) net_set_stand(g->st, g->net, hubcore::rd8(b, g->gd + kGdCharId), now);
     ReleaseSRWLockExclusive(&g->lk);
   }
   uint8_t msg[kNetMax];
-  AcquireSRWLockExclusive(&g->lk);
+  if (!srwwait::srw_for(&g->lk, false, g_wait, "the send skipped this tick (still due)")) return;
+  net_catch_up();
   size_t n = net_due(g->net, now) ? net_encode(g->net, msg) : 0;
   if (n) net_sent(g->net, now);   // (now, with the bytes: a change the receive hook makes after this stays due)
   ReleaseSRWLockExclusive(&g->lk);
@@ -464,7 +493,11 @@ static void net_tick(void* c, uint8_t* b) {
   for (size_t i = 0; buf && i < n; i++) hubcore::wr8(b, buf + (uint32_t)i, msg[i]);
   uint64_t args[4] = {kNetType, buf, n, ~0ull};
   if (buf && hub::call(c, b, kFnNetSend, args, 4, nullptr)) return;
-  AcquireSRWLockExclusive(&g->lk);   // (not sent: no guest memory yet, or the call failed: the next tick tries again)
+  // (not sent: no guest memory yet, or the call failed: the next tick tries again)
+  if (!srwwait::srw_for(&g->lk, false, g_wait, "a failed send marked for the next tick")) {
+    InterlockedExchange(&g->owe_dirty, 1);
+    return;
+  }
   g->net.dirty = g->net.online;
   ReleaseSRWLockExclusive(&g->lk);
 }
@@ -491,7 +524,7 @@ static void id_lookup(const hub::Next& next, void* c, uint8_t* b) {
   bool site = false;
   for (uint32_t s : kFallbackSites) site = site || s == lr;
   if (!g || !site || si < 0 || si >= kSeats) return next(c, b);
-  AcquireSRWLockShared(&g->lk);
+  if (!srwwait::srw_for(&g->lk, true, g_wait, "the id looked up as the game does (no fallback this call)")) return next(c, b);
   // (this PC's own player's seat as GameData says now, not the 500 ms copy in n.stand: never Axe Armor for it)
   bool own = g->gd && hubcore::rd8(b, g->gd + kGdCharId) == (uint8_t)(kFirstSeat + si);
   bool fb = !own && net_fallback(g->st, g->net, si);
@@ -516,7 +549,19 @@ static void net_received(const hub::Next& next, void* c, uint8_t* b) {
   }
   uint8_t msg[kNetMax];
   for (uint32_t i = 0; i < len; i++) msg[i] = hubcore::rd8(b, data + i);
-  AcquireSRWLockExclusive(&g->lk);
+  if (!srwwait::srw_for(&g->lk, false, g_wait, "the message kept for the next tick")) {
+    AcquireSRWLockExclusive(&g->pend_lk);   // (a leaf: copies only)
+    bool kept = g->npend < 4;
+    if (kept) {
+      int i = g->npend++;
+      g->pend_from[i] = sender, g->pend_len[i] = len;
+      memcpy(g->pend[i], msg, len);
+    }
+    ReleaseSRWLockExclusive(&g->pend_lk);
+    if (!kept && InterlockedIncrement(&g->logged_bad) <= 5)
+      logf("roster: online: a message from member %u dropped: 4 are already kept for the next tick", sender);
+    return;
+  }
   bool ok = net_receive(g->st, g->net, sender, msg, len, GetTickCount64(), [](const char* t) { logf("%s", t); });
   ReleaseSRWLockExclusive(&g->lk);
   if (!ok && InterlockedIncrement(&g->logged_bad) <= 5)
@@ -528,8 +573,8 @@ static void net_received(const hub::Next& next, void* c, uint8_t* b) {
 // come in now (this PC's player's seat as GameData says at the start)
 static void stage_enter(void* c, uint8_t* b) {
   if (!g) return;
-  AcquireSRWLockExclusive(&g->lk);
-  if (g->gd) net_set_stand(g->st, g->net, hubcore::rd8(b, g->gd + kGdCharId));
+  if (!srwwait::srw_for(&g->lk, false, g_wait, "the room's holders not brought in at this stage start")) return;
+  if (g->gd) net_set_stand(g->st, g->net, hubcore::rd8(b, g->gd + kGdCharId), GetTickCount64());
   net_bring(c, b, 0);
   ReleaseSRWLockExclusive(&g->lk);
 }
@@ -538,21 +583,21 @@ static void stage_enter(void* c, uint8_t* b) {
 static void select_run(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t screen = (uint32_t)reg(c, 3);
   uint64_t gd = 0;
-  if (g && g_reload) {
-    AcquireSRWLockExclusive(&g->lk);
+  if (g && g_reload && srwwait::srw_for(&g->lk, false, g_wait, "the save's reload left for the next run (still owed)")) {
     reload_now(b);
     ReleaseSRWLockExclusive(&g->lk);
   }
   if (g) {
     net_tick(c, b);
-    AcquireSRWLockExclusive(&g->lk);
-    net_bring(c, b, screen);
-    ReleaseSRWLockExclusive(&g->lk);
+    if (srwwait::srw_for(&g->lk, false, g_wait, "the room's holders brought in next run")) {
+      net_bring(c, b, screen);
+      ReleaseSRWLockExclusive(&g->lk);
+    }
   }
   if (g && hub::call(c, b, kFnGameData, nullptr, 0, &gd) && gd) {
     uint64_t args[2] = {kSwapButton, hubcore::rd(b, (uint32_t)gd + 4)}, pressed = 0;
-    if (hub::call(c, b, kFnPressed, args, 2, &pressed) && (uint32_t)pressed) {
-      AcquireSRWLockExclusive(&g->lk);
+    if (hub::call(c, b, kFnPressed, args, 2, &pressed) && (uint32_t)pressed &&
+        srwwait::srw_for(&g->lk, false, g_wait, "this swap press ignored (press again)")) {
       uint32_t row = 0;
       int si = cursor_seat(b, screen, &row);
       if (si >= 0) swap_seat(c, b, screen, si);

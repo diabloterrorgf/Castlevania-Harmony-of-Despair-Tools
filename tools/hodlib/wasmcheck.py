@@ -48,7 +48,7 @@ HOD_IMPORTS = {
     "debug_watch": "i(*i*i)",
     "debug_record": "i(i*ii)",
     "debug_fields": "i(i*i)", "debug_hooks": "i(*i*i)", "debug_stats": "i(*i)", "debug_mark": "i(*i)",
-    "debug_measure": "F(*i)", "debug_net": "i(i)",
+    "debug_measure": "F(*i)", "debug_net": "i(i)", "cpu_ms": "F()",
     "on": "i(*iii)", "deferred": "i(i)", "claim_skill": "i(iiiFii)", "damage_rule": "i(iiiiFiFi)",
     "attack_rule": "i(iiiFi)", "modifier": "i(iiiFFFi)", "set_modifier": "i(iFF)", "modifier_limits": "i(iFF)", "drain_hp": "i(iF)", "clear_enemy_shots": "i(iiii)", "hurt_self": "i(iFii)", "withdraw": "i(i)",
     "rule_uses": "i(i)", "body_override": "i(iii*i)", "body_override_palette": "i(iii*i*i)",
@@ -58,7 +58,7 @@ HOD_IMPORTS = {
     "damage_rule_ex": "i(iiiiFiFiiF)", "draw_layer": "i(iiFFFFFFiiFi)", "draw_quads_layer": "i(ii*iiFi)",
     "get_num": "F(i*i)", "heal": "i(iF)",
     "add_mastery": "i(iiii)", "equip": "i(iii)", "skill_power": "F(iiii)", "sprite": "i(*i)", "sprite_ready": "i(i)",
-    "frame_rect": "i(ii*)", "draw": "i(iiFFFFFFii)", "draw_quads": "i(ii*ii)", "players": "i(*i)",
+    "frame_rect": "i(ii*)", "draw": "i(iiFFFFFFii)", "draw_quads": "i(ii*ii)", "texture": "i(*i*)", "players": "i(*i)",
     "spend_mp": "i(iF)", "restore_mp": "i(iF)", "floor_push": "F(FF)", "wall": "i(FF)", "stage_size": "i(*)", "camera": "i(*)",
     "bytes_len": "i(*i)", "bytes_read": "i(*ii*i)", "sound": "i(*iFF)", "sound_bank": "i(*i*i)", "music": "i(*i)", "music_now": "i(*i)", "voice_language": "i(*ii)", "stage": "i(*i)",
     # v0.45 small calls (bh_sound.h, bh_game_api.h): sound handles, the live objects of a kind, a run-time shot preload
@@ -80,7 +80,7 @@ HOD_IMPORTS = {
     "item_name": "i(ii)",
     "item_name_text": "i(i*i)",
     "menu_value": "i(*iiii)",
-    "grant_item": "i(iiii)",   # (hod.grant_item: kind -1 and the item id, or a kind and index; change -9..9)
+    "modify_item": "i(iiii)",   # (hod.modify_item: kind -1 and the item id, or a kind and index; change -9..9)
     "menu_draw": "i(i*iiiFFiiFFFFiF)",
     "menu_draw_clear": "i(i)",
     "menu_palette": "i(ii*i)",
@@ -96,7 +96,7 @@ HOD_IMPORTS = {
     "solid_box_shape": "i(iFFFFii)",   # (the same with a shape: 0 full, 1 bottom half)
     # Lua/WASM parity (bh_debugview.h, bh_game_api.h): the debug view and the ceiling push-out
     "ceiling_push": "F(FF)", "key": "i(*i)", "collision_boxes": "i(*i)", "cells": "i(FFFF*i*)",
-    "cell_runs": "i(FFFF**i)", "cell_mask": "i(FF*)",
+    "cell_runs": "i(FFFF**i)", "cell_mask": "i(FF*)", "ray_cell": "i(FFFF*i*)",   # (v0.56)
     # parity stages 2 and 3 (bh_character_api.h, bh_game_api.h): host-character calls, the mod's own enemies and shots
     "set": "i(i*iF)", "character": "i(i*i)", "grounded": "i(i)", "native_off": "i(i*ii)", "motion_map": "i(i*i)",
     "mute_native_voice": "i(ii)", "enemy_move": "i(iFF)", "enemy_path": "i(iFi*)", "enemy_kill": "i(i)", "enemy_boss_start": "i(i)",
@@ -113,7 +113,8 @@ HOD_IMPORTS = {
     "store_clear": "i()", "store_version": "i()", "store_set_version": "i(i)", "store_status": "i()",
     "store_flush": "i()", "store_size": "i(*)", "store_writable": "i()",
     # host characters (spec v0.23 C; bh_character_api.h)
-    "hod_state": "i(*iiiii)", "set_state": "i(i*ii)", "play_motion": "i(i*i)", "facing": "i(ii)", "is_replay": "i()",
+    "hod_state": "i(*iiiii)", "set_state": "i(i*ii)", "play_motion": "i(i*i)", "facing": "i(ii)", "is_replay": "i()", "mirror": "i(iii)", "mirrored": "i(i*)", "stream": "i(ii)", "streamed": "i(i*)",
+    "reset_attack": "i(i)",   # (v0.61)
     # Lua/WASM parity 2c and 2d (bh_draw_api.h, bh_api.h): hod.draw's pivot_x / pivot_y; hod.on's miss=
     "draw_pivot": "i(iiFFFFFFiiFii*iii)", "on_miss": "i(*iiii)",
 }

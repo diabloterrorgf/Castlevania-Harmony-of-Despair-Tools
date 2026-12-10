@@ -70,7 +70,7 @@ static uint8_t* B;
 constexpr uint32_t IMG = 0x835A0000, ENT = 0x10000000, CTRL = 0x10001000, BODY = 0x10002000, JUMP = 0x10003000,
                    INP = 0x10004000, OBJ37 = 0x10005000, OBJ23 = 0x10005200, HEAP = 0x10100000, GHEAP = 0x10200000, FN_ALLOC = 0x82000010,
                    TH_ENTER = 0x82100000, TH_UPDATE = 0x82100008, TH_EXIT = 0x82100010, TH_CMD = 0x82100018,
-                   TH_SET = 0x82100020;
+                   TH_SET = 0x82100020, TH_VOICE = 0x82100028, CUE_DAM = IMG + 0x1C68;
 static void put(uint32_t a, uint32_t v) { st32(B, a, v); }
 static uint32_t get(uint32_t a) { return ld32(B, a); }
 static void putf(uint32_t a, float f) {
@@ -125,6 +125,8 @@ static bool fake_call(void*, uint8_t* b, uint32_t fn, const uint64_t* args, int 
     put(ctrl + 584, (uint32_t)args[1]), b[ctrl + 7] = 1, b[ctrl + 8] = 1, putf(ctrl + 12, 1.0f), put(o + 28, (uint32_t)args[2]);
   } else if (fn == IMG + 0x14638) {   // (the stock martial query: art -1, type 9)
     put((uint32_t)args[2], 9), put((uint32_t)args[3], 0xFFFFFFFF);
+  } else if (fn == IMG + 0x11378) {   // (the stock voice cue: indexes 6-11 name VX_CIM_DAM, others none)
+    ret = args[1] >= 6 && args[1] <= 11 ? CUE_DAM : 0;
   }
   if (r3) *r3 = ret;
   (void)b;
@@ -343,6 +345,48 @@ static void test_base_template_tu2() {
 static void test_base_template_tu2() { printf("SKIP base_template TU2: out\\test_tu2_words.h missing\n"); }
 #endif
 
+// attack_speed's "attacking" test (features.h behaviour_attacking, extracted; B-proxy-attack-speed-state53): the attack
+// kind ctrl+608 0-5 or the busy byte ctrl+597, or the state is the player's template's X / Y action state (53, the co-op
+// skeleton form's throw, where ctrl+608 stays 6). A base Simon module (the image copied to IMG2 without the seat patch,
+// id 10), the seat-13 clone once charhost checked it, a module no template matches
+#include "out/charhost_extract.inc"
+static void test_attacking_state53() {
+  bool all53 = true;
+  for (int i = 0; i < charhost::kNumTemplates; i++) all53 = all53 && charhost::action_state(charhost::kTemplates[i]) == 53;
+  CHECK(all53, "every template's action state (native_off action_53's redirect source) is 53");
+  const uint32_t IMG2 = 0x83700000, C1 = 0x10040000, C2 = 0x10041000, C3 = 0x10042000;
+  commit(IMG2, 0x80000), commit(C1, 0x3000);
+  memcpy(B + IMG2, B + IMG, 0x80000);
+  put(IMG2 + 0x11150, 0x3860000A);   // (entry 144: li r3,10, base Simon; the copied vtable's words still point at IMG)
+  put(IMG2 + 0x28E8 + 144 * 4, IMG2 + 0x11150);
+  put(C1, IMG2 + 0x28E8), put(C2, IMG + 0x28E8), put(C3, 0x10043000);   // (C3: a vtable in no template's module)
+  auto at = [](uint32_t c, uint32_t st, uint32_t kind, uint8_t busy) {
+    put(c + 572, st), put(c + 608, kind), B[c + 597] = busy;
+  };
+  at(C1, 53, 6, 0);
+  CHECK(chg::character_id(B, C1) == 10 && behaviour_attacking(B, C1), "base Simon in state 53 (ctrl+608 6): attacking");
+  at(C1, 52, 6, 0);
+  CHECK(!behaviour_attacking(B, C1), "base Simon in state 52, no attack kind: not attacking");
+  at(C1, 1, 6, 0);
+  CHECK(!behaviour_attacking(B, C1), "idle: not attacking");
+  at(C1, 23, 2, 0);
+  CHECK(behaviour_attacking(B, C1), "attack kind 2: attacking (as before)");
+  at(C1, 1, 6, 1);
+  CHECK(behaviour_attacking(B, C1), "the busy byte: attacking (as before)");
+  at(C3, 53, 6, 0);
+  CHECK(!behaviour_attacking(B, C3), "a module no template matches, state 53: not attacking");
+  CHECK(!behaviour_attacking(B, 0) && !behaviour_attacking(B, 0x7FFF0000), "no ctrl, unreadable ctrl: not attacking");
+  // the seat-13 host clone: only once charhost checked it
+  world(true);
+  load("smoke");
+  CHECK(before() == 13 && chg::g_seat[1].ok, "seat 13's clone checked");
+  at(C2, 53, 6, 0);
+  CHECK(behaviour_attacking(B, C2), "the seat-13 clone in state 53: attacking");
+  chg::g_seat[1].ok = false;
+  CHECK(!behaviour_attacking(B, C2), "a seat clone that did not pass charhost's check: not attacking in state 53");
+  chg::g_seat[1].ok = true;
+}
+
 static void test_fail_closed() {
   world(true);
   uint32_t a = IMG + 0x1C760 + 8, keep = get(a);
@@ -406,6 +450,79 @@ static void test_commands_native_off() {
   CHECK(first != std::string::npos && g_logtext.find("scripts stopped", first + 1) == std::string::npos, "CH-2: once");
 }
 
+// T-api-script-only-states: Simon's own command (his weapon skill: init's ctrl+332/336/340 = rva 0x2644 / 0x2648, 1;
+// the image's table word 0x2648 = 37) starts state 37, a script slot. With no `commands` answer the martial query
+// thunk is installed anyway and answers "no command" (type 0, art -1) for it; a mod's answer still wins; the mod
+// fallen: still none (the slot's object is the engine's)
+static void test_native_command_into_slot() {
+  world(true);
+  put(IMG + 0x28E8 + 268 * 4, IMG + 0x14638);   // (the clone's word back to stock: an earlier test installed the thunk)
+  put(CTRL + 332, IMG + 0x2644), put(CTRL + 336, IMG + 0x2648), put(CTRL + 340, 1);
+  CHECK(get(IMG + 0x2648) == 37, "the image: Simon's command table holds state 37");
+  std::string d = g_root + "\\behaviour\\gun";
+  CreateDirectoryA(d.c_str(), nullptr);
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ndata characters\ncharacter gun 13 simon\n");
+  write_text(d + "\\main.lua", "hod.state{id = \"slide\"}\n");
+  write_text(d + "\\characters.json", "{\"gun\": {\"host\": \"simon\", \"states\": [\"slide\"]}}");
+  load("gun");
+  CHECK(has("behaviour: 1 of 1 mods loaded"), "gun loads");
+  CHECK(before() == 13, "gun: a host player");
+  CHECK(get(IMG + 0x28E8 + 268 * 4) == TH_CMD, "no commands, but a native command into a slot: the thunk is installed");
+  uint64_t ctx[64] = {};
+  reg(ctx, 3) = CTRL, reg(ctx, 4) = 0, reg(ctx, 5) = 0x10006000, reg(ctx, 6) = 0x10006004;
+  put(0x10006000, 9), put(0x10006004, 5);
+  g_calls.clear();
+  g_logtext.clear();
+  charhost_thunk_command(ctx, B);
+  CHECK(!count_calls(IMG + 0x14638) && get(0x10006000) == 0 && get(0x10006004) == 0xFFFFFFFF,
+        "command 0 (-> 37, a slot): no command (type 0, art -1), the stock query not called");
+  CHECK(has("seat 13: the host's command 0 would start state 37, a script slot: no command"), "the refusal's line");
+  g_logtext.clear();
+  charhost_thunk_command(ctx, B);
+  CHECK(!has("would start state"), "the line once");
+  reg(ctx, 4) = 1;
+  g_calls.clear();
+  charhost_thunk_command(ctx, B);
+  CHECK(count_calls(IMG + 0x14638) == 1 && get(0x10006000) == 9, "command 1 (past ctrl+340): the stock answer");
+  put(IMG + 0x2648, 36);   // (a command into a native state: the stock answer)
+  reg(ctx, 4) = 0;
+  g_calls.clear();
+  charhost_thunk_command(ctx, B);
+  CHECK(count_calls(IMG + 0x14638) == 1 && get(0x10006000) == 9, "a command into native state 36: the stock answer");
+  put(IMG + 0x2648, 37);
+  // the mod fallen (CH-2): the slot's object is still the engine's, so the command stays off
+  bh::g_mods[0]->mod.off.store(true);
+  g_calls.clear();
+  charhost_thunk_command(ctx, B);
+  CHECK(!count_calls(IMG + 0x14638) && get(0x10006000) == 0, "the mod fallen: still no command into the slot");
+  // a mod that answers the command (the Nathan proof's form: commands.json) keeps it: its answer, as before
+  put(IMG + 0x28E8 + 268 * 4, IMG + 0x14638);
+  std::string h = g_root + "\\behaviour\\hero2";
+  CreateDirectoryA(h.c_str(), nullptr);
+  write_text(h + "\\behaviour.txt", "api 1\nlua main\ndata characters\ndata cmds\ncharacter hero2 13 simon\n");
+  write_text(h + "\\main.lua", "hod.state{id = \"tackle\"}\n");
+  write_text(h + "\\characters.json", "{\"hero2\": {\"host\": \"simon\", \"states\": [\"tackle\"], \"commands\": \"cmds\"}}");
+  write_text(h + "\\cmds.json", "{\"martial_query\": [{\"command\": 0, \"art\": 11, \"type\": 10}]}");
+  world(true);
+  put(CTRL + 332, IMG + 0x2644), put(CTRL + 336, IMG + 0x2648), put(CTRL + 340, 1);
+  load("hero2");
+  CHECK(before() == 13 && get(IMG + 0x28E8 + 268 * 4) == TH_CMD, "hero2: the thunk");
+  charhost_thunk_command(ctx, B);
+  CHECK(get(0x10006000) == 10 && get(0x10006004) == 11, "hero2: command 0 answers type 10, art 11 (the mod's)");
+  put(CTRL + 332, 0), put(CTRL + 336, 0), put(CTRL + 340, 0);
+}
+
+// The voice cue as the game calls it (ctrl entry 276, r3 ctrl, r4 index): the clone's word, whatever it holds
+static uint32_t voice_cue(uint32_t ctrl, uint32_t index) {
+  uint32_t w = get(IMG + 0x28E8 + 276 * 4);
+  uint64_t ctx[64] = {};
+  reg(ctx, 3) = ctrl, reg(ctx, 4) = index;
+  if (w == TH_VOICE) charhost_thunk_voice(ctx, B);
+  else if (w == IMG + 0x11378) reg(ctx, 3) = index >= 6 && index <= 11 ? CUE_DAM : 0;
+  else reg(ctx, 3) = 0xDEADBEEF;
+  return (uint32_t)reg(ctx, 3);
+}
+
 // Named motions (the player's table copy at entity+0x74, a state's motion at its enter) and the voice cue word
 static void test_motions_voice() {
   world(true);
@@ -426,10 +543,13 @@ static void test_motions_voice() {
   CHECK(get(ENT + 0x74 + 8 * 193) == 26 && get(ENT + 0x74 + 8 * 193 + 4) == 0, "tackle: id 193, anim 26, flags 0");
   CHECK(get(ENT + 0x74 + 8 * 191) == 28 && get(ENT + 0x74 + 8 * 191 + 4) == 2, "whip_spin remaps 191: anim 28, flags kept");
   CHECK(get(ENT + 0x74 + 8 * 192) == 0, "nothing else written");
-  CHECK(get(voice) == IMG + 0x19DA0, "mute_native_voice: the clone's voice word answers silent");
+  CHECK(get(voice) == TH_VOICE, "mute_native_voice: the clone's voice word points at the voice thunk");
+  g_calls.clear();
+  CHECK(voice_cue(CTRL, 6) == 0 && !count_calls(IMG + 0x11378), "one player, muted: no cue, the stock never asked");
   for (int i = 0; i < 60 * 2 + 5 && get(CTRL + 572) != 37; i++) frame();
   CHECK(get(CTRL + 572) == 37 && get(CTRL + 584) == 193, "entering tackle requests its motion (ctrl+584 = 193)");
   for (int i = 0; i < bh::g_nmods; i++) bh::g_mods[i]->mod.off.store(true);
+  CHECK(voice_cue(CTRL, 6) == CUE_DAM, "the mod off: the thunk gives the stock answer at once");
   before();
   CHECK(get(voice) == IMG + 0x11378, "the mod off: the voice word back to stock");
   CHECK(get(ENT + 0x74 + 8 * 193) == 26, "the mod off: the motions stay (CH-2)");
@@ -438,6 +558,11 @@ static void test_motions_voice() {
 
 // hod.motion_map (K7 C4 prep): word 0 of the player's own table copy for the map's ids from the same update; ids
 // that leave the map, a cleared map and a fallen mod give back the words they had
+static CharhostMotionMap* mmap_rec(uint32_t p) {
+  for (auto& r : g_mmap)
+    if (r.entity == p) return &r;
+  return nullptr;
+}
 static void test_motion_map() {
   world(true);
   std::string d = g_root + "\\behaviour\\mmap";
@@ -460,12 +585,12 @@ static void test_motion_map() {
   frame(false);   // (step 1: the map set inside before_update, held the same update)
   CHECK(w(187) == 31 && w(191) == 33 && get(ENT + 0x74 + 8 * 187 + 4) == 5, "motion_map: 187 -> 31, 191 -> 33, word 1 kept");
   frame(false);
-  CHECK(w(187) == 31 && w(191) == 33 && g_mmap[1].n == 2, "motion_map: held each update, two words remembered");
+  CHECK(w(187) == 31 && w(191) == 33 && mmap_rec(ENT) && mmap_rec(ENT)->n == 2, "motion_map: held each update, two words remembered");
   frame(false);   // (step 3: only 187, now 32)
   CHECK(w(187) == 32 && w(191) == 28, "motion_map: a new map; 191 back to the named remap's 28");
   frame(false);
   frame(false);   // (step 5: cleared)
-  CHECK(w(187) == 16 && w(191) == 28 && w(188) == 17 && g_mmap[1].n == 0, "motion_map(p): every word back");
+  CHECK(w(187) == 16 && w(191) == 28 && w(188) == 17 && !mmap_rec(ENT), "motion_map(p): every word back, the record free");
   frame(false);
   frame(false);   // (step 7: 188 -> 40)
   CHECK(w(188) == 40, "motion_map: mapped again");
@@ -474,9 +599,126 @@ static void test_motion_map() {
   CHECK(w(188) == 17 && w(187) == 16 && w(191) == 28, "the mod off: the words back");
   // a new player object for the seat: a new record, the old object's table untouched
   for (int i = 0; i < bh::g_nmods; i++) bh::g_mods[i]->mod.off.store(false);
-  g_mmap[1] = {ENT + 0x10, 268, 1, {187}, {99}};
+  g_mmap[0] = {ENT + 0x10, 268, 1, {187}, {99}, 0};
   frame(false);
   CHECK(w(187) == 16, "a record of another object is never given back into this one's table");
+}
+
+// B-proxy-motion-map-per-seat (2026-12-07): two players on one host character (this machine's player and a remote
+// copy, both seat 13), each with its own map and record: neither call reaches the other's table, a clear gives back
+// only that player's words, a new player object starts with no map, a fallen mod gives every player's words back
+static void test_motion_map_two_players() {
+  world(true);
+  constexpr uint32_t ENT2 = 0x10008000, CTRL2 = 0x10009000;
+  memset(B + ENT2, 0, 0x2000);
+  put(ENT2 + 8, 2), put(ENT2 + 0x924, CTRL2), put(ENT2 + 0x930, 0), put(ENT2 + 0x938, 1);
+  put(CTRL2, IMG + 0x28E8), put(CTRL2 + 556, 0), put(CTRL2 + 572, 1);
+  std::string d = g_root + "\\behaviour\\mmap2";
+  CreateDirectoryA(d.c_str(), nullptr);
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ncharacter nathan 13 simon\n");
+  write_text(d + "\\main.lua",
+             "n = {}\n"
+             "hod.on(\"before_update\", function(p)\n"
+             "  local k = p.is_local and 1 or 2\n"
+             "  n[k] = (n[k] or 0) + 1\n"
+             "  if k == 1 and n[k] == 1 then ok1 = hod.motion_map(p, {[187] = 31}) end\n"
+             "  if k == 2 and (n[k] == 1 or n[k] == 5) then ok2 = hod.motion_map(p, {[187] = 50, [188] = 51}) end\n"
+             "  if k == 1 and n[k] == 3 then hod.motion_map(p) end\n"
+             "end, {filter = {character = \"nathan\"}})\n");
+  for (uint32_t e : {ENT, ENT2}) put(e + 0x74 + 8 * 187, 16), put(e + 0x74 + 8 * 188, 17);
+  load("mmap2");
+  CHECK(has("behaviour: 1 of 1 mods loaded"), "mmap2 loads");
+  auto w = [](uint32_t e, int id) { return get(e + 0x74 + 8 * id); };
+  auto frame2 = [&]() {   // (the remote copy's update: its before_update, then the hold, as features.h)
+    {
+      bh::GameScope s(B, B);
+      bh::ev_before_update(1.0 / 60, ENT2, 1);
+    }
+    charhost_motion_map(B, ENT2, 13);
+  };
+  frame(false), frame2();
+  CHECK(w(ENT, 187) == 31 && w(ENT, 188) == 17 && w(ENT2, 187) == 50 && w(ENT2, 188) == 51,
+        "two players on one seat: each table gets its own player's map");
+  frame(false), frame2();
+  frame(false);   // (this machine's player clears its map: only its own words come back)
+  CHECK(w(ENT, 187) == 16 && w(ENT, 188) == 17 && w(ENT2, 187) == 50 && w(ENT2, 188) == 51 && !mmap_rec(ENT) &&
+            mmap_rec(ENT2) && mmap_rec(ENT2)->n == 2,
+        "a clear gives back only that player's words; the other's record keeps its two");
+  frame2(), frame(false);
+  CHECK(w(ENT, 187) == 16 && w(ENT2, 187) == 50, "held: no flip between the two players' tables");
+  {
+    int32_t id[16], an[16];
+    bh::GameScope s(B, B);
+    bh::char_spawn(ENT2, 1, 13);   // (a new player object at ENT2: no map until its script sends one)
+    CHECK(bh::char_motion_map(13, ENT2, id, an, 16) == 0, "a new player object starts with no map");
+  }
+  frame2();
+  CHECK(w(ENT2, 187) == 16 && w(ENT2, 188) == 17 && !mmap_rec(ENT2), "its old words given back, the record free");
+  frame2();   // (its fifth update: mapped again)
+  CHECK(w(ENT2, 187) == 50 && w(ENT2, 188) == 51 && w(ENT, 187) == 16, "the new object's own map");
+  for (int i = 0; i < bh::g_nmods; i++) bh::g_mods[i]->mod.off.store(true);
+  frame(false), frame2();
+  CHECK(w(ENT, 187) == 16 && w(ENT2, 187) == 16 && w(ENT2, 188) == 17 && !mmap_rec(ENT2), "the mod off: the words back");
+}
+
+// B-proxy-mute-voice-per-seat (2026-12-07): two players on one host character (this machine's player and a remote
+// copy, both seat 13, one clone vtable): the voice thunk answers per player object, so one player's mute never silences
+// the other; the word goes back to stock once neither is muted (a new player object starts unmuted)
+static void test_voice_two_players() {
+  world(true);
+  constexpr uint32_t ENT2 = 0x10008000, CTRL2 = 0x10009000;
+  memset(B + ENT2, 0, 0x2000);
+  put(ENT2 + 8, 2), put(ENT2 + 0x924, CTRL2), put(ENT2 + 0x930, 0), put(ENT2 + 0x938, 1);
+  put(CTRL2, IMG + 0x28E8), put(CTRL2 + 556, 0), put(CTRL2 + 572, 1);
+  std::string d = g_root + "\\behaviour\\voice2";
+  CreateDirectoryA(d.c_str(), nullptr);
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ncharacter nathan 13 simon\n");
+  write_text(d + "\\main.lua",
+             "n = {}\n"
+             "hod.on(\"before_update\", function(p)\n"
+             "  local k = p.is_local and 1 or 2\n"
+             "  n[k] = (n[k] or 0) + 1\n"
+             "  if k == 1 and n[k] == 1 then ok1 = hod.mute_native_voice(p, true) end\n"
+             "  if k == 1 and n[k] == 3 then hod.mute_native_voice(p, false) end\n"
+             "  if k == 2 and n[k] == 3 then ok2 = hod.mute_native_voice(p, true) end\n"
+             "end, {filter = {character = \"nathan\"}})\n");
+  const uint32_t voice = IMG + 0x28E8 + 276 * 4;
+  load("voice2");
+  CHECK(has("behaviour: 1 of 1 mods loaded"), "voice2 loads");
+  auto frame2 = [&]() {   // (the remote copy's update: its before_update)
+    bh::GameScope s(B, B);
+    bh::ev_before_update(1.0 / 60, ENT2, 1);
+  };
+  frame(false);   // (this machine's player: set up, then muted in its first before_update)
+  {
+    AcquireSRWLockExclusive(&chg::g_lk);   // (the remote copy's record, as its own first update makes it)
+    chg::HostPlayer* hp = chg::player_rec(B, ENT2, true);
+    hp->ctrl = CTRL2, hp->seat = 13, hp->index = 1, hp->spawned = true;
+    ReleaseSRWLockExclusive(&chg::g_lk);
+  }
+  frame2();
+  CHECK(bh::char_voice_muted(13, ENT) && !bh::char_voice_muted(13, ENT2), "one player muted, the other not");
+  frame(false), frame2();
+  CHECK(get(voice) == TH_VOICE, "a muted player on the seat: the word points at the voice thunk");
+  g_calls.clear();
+  CHECK(voice_cue(CTRL, 6) == 0 && !count_calls(IMG + 0x11378), "the muted player: no cue");
+  CHECK(voice_cue(CTRL2, 6) == CUE_DAM && count_calls(IMG + 0x11378) == 1 && g_calls.back().a[0] == CTRL2 &&
+            g_calls.back().a[1] == 6,
+        "the other player on the same seat: the stock answer (its ctrl, its index)");
+  CHECK(voice_cue(CTRL2, 40) == 0, "the other player: the stock's own none for an unnamed index");
+  frame(false), frame2();   // (this machine's player unmutes; the remote copy mutes)
+  CHECK(!bh::char_voice_muted(13, ENT) && bh::char_voice_muted(13, ENT2), "the switches swapped, each its own");
+  frame(false);
+  CHECK(get(voice) == TH_VOICE && voice_cue(CTRL, 6) == CUE_DAM && voice_cue(CTRL2, 6) == 0,
+        "now the remote copy is silent and this machine's player speaks");
+  {
+    bh::GameScope s(B, B);
+    bh::char_spawn(ENT2, 1, 13);   // (a new player object at ENT2: its native voice)
+  }
+  CHECK(!bh::char_voice_muted(13, ENT2) && !bh::char_voice_muted(13), "a new player object starts unmuted");
+  frame(false);
+  CHECK(get(voice) == IMG + 0x11378, "no player muted: the word back to stock");
+  put(voice, IMG + 0x11378);
 }
 
 // The motion end: vt[2] is also the game's motion-end call (ctrl entry 98, from the draw, while ctrl+4 is set): only
@@ -938,6 +1180,243 @@ static void test_record() {
   bh::g_game.call = nullptr;
 }
 
+// v0.59 `mirror`: the owner's hod.mirror goes out as a new state record; a remote copy runs the state's update and
+// exit as replays and reads the bytes with hod.mirrored
+static void test_mirror() {
+  world(true);
+  std::string d = g_root + "\\behaviour\\mir";
+  CreateDirectoryA(d.c_str(), nullptr);
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ndata motions\ncharacter r 13 simon\n");
+  write_text(d + "\\main.lua",
+             "local n = 0\n"
+             "hod.state{id = \"dash\", motion = \"dash\", mirror = true, enter = function(p, from) n = 0 return 7, 200 end,\n"
+             "  update = function(p, dt)\n"
+             "    if hod.is_replay() then\n"
+             "      local a, b = hod.mirrored(p)\n"
+             "      hod.log(\"info\", \"mupd \" .. tostring(a) .. \" \" .. tostring(b) .. \" set=\" .. tostring(hod.mirror(p, 1, 1)))\n"
+             "      return\n"
+             "    end\n"
+             "    n = n + 1\n"
+             "    if n == 1 then local a, b = hod.mirrored(p) hod.log(\"info\", \"own0 \" .. tostring(a) .. \" \" .. tostring(b)) end\n"
+             "    if n == 2 then hod.log(\"info\", \"set \" .. tostring(hod.mirror(p, 9))) end\n"
+             "    if n == 3 then local a, b = hod.mirrored(p) hod.log(\"info\", \"own \" .. tostring(a) .. \" \" .. tostring(b)) end\n"
+             "  end,\n"
+             "  exit = function(p, to) hod.log(\"info\", \"exit replay=\" .. tostring(hod.is_replay())) end,\n"
+             "  display = function(p, a, b) hod.log(\"info\", \"display \" .. tostring(a) .. \" \" .. tostring(b)) end}\n"
+             "hod.state{id = \"dash2\", mirror = true, update = function(p, dt) end,\n"
+             "  exit = function(p, to) hod.log(\"info\", \"exit2 replay=\" .. tostring(hod.is_replay())) end}\n"
+             "hod.on(\"character_spawn\", function(p) if p.is_local then\n"
+             "  hod.after(1, function() hod.set_state(p, \"dash\") end) end end)\n"
+             "hod.on(\"after_update\", function(p) if p.is_local and not hod.mirrored(p) then\n"
+             "  hod.log(\"info\", \"natset \" .. tostring(hod.mirror(p, 3, 3))) end end)\n");
+  write_text(d + "\\motions.json", "{\"dash\": {\"anim\": 26}}");
+  bh::g_game.call = &bridge_call;
+  g_spawn.clear();
+  load("mir");
+  CHECK(has("behaviour: 1 of 1 mods loaded"), "mir loads");
+  for (int i = 0; i < 60 * 2 + 5 && get(CTRL + 572) != 37; i++) frame();
+  CHECK(get(CTRL + 572) == 37 && g_spawn.size() == 1 && g_spawn[0].a[4] == 7 && g_spawn[0].a[5] == 200,
+        "the owner's enter: the record with enter's 7/200");
+  CHECK(has("natset false"), "mirror: refused outside a mirror state");
+  for (int i = 0; i < 4; i++) frame();
+  CHECK(has("own0 7 200"), "the owner's mirrored: enter's bytes");
+  CHECK(has("set true") && has("own 9 0"), "hod.mirror(p, 9): kept, b 0");
+  CHECK(g_spawn.size() == 2 && g_spawn[1].a[1] == g_spawn[0].a[1] && g_spawn[1].a[4] == 9 && g_spawn[1].a[5] == 0,
+        "the change goes out as a second record of the same slot");
+  for (int i = 0; i < 3; i++) frame();
+  CHECK(g_spawn.size() == 2, "nothing more while the bytes stay");
+  if (g_spawn.size() < 2) return;
+  SpawnEv e0 = g_spawn[0], e1 = g_spawn[1];
+  // a remote copy
+  world(false);
+  load("mir");
+  before();
+  frame();
+  g_logtext.clear();
+  g_spawn.clear();
+  to_state(37);   // (the update runs before the record: nothing mirrored yet)
+  CHECK(has("mupd nil nil set=false"), "the copy's update runs as a replay before its record: nil, mirror refused");
+  record(e0);
+  CHECK(has("display 7 200"), "the record: display(p, 7, 200)");
+  g_logtext.clear();
+  frame();
+  CHECK(has("mupd 7 200 set=false"), "the copy's update reads the enter record's bytes");
+  record(e1);
+  g_logtext.clear();
+  frame();
+  CHECK(has("mupd 9 0 set=false") && !has("display 9") && !has("display 7"),
+        "an in-state record: new bytes, display not run again (its replays log as event display)");
+  g_logtext.clear();
+  to_state(38);   // (straight into another script state: the enter thunk sees the change, not the after-update)
+  CHECK(has("exit replay=true") && g_logtext.find("exit replay") == g_logtext.rfind("exit replay"),
+        "script state to script state: the old mirror state's exit runs once as a replay");
+  g_logtext.clear();
+  to_state(1);
+  CHECK(has("exit2 replay=true") && !has("exit replay"), "then to a native state: the second state's exit, once");
+  g_logtext.clear();
+  to_state(37);
+  record(e0);
+  g_logtext.clear();
+  to_state(1);
+  CHECK(has("exit replay=true"), "the copy's exit runs once as a replay");
+  CHECK(g_spawn.empty(), "a remote copy sends nothing");
+  bh::g_game.call = nullptr;
+}
+
+// The mirror stream (v0.68, M3): a "stream" state sends the script's 16 bits every frame from its first hod.stream, a
+// "buttons" state the held buttons; a remote copy takes one record a frame (late and duplicate ones dropped, a burst
+// caught up, other slots' and forged ones refused) and runs the mod's input handlers as replays in a "buttons" state
+static void stream_rec(const SpawnEv& e) { charhost_stream_record(B, ENT, (uint32_t)e.a[1], (uint32_t)e.a[4], (uint32_t)e.a[5], e.f1); }
+static SpawnEv stream_mk(const SpawnEv& e, uint32_t seq, uint32_t word) {
+  SpawnEv r = e;
+  r.a[4] = seq & 0xFF, r.a[1] = word;
+  return r;
+}
+static std::vector<SpawnEv> streams_of(int mode) {
+  std::vector<SpawnEv> v;
+  for (const SpawnEv& e : g_spawn)
+    if (e.a[6] == 0 && e.a[7] == bh::kStreamTag && (int)((e.a[5] >> 4) & 3) == mode) v.push_back(e);
+  return v;
+}
+static void test_stream() {
+  world(true);
+  std::string d = g_root + "\\behaviour\\strm";
+  CreateDirectoryA(d.c_str(), nullptr);
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ndata motions\ncharacter r 13 simon\n");
+  write_text(d + "\\main.lua",
+             "local n = 0\n"
+             "hod.state{id = \"aim\", motion = \"dash\", mirror = \"stream\", enter = function(p, from) n = 0 end,\n"
+             "  update = function(p, dt)\n"
+             "    if hod.is_replay() then\n"
+             "      hod.log(\"info\", \"supd \" .. tostring(hod.streamed(p)) .. \" set=\" .. tostring(hod.stream(p, 1)))\n"
+             "      return\n"
+             "    end\n"
+             "    n = n + 1\n"
+             "    if n == 1 then hod.log(\"info\", \"own0 \" .. tostring(hod.streamed(p))) end\n"
+             "    if n >= 2 then hod.stream(p, 1000 + n) end\n"
+             "    if n == 3 then hod.log(\"info\", \"own \" .. tostring(hod.streamed(p))) end\n"
+             "    if n == 6 then hod.set_state(p, \"guard\") end\n"
+             "  end}\n"
+             "hod.state{id = \"guard\", mirror = \"buttons\", update = function(p, dt)\n"
+             "  local h, pr, rl = hod.streamed(p)\n"
+             "  hod.log(\"info\", \"gupd \" .. tostring(h) .. \" \" .. tostring(pr) .. \" \" .. tostring(rl) .. \" rep=\" ..\n"
+             "    tostring(hod.is_replay()) .. \" set=\" .. tostring(hod.stream(p, 5)))\n"
+             "end}\n"
+             "hod.on(\"character_spawn\", function(p) if p.is_local then\n"
+             "  hod.after(1, function() hod.set_state(p, \"aim\") end) end end)\n"
+             "hod.on(\"input\", function(p, held, pressed, released) if hod.is_replay() then\n"
+             "  hod.log(\"info\", \"rinput \" .. held .. \" \" .. pressed .. \" \" .. released) end end)\n");
+  write_text(d + "\\motions.json", "{\"dash\": {\"anim\": 26}}");
+  bh::g_game.call = &bridge_call;
+  g_spawn.clear();
+  load("strm");
+  CHECK(has("behaviour: 1 of 1 mods loaded"), "strm loads");
+  const uint32_t tag = bh::net_mod_tag(bh::g_mods[0]->mod), layout = bh::g_mods[0]->mod.chars[0].layout;
+  const double f1 = (double)((tag & 0x7FFF) | (layout & 0x1FF) << 15);
+  for (int i = 0; i < 60 * 2 + 5 && get(CTRL + 572) != 37; i++) frame();
+  CHECK(get(CTRL + 572) == 37, "the owner enters the stream state");
+  for (int i = 0; i < 8 && get(CTRL + 572) == 37; i++) frame();
+  std::vector<SpawnEv> s = streams_of(1);
+  CHECK(has("own0 nil"), "stream: hod.streamed nil before the state's first hod.stream (and no record)");
+  CHECK(has("own 1003"), "stream: the owner's hod.streamed is its last hod.stream");
+  bool ok = s.size() == 5;
+  for (size_t i = 0; ok && i < s.size(); i++)
+    ok = s[i].a[0] == ENT && s[i].a[1] == 1002 + i && s[i].a[2] == 11 && s[i].a[3] == 1 && s[i].a[5] == (0 | 1 << 4) &&
+         s[i].f1 == f1 && (i == 0 || s[i].a[4] == ((s[i - 1].a[4] + 1) & 0xFF));
+  CHECK(ok, "stream: one record a frame from the first hod.stream (1002..1006), slot 0 | stream, the tag, seq + 1");
+  CHECK(get(CTRL + 572) == 38, "the owner goes on to the buttons state");
+  g_logtext.clear();
+  bh::char_stream_input(ENT, 0x20);
+  frame();
+  bh::char_stream_input(ENT, 0x20);
+  frame();
+  bh::char_stream_input(ENT, 0);
+  frame();
+  std::vector<SpawnEv> g = streams_of(2);
+  CHECK(has("gupd 32 32 0 rep=false set=false") && has("gupd 32 0 0 rep=false") && has("gupd 0 0 32 rep=false"),
+        "buttons: the owner's hod.streamed is the held buttons and their edges; hod.stream refused");
+  CHECK(g.size() >= 3 && g[g.size() - 3].a[1] == 0x20 && g[g.size() - 2].a[1] == 0x20 && g.back().a[1] == 0 &&
+            g.back().a[5] == (1 | 2 << 4),
+        "buttons: a record a frame with the held buttons, slot 1 | buttons");
+  size_t before_n = g_spawn.size();
+  {   // (a second update in the same engine frame sends nothing)
+    bh::GameScope sc(B, B);
+    bh::char_state(ENT, 0, 13, 1, 38, 0, 1.0 / 60);
+  }
+  CHECK(g_spawn.size() == before_n, "at most one record an engine frame");
+  if (s.size() < 5 || g.size() < 3) return;
+  // a remote copy
+  world(false);
+  load("strm");
+  before();
+  frame();
+  g_logtext.clear();
+  g_spawn.clear();
+  to_state(37);
+  CHECK(has("supd nil set=false"), "copy: before any record nil; hod.stream refused (a replay)");
+  stream_rec(s[0]), stream_rec(s[1]);
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 1002 ") && !has("supd 1003"), "copy: one record a frame (the oldest first)");
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 1003 "), "copy: the next frame the next record");
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 1003 "), "copy: no record this frame: the last word stays");
+  stream_rec(s[1]);   // (a duplicate: dropped)
+  stream_rec(s[3]);   // (s[2] lost: a gap)
+  stream_rec(s[2]);   // (late: dropped)
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 1005 "), "copy: a duplicate and a late record dropped, a gap skipped");
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 1005 "), "copy: nothing left queued");
+  uint32_t q = (uint32_t)s[3].a[4];
+  for (uint32_t k = 1; k <= 6; k++) stream_rec(stream_mk(s[3], q + k, 2000 + k));   // (a burst of 6)
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 2005 "), "copy: a burst past 4 waiting catches up to the newest 2");
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 2006 "), "copy: then the newest");
+  q += 6;
+  SpawnEv forged = stream_mk(s[3], q + 1, 7777);
+  forged.a[5] = 0 | 2 << 4;   // (slot 0 is a "stream" state: a "buttons" record for it is refused)
+  stream_rec(forged);
+  forged = stream_mk(s[3], q + 2, 7778);
+  forged.f1 = f1 + 1;   // (another mod's tag)
+  stream_rec(forged);
+  stream_rec(stream_mk(g[0], q + 3, 0x40));   // (the buttons slot's record: kept, but not this state's)
+  g_logtext.clear();
+  frame();
+  CHECK(has("supd 2006 ") && !has("7777") && !has("7778") && !has("supd 64"),
+        "copy: a forged mode, another mod's tag and another slot's record never reach the state");
+  // the buttons state: the mod's input handlers as replays
+  g_logtext.clear();
+  to_state(38);
+  CHECK(has("gupd nil nil nil rep=true set=false") && !has("rinput"), "copy buttons: nil and no input replay before a record");
+  stream_rec(stream_mk(g[0], q + 4, 0x20));
+  g_logtext.clear();
+  frame();
+  CHECK(has("rinput 32 32 0") && has("gupd 32 32 0 rep=true set=false"),
+        "copy buttons: input(p, held, pressed, released) runs as a replay before the update, which reads the same");
+  stream_rec(stream_mk(g[0], q + 5, 0x20));
+  stream_rec(stream_mk(g[0], q + 6, 0));
+  g_logtext.clear();
+  frame();
+  CHECK(has("rinput 32 0 0"), "copy buttons: held on: no edge");
+  g_logtext.clear();
+  frame();
+  CHECK(has("rinput 0 0 32") && has("gupd 0 0 32 rep=true"), "copy buttons: let go: released");
+  g_logtext.clear();
+  frame();
+  CHECK(has("rinput 0 0 0"), "copy buttons: no record: the last held stays, no edges");
+  CHECK(streams_of(1).empty() && streams_of(2).empty(), "a remote copy sends no stream record");
+  bh::g_game.call = nullptr;
+}
+
 // The held record (Dana's request 7c): the owner sends (rule, held) on kind 11 / sub 1 with r9 0, a keep-alive every
 // 0.5 s, held 0 at the let-go; a remote copy refuses the release while a held record is fresh and lets go once it is
 // over 1 s old, at held 0, or never got one
@@ -1084,6 +1563,42 @@ static void test_held_record() {
   bh::g_game.call = nullptr;
 }
 
+// menu_column {as_character} (bh_character_api.h char_menu_column, bh_character.h char_menu_as): the entry's base,
+// per seat; refused shapes; off with the mod
+static void test_menu_column() {
+  world(true);
+  std::string d = g_root + "\\behaviour\\mcol";
+  CreateDirectoryA(d.c_str(), nullptr);
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ndata characters\ncharacter mc 13 simon\n");
+  write_text(d + "\\main.lua", "\n");
+  write_text(d + "\\characters.json", "{\"mc\": {\"host\": \"simon\", \"menu_column\": {\"as_character\": 1}}}");
+  load("mcol");
+  CHECK(has("behaviour: 1 of 1 mods loaded"), "menu_column: the mod loads");
+  CHECK(bh::char_menu_as(13) == 1 && bh::char_menu_as(14) == 0 && bh::char_menu_as(1) == 0 &&
+        bh::g_menucol_any.load(), "menu_column: seat 13 as Soma; other seats and base characters none");
+  bh::LoadedMod* m = nullptr;
+  CHECK(bh::char_of_seat(13, &m) && m, "menu_column: the seat's mod");
+  if (m) {
+    m->mod.off.store(true);
+    CHECK(bh::char_menu_as(13) == 0, "menu_column: the mod off: none");
+    m->mod.off.store(false);
+  }
+  const char* bad[] = {"{\"as_character\": 0}", "{\"as_character\": 12}", "{\"as_character\": 1.5}",
+                       "{\"as_character\": \"1\"}", "{}", "{\"as_character\": 1, \"x\": 1}", "1"};
+  for (const char* b : bad) {
+    write_text(d + "\\characters.json", std::string("{\"mc\": {\"host\": \"simon\", \"menu_column\": ") + b + "}}");
+    load("mcol");
+    CHECK(has("\"menu_column\" must be {\"as_character\": a base character's number 1-11}") &&
+          !has("1 of 1 mods loaded"), b);
+  }
+  write_text(d + "\\characters.json", "{\"mc\": {\"host\": \"simon\", \"menu_column\": {\"as_character\": 11}}}");
+  load("mcol");
+  CHECK(has("1 of 1 mods loaded") && bh::char_menu_as(13) == 11, "menu_column: base 11");
+  write_text(d + "\\characters.json", "{\"mc\": {\"host\": \"simon\"}}");
+  load("mcol");
+  CHECK(has("1 of 1 mods loaded") && bh::char_menu_as(13) == 0, "menu_column: a reload without the key: none");
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   B = (uint8_t*)VirtualAlloc(nullptr, 0x100000000ull, MEM_RESERVE, PAGE_NOACCESS);
@@ -1102,10 +1617,11 @@ int main() {
                                           {"behaviour", "char_update", &charhost_thunk_update},
                                           {"behaviour", "char_exit", &charhost_thunk_exit},
                                           {"behaviour", "char_command", &charhost_thunk_command},
-                                          {"behaviour", "char_setstate", &charhost_thunk_setstate}};
-  const uint32_t guests[] = {TH_ENTER, TH_UPDATE, TH_EXIT, TH_CMD, TH_SET};
-  for (int i = 0; i < 5; i++) hub::g_thunks[i].spec = &kSpecs[i], hub::g_thunks[i].guest = guests[i];
-  hub::g_nthunks = 5;
+                                          {"behaviour", "char_setstate", &charhost_thunk_setstate},
+                                          {"behaviour", "char_voice", &charhost_thunk_voice}};
+  const uint32_t guests[] = {TH_ENTER, TH_UPDATE, TH_EXIT, TH_CMD, TH_SET, TH_VOICE};
+  for (int i = 0; i < 6; i++) hub::g_thunks[i].spec = &kSpecs[i], hub::g_thunks[i].guest = guests[i];
+  hub::g_nthunks = 6;
   bh::thread_init();
   bh::clock_calibrate();
   bh::handles_init(bh::g_handles, 1u << 16);
@@ -1122,14 +1638,21 @@ int main() {
   CreateDirectoryA(g_root.c_str(), nullptr);
   test_setup_and_smoke();
   test_base_template_tu2();
+  test_attacking_state53();
   test_fail_closed();
   test_commands_native_off();
+  test_native_command_into_slot();
   test_motions_voice();
+  test_menu_column();
   test_motion_map();
+  test_motion_map_two_players();
+  test_voice_two_players();
   test_motion_end();
   test_held();
   test_hurt_react();
   test_record();
+  test_mirror();
+  test_stream();
   test_held_record();
   if (g_fail) printf("--- log\n%s", g_logtext.c_str());
   printf("%d passed, %d failed\n", g_pass, g_fail);

@@ -96,6 +96,17 @@ struct LuaMod {
   TimeGuard guard;
   uint64_t overrun_ms[kTimeOverrunsFatal];   // times of the last time stops (ring)
   int overrun_n;
+  // hod.last_stop / hod.clear_stop (spec v0.49): the latest survivable time stop, kept until clear_stop
+  // (calloc'd zero: none). Written and read only inside the mod's own entries (the mod lock).
+  struct {
+    bool set;
+    char handler[32];   // the outermost entry's label: its event, "timer", or the engine-called global's name
+    int nth;            // 1-based number among the mod's handlers of that event, 0 when not a hod.on handler
+    uint64_t at_ms;     // now_ms() at the stop
+    double cpu_ms;      // the stopped entry's own CPU
+    int count;          // survivable stops since the last clear
+    int recent;         // stops within the last 10 s at that stop (the 3rd fails the mod closed)
+  } last_stop;
   int64_t charged_total; // instructions charged in this start (stats)
   LuaLoadCtx load;       // the scripts while the mod loads (require)
   const char* call_name; // the global lm_call_global's trampoline looks up (read once, at the trampoline's start)
@@ -108,6 +119,7 @@ struct LuaMod {
   bool reg_open;         // hod.on allowed outside the load (during stage_start)
   bool net_reg;          // hod.net.on is registering (api_on reads and clears it first)
   uint8_t cur_event;     // the event whose handler runs (log lines), 0 none
+  bool replay;           // (v0.68) a remote copy's `input` replay runs (bh_character.h char_input_replay): is_replay
   int call_handler;      // the handler lm_emit's trampoline calls (an index into handlers)
   bool emit_failed;      // the last lm_emit_run had an entry that didn't end cleanly (a blocking event's miss)
   void* emit_ctx;        // lm_emit's EmitCtx for its trampoline (C memory: pushing it allocates nothing)
@@ -246,7 +258,7 @@ static int lm_panic(lua_State* L) {
   // Unreachable by design: every call that can raise runs inside lm_call (the unprotected-raise rule there). If it is
   // reached anyway, Lua calls abort() after this returns: there is no safe recovery, so the rule must hold.
   LuaMod* lm = lm_of(L);
-  if (lm) mod_log(*lm->mod, "Lua panic (unprotected error): the mod is turned off");
+  if (lm) mod_log_must(*lm->mod, "Lua panic (unprotected error): the mod is turned off");
   if (lm) lm->mod->off.store(true);
   return 0;   // (Lua aborts after this)
 }
@@ -527,7 +539,7 @@ static bool stack_headroom_ok() {
 }
 
 static void lm_fail_closed(LuaMod* lm, const char* why) {
-  if (!lm->mod->off.exchange(true)) mod_log(*lm->mod, "turned off for the rest of this start: %s", why);
+  if (!lm->mod->off.exchange(true)) mod_log_must(*lm->mod, "turned off for the rest of this start: %s", why);
 }
 
 // The instructions run since the count hook last fired (or was armed): the hook charges whole steps when it fires,
@@ -605,6 +617,7 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
     lm->fatal = false;
     lm->dropped = false;
     guard_start(lm->guard, cpu_ms);
+    lm->mod->entry_snd_n = 0, lm->mod->entry_snd_qpc = 0;   // (the game's sound calls: excluded, bh_sound.h SoundExcl)
     draws_entry_begin(*lm->mod);
     store_tx_begin(*lm->mod);   // (the entry's store changes: one transaction, v0.22 D)
   } else if (lm->pending_stop) {   // (an inherited stop: answer as declared, not counted, v0.17)
@@ -691,9 +704,9 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
   if (!outer) return lm->fatal ? ENTRY_FATAL : ENTRY_STOP_TIME;
   if (lm->fatal) {
     if (why == STOP_ERROR)
-      mod_log(*lm->mod, "%s", lm->last_error);
+      mod_log_must(*lm->mod, "%s", lm->last_error);
     else
-      mod_log(*lm->mod, "stopped: %s", stop_text(why));
+      mod_log_must(*lm->mod, "stopped: %s", stop_text(why));
     if (lm->tb_len > 1) mod_log(*lm->mod, "traceback:\n%s", lm->tb);
     lm_fail_closed(lm, why == STOP_ERROR ? "script error" : stop_text(why));
     return ENTRY_FATAL;
@@ -704,12 +717,77 @@ static EntryResult lm_call(LuaMod* lm, int nargs, int nresults, int64_t budget, 
   lm->mod->dstats.overruns++;   // (hod.debug.stats)
   int recent = 0;
   for (int i = 0; i < kTimeOverrunsFatal && i < lm->overrun_n; i++) recent += now - lm->overrun_ms[i] <= kTimeOverrunWindowMs;
-  mod_log(*lm->mod, "handler stopped by the CPU time guard (%d of %d within 10 s)", recent, kTimeOverrunsFatal);
+  // (Gunner feedback 2026-12-06: the line names the entry and where its time went; the game's sound calls are
+  //  excluded from the guard, so they are listed for information only)
+  mod_log_must(*lm->mod,
+               "handler stopped by the CPU time guard (%d of %d within 10 s): %s%s%.0d, script CPU %.1f ms, "
+               "game sound calls %u (%.1f ms, not counted)",
+               recent, kTimeOverrunsFatal, stat_label ? stat_label : "engine", stat_key == kStatNoKey ? "" : " #",
+               stat_key == kStatNoKey ? 0 : (int)(stat_key & 0xFF) + 1, stat_cpu, (unsigned)lm->mod->entry_snd_n,
+               qpc_to_ms(lm->mod->entry_snd_qpc));
+  {   // (hod.last_stop: the record the script's next entries read; a nested stop is the outer entry's, counted once)
+    auto& s = lm->last_stop;
+    s.set = true;
+    snprintf(s.handler, sizeof s.handler, "%s", stat_label ? stat_label : "engine");
+    s.nth = stat_key == kStatNoKey ? 0 : (int)(stat_key & 0xFF) + 1;
+    s.at_ms = now;
+    s.cpu_ms = stat_cpu;
+    s.count++;
+    s.recent = recent;
+  }
+  if (recent < kTimeOverrunsFatal) {   // (stops 1 and 2 on screen in debug mode: bh_debugdraw.h dd_stop_note, 5 s)
+    Mod& m = *lm->mod;
+    snprintf(m.stop_note, sizeof m.stop_note, "%s: stopped by the CPU time guard (%d of %d): %s%s%.0d, %.1f ms", m.id,
+             recent, kTimeOverrunsFatal, stat_label ? stat_label : "engine", stat_key == kStatNoKey ? "" : " #",
+             stat_key == kStatNoKey ? 0 : (int)(stat_key & 0xFF) + 1, stat_cpu);
+    m.stop_note_until = now + 5000;
+    m.stop_note_frame = 0xFFFFFFFFu;
+  }
   if (recent >= kTimeOverrunsFatal) {
     lm_fail_closed(lm, "CPU time guard, 3 times within 10 s");
     return ENTRY_FATAL;
   }
   return ENTRY_STOP_TIME;
+}
+
+// hod.last_stop() -> nil, or {why = "time", handler, nth, ago, cpu_ms, count, recent}: the latest survivable time stop,
+// kept until hod.clear_stop() (spec v0.49). Lua only: a WASM time stop fails the mod closed. Local to this
+// machine (the guard measures this machine's CPU).
+static int lm_api_last_stop(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  const auto& s = lm->last_stop;
+  lm_charge(L, 10 * kLogNodeCost);
+  if (!s.set) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_createtable(L, 0, 7);
+  lua_pushliteral(L, "time");
+  lua_setfield(L, -2, "why");
+  lua_pushstring(L, s.handler);
+  lua_setfield(L, -2, "handler");
+  if (s.nth > 0) {
+    lua_pushinteger(L, s.nth);
+    lua_setfield(L, -2, "nth");
+  }
+  lua_pushnumber(L, (double)(now_ms() - s.at_ms) / 1000.0);
+  lua_setfield(L, -2, "ago");
+  lua_pushnumber(L, s.cpu_ms);
+  lua_setfield(L, -2, "cpu_ms");
+  lua_pushinteger(L, s.count);
+  lua_setfield(L, -2, "count");
+  lua_pushinteger(L, s.recent);
+  lua_setfield(L, -2, "recent");
+  return 1;
+}
+
+// hod.clear_stop() -> bool: forgets the record (true when there was one); the 3-within-10-s count is unchanged
+static int lm_api_clear_stop(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  bool had = lm->last_stop.set;
+  memset(&lm->last_stop, 0, sizeof lm->last_stop);
+  lua_pushboolean(L, had);
+  return 1;
 }
 
 // --- scripts: load and require ----------------------------------------------------------------------------------------

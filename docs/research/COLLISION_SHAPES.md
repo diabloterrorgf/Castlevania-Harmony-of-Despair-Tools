@@ -56,9 +56,14 @@ the points inside it. Dry only (no water, hazard or slope variants in v1). Sourc
      - the four probes read cells through the port of the cell read, which returns the real byte;
      - the detoured cell read (everyone else: about 95 exe functions, enemy edge checks, items, shots, the water
        test) answers **per point** for codes 0x11-0x16 (never the raw code, so the hazard bit stays hidden): 0x00
-       outside the block's columns, 0x03 within a half's columns, 0x03 for ALL 16 rows within a top quarter's columns
-       (the player's walk reads cells at rows 8 and 15 of the cell, 82455F74, so a top quarter answering only in rows
-       0-7 was walked through; the trade-off: the 8 px under a floating top quarter read as solid to such callers),
+       outside the block's columns, 0x03 within a half's columns, 0x03 in rows 0-7 of a top quarter's columns and 0x00
+       in the open rows under it (any T column: from the row under its last body row), except to the player's walk
+       check (lr 82455F74), which gets 0x03 there too when its body's top row (r27 there) is at or above that last
+       body row (the walk samples rows from the body's top 16 px apart,
+       so a sample in rows 8-15 stands for the rows above it, and a top quarter answering only in rows 0-7 was walked
+       through; a body whose top is under the quarter reads air and walks on beneath it. Until 2026-12-08 every
+       caller got 0x03 there, so the 8 px under a floating top quarter read solid to enemies, items, shots and the
+       water test: B-editor-floating-quarter, fixed),
        0x33 (the stock bottom half) in rows 8-15 of a bottom quarter's columns and 0x00 above; the game's byte for
        every other code. Standing on a top quarter still uses its real top (the floor probe). (The first build answered 0x03 for
        the whole cell, and the player's own ground and step checks, which read cells this way, then stood on the top
@@ -151,8 +156,8 @@ jump), `tools/hodproxy/hodproxy.cpp` ("extended collision": the build check and 
   (The first build kept the extra rows inside the point's own cell, so a top quarter on the floor row was walked
   through: fixed 2026-11-22.) Every other caller of the cell read gets a stock stand-in for the point it asks
   about, never the raw code (so the hazard bit 0x04 of 0x14-0x16 never reaches them): 0x00 outside the part's
-  columns; in them 0x03 for halves and for a top quarter's whole column, 0x33 in a bottom quarter's rows 8..15 and
-  0x00 above it. (A top quarter answered as 0x23 in its rows only was walked through: the player's walk reads cells
+  columns; in them 0x03 for halves and for a top quarter's rows 0..7 (its rows 8..15: 0x00, and 0x03 only to the
+  walk check when its body reaches the quarter, §2 3), 0x33 in a bottom quarter's rows 8..15 and 0x00 above it. (A top quarter answered as 0x23 in its rows only was walked through: the player's walk reads cells
   at its feet rows, rows 8 and 15 of the floor-row cell, as the trace showed; the floor probe still gives standing
   on its top.) Changed 2026-11-22 after the in-game test: a fixed 0x03
   made the player's own ground and step checks (callers that classify the cell, e.g. sub_82454AA8 / sub_82456150)
@@ -255,8 +260,8 @@ along the floor. Fixed by the stand-in rule in §7.2.
 ### 7.3 What stays approximate
 
 Hazard kinds hurt where the stand-in says hazard (from the body's top down; below it, the quantised area: up to 4 px
-more or less than the body); a floating v2 body seen as T blocks the walk check from its top down to the cell's bottom
-(as v1's top quarter); water inside a column seen as T or F reads as the solid water code (as v1). The air above a
+more or less than the body); under a body seen as T, the open rows read the empty code to every caller but the walk check, which
+reads the T code there only while its body reaches the column's last body row (as v1's top quarter, §2 3; 2026-12-08); water inside a column seen as T or F reads as the solid water code (as v1). The air above a
 free top (at most 4 rows: tops at rows 1-4) is where one walk-check sample (16 px apart) can miss a floating solid
 body; the exact wall probes still see it (G4's extra point). Open rows between two runs of one column keep the
 quantised code (a gap of at most 8 rows inside one cell: no player fits there; a short enemy might read ground in it).

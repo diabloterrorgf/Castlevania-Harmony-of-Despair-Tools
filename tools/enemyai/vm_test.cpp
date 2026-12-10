@@ -47,7 +47,19 @@ struct TestHost : hodai::Host {
   void jump(double h) override { log(" jump %.3f", h); }
   void anim(int n) override { log(" anim %d", n); }
   void attack(int n) override { log(" attack %d", n); }
-  void shoot(const char* name, double speed, double angle) override { log(" shoot %s %.3f %.3f", name, speed, angle); }
+  void shoot(const char* name, double speed, double angle) override {
+    log(" shoot %s %.3f %.3f", name, speed, angle);
+    double ox = 0, oy = 0;   // (`from X, Y`, as the engines read it: vm_test.py checks it against enemyai.split_shot_key)
+    if (hodai::shot_from(name, ox, oy)) log(" from %.3f %.3f", ox, oy);
+    int t = 0, i = 0;   // (its +32, as the engines send it: vm_test.py checks it against enemyai.shot_arg; Ryukotsuki's
+    if (sscanf(name, "%d:%d", &t, &i) == 2) {   // fan by its direction, facing right on even frames, left on odd ones)
+      const double deg = hodai::shot_deg(frame % 2 ? -1 : 1, angle);
+      const unsigned a = hodai::shot_arg(t, i, name, deg, false), h = hodai::shot_arg(t, i, name, deg, true);
+      log(" arg %u", a);
+      if (h != a) log(" hard %u", h);
+    }
+    if (hodai::shot_at_target(name)) log(" at");   // (`from` X measured from the player's x)
+  }
   void spawn(const char* name, double dx, double dy) override { log(" spawn %s %.3f %.3f", name, dx, dy); }
   void say(const char* t) override { log(" say %s", t); }
   void attack_own(int n) override { log(" attack_own %d", n); }

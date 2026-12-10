@@ -295,3 +295,19 @@ than 32 MiB, the setup build of v0.6.0, v0.5.1.
   20 MB track needs 14.9 MB beyond the reference (fits at 32 MiB). A made-up hero voice of 2 MB adds 2.9 MB (6
   players), and 3 MB of level boss voices adds 3.0 MB. Checked in a Mod Loader page with that content added in its
   memory, also for a chapter installed from another computer (counted) and one the plan takes out (not counted).
+
+### 7.1 Can players pick `BGM_007` as stage music? (`T-soundmem-bgm007-stage-music`, decided 2026-12-07)
+
+- **Answer: yes.** The editor lists every installed `BGM_*` track for a stage (`server.py` `index["music"]`), and the
+  ones larger than the stock music room go into `index["music_big"]` with a note from `music.heap_note`. `BGM_007` is
+  6,641,664 bytes (3,243 pages of 0x800), above `STOCK_MUSIC` (5,138,432), so a level on it is told it needs the
+  Bigger sound memory game mod (`static/tests/musicpacks.js` checks that warning).
+- **Estimate:** the bank costs `round_up(6,641,664 + 0x18, 0x800)` = 6,643,712. The reference `MUSIC_KNOWN` costs
+  5,140,480, so a level on `BGM_007` counts **1,503,232 bytes (about 1.43 MiB)** of extra sound memory, as its own
+  music. With the stock 16 MiB heap it does not fit with a stage; `music.heap_needed` gives the smallest size the
+  game mod offers whose music room reaches 6,641,664 (a 16 + 1.43 MiB need, so the first offered size above 17).
+- **Decision: the music reference stays at `BGM_DLC01_05` (5,138,432); it is not raised to 6.6 MB.** Nothing shows
+  `BGM_007` ever plays with a stage loaded in the stock game (it may play only where no stage is loaded), so it is not
+  proof that 6.6 MB fits next to a stage. Raising the reference would stop warning about tracks that are not known to
+  work. Counting it as its own music (the current behaviour) is the safe reading. Idea closed; whether it really loads
+  with a stage on the bigger heap belongs to `C-soundmem-not-tried` (stage + boss music together), not to a new row.

@@ -102,6 +102,43 @@ state b:
     if time_in_state > 1:
         goto a
 """,
+    # shoot ... from X, Y (the key's "@X,Y"): both engines read the same offsets as the tools write
+    "shotfrom": """
+state a:
+    every 0.5:
+        shoot "fireball" from 6, -24
+        shoot "fireball" speed 1.118 / 60 angle 26.6 from 6, -24
+        shoot "bone" from -0.5, 512 speed 2
+        shoot "axe" angle -10 from 0, -(23)
+        shoot "axe"
+""",
+    # the request's +32 (hodai_vm.h shot_arg): the Decapiclops shot (0, 86) by the key's name, 1 or "dokugan bomb"'s 4
+    "shotarg": """
+state a:
+    every 0.5:
+        shoot "dokugan eye" speed 1 angle atan2(16 - dy(player), dx(player) - 10) from 10, 16
+        shoot "dokugan bomb" speed 40 / 60 angle -90 from 10, 16
+        shoot "dokugan bomb"
+""",
+    # Ryukotsuki's fan (11, 4) by its direction (hodai_vm.h shot_arg / shot_deg: both facings, angles past a turn, the
+    # Hard bytes) and his rock (0, 88): 2, `from` X from the player's x. (The VMs' atan2 may differ in its last bit:
+    # the .63 keeps those angles off whole degrees, where the byte is cut)
+    "ryukotsuki": """
+state a:
+    n = n + 1
+    t = atan2(dy(player) + 130, dx(player) + 50) + n * 37 - 399.63
+    shoot "ryukotsuki fan lead" speed 150 / 60 angle -t from -50, -130
+    shoot "ryukotsuki fan" speed 150 / 60 angle t - 180 from 50, -130
+    shoot "ryukotsuki fire" from 8, -16
+    wait 0.1
+    shoot "ryukotsuki fan" angle n * 7.3
+    shoot "ryukotsuki rock" from -240, -160
+    shoot "ryukotsuki rock"
+    wait 0.2
+    shoot "oxocutioner pillar" from 0, -160
+    shoot "oxocutioner soul" from 36, -16
+    wait 0.1
+""",
     "format2": """
 state a:
     n = n + 1
@@ -126,6 +163,34 @@ state a:
         harmless off
     if hard_mode + in_water + sees_player + frame_time > 0.5:
         t = t + 1
+""",
+    # own state N [, COLUMN] (EXT 48, then the compiler's wait while own_running, EXT 13): the test world's value 13
+    # goes 0 / non-0 by frame, so the wait ends on some frames and holds on others, in both VMs alike
+    "ownstate": """
+state a:
+    n = n + 1
+    own state 1
+    if n % 3 == 0:
+        own state 2, n % 9
+    every 0.2:
+        own state 4
+        k = k + own_running
+    if time_in_state > 2:
+        goto b
+state b:
+    own state 5
+    wait 0.1
+    goto a
+""",
+    # voice "VX_NAME" (EXT 49, the name's id in the game's sound table: VX_PROS_ATK 417, VX_ASH_WARAI 558)
+    "voice": """
+state a:
+    n = n + 1
+    if n % 4 == 0:
+        voice "VX_PROS_ATK"
+        sound 74
+    every 0.3:
+        voice "VX_ASH_WARAI"
 """,
 }
 
@@ -158,7 +223,17 @@ class TestHost:
     def jump(self, h): self.line += " jump %.3f" % h
     def anim(self, n): self.line += " anim %d" % int(n)
     def attack(self, n): self.line += " attack %d" % int(n)
-    def shoot(self, n, s, a): self.line += " shoot %s %.3f %.3f" % (n, s, a)
+    def shoot(self, n, s, a):
+        self.line += " shoot %s %.3f %.3f" % (n, s, a)
+        frm = ai.split_shot_key(n)[1]   # (as vm_test.cpp: the `from X, Y` the engines read)
+        if frm is not None:
+            self.line += " from %.3f %.3f" % frm
+        t, i, nm = ai.split_shot_key(n)[0].split(":", 2)   # (its +32, as vm_test.cpp: hodai_vm.h shot_arg)
+        deg = ai.shot_deg(-1 if self.frame % 2 else 1, a)
+        arg, hard = ai.shot_arg(int(t), int(i), nm, deg, False), ai.shot_arg(int(t), int(i), nm, deg, True)
+        self.line += " arg %d" % arg + (" hard %d" % hard if hard != arg else "")
+        if ai.shot_at_target(nm):
+            self.line += " at"
     def spawn(self, n, x, y): self.line += " spawn %s %.3f %.3f" % (n, x, y)
     def say(self, t): self.line += " say %s" % t
     def attack_own(self, n): self.line += " attack_own %d" % n

@@ -48,6 +48,10 @@ int main() {
   check(!modlines::parse_slot("0x85F00000", &v), "below the range");
   check(!modlines::parse_slot("0x88000000", &v), "above the range");
   check(!modlines::parse_slot("0x86080000", &v), "not on a slot boundary");
+  check(modlines::parse_slot("0x89F00000", &v) && v == 0x89F00000, "slot 32 (the second run's first)");
+  check(modlines::parse_slot("0x8BE00000", &v) && v == 0x8BE00000, "slot 63 (the last)");
+  check(!modlines::parse_slot("0x89E00000", &v) && !modlines::parse_slot("0x8BF00000", &v) &&
+        !modlines::parse_slot("0x89F80000", &v) && !modlines::parse_slot("0x89380000", &v), "around the second run");
   check(!modlines::parse_slot("86000000", &v) && !modlines::parse_slot("0x8600000", &v) && !modlines::parse_slot("0x8600000g", &v),
         "malformed");
 
@@ -99,14 +103,15 @@ int main() {
   logs.clear();
   {
     std::vector<Entry> in;
-    for (int i = 0; i < 34; i++) in.push_back(shot(("dllshot" + std::to_string(i)).c_str()));
+    for (int i = 0; i < modlines::kShotPool + 2; i++) in.push_back(shot(("dllshot" + std::to_string(i)).c_str()));
     in.push_back(enemy("dll_abcde"));
     auto out = modlines::resolve(in, lg);
     int shots = 0;
     for (auto& e : out) shots += e.shot;
     check(shots == modlines::kShotPool && out.size() == (size_t)modlines::kShotPool + 1 && logs.size() == 2 &&
               out.back().guest == "dll/enemy/dll_abcde.dll",
-          "pool: 32 shot modules, later ones refused, enemies not counted");
+          "pool: 64 shot modules, later ones refused, enemies not counted");
+    check(modlines::kShotPool == 64, "the pool is the 64 clone slots");
   }
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

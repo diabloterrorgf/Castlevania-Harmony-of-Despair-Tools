@@ -26,11 +26,9 @@ Dana's two original notes: `side-session-notes\local_b0e9c068-7024-4ac9-8554-656
 
 ## Still open
 
-- Request 2: the Defensive Gear page's card slot (proxy `menu_icons` hook, needs a game check).
-- Request 3: Nathan's hitboxes measured from the art (art builder + dss.lua).
-- Request 7: summon area (camera bounds or at least 640 x 360); Charm (Astarte) crash (waiting for Dana's log); online whip spin needs two machines.
-- Owed game checks: R9-5 (two machines), the EM items not yet PASS in game-test-results.md (EM2, EM6, EM9, EM10, EM12-EM14 passed), Chapter 6 art_keep before/after.
-- Request H's equipment-move answer is still unsent.
+- Tasks and ideas: `docs/start_here/TASKS.md` ## dana (requests 3 and 7, the Charm crash, request H's answer, the
+  dss mock). Checks (closed ids):  dana card slot and dana open checks in `docs/research/TEST_STATUS_INDEX.md` (R9-5,
+  the equipment-move items, Card Swap, Chapter 6 art_keep). To-do migration 2026-12-06.
 
 ## Dana's GitHub (CVHDmods)
 
@@ -56,4 +54,4 @@ Dana's two original notes: `side-session-notes\local_b0e9c068-7024-4ac9-8554-656
 - A `.hodmod` never carries .dll/.exe/.o/.aot.
 - Mods never write into the game install.
 - Game tests only with the user's OK, through the shared test lock.
-- Each change gets a Sonnet high review (2 clean rounds, at most 3) and private-index commits.
+- Each change gets a Sonnet high review (2 clean rounds, at most 3) and commits through `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4).

@@ -33,7 +33,7 @@ import threading
 import uuid
 import zipfile
 
-from hodlib import identity
+from hodlib import identity, titlepack
 
 FORMAT, FORMAT_VERSION = "hodlist", 1
 EXT = ".hodlist"
@@ -152,20 +152,27 @@ def folder_files(folder):
         for f in sorted(files):
             full = os.path.join(root, f)
             rel = os.path.relpath(full, folder).replace("\\", "/")
-            if rel in NOTES or rel.endswith(".header") or (own_enemies and customenemies.generated(rel)):
+            if rel in NOTES or rel == titlepack.SIDECAR or rel.endswith(".header") or                     (own_enemies and customenemies.generated(rel)):
                 continue
             out.append((rel, full))
     return out
 
 
+def _installed_sha(folder, rel, full):
+    """A package file's SHA-256 as installed: a definition whose title ids the Mod Loader moved to its titles package
+    (packages 64-99, hodlib/titlepack.py) is hashed with its own ids, as a pack made from the folder holds them."""
+    orig = titlepack.as_installed(folder, rel)
+    return file_sha256(full) if orig is None else hashlib.sha256(orig).hexdigest()
+
+
 def game_hash(folder):
     """The content hash of a chapter as installed (its package folder)."""
-    return entries_hash((rel, file_sha256(full)) for rel, full in folder_files(folder))
+    return entries_hash((rel, _installed_sha(folder, rel, full)) for rel, full in folder_files(folder))
 
 
 def repack_hash(folder, header):
     """The pack hash of a .hodchapter made from an installed package folder and its header."""
-    pairs = [("package/" + rel, file_sha256(full)) for rel, full in folder_files(folder)]
+    pairs = [("package/" + rel, _installed_sha(folder, rel, full)) for rel, full in folder_files(folder)]
     pairs.append(("package.header", file_sha256(header)))
     return entries_hash(pairs)
 

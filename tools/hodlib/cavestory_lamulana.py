@@ -8,7 +8,7 @@ The folder: the player picks the game's program (CaveStory+.exe, LaMulanaWin.exe
 (dumps.open_dump kind "png-game"). A path names a plain file under it with "/" ("data/MyChar/MyChar01.1.png"); there
 are no archives. There is no game code: a release is told by its files' sha256 (resources.py), as a PC-98 disk's.
 La-Mulana 2 (LaMulana2.exe) is a Unity game: its art is inside Unity asset files, which this reader does not open; the
-folder is refused with a message saying so.
+folder is refused with a message naming the source that reads it (pc-game, hodlib/pcgames.py, LAMULANA2-STEAM).
 
 The art:
   Cave Story+: 32-bit RGBA .png sheets. A name's ".0" before ".png" marks the 1x art (16-pixel cells, the original's
@@ -50,7 +50,7 @@ PATH_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}(/[A-Za-z0-9_.\-]{1,64}){0,15}\Z")
 ORIGINS = ("bottom-center", "center", "top-left")
 
 # (program, lower case -> the game and the name recipes use for it; La-Mulana 2 is named so its folder gets a clear
-# message: a Unity game, not read here)
+# message: a Unity game, read by a pc-game source)
 GAMES = {"cavestory+.exe": ("Cave Story+ (Steam)", "CSPLUS-STEAM"),
          "lamulanawin.exe": ("La-Mulana (Steam)", "LAMULANA-STEAM")}
 UNITY = {"lamulana2.exe": "La-Mulana 2"}
@@ -82,8 +82,8 @@ class Game:
         self.folder = os.path.dirname(os.path.abspath(exe))
         self.exe = os.path.basename(exe)
         low = self.exe.lower()
-        _need(low not in UNITY, "%s is a Unity game: its pictures are inside Unity asset files, which the Mod Loader "
-              "does not read yet" % UNITY.get(low, ""))
+        _need(low not in UNITY, "%s is a Unity game: its pictures are inside Unity asset files, which a pc-game "
+              "source reads (game LAMULANA2-STEAM), not this one" % UNITY.get(low, ""))
         _need(os.path.isdir(os.path.join(self.folder, "data")), "%s's folder has no data folder: not the install of a "
               "game this source reads (choose the .exe next to its data folder)" % self.exe)
         game = GAMES.get(low)

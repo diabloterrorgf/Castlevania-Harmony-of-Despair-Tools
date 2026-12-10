@@ -191,7 +191,7 @@ TEMPLATE_WORDS = {
     "dllshotSoulFCzombi": {"category": (SOUL_CATEGORY, 10, "li", 0), "soul_id": (SOUL_ID, 11, "li", 73),
                            "attack": (SOUL_ATTR, 8, "li", 0x42)},
 }
-SLOT_FIRST, SLOT_LAST, SLOT_SIZE = 0x86000000, 0x87F00000, 0x100000   # (clone slots: behaviourmod's, bh_enemies.h)
+SLOT_SIZE = enemyclone.SLOT_SIZE   # (clone slots: enemyclone.SLOTS, is_slot; bh_enemies.h)
 NAME_RE = re.compile(r"^(DLL_[A-Za-z0-9]{5}|dllshot[A-Za-z0-9]{1,24})\Z")
 TEXT_RE = re.compile(r"^[A-Za-z0-9_./{}\\:\-]{1,200}\Z")
 CLONE_KEYS = {"template", "name", "slot", "strings", "set", "what", "art"}
@@ -238,8 +238,8 @@ def clone_spec(params, what="module-clone"):
     slot = params.get("slot")
     if isinstance(slot, str) and re.fullmatch(r"0x[0-9A-Fa-f]{8}", slot):
         slot = int(slot, 16)
-    if isinstance(slot, bool) or not isinstance(slot, int) or not SLOT_FIRST <= slot <= SLOT_LAST or slot % SLOT_SIZE:
-        raise ModuleCloneError("%s: slot is a clone slot, 1 MB aligned, 0x%08X-0x%08X" % (what, SLOT_FIRST, SLOT_LAST))
+    if not enemyclone.is_slot(slot):
+        raise ModuleCloneError("%s: slot is a clone slot, %s" % (what, enemyclone.slot_text()))
     port = {n.lower(): n for n in MODULES}.get(name.lower())
     at = next((n for n, m in MODULES.items() if m["slot"] == slot), None)
     if (port or at) and not (port == at == name and MODULES[name]["template"] == t):

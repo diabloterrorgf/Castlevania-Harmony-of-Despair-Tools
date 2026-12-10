@@ -23,6 +23,7 @@ static uint64_t& reg(void* ctx, int n) { return ((uint64_t*)ctx)[n]; }
 static uint64_t g_now;
 static uint64_t fake_ticks() { return g_now; }
 #define GetTickCount64 fake_ticks
+#define HOD_TIE_NOW_US() (g_now * 1000)   // (bh_art.h's tie-break clock, microseconds)
 
 namespace hub {
 struct Next {   // (hubcore.h's collision handlers name it; not run here)
@@ -194,6 +195,36 @@ int main() {
   CHECK(count(gc::kFnLoadResource) == reqs + 2, "the same stage number: nothing more");
   gc::art_keep(a, nullptr, B, OWNER, 0.016f, 8);
   CHECK(count(gc::kFnLoadResource) == reqs + 3 && a.found_for == 0, "the next stage number: requested again");
+
+  // draw tie-break (T-api-draw-tiebreak): the Nth draw of one (list, depth) in a burst is N float steps above it
+  {
+    g_now += 100000;
+    float d0 = 5.0f;
+    float r0 = gc::draw_tiebreak(2, d0), r1 = gc::draw_tiebreak(2, d0), r2 = gc::draw_tiebreak(2, d0);
+    CHECK(r0 == d0 && r1 > r0 && r2 > r1, "tie-break: same list and depth: each draw above the one before");
+    CHECK(r1 == std::nextafterf(d0, 1e9f) && r2 == std::nextafterf(r1, 1e9f), "tie-break: one float step each");
+    CHECK(gc::draw_tiebreak(3, d0) == d0, "tie-break: another list starts again");
+    CHECK(gc::draw_tiebreak(2, 6.0f) == 6.0f, "tie-break: another depth starts again");
+    float last = r2;
+    for (int i = 0; i < 40; i++) {
+      float v = gc::draw_tiebreak(2, d0);
+      CHECK(v > last, "tie-break: 40 more stay in order");
+      last = v;
+    }
+    CHECK(last < 5.001f, "tie-break: 43 draws stay within 0.001 of the depth");
+    g_now += 20;
+    CHECK(gc::draw_tiebreak(2, d0) == d0, "tie-break: a gap of 20 ms ends the burst");
+    {   // a burst of draws whose clock steps 15 ms between two of them (a coarse timer): 8 ms is not reached, 15 ms is
+      g_now += 100;
+      float a0 = gc::draw_tiebreak(4, 7.0f), a1 = gc::draw_tiebreak(4, 7.0f);
+      CHECK(a1 > a0, "tie-break: two draws 0 ms apart ordered");
+    }
+    CHECK(gc::depth_steps(-1.0f, 3) == std::nextafterf(std::nextafterf(std::nextafterf(-1.0f, 0.f), 0.f), 0.f),
+          "steps: negative goes toward zero");
+    CHECK(gc::depth_steps(0.0f, 1) > 0.0f && gc::depth_steps(-0.0f, 2) > gc::depth_steps(-0.0f, 1), "steps: from zero");
+    CHECK(std::isnan(gc::draw_tiebreak(1, NAN)), "tie-break: NaN passes through");
+    CHECK(gc::depth_steps(3.4028235e38f, 5) == 3.4028235e38f, "steps: never into infinity");
+  }
 
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

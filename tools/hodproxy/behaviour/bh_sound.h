@@ -205,6 +205,60 @@ static bool sound_now(Mod& m, const char* cue, size_t n, double x, double y, uin
   return r == 1;
 }
 
+// The game's sound calls from a script (hod.sound, hod.stop_sound, hod.sound_playing, hod.music): their time is the
+// game's (the cue lookup in every loaded bank under the sound loader's mutex, then the game's play), not the script's,
+// so it is excluded from the CPU time guard as lock waits are (bh_timeguard.h: CPU and wall time). Gunner feedback
+// 2026-12-06: a cue start from a mod's own bank cost about 10 ms of the 20 ms, and two in one after_update stopped the
+// handler every time. The per-frame caps (16 cues, 4 music calls a mod) still bound them; the instruction cost
+// (kGameCallCost) is unchanged. Each call is counted for the time stop's log line (Mod::entry_snd_n) and timed for the
+// stage_end line (mod_sound_report). So that the exclusion can't hide a long frame, a mod's starts (hod.sound,
+// hod.music) get kSoundFrameMs of wall time a frame (all its sound calls count toward it): past it a start answers
+// false with no call (sound_time_ok; one "limit" line a start). g: the running entry's guard, or null (no entry).
+static const double kSoundFrameMs = 4.0;
+static void sound_time_frame(Mod& m) {
+  uint32_t f = g_budget_frame.load(std::memory_order_relaxed);
+  if (m.snd_frame != f) m.snd_frame = f, m.snd_frame_qpc = 0;
+}
+// Before a start: true while this frame's sound time is under kSoundFrameMs (false: counted and logged once a start)
+static bool sound_time_ok(Mod& m) {
+  sound_time_frame(m);
+  if (qpc_to_ms(m.snd_frame_qpc) < kSoundFrameMs) return true;
+  m.snd_stage_refused++;
+  mod_limit(m, LIM_SOUND_TIME, "hod.sound / hod.music: past 4 ms of the game's sound work this frame: starts answer "
+                               "false until the next frame");
+  return false;
+}
+struct SoundExcl {
+  Mod& m;
+  Exclusion e;
+  bool on;
+  int64_t q0;
+  SoundExcl(Mod& mod, TimeGuard* g) : m(mod), on(g != nullptr), q0(qpc_now()) {
+    if (on) exclusion_begin(e, *g, true);
+  }
+  ~SoundExcl() {
+    if (on) exclusion_end(e);
+    int64_t d = qpc_now() - q0;
+    m.entry_snd_n++;
+    m.entry_snd_qpc += d;
+    sound_time_frame(m);
+    m.snd_frame_qpc += d;
+    m.snd_stage_n++;
+    m.snd_stage_qpc += d;
+    if (d > m.snd_stage_max) m.snd_stage_max = d;
+  }
+  SoundExcl(const SoundExcl&) = delete;
+  SoundExcl& operator=(const SoundExcl&) = delete;
+};
+static TimeGuard* snd_guard(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  return lm->active ? &lm->guard : nullptr;
+}
+static TimeGuard* snd_guard(IM3Runtime rt) {
+  WasmMod* wm = (WasmMod*)m3_GetUserData(rt);
+  return wm && wm->active ? &wm->guard : nullptr;
+}
+
 static int api_sound_bank(lua_State* L) {
   size_t xn = 0, wn = 0;
   const char* xsb = luaL_checklstring(L, 1, &xn);
@@ -223,7 +277,17 @@ static int api_sound(lua_State* L) {
   if (!nx || !ny) return luaL_error(L, "hod.sound: x and y must be numbers");
   lm_charge(L, kGameCallCost);
   uint64_t h = 0;
-  lua_pushboolean(L, sound_now(*lm_of(L)->mod, cue, n, x, y, &h));
+  bool played;
+  {
+    Mod& sm = *lm_of(L)->mod;
+    if (sound_time_ok(sm)) {
+      SoundExcl ex(sm, snd_guard(L));
+      played = sound_now(sm, cue, n, x, y, &h);
+    } else {
+      played = false;
+    }
+  }
+  lua_pushboolean(L, played);
   lm_push_handle(L, h);   // (nil: not played, or no handle left)
   return 2;
 }
@@ -235,13 +299,22 @@ static uint64_t sound_arg(lua_State* L, const char* fn) {
 static int api_stop_sound(lua_State* L) {
   uint64_t h = sound_arg(L, "hod.stop_sound");
   lm_charge(L, kGameCallCost);
-  lua_pushboolean(L, sound_stop_now(*lm_of(L)->mod, h));
+  bool sent;
+  {
+    SoundExcl ex(*lm_of(L)->mod, snd_guard(L));
+    sent = sound_stop_now(*lm_of(L)->mod, h);
+  }
+  lua_pushboolean(L, sent);
   return 1;
 }
 static int api_sound_playing(lua_State* L) {
   uint64_t h = sound_arg(L, "hod.sound_playing");
   lm_charge(L, kGameCallCost);
-  int r = sound_playing_now(*lm_of(L)->mod, h);
+  int r;
+  {
+    SoundExcl ex(*lm_of(L)->mod, snd_guard(L));
+    r = sound_playing_now(*lm_of(L)->mod, h);
+  }
   if (r < 0) lua_pushnil(L);
   else lua_pushboolean(L, r);
   return 1;
@@ -273,7 +346,13 @@ m3ApiRawFunction(wapi_sound) {
   m3ApiCheckMem(cue, (size_t)n);
   if (!sound_name_ok(cue, (size_t)n, kCueMax)) m3ApiTrap("hod.sound: the cue must be [A-Za-z0-9_], 1-63 characters");
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(sound_now(*((WasmMod*)m3_GetUserData(runtime))->mod, cue, (size_t)n, x, y) ? 1 : 0);
+  Mod& sm = *((WasmMod*)m3_GetUserData(runtime))->mod;
+  bool played = false;
+  if (sound_time_ok(sm)) {
+    SoundExcl ex(sm, snd_guard(runtime));
+    played = sound_now(sm, cue, (size_t)n, x, y);
+  }
+  m3ApiReturn(played ? 1 : 0);
 }
 m3ApiRawFunction(wapi_sound_play) {
   m3ApiReturnType(int32_t);
@@ -286,7 +365,13 @@ m3ApiRawFunction(wapi_sound_play) {
   if (!sound_name_ok(cue, (size_t)n, kCueMax)) m3ApiTrap("hod.sound_play: the cue must be [A-Za-z0-9_], 1-63 characters");
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
   uint64_t h = 0;
-  sound_now(*((WasmMod*)m3_GetUserData(runtime))->mod, cue, (size_t)n, x, y, &h);
+  {
+    Mod& sm = *((WasmMod*)m3_GetUserData(runtime))->mod;
+    if (sound_time_ok(sm)) {
+      SoundExcl ex(sm, snd_guard(runtime));
+      sound_now(sm, cue, (size_t)n, x, y, &h);
+    }
+  }
   m3ApiReturn(h ? wasm_handle(h) : 0);
 }
 // A WASM sound handle: the live engine handle (0: stale or 0), or traps for a live handle of another kind
@@ -299,12 +384,22 @@ m3ApiRawFunction(wapi_sound_play) {
 m3ApiRawFunction(wapi_stop_sound) {
   m3ApiReturnType(int32_t);
   BH_WASM_SOUND("hod.stop_sound");
-  m3ApiReturn(h && sound_stop_now(m, h) ? 1 : 0);
+  bool sent = false;
+  if (h) {
+    SoundExcl ex(m, snd_guard(runtime));
+    sent = sound_stop_now(m, h);
+  }
+  m3ApiReturn(sent ? 1 : 0);
 }
 m3ApiRawFunction(wapi_sound_playing) {
   m3ApiReturnType(int32_t);
   BH_WASM_SOUND("hod.sound_playing");
-  m3ApiReturn(h ? sound_playing_now(m, h) : 0);
+  int r = 0;
+  if (h) {
+    SoundExcl ex(m, snd_guard(runtime));
+    r = sound_playing_now(m, h);
+  }
+  m3ApiReturn(r);
 }
 #undef BH_WASM_SOUND
 
@@ -326,7 +421,11 @@ static int api_music(lua_State* L) {
   const char* cue = luaL_checklstring(L, 1, &n);
   if (!sound_name_ok(cue, n, kCueMax)) return luaL_error(L, "hod.music: the cue must be [A-Za-z0-9_], 1-63 characters");
   lm_charge(L, kGameCallCost);
-  int r = music_now_call(*lm_of(L)->mod, cue, n);
+  int r = -1;   // (past this frame's sound time: nil, ask again later)
+  if (sound_time_ok(*lm_of(L)->mod)) {
+    SoundExcl ex(*lm_of(L)->mod, snd_guard(L));
+    r = music_now_call(*lm_of(L)->mod, cue, n);
+  }
   if (r < 0) lua_pushnil(L);
   else lua_pushboolean(L, r == 1);
   return 1;
@@ -353,7 +452,13 @@ m3ApiRawFunction(wapi_music) {
   m3ApiCheckMem(cue, (size_t)n);
   if (!sound_name_ok(cue, (size_t)n, kCueMax)) m3ApiTrap("hod.music: the cue must be [A-Za-z0-9_], 1-63 characters");
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
-  m3ApiReturn(music_now_call(*((WasmMod*)m3_GetUserData(runtime))->mod, cue, (size_t)n));
+  Mod& sm = *((WasmMod*)m3_GetUserData(runtime))->mod;
+  int r = -1;   // (past this frame's sound time: -1, ask again later)
+  if (sound_time_ok(sm)) {
+    SoundExcl ex(sm, snd_guard(runtime));
+    r = music_now_call(sm, cue, (size_t)n);
+  }
+  m3ApiReturn(r);
 }
 // (music_now / stage: the name's length; written into dst only when it fits cap)
 #define BH_NAME_OUT(what, fn)                                         m3ApiReturnType(int32_t);                                           m3ApiGetArgMem(char*, dst);                                         m3ApiGetArg(int32_t, cap);                                          if (cap < 0) m3ApiTrap(what ": negative buffer length");            m3ApiCheckMem(dst, (size_t)cap);                                    if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));    char c[64];                                                         if (!fn(c, sizeof c)) m3ApiReturn(0);                               size_t len = strlen(c);                                             if (len <= (size_t)cap) memcpy(dst, c, len);                        m3ApiReturn((int32_t)len)

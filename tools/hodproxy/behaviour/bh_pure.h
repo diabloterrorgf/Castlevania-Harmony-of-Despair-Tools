@@ -473,7 +473,7 @@ static void pure_drain(Mod& m, PureSet& ps) {
     if (f.fail.load() && f.off.load() == 1) {
       f.off.store(2);   // (logged)
       mod_log(m, "pure function %s (%s): %s", f.d.id, f.d.kind->name, f.fail_text);
-      if (!m.off.exchange(true)) mod_log(m, "turned off for the rest of this start: pure function %s failed", f.d.id);
+      if (!m.off.exchange(true)) mod_log_must(m, "turned off for the rest of this start: pure function %s failed", f.d.id);
     }
   }
 }

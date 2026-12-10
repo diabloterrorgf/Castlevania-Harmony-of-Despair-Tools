@@ -221,8 +221,10 @@ def test_no_borrow():
         behaviourmod.check_files(parsed, files)
         ref = parsed["characters"]["plain"]
         keys = dict(behaviourmod.host_keys(ref))
-        check("borrow" not in keys and set(keys) == set(behaviourmod.HOST_KEYS) - {"borrow", "menu_palettes", "hurt"},
-              "a host entry without borrow, menu_palettes or hurt passes; its engine keys are the pre-v0.31 ones")
+        check("borrow" not in keys and
+              set(keys) == set(behaviourmod.HOST_KEYS) - {"borrow", "menu_palettes", "hurt", "menu_column"},
+              "a host entry without borrow, menu_palettes, hurt or menu_column passes; its engine keys are the "
+              "pre-v0.31 ones")
         check("borrow" not in dict(behaviourmod.host_keys({k: v for k, v in ref.items() if k != "borrow"})),
               "host_keys on an entry with no borrow key at all (no KeyError)")
         parsed["characters_data"] = {"plain": dict({"uuid": host["character"], "name": None, "id": 13, "bit": 1 << 12,

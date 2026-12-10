@@ -165,6 +165,33 @@ t.join(2)
 sess2 = hodmod.Session(FakeGame(["stage00_00"], 0), [("time-limit", {"early": [], "early_lib": [], "modules": {}, "stage_time": True})])
 sess2._stage_time(["time-limit"])
 ok("with no chapter asking, it says so and stops", "no installed chapter" in sess2.status()["time-limit"]["msg"])
+# (Enhanced Level Editor Features carries it for every start since 2026-12-06: its own line stays, and the time limits
+# are named only when a chapter has one; a game whose clock doesn't match never fails the rest of the mod)
+ELEF_PLAN = {"early": [], "early_lib": [], "modules": {}, "stage_time": True, "features": ["behaviour", "kinds"],
+             "files": {"data/gimmick/icon/icon00_item.dds": b""}}
+sess3 = hodmod.Session(FakeGame(["stage00_00"], 0), [("collision-shapes", ELEF_PLAN)])
+sess3._stage_time(["collision-shapes"])
+st = sess3.status()["collision-shapes"]
+ok("the merged mod with no chapter asking: its own line only, the loader not needed",
+   st["msg"] == "on: the HoD proxy runs it" and st["state"] == "applied" and st["needs_loader"] is False, st)
+g = FakeGame(["stage00_00", "stage05_00"], 1)
+sess4 = hodmod.Session(g, [("collision-shapes", ELEF_PLAN)])
+sess4.stage_limits = dict(LIM)
+t = threading.Thread(target=sess4._stage_time, args=(["collision-shapes"],), daemon=True)
+t.start()
+time.sleep(0.5)
+st = sess4.status()["collision-shapes"]
+ok("... with one: its line, then the time limit set", st["msg"].startswith("on: the HoD proxy runs it; sets the time limit")
+   and "12:00 for stage05_00" in st["msg"] and st["needs_loader"], st)
+sess4.stop.set()
+t.join(2)
+g = FakeGame(["stage00_00", "stage05_00"], 1, const=999.0)
+sess5 = hodmod.Session(g, [("collision-shapes", ELEF_PLAN)])
+sess5.stage_limits = dict(LIM)
+sess5._stage_time(["collision-shapes"])
+st = sess5.status()["collision-shapes"]
+ok("... another game's clock: the mod stays on, says the time limits can't be set", st["state"] == "applied" and
+   "time limits can't be set" in st["msg"] and not g.writes, st)
 
 # ---------------------------------------------------------------- values, projects, installed packages
 ok("minutes 3-99 only", stagetime.minutes_ok(3) and stagetime.minutes_ok(99) and not stagetime.minutes_ok(2)

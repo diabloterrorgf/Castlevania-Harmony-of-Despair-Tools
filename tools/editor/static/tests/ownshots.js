@@ -88,7 +88,7 @@
     ok('saved', await until(() => !PS.dirty), $('status').textContent);
     let lib = (await api('/api/enemylib')).enemies.find((e) => e.id === made[0]);
     const sb = lib && lib.own.shot_base;
-    ok('the shot module got a guest address of its own', sb && /^0x8[67][0-9A-F]00000$/.test(sb) && sb !== lib.own.image_base, lib && lib.own);
+    ok('the shot module got a guest address of its own', sb && /^0x(8[67][0-9A-F]|89F|8A[0-9A-F]|8B[0-9A-E])00000$/.test(sb) && sb !== lib.own.image_base, lib && lib.own);
     ok('saved with its attack box and shot', lib.own.attack_box === true && lib.own.shots[0].name === 'fire ball');
     const r2 = await post('/api/enemylib/save', { enemy: lib });
     lib = (await api('/api/enemylib')).enemies.find((e) => e.id === made[0]);

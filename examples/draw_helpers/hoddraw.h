@@ -214,7 +214,7 @@ static int hd_rect(hd_batch* b, float x0, float y0, float x1, float y1, hd_u32 c
 }
 static int hd_line(hd_batch* b, float x1, float y1, float x2, float y2, float w, hd_u32 c1, hd_u32 c2) {
   float dx = x2 - x1, dy = y2 - y1, len = hd_sqrt(dx * dx + dy * dy);
-  if (len <= 1e-6f) return 1;
+  if (!(len > 1e-6f)) return 1;   // (a zero or NaN length)
   float nx = -dy / len * w * 0.5f, ny = dx / len * w * 0.5f;
   return hd_quad(b, x1 - nx, y1 - ny, 0, 0, c1, x2 - nx, y2 - ny, 1, 0, c2, x2 + nx, y2 + ny, 1, 1, c2, x1 + nx,
                  y1 + ny, 0, 1, c1);
@@ -243,7 +243,7 @@ static inline int hd_glow(hd_batch* b, float cx, float cy, float r, hd_u32 c) {
 static int hd_ring(hd_batch* b, float cx, float cy, float r0, float r1, hd_u32 ci, hd_u32 co, float a0, float a1,
                    int segments) {
   float span = a1 - a0;
-  if (span <= 0) return 1;
+  if (!(span > 0)) return 1;   // (also NaN)
   int n = segments > 0 ? segments : (int)(hd_segments(r1, 64) * span / HD_TAU + 0.5f);
   if (n < 2) n = 2;
   float step = span / n;
@@ -281,7 +281,7 @@ static int hd_strip(hd_batch* b, const float* xy, int m, float w0, float w1, hd_
     float dx = xy[2 * i] - xy[2 * i - 2], dy = xy[2 * i + 1] - xy[2 * i - 1];
     total += hd_sqrt(dx * dx + dy * dy);
   }
-  if (total <= 1e-6f) return 1;
+  if (!(total > 1e-6f)) return 1;   // (also NaN)
   float s = 0, prx = 0, pry = 0, plx = 0, ply = 0, pu = u0;
   hd_u32 pc = c0;
   for (int i = 0; i < m; i++) {

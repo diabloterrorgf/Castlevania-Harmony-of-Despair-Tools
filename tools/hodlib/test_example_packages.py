@@ -57,6 +57,7 @@ WHERE = {
     "LAMULANA-STEAM": _steam("La-Mulana", "LaMulanaWin.exe"),
     "LUNANIGHTS-STEAM": _steam("Touhou Luna Nights", "touhou_luna_nights.exe"),
     "GESTALT-STEAM": _steam("Gestalt", "Gestalt.exe"),
+    "LAMULANA2-STEAM": _steam("La-Mulana 2", "LaMulana2.exe"),
     "RKS-STEAM": _steam("Rosenkreuzstilette", "rks.exe"),
     "RKSF-STEAM": _steam("Rosenkreuzstilette Freudenstachel", "rksf.exe"),
     "OOS-J2ME": [os.path.join(FILES, "Castlevania-Order-of-Shadows_J2ME_EN_v108.zip"),
@@ -83,6 +84,8 @@ def examples():
                 continue
         folder = os.path.dirname(p)
         name = os.path.relpath(folder, REPO).replace("\\", "/")
+        if os.path.isfile(os.path.join(folder, "make_example.py")):
+            continue   # (packed by its own make_example.py, files/ layout; its shipped .hodmod is read below)
         try:
             out.append((name, pack_hodmod.pack(folder)[1]))
         except (ValueError, OSError, hodmod.PatchError) as e:

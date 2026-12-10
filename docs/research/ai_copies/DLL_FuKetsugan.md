@@ -24,4 +24,5 @@ dt is the think's f1. Common: its room +545, its target's room +544, its home ro
 ## Copy
 
 The aim, the random part, the 0.4 s re-aim, the eye wobble (`offset`), the rooms and Hard are all in the script. The
-attack keeps `attack 1` (0.6 s touch box) and always the first look.
+attack plays `anim 1` then `anim 3` with `hitbox frame 1` every frame (each frame's second box, as 0x8909210C pushes
+it; since 2026-12-08, AI_ENGINE_SHARED_RULES.md §7) and always the first look. Live check owed (C-em-ai-hitbox-dlc).

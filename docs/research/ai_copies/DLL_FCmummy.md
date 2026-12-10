@@ -61,3 +61,9 @@ None of its own (no record pushed to the sound vectors +220 / +236, no +52 reque
 | Name | Type | Id | DLC | What |
 |---|---|---|---|---|
 | mummy bandage | 0 | 76 | Origins (`dllshotSoulFCmummy.dll` reports (0, 76) from its vt+96) | the bandage it throws straight ahead (three fanned upward on Hard) |
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Bandage 0x88B92AB0: (x, y - 24) (0x88B81D44 = 24): `from 0, -24`, all three Hard requests too.

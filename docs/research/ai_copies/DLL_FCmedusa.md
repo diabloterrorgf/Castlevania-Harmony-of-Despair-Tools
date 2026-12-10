@@ -63,3 +63,9 @@ None of her own (no record pushed to the sound vectors, no +52 request).
 | Name | Type | Id | DLC | What |
 |---|---|---|---|---|
 | medusa snake | 0 | 75 | Origins (`dllshotSoulFCmedusa.dll` reports (0, 75) from its vt+96) | the snakes she releases, one to each side at 60 px/s (six on Hard, the extra pairs thrown upward) |
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Snakes 0x88B12AD8: at her position (+0xA4/+0xA8 copied as is): `from 0, 0`.

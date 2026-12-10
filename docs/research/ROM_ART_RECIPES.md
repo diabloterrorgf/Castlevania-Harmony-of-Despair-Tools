@@ -295,7 +295,7 @@ Code `tools/hodlib/item_icons.py` (parse, rom_spec, outputs, run), tests `test_f
 | --- | --- |
 | `rom` | `SLUS_00067` (the SotN USA disc's volume id; the only reader so far). Reads `DRA.BIN`; capability `sotn-convert` |
 | `sheet` | `item`, `sub`, `armor` or `weapon`: the base sheet `data/gimmick/icon/icon00_<sheet>.dds` (the output; the game's own file, changed) |
-| `icons` | 1-8 entries, each `{cell, relic}` (the icon and palette words of relic 0-29's row of DRA.BIN's relic table, +0x8720 + 16n + 8) or `{cell, icon, palette}` (DRA.BIN's 4-bit icon table +0x25324, 0-618; palettes +0x388D4, 0-511); cells 0-127, each once |
+| `icons` | 1-8 entries, each `{cell, relic}` (the icon and palette words of relic 0-29's row of DRA.BIN's relic table, +0x8720 + 16n + 8) or `{cell, icon, palette}` (DRA.BIN's 4-bit icon table +0x25324, 0-618; palettes +0x388D4, 0-511); cells 0-127 (`weapon` 0-255, `armor` 0-383: each sheet's own cells, spec v0.54), each once |
 
 Each icon is drawn as `item_icons.sotn_icon` (PS1 15-bit colours to the sheet's A1R5G5B5, colour 0 transparent) and
 put with `put_icon`: the same sheet when the cell holds exactly that icon, refused when the cell holds anything else
@@ -347,7 +347,7 @@ disk, and the icons in the game.
 ### 9.2 More than one icon recipe on a sheet (2026-12-04)
 
 `item-icon-art` takes up to 8 drawings (`item_icon.png` + `cell`, `item_icon2.png` + `cell2` ... `item_icon8.png` +
-`cell8`, in order, every cell different). One mod may also have several overlays of `hodmod.CHAINING_KINDS`
+`cell8`, in order, every cell different; cells as `rom-icon`'s: item and sub 0-127, weapon 0-255, armor 0-383). One mod may also have several overlays of `hodmod.CHAINING_KINDS`
 (`item-icon-art`, `rom-icon`, `sotn-card-icon`) on one sheet: the loader runs each later one on the sheet as the one
 before it left it (`_resource_run`'s `base`), instead of refusing "made twice by this mod". Its `expect_sha256` is
 that sheet's. A chain stops at any other overlay of the file, and every other resource recipe still makes a file only
@@ -363,6 +363,47 @@ references take them: in table-edit params at the overlay (tested with the decla
 in `item_slots` `set` values at the loader's item step (`hodmods.item_step`, from each mod's plan). Mods run in load
 order, so the same enabled set always gives the same cells. Behaviour API spec "Item icon merge, as built" says what
 of v0.21 G this replaces and what is left out.
+
+### 9.4 The DS games: Dawn of Sorrow, Portrait of Ruin, Order of Ecclesia (2026-12-06)
+
+`rom` `ACVE`, `ACVJ` (Dawn of Sorrow USA, Japan Rev 1), `ACBE`, `ACBJ` (Portrait of Ruin USA, Japan Rev 0 and Rev 1),
+`YR9E`, `YR9J`, `YR9K` (Order of Ecclesia USA, Japan, Korea): `nds-rom`, the games' capabilities (`dos-convert`,
+`por-convert`, `ooe-convert`), the files read by romart's keys as `ds-sprite` reads them. Code
+`item_icons._icon_nds`, `nds_icon`, `DS_ITEM_ICONS`; tests `tools/hodlib/test_rom_icons_ds.py`.
+
+| icon keys | drawn as |
+| --- | --- |
+| `cell`, `pages` (1-8 ROM files, the item pages in order), `palettes` (the palette list's RAM address), `code` (`"arm9"` or the overlay number holding it), `icon` (0 to 64 a page - 1), `palette` | icon `icon` (page `icon // 64`, 8 to a row) of the item pages, each 128x128 4-bit pixels in 8x8 tiles, 16 tiles a row, low nibble first (not the linear layout of the sprite pages); colours from row `palette` of the list (u8 0, u8 ?, u8 rows, u8 0, then rows of 16 BGR555 colours; a header that is not this, or a palette past its rows, is refused); colour 0 transparent; 16x16, the whole cell |
+
+**Found on the player's own ROMs (2026-12-06):** the item pages are `sc/f_item0`-`2.dat` (Dawn of Sorrow, 3 pages)
+and `sc/f_item00`-`05.dat` (Portrait of Ruin and Order of Ecclesia, 6 pages), 0x2000 bytes each, and the same bytes
+in every release. The palette lists were found by scoring every list in the code against the item tables' icons
+(the list that darkens the icons' outlines), then checked by drawing each USA consumable table and DoS's weapons
+by eye; each list's bytes are found once in each other release's code:
+
+| code | palette list (RAM) | in | palettes | item table (first consumable, arm9) | icon word |
+| --- | --- | --- | --- | --- | --- |
+| `ACVE` | 0x022C4684 | overlay 4 | 3 | 0x0209BA68, 16 bytes a row (weapons 0x0209C368, 28) | icon \| palette << 8 |
+| `ACVJ` Rev 1 | 0x022C3724 | overlay 4 | 3 | | |
+| `ACBE` | 0x022C2B14 | overlay 7 | 3 | 0x020E2724, 12 bytes a row | icon \| palette << 11 |
+| `ACBJ` Rev 0 / Rev 1 | 0x022C23B4 / 0x022B58D0 | overlay 7 | 3 | | |
+| `YR9E` | 0x020D177C | arm9 | 16 | 0x020F04C8, 12 bytes a row (item id 0x75 first) | icon \| palette << 11 |
+| `YR9J`, `YR9K` | 0x020D17EC, 0x020D1A20 | arm9 | 16 | | |
+
+The icon word is the item row's u16 at +2. The Potion is icon 0x50 palette 0 in Dawn of Sorrow and Portrait of Ruin
+(the same pixels) and icon 0x10 palette 6 in Order of Ecclesia. A recipe for a Japanese release names that release's
+list address (the resources block's sha256 pins tell Portrait of Ruin's two Japanese revisions apart). Dawn of
+Sorrow Japan Rev 0 has no addresses here (not dumped). The Mod Loader's Art & Sounds page lists every icon that draws
+something (palette 0) for a release in `DS_ITEM_ICONS` (`artbrowse._find_ds_icons`). Example:
+
+```json
+{"kind": "rom-icon", "output": "icon00_sub.dds", "params": {"rom": "YR9E", "sheet": "sub", "icons": [
+  {"cell": 100, "pages": ["sc/f_item00.dat", "sc/f_item01.dat", "sc/f_item02.dat", "sc/f_item03.dat",
+   "sc/f_item04.dat", "sc/f_item05.dat"], "palettes": "0x020D177C", "code": "arm9", "icon": 16, "palette": 6}]}}
+```
+
+Not tried: the icons in the game (owed, `docs/research/TEST_STATUS_INDEX.md`); the glyph icons (Order of Ecclesia's
+32x32 glyph pages) and the souls' icons are not item icons and are not read.
 
 ## 10. What stays a named SotN kind (A7 decisions, 2026-12-01)
 
@@ -422,8 +463,8 @@ Golden: `shield_rod_sprite.json` plus the old kind's `sprite_id`/`package` gives
 A tester asked for Dawn of Sorrow art (the Hippogryph soul's high jump; "Gryphon" in the request). DoS (`ACVE`) and
 PoR (`ACBE`), USA releases, join `YR9E` as `nds-rom` games: `rom-sprite` source format `ds-sprite`, `rom-sound`'s
 `sdat-strm` / `sdat-wave`, capabilities `dos-convert` / `por-convert` (one per game, as the loader names the player's
-ROM per game). `ds-sprite` also works on `YR9E`; `ooe-sprite` stays as it is. `rom-icon` was not extended: the DS
-item icons are a separate one-dimensional tile layout with per-game icon tables, not cheap.
+ROM per game). `ds-sprite` also works on `YR9E`; `ooe-sprite` stays as it is. `rom-icon` was not extended then (done 2026-12-06,
+section 9.4).
 
 **The engine (DSVEdit's format notes as hints, checked on OoE's ROM):** all three games share the sprite structures.
 A frame is 12 bytes (u16 ?, u8 hitboxes, u8 parts, u32 first hitbox, u32 first part), a part 16 (s16 x, y, u16 u, v,
@@ -804,25 +845,30 @@ for them names their sha256 in another accept entry. A game check is in game-tes
 Asked by the user (with other games, which other sections take): "Add ... Gestalt, Touhou Luna Nights ... support".
 Touhou Luna Nights is a GameMaker Studio 2 game (`touhou_luna_nights.exe`, its art in `data.win`); Gestalt: Steam &
 Cinder a Unity 2021.3.29f1 game built with IL2CPP (`Gestalt.exe`, its art in `Gestalt_Data/*.assets` and their
-`.resS` files). The player's installs are only read: nothing in their folders is changed or run, and no file of them
-is in a mod or in this checkout. Code: `tools/hodlib/pcgames.py`; tests `tools/hodlib/test_pcgames.py`.
+`.resS` files). La-Mulana 2 (section 18.6) is a Unity 2017.2.2f1 game read the same way since 2026-12-06. The
+player's installs are only read: nothing in their folders is changed or run, and no file of them is in a mod or in
+this checkout. Code: `tools/hodlib/pcgames.py`; tests `tools/hodlib/test_pcgames.py`.
 
 ### 16.1 The source: a game's folder (`pc-game`)
 
 The player picks the game's program (`.exe`, never a zip); its folder is the dump (`dumps.open_dump` kind `pc-game`,
 the Mod Loader asks for "The game's program (.exe)"). The engine is told by what is next to the program: a `data.win`
 is GameMaker, a `<program name>_Data/globalgamemanagers` Unity; neither is refused. No game code: accept entries name
-the game for the recipes (`"game_code": "LUNANIGHTS-STEAM"` or `"GESTALT-STEAM"`) and are told apart by their files'
-sha256 (Steam's `touhou_luna_nights.exe` `866d17df...2a291f0`; for Gestalt, whose `Gestalt.exe` is Unity's own
-launcher, `GameAssembly.dll` `aa494310...e164c9`). No `folder`, no whole-file `sha256`, no `{offset, size}` gets. A
+the game for the recipes (`"game_code": "LUNANIGHTS-STEAM"`, `"GESTALT-STEAM"` or `"LAMULANA2-STEAM"`) and are told
+apart by their files' sha256 (Steam's `touhou_luna_nights.exe` `866d17df...2a291f0`; for Gestalt, whose `Gestalt.exe`
+is Unity's own launcher, `GameAssembly.dll` `aa494310...e164c9`; for La-Mulana 2, a Mono build,
+`LaMulana2_Data/Managed/Assembly-CSharp.dll` `1c8bff6a...620e3c5`). No `folder`, no whole-file `sha256`, no `{offset, size}` gets. A
 path names a file under the folder with `/` (whole files up to 64 MB), or goes on into the game's data and gives the
 art as **frames**:
 
 | path | gives |
 | --- | --- |
 | `data.win/sprites/<name>` | a GameMaker sprite's frames (`player_stop`: 21 frames), each frame's origin the sprite's |
-| `<file>.assets/sprites/<prefix>` | a Unity file's Sprites named `<prefix><n>`, in the order of n, each cut from its texture at its rect, the origin at its pivot (`Gestalt_Data/sharedassets2.assets/sprites/aletheia_revamp_idle_`: 8 frames) |
+| `<file>.assets/sprites/<prefix>` | a Unity file's Sprites named `<prefix><n>`, in the order of n, each cut from its texture (or its Sprite Atlas's) at its rect, the origin at its pivot (`Gestalt_Data/sharedassets2.assets/sprites/aletheia_revamp_idle_`: 8 frames) |
+| `<file>.assets/sprites/<prefix>/<set>` | the same, of one set: where sprites of the same names were cut from several pictures, the first 8 hex digits of their render data key (its source picture's GUID); the message refusing the path without one lists the sets (`LaMulana2_Data/resources.assets/sprites/p/a2495e0f`: Lumisa, 41 frames) |
 | `<file>.assets/textures/<name>` | a Unity Texture2D whole, one frame (icons cut from it by rect) |
+
+A Unity name's spaces are written `_` in a path (sprites, textures and sounds).
 
 The frames are one file, the same bytes every time for the same game files (so a resources block checks their
 sha256): `HODFRM1\0`, u32 header size, a JSON header `{"frames": [{"name", "w", "h", "ox", "oy"}]}` (sorted keys, no
@@ -843,27 +889,50 @@ frames are cropped, so each has its own size). Pages packed with QOI or bzip2 (G
 scaled items are refused. Luna Nights: 896 sprites; Sakuya stands in `player_stop` (21 frames, about 35x62, origin
 about 16,30: her middle), runs in `player_run`; items are `item_*` (the pocket watch `item_time_up`, 24x28).
 
-### 16.3 Unity serialized files (2021.3, no type trees)
+### 16.3 Unity serialized files (2021.3 and 2017.2, no type trees)
 
-Header (big-endian): u32 x2, u32 version (22 only), u32, u8 endianness (0, little), 3 bytes, u32 metadata size, u64
-file size, u64 data offset, u64; then from byte 48 the metadata: the Unity version (C string: `2021.3.` only, as the
-class layouts below are that version's), u32 platform, u8 type trees (0 only), the types (i32 class, u8, i16 script
-index, 16 hash bytes; 32 for class 114), the objects (aligned to 4: i64 path id, u64 offset from the data offset, u32
-size, i32 type index). Strings are i32 length, bytes, aligned to 4.
+Two versions, each only with its own Unity version (the class layouts below are those versions'): version 22 with
+`2021.3.` (Gestalt) and version 17 with `2017.2.` (La-Mulana 2); any other is refused. Version 22's header
+(big-endian): u32 x2, u32 version, u32, u8 endianness (0, little), 3 bytes, u32 metadata size, u64 file size, u64
+data offset, u64; the metadata from byte 48. Version 17's: u32 metadata size, u32 file size, u32 version, u32 data
+offset, u8 endianness, 3 bytes; the metadata from byte 20. The metadata: the Unity version (C string), u32 platform,
+u8 type trees (0 only), the types (i32 class, u8, i16 script index, 16 hash bytes; 32 for class 114), the objects
+(aligned to 4: i64 path id, the offset from the data offset (u64; version 17: u32), u32 size, i32 type index).
+Strings are i32 length, bytes, aligned to 4. A `.assets` file is read whole, up to 128 MB (La-Mulana 2's
+`resources.assets` is 88 MB).
 **Texture2D** (class 28): name, i32 fallback format, two u8, align, i32 width, height, size, mips stripped, format, mip
 count, four u8 flags, align, 11 i32/f32 (image count, dimension, the sampler, lightmap format, colour space), the
 platform blob, the image data, then the stream (u64 offset, u32 size, the `.resS` file's name next to the `.assets`;
-size 0 when the data is inline). Read: Alpha8 (1), RGB24 (3), RGBA32 (4), ARGB32 (5), DXT1 (10), DXT5 (12); the rows
-are stored bottom up. All 2,527 textures in Gestalt's files parse to their object's end.
+size 0 when the data is inline). 2017.2's has no fallback format, its two flags or mips stripped, one u8 flag
+(readable) and no mip priority before the image count, no platform blob, and a u32 stream offset. Only the top mip
+is read from the stream. Read: Alpha8 (1), RGB24 (3), RGBA32 (4), ARGB32 (5), DXT1 (10), DXT5 (12); the rows are
+stored bottom up. All 2,527 textures in Gestalt's files and all 1,831 in La-Mulana 2's `.assets` files parse to their
+object's end (formats 4, 3, 12, 1, 10).
 **Sprite** (class 213): name, rect (4 f32, y from the texture's bottom), offset, border, pixels to units, pivot (2 f32,
 0-1, y up), u32 extrude, u8 is polygon, align, the 24-byte render data key, atlas tags, the Sprite Atlas (i32 file,
 i64 id), the render data (texture, alpha texture, secondary textures, sub-meshes, index buffer, vertex data, bind
-poses), texture rect, its offset, atlas rect offset, u32 settings (bit 0 tight packing, bits 2-5 rotation), uv
-transform, downscale. Sprites in a Sprite Atlas, tight-packed, rotated or whose texture is in another file are
-refused. Aletheia: `sharedassets2.assets`, texture `aletheia_revamp_idle` (192x192 RGBA32 in the `.resS`), Sprites
+poses), texture rect, its offset, atlas rect offset, u32 settings (bit 0 packed, bits 2-5 rotation), uv
+transform, downscale. 2017.2's Sprite has no secondary textures or bind poses, 44-byte sub-meshes (no base vertex)
+and a u32 of current channels before the vertex count.
+**SpriteAtlas** (class 687078895): name, packed sprites (PPtrs), their names, the render data map (the sprite's
+24-byte render data key, then texture, alpha texture, texture rect, its offset, atlas rect offset, uv transform,
+downscale, u32 settings; 2021.3 then secondary textures: that layout is not checked on a real 2021.3 file yet), tag, is variant. A Sprite whose atlas is set is cut from the
+atlas entry's texture at its texture rect (whole pixels) and put at its offset in a frame of the Sprite's rect size.
+Its settings say how it was packed: bit 0 packed, bit 1 rectangle (0: tight), bits 2-5 rotation. Packed tight,
+another sprite may lie inside its rect, so only the pixels whose centres the Sprite's own mesh covers are kept (its
+vertices' channel 0, float x, y in units from the pivot, times pixels to units; its u16 triangles), as Unity draws
+it. Rotated atlas sprites, sprites packed without an atlas, an atlas or texture in another file are refused. Aletheia: `sharedassets2.assets`, texture `aletheia_revamp_idle` (192x192 RGBA32 in the `.resS`), Sprites
 `aletheia_revamp_idle_0` to `7` (64x64 each, pivot the middle; her feet at the frame's bottom), `aletheia_revamp_run_0`
 to `15`. The 16x16 gear icons: `sharedassets0.assets` texture `iconset_16x16_gear_weapons` (160x160, a grid of
 16x16).
+La-Mulana 2 (`LaMulana2_Data/`, 2026-12-06): 3,778 Sprites without an atlas read; 1,167 are in its 5 Sprite Atlases
+(4 in `resources.assets`: `player_menu` (431), `effects1` (206), `holy` (37), `mask` (5)), all packed tight, none
+rotated (`holy`'s rects are not whole pixels, refused); 113 Sprites' textures are in another file (refused). Lumisa:
+`resources.assets` Sprites `p1` to `p41` (plus `p1h`, `p40-2` ...), 7 sets of the same names in `player_menu` (her
+costumes; `a2495e0f` the pink-hatted one in the examples), about 30x29 each, pivot (0.5, 0): her feet. Item icons:
+`resources.assets` textures `icons_itemmenu` (408x408, 32x32 icons: the Leather Whip at rect `[1, 1, 32, 32]`),
+`icon_map` (20x20), `status_weapon`, `icons_shops` (50x50); their Sprites have the items' names (`Whip`,
+`Shuriken`), several of a name, one per texture.
 
 ### 16.4 `rom-sprite` source `pc-frames`
 
@@ -876,13 +945,14 @@ Frame n is the path's frame n, trimmed to what is drawn. For Aletheia use `origi
 
 ### 16.5 `rom-icon`
 
-`"rom": "LUNANIGHTS-STEAM"` or `"GESTALT-STEAM"`: `{cell, file}` and optionally `frame` (0), `rect` `[x, y, w, h]` in
+`"rom": "LUNANIGHTS-STEAM"`, `"GESTALT-STEAM"` or `"LAMULANA2-STEAM"`: `{cell, file}` and optionally `frame` (0), `rect` `[x, y, w, h]` in
 the frame (absent: the whole frame) and `size` `[w, h]` (nearest-neighbour as Pillow's, at most 16x16; a picture over
 16x16 needs it); alpha under 128 is transparent and the picture is centred in the cell.
 
 ### 16.6 `rom-sound` format `pc-wav`
 
-`{"format": "pc-wav", "file": <a sound path>, "seconds"}` with `"rom": "LUNANIGHTS-STEAM"` or `"GESTALT-STEAM"`;
+`{"format": "pc-wav", "file": <a sound path>, "seconds"}` with `"rom": "LUNANIGHTS-STEAM"`, `"GESTALT-STEAM"` or
+`"LAMULANA2-STEAM"`;
 capability `pcgame-convert`. The path gives a WAVE, resampled to the bank's rate and channels as `dxlib-wav`'s:
 `data.win/sounds/<name>` is a GameMaker sound as data.win holds it (`SOND`: name, flags, type, file, effects, volume,
 pitch, group, audio id; the id's `AUDO` entry is u32 size and the file). Luna Nights has 200, all 16-bit PCM WAVEs
@@ -914,13 +984,18 @@ The first audio packet has an Ogg page of its own: ffmpeg, reading a page that h
 first as 128 samples long and cuts that much off the end. All 672 of the 685 Vorbis clips that a path can name decode
 to their exact length; 13 of Gestalt's clip names (2 `hello`s, 3 `espannol`s, names with `(` `)` or `'`) cannot be
 named by a path yet. Sounds in a GameMaker audio group other than 0 (`audiogroupN.dat`) are refused (Luna Nights has
-none).
+none). La-Mulana 2's AudioClips have 2021.3's layout: all 393 (`resources.assets` 45, `sharedassets0` 1,
+`sharedassets1` 346 (its music `00_opening` ... and effects `se00` ..., Lumisa's voice `se05_lumissa`),
+`sharedassets20` 1) are Vorbis FSB5 banks in the `.resource` files, and all read (ffmpeg decodes them).
 
 ### 16.7 Examples, checks
 
 `examples/script_features/luna_art` (Sakuya's `player_stop` frames 0, 4, 8, 12, 16 and 20 as a package sprite),
 `gestalt_art` (Aletheia's 8 idle frames) and `pc_icons` (Sakuya's pocket watch `item_time_up` size `[14, 16]` in
-sub-sheet cell 90, Gestalt's top-left sword of `iconset_16x16_gear_weapons` rect `[0, 0, 16, 16]` in cell 91).
+sub-sheet cell 90, Gestalt's top-left sword of `iconset_16x16_gear_weapons` rect `[0, 0, 16, 16]` in cell 91);
+`lamulana2_art` (Lumisa's frames 0, 1, 3 and 4 of set `a2495e0f` as a package sprite, and `se05_lumissa` as a bank
+`VX_LUMISA`) and `lamulana2_icons` (the Leather Whip of `icons_itemmenu`, rect `[1, 1, 32, 32]` size `[16, 16]`, in
+cell 92).
 `test_pcgames.py`: a synthetic data.win and a synthetic Unity file with a `.resS` in game folders, the frames file's
 checks, the converter, the resources rules and the params' refusals; on the Steam installs, the examples' frames
 taken through a resources block with the examples' sha256, Sakuya's and Aletheia's frames read back from the made
@@ -929,7 +1004,12 @@ GameMaker 2022+ build with packed pages, another Unity version) are refused or h
 their sha256 in another accept entry. The sounds: a synthetic data.win sound and FSB5 banks (mono, 96 kHz stereo, an
 extra-chunk rate; a Vorbis bank as an Ogg file, one without its CRC-32 or with one the table lacks refused; paths
 out of the folder refused) and, on the installs, Luna's `s02_shot`, Aletheia's `Aletheia_Jump` and (Vorbis, with
-ffmpeg) `sfx_aletheia_double_jump` taken and made into banks. `test_fsb5vorbis.py`: the table (161 headers, each
+ffmpeg) `sfx_aletheia_double_jump` taken and made into banks. Unity 2017.2 (synthetic): a version 17 file, its
+textures (a stream longer than the top mip), sprites, names with spaces, a Sprite Atlas (a tight set masked by its
+mesh, a rectangle set, two sets of one name told apart, a rotated sprite refused), an AudioClip, other 2017
+versions refused; on the La-Mulana 2 install, Lumisa's frames and the Whip icon through a resources block with the
+examples' sha256, read back from the made sprite (both palette modes), and `se05_lumissa` (Vorbis, with ffmpeg) made
+into a bank. `test_fsb5vorbis.py`: the table (161 headers, each
 one's modes), Ogg pages (CRC, lacing, a packet over 255 segments, granules) and a round trip, a tone made Ogg Vorbis
 by ffmpeg's libvorbis taken apart as FSB5 keeps it, rebuilt and decoded to the same samples. A game check is in game-test-results.md when it is run.
 
@@ -1260,11 +1340,13 @@ install (not found as raw data in `CaveStory+.exe` either).
 ### 18.6 La-Mulana 2
 
 Installed by 2026-12-05 (the request expected it might not be) (`LaMulana2.exe`, `LaMulana2_Data/`, 2.9 GB): a Unity
-2017.2.2f1 game, its art in Unity serialized files (`sharedassets*.assets`, `level*`, `resources.assets`; not
-encrypted). A `png-game` source refuses its folder with a message ("a Unity game: its pictures are inside Unity asset
-files, which the Mod Loader does not read yet"); its art and its sounds (FSB5 banks in the `.resource` files) are to
-come through section 16's Unity and FSB5 readers (`tools/hodlib/pcgames.py`, Gestalt and Luna Nights) once they are on
-HEAD, not a second reader here.
+2017.2.2f1 game (Mono), its art in Unity serialized files (`sharedassets*.assets`, `level*`, `resources.assets`; not
+encrypted). **Read since 2026-12-06 as a `pc-game` source** (section 16: `"game_code": "LAMULANA2-STEAM"`, told by
+`LaMulana2_Data/Managed/Assembly-CSharp.dll`'s sha256 `1c8bff6a...620e3c5`): section 16.3's Unity reader takes its
+version 17 files, its Sprite Atlases (Lumisa is in one) and its FSB5 Vorbis sounds; `pc-frames`, `rom-icon` and
+`pc-wav` as for Gestalt. A `png-game` source still refuses its folder, with a message naming the `pc-game` source.
+Not read: the `level<n>` files (no `.assets` name in a path; the art is in `sharedassets<n>.assets`), sprites whose
+texture is in another file, `holy`'s atlas sprites (rects not whole pixels).
 
 ### 18.7 Examples, checks
 

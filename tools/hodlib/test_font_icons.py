@@ -227,7 +227,7 @@ def rom_icon_tests(s, dra, out, Disc):
     def bad(params, part, what):
         raises(lambda: resrecipes.parse("rom-icon", params), resrecipes.RecipeError, part, what)
     good = {"rom": "SLUS_00067", "sheet": "sub", "icons": [{"cell": 81, "relic": 18}]}
-    bad(dict(good, rom="YR9E"), "game code", "a ROM without icon readers")
+    bad(dict(good, rom="ZZZZ"), "game code", "a game code the loader does not read")
     bad(dict(good, sheet="font"), "sheet is", "an unknown sheet")
     bad(dict(good, icons=[]), "icons: 1 to", "no icons")
     bad(dict(good, icons=[{"cell": 128, "relic": 18}]), "cell 0 to", "a cell past the sheet")
@@ -236,6 +236,12 @@ def rom_icon_tests(s, dra, out, Disc):
     bad(dict(good, icons=[{"cell": 1, "relic": 18, "icon": 3}]), "{cell, relic}", "relic and icon together")
     bad(dict(good, icons=[{"cell": 1, "relic": 18}, {"cell": 1, "relic": 19}]), "twice", "one cell twice")
     bad(dict(good, icons=[{"cell": True, "relic": 18}]), "cell 0 to", "a boolean cell")
+    # (v0.54: each sheet's own cells; the base armor sheet draws in cells up to 251, the weapon sheet up to 139)
+    check(resrecipes.parse("rom-icon", dict(good, sheet="armor", icons=[{"cell": 383, "relic": 18}]))["icons"][0]["cell"]
+          == 383 and resrecipes.parse("rom-icon", dict(good, sheet="weapon", icons=[{"cell": 255, "relic": 18}])),
+          "rom-icon: armor cells 0-383, weapon cells 0-255")
+    bad(dict(good, sheet="armor", icons=[{"cell": 384, "relic": 18}]), "0-383", "an armor cell past the sheet")
+    bad(dict(good, sheet="weapon", icons=[{"cell": 256, "relic": 18}]), "cell 0 to 255", "a weapon cell past the sheet")
     bad(dict(good, extra=1), "params are", "an unknown key")
     raises(lambda: resrecipes.run("rom-icon", p, Disc(), lambda rel: sheet(taken=(81,))), resrecipes.RecipeError,
            "taken", "rom-icon: a taken cell is refused")
@@ -277,6 +283,19 @@ def drawing_tests(s):
                "params refused: " + what)
     raises(lambda: resrecipes.output("item-icon-art", p, "icon00_sub.dds"), resrecipes.RecipeError, "does not make",
            "only its own sheet is an output")
+    # (v0.54) the armor sheet's cells 0-383 and the weapon sheet's 0-255; a drawing goes into armor cell 300
+    pa = dict(p, sheet="armor", cell=300)
+    check(resrecipes.parse("item-icon-art", pa) == pa and resrecipes.parse("item-icon-art", dict(p, sheet="weapon", cell=255)),
+          "item-icon-art: armor cell 300 and weapon cell 255 accepted")
+    for what, bad in (("armor cell 384", dict(p, sheet="armor", cell=384)), ("weapon cell 256", dict(p, sheet="weapon", cell=256)),
+                      ("sub cell 128", dict(p, sheet="sub", cell=128)), ("armor cell -1", dict(p, sheet="armor", cell=-1))):
+        raises(lambda: resrecipes.parse("item-icon-art", bad), resrecipes.RecipeError, "armor 0-383",
+               "params refused, naming each sheet's cells: " + what)
+    armor = sheet(cells=384)
+    gota = resrecipes.run("item-icon-art", pa, None, lambda rel: armor if rel == "gimmick/icon/icon00_armor.dds" else None,
+                          {"item_icon.png": png})["icon00_armor.dds"]
+    check(ii.cell_pixels(gota, 300) == ii.icon_pixels(ii.png_icon(png)) and ii.cell_pixels(gota, 22) == ii.cell_pixels(armor, 22),
+          "item-icon-art: the drawing in armor cell 300, the game's cells kept")
     # a second drawing (the Speed Boots beside the Jump Boots): files item_icon2.png and cell2, one overlay
     p2 = {"files": {"item_icon.png": "files/x/icon.png", "item_icon2.png": "files/x/icon2.png"}, "sheet": "item",
           "cell": 120, "cell2": 121}

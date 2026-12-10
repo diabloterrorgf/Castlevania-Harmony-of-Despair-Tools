@@ -3,7 +3,7 @@
 **Status 2026-12-06:** the Characters page (`/characters`) shows the 12 base characters and installed host characters
 (states, motions, boxes, voices, SE, weapons with art and swing SE). New offline (design 9.1-9.2): no "computed" sounds
 left (Dual Crush by partner), every character's swing per weapon (Alucard's by index, two hands), and host characters'
-weapons (package row, overlay rows). Offline tests pass. Open: the game checks in `work/charviewer_1206/CHECKLIST.md`.
+weapons (package row, overlay rows). Offline tests pass. Checks: `C-charview-*` in `docs/research/TEST_STATUS_INDEX.md` (cases in `work/charviewer_1206/CHECKLIST.md`).
 History: `CHARACTER_VIEWER_HISTORY.md`.
 
 ## Files

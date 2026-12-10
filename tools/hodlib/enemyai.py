@@ -90,6 +90,12 @@ EXT = {
     "field": (7, 2),         # (offset, kind) of its own object: only made by the compiler, for placement()
     "sees_player": (8, 0),   # 1 when no wall cell lies between it and its target player (the game's own test)
     "has_path": (9, 0),      # 1 when its placement has a patrol path (the level's Paths layer; the HoD proxy's)
+    "anim_frame": (10, 0),   # the key frame number its animation shows now (the sprite's frame: not the animation
+                             # clock, inner +0x14 in 1/60 s, that some classes' own code times by, e.g. the Axe Knight's
+                             # walk; the Fire / Thunder / Sea Demon: their jointed part's key)
+    "room_left": (11, 0),    # its room's left edge minus its x (px, negative: to the left); 0 outside a room
+    "room_right": (12, 0),   # its room's right edge minus its x (px); 0 outside a room
+    "own_running": (13, 0),  # 1 while an `own state N` it started is running (the wait after `own state` reads it)
     # actions (a statement: its answer is dropped)
     "velocity": (32, 2),     # a movement setting: that velocity (px a frame) every frame, without turning it
     "offset": (33, 2),       # its picture drawn DX, DY px from its body (the body, its hit box, does not move)
@@ -104,15 +110,45 @@ EXT = {
     "heal": (42, 0),         # its HP back to full
     "own_sound": (43, 1),    # its own sound N (its Sounds list, 0 first): written `sound "NAME"`, made by the compiler
     "path_move": (44, 1),    # `move path [SPEED]`: along its placement's patrol path (move mode 9; 0: the path's speed)
+    "form": (45, 1),         # R. The Count only: his form N (0 / 1 first form, 2 true form): the engine shows that form's
+                             # parts, animates and boxes them (FORM_BASES; elsewhere refused by the AI check)
+    "hitbox": (46, 4),       # `hitbox L, T, R, B`: an attack box for this frame, L..R px ahead, T..B px down (DLC bases)
+    "hitbox_frame": (47, 1), # `hitbox frame N`: box N of its animation's frame now as an attack box for this frame (DLC)
+    "own_state": (48, 2),    # `own state N [, COLUMN]`: its base's own state N (OWN_STATES; -1: no column given); the
+                             # compiler adds the wait while own_running (AI_ENGINE_SHARED_RULES.md §8)
+    "voice": (49, 1),        # `voice "VX_NAME"`: the game's voice cue of that name at its position, in the voice
+                             # language set (the id of the name in the game's sound table; AI_ENGINE_SHARED_RULES.md §9)
 }
 # An enemy's own sounds (the Enemy Maker's Sounds list, hodlib/enemysounds.py): `sound "NAME"` plays one, by its name in
 # that list; the compiler turns the name into its place (own_sound N)
 MAX_SOUNDS = 16
 SOUND_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_ \-]{0,23}\Z")
 EXT_RATE = (2, 8)
-EXT_VALUES = ("vx", "vy", "frame_time", "hard_mode", "hit", "in_water", "sees_player", "has_path")   # (bare words)
+EXT_VALUES = ("vx", "vy", "frame_time", "hard_mode", "hit", "in_water", "sees_player", "has_path", "anim_frame",
+              "room_left", "room_right", "own_running")   # (bare words)
 EXT_ACTIONS = ("velocity", "offset", "opacity", "rotate", "scale", "show", "hide", "sound", "effect", "teleport",
-               "harmless", "heal")
+               "harmless", "heal", "form", "hitbox", "voice")
+# `voice "VX_NAME"` (EXT voice): the name's place in the game's sound table (game_sound_ids.txt: 0x1683 names after two
+# comment lines, the table at 0x821091C0, 0x80 bytes a name); only VX_ names (the game swaps VX_ / VXJ_ to the voice
+# language itself; other names are plain sounds: sound N). The engines pass the table entry to the game's play by name.
+SOUND_IDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_sound_ids.txt")
+SOUND_TABLE_COUNT = 0x1683
+VOICE_UNKNOWN = 'voice "%s": the game has no voice of that name (the VX_ names of its sound table)'
+VOICE_NOT_VX = 'voice "%s": voice takes a VX_ name; for other game sounds write sound N'
+VOICE_SYNTAX = 'write voice "VX_NAME" (one game voice, by its name)'
+_sound_ids = None
+
+
+def sound_table_id(name):
+    """The id of `name` in the game's sound table (game_sound_ids.txt), or None."""
+    global _sound_ids
+    if _sound_ids is None:
+        with open(SOUND_IDS_FILE, encoding="ascii") as f:
+            rows = [ln.rstrip("\r\n") for ln in f][2:]
+        _sound_ids = {}
+        for i, n in enumerate(rows[:SOUND_TABLE_COUNT]):
+            _sound_ids.setdefault(n, i)
+    return _sound_ids.get(name)
 # A base's own values, by name (read only, the engine's field read): {base: {name: (offset, kind, what)}}; each a flag,
 # compiled as field(OFFSET, KIND) != 0 (format 2, as every ext). Only on that base (elsewhere: refused)
 OWN_VALUES = {"harpy": {"carrying": (0xF3D8, "u8", "1 while it carries something to throw (its own throw clears it; "
@@ -185,7 +221,7 @@ ACTIONS = {
     "attack": "N | own [N]",             # play animation N with its attack boxes hurting players; "attack own": the
                                          # base-game enemy's own attack N (1 when left out), its real projectile
                                          # (ATTACK_OWN: only on enemies made from base-game enemies)
-    "shoot": "NAME [speed SPEED] [angle DEGREES]",   # fire a projectile of that type toward where it faces (angle up/down)
+    "shoot": "NAME [speed SPEED] [angle DEGREES] [from X, Y]",   # fire a projectile of that type toward where it faces (angle up/down); from: px ahead, px down of its position (default: its body's front edge, middle height)
     "spawn": "NAME [at DX, DY]",         # (not in the game: refused, minions are shots; kept so old scripts say why)
     "say": "TEXT",                       # write to the game log (for testing)
     # format 2 (EXT): its velocity, picture, sounds and effects
@@ -197,10 +233,17 @@ ACTIONS = {
     "show": "",                          # its picture shown
     "hide": "",                          # its picture hidden
     "sound": "N",                        # the game's sound N at its position (sound "NAME": its own sound NAME)
+    "voice": "\"VX_NAME\"",              # the game's voice of that name at its position (in the voice language set)
     "effect": "N [at DX, DY]",           # the game's effect N at its position (or DX, DY px from it)
     "teleport": "DX, DY | home",         # moved at once
     "harmless": "on | off",              # on: its touch does not hurt players
     "heal": "",                          # its HP back to full
+    "form": "N",                         # R. The Count only: his form (0 / 1 first, 2 true form; FORM_BASES)
+    "hitbox": "L, T, R, B | frame N",    # an attack box for this frame only (write it every frame it should hurt):
+                                         # L..R px ahead, T..B px down of its position, or box N (0 first) of its
+                                         # animation's frame now; enemies made from DLC enemies only (HITBOX_DLC)
+    "own": "state N [, COLUMN]",         # its base's own state N (its intro, teleport, transform ...), run by its own
+                                         # code; the AI waits until it ends. Only my AI, OWN_STATES bases only
 }
 MOVES = {"stop": 0, "toward": 1, "away": 2, "forward": 3, "home": 4, "patrol": 5, "fly": 6, "hover": 7}
 VELOCITY_MODE = 8   # (the movement setting `velocity VX, VY` makes: the engines' move mode 8, never a `move` word)
@@ -225,8 +268,50 @@ SHOTS = {
     "fugu shot": (0, 80, "Legend of Fuma"), "dokugan eye": (0, 86, "Legend of Fuma"),
     "oxocutioner soul": (0, 88, "Legend of Fuma"), "oxocutioner pillar": (0, 88, "Legend of Fuma"),
     "chimyriad shot": (0, 89, "Legend of Fuma"), "ryukotsuki fire": (11, 4, "Legend of Fuma"),
-    "ryukotsuki rock": (0, 88, "Legend of Fuma"),
+    "ryukotsuki rock": (0, 88, "Legend of Fuma"), "dokugan bomb": (0, 86, "Legend of Fuma"),
+    # (2026-12-09, Ryukotsuki's form-3 fan: his fire (11, 4) as his fan sends it, flying along the shoot's angle)
+    "ryukotsuki fan": (11, 4, "Legend of Fuma"), "ryukotsuki fan lead": (11, 4, "Legend of Fuma"),
 }
+# The request's argument (+32) a shot gets from both engines (hodai_vm.h shot_arg: keep the two alike), as the shot's own
+# base passes it; every other shot gets 0. The bone's 1 is the thrown bone; with 0 it is a spawner that makes a second
+# bone (B-em-clone-shot-cap-double). The Decapiclops shot (0, 86) reads it as its mode: 1 its eye shot (170 px/s along
+# the request's velocity), 4 its sweep's falling shot ("dokugan bomb", by the key's name: SHOT_ARG_NAMED), 0 a
+# player-soul helper that fires two extra shots. The Oxocutioner's shot (0, 88) as Ryukotsuki drops it ("ryukotsuki
+# rock"): 2, its falling blade. Ryukotsuki's fire (11, 4) as his form-3 fan sends it (SHOT_AIMED: name -> the lead
+# shot): the mode (3, the lead and all on Hard 4: the big one), its bounces (2, Hard 3), the shoot's direction in
+# 2-degree steps (shot_deg) and the lead's sound flag; "ryukotsuki fire" 0, his breath (hodai_vm.h says more).
+SHOT_ARG = {(8, 24): 1, (0, 86): 1}
+SHOT_ARG_NAMED = {"dokugan bomb": 4, "ryukotsuki rock": 2, "oxocutioner pillar": 2}   # (the pillar: 0x89212B88 passes 2)
+SHOT_AIMED = {"ryukotsuki fan": False, "ryukotsuki fan lead": True}
+# `from X, Y` of these shots: X px from its target player's x (not turned with its facing; left out 0), Y px down of its
+# own position, as Ryukotsuki drops his rocks over the player (hodai_vm.h shot_at_target)
+SHOT_AT_TARGET = ("ryukotsuki rock",)
+
+
+def shot_deg(direction, angle):
+    """The direction of `shoot ... angle ANGLE` (up from where it faces; direction its facing, +1 right) in the shots'
+    own count: degrees from straight right, clockwise (y down), 0 up to 360 (hodai_vm.h shot_deg; not a number: NaN,
+    as C's fmod gives)."""
+    if not math.isfinite(angle):
+        return math.nan
+    d = math.fmod(180.0 + angle if direction < 0 else -angle, 360.0)
+    return d + 360.0 if d < 0 else d
+
+
+def shot_at_target(name):
+    return name in SHOT_AT_TARGET
+
+
+def shot_arg(t, i, name=None, deg=0.0, hard=False):
+    """The request's +32 for shot (t, i) fired as `shoot NAME` (hodai_vm.h shot_arg; name None: no name known), with
+    deg its direction (shot_deg) and hard the game's difficulty for Ryukotsuki's fan."""
+    if (t, i) == (11, 4) and name in SHOT_AIMED:
+        lead = SHOT_AIMED[name]
+        a = (min(int(deg), 360) >> 1) if math.isfinite(deg) and deg > 0 else 0
+        return (0x01000000 if lead else 0) | (0x30000 if hard else 0x20000) | a << 8 | (4 if lead or hard else 3)
+    if name in SHOT_ARG_NAMED and tuple(SHOTS[name][:2]) == (t, i):
+        return SHOT_ARG_NAMED[name]
+    return SHOT_ARG.get((t, i), 0)
 FACES = {"player": 0, "left": 1, "right": 2, "away": 3}
 
 # Bytecode: one opcode byte, then its operand (if any). Numbers are f32, big-endian (the engine is in a big-endian
@@ -526,7 +611,7 @@ def _num_arg(toks, i, ln, what):
     depth = 0
     while j < len(toks):
         k, v = toks[j]
-        if depth == 0 and ((k == "word" and v in ("speed", "angle", "at") and j > i) or (k == "sym" and v == ",")):
+        if depth == 0 and ((k == "word" and v in ("speed", "angle", "at", "from") and j > i) or (k == "sym" and v == ",")):
             break
         if k == "sym" and v == "(":
             depth += 1
@@ -541,6 +626,41 @@ def _num_arg(toks, i, ln, what):
         # two numbers in a row ("at 10 -20"): take the first only
         j = i + e.i
     return x, j
+
+
+SHOT_FROM_MAX = 512   # (px: `shoot ... from X, Y` offsets are within this of the enemy's position)
+
+
+def _shot_offset(x, ln):
+    """A `shoot ... from` offset: a plain number (or minus one) -> float; anything else is an error."""
+    neg = False
+    while x[0] == "neg":
+        neg, x = not neg, x[1]
+    if x[0] != "num":
+        raise ScriptError("write plain numbers after 'from' (px ahead, px down: from 6, -24)", ln)
+    v = -float(x[1]) if neg else float(x[1])
+    if not abs(v) <= SHOT_FROM_MAX:
+        raise ScriptError("a 'from' offset is out of range (-%d to %d px)" % (SHOT_FROM_MAX, SHOT_FROM_MAX), ln)
+    return v
+
+
+def shot_key(t, i, name, frm=None):
+    """The engine's key for a shot: "type:id:name", then "@X,Y" for `from X, Y` (engines read the suffix; one built
+    before it ignores it and fires from its middle height, as before)."""
+    k = "%d:%d:%s" % (t, i, name)
+    return k if frm is None else k + "@%s,%s" % (_num(frm[0]), _num(frm[1]))
+
+
+def split_shot_key(key):
+    """A shot key -> (the key without "@X,Y", (X, Y) or None)."""
+    k, at, rest = str(key).partition("@")
+    if not at:
+        return k, None
+    try:
+        x, y = (float(v) for v in rest.split(","))
+    except ValueError:
+        return k, None
+    return k, (x, y)
 
 
 def _action(name, a, ln):
@@ -594,6 +714,16 @@ def _action(name, a, ln):
         if len(a) != 2 or a[1][0] != "num" or a[1][1] != int(a[1][1]) or not 1 <= a[1][1] <= MAX_OWN_ATTACKS:
             raise ScriptError("write 'attack own' or 'attack own N' (N a whole number from 1 to %d)" % MAX_OWN_ATTACKS, ln)
         return ("attack_own", {"n": int(a[1][1])})
+    if name == "own":   # own state N [, COLUMN]: N a whole number (the AI check knows each base's states: OWN_STATES)
+        if (len(a) < 2 or a[0] != ("word", "state") or a[1][0] != "num" or a[1][1] != int(a[1][1])
+                or not 0 <= a[1][1] <= 127):
+            raise ScriptError("write 'own state N' or 'own state N, COLUMN' (N a whole number, the base's own state)", ln)
+        arg = None
+        if len(a) > 2:
+            if a[2] != ("sym", ",") or len(a) == 3:
+                raise ScriptError("write 'own state N, COLUMN' (with a comma)", ln)
+            arg = _ext_args(a[3:], ln, 1, "'own state N, COLUMN'")[0]
+        return ("own_state", {"n": int(a[1][1]), "arg": arg})
     if name in ("leash", "jump", "anim", "attack"):
         x, j = _num_arg(a, 0, ln, "the number")
         if j != len(a):
@@ -610,6 +740,12 @@ def _action(name, a, ln):
             key = a[i][1]
             if name == "shoot" and key in ("speed", "angle"):
                 out[key], i = _num_arg(a, i + 1, ln, "the " + key)
+            elif name == "shoot" and key == "from":   # from X, Y: px ahead (+) and down (+) of its position, numbers only
+                x, i = _num_arg(a, i + 1, ln, "the x offset")
+                if i >= len(a) or a[i] != ("sym", ","):
+                    raise ScriptError("write 'from X, Y' (with a comma)", ln)
+                y, i = _num_arg(a, i + 1, ln, "the y offset")
+                out["from"] = (_shot_offset(x, ln), _shot_offset(y, ln))
             elif name == "spawn" and key == "at":   # at DX, DY
                 out["dx"], i = _num_arg(a, i + 1, ln, "the x offset")
                 if i >= len(a) or a[i] != ("sym", ","):
@@ -648,6 +784,16 @@ def _ext_action(name, a, ln):
         if len(a) != 1:
             raise ScriptError("write sound \"NAME\" (one of its own sounds) or sound N (the game's sound N)", ln)
         return ("ext", {"id": "own_sound", "args": [], "sound": a[0][1]})
+    if name == "voice":   # voice "VX_NAME": the name's id in the game's sound table, found here
+        if len(a) != 1 or a[0][0] != "str":
+            raise ScriptError(VOICE_SYNTAX, ln)
+        cue = str(a[0][1])
+        if not cue.startswith("VX_"):
+            raise ScriptError(VOICE_NOT_VX % cue, ln)
+        sid = sound_table_id(cue)
+        if sid is None:
+            raise ScriptError(VOICE_UNKNOWN % cue, ln)
+        return ("ext", {"id": "voice", "args": [("num", float(sid))]})
     if name in ("show", "hide", "heal"):
         if a:
             raise ScriptError("'%s' takes nothing more" % name, ln)
@@ -670,6 +816,10 @@ def _ext_action(name, a, ln):
             n = _ext_args(a[:at[0]], ln, 1, "'effect N' or 'effect N at DX, DY'")
             return ("ext", {"id": "effect", "args": n + _ext_args(a[at[0] + 1:], ln, 2, "'effect N at DX, DY'")})
         return ("ext", {"id": "effect", "args": _ext_args(a, ln, 1, "'effect N'") + [("num", 0.0), ("num", 0.0)]})
+    if name == "hitbox":
+        if a and a[0] == ("word", "frame"):
+            return ("ext", {"id": "hitbox_frame", "args": _ext_args(a[1:], ln, 1, "'hitbox frame N'")})
+        return ("ext", {"id": "hitbox", "args": _ext_args(a, ln, 4, "'hitbox L, T, R, B' or 'hitbox frame N'")})
     return ("ext", {"id": name, "args": _ext_args(a, ln, 1, "'%s %s'" % (name, ACTIONS[name]))})
 
 
@@ -726,6 +876,9 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
     fixups = []   # (code offset of a u16 state index, state name, line)
     own = []      # (the `attack own` lines: (N, line))
     path_lines = []   # (the `move path` lines)
+    form_lines = []   # (the `form N` lines)
+    hitbox_lines = []   # (the `hitbox` lines)
+    own_state_lines = []   # (the `own state` lines: (N, line))
     fmt2 = [False]   # (EXT or a format-2 function used: the blob says format 2)
 
     def u8(v):
@@ -884,6 +1037,17 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
             elif name == "attack_own":   # (the AI check says per base whether it has that attack: check(ai, base))
                 u8(OP["ATTACK_OWN"]); u8(args["n"])
                 own.append((args["n"], ln))
+            elif name == "own_state":   # (EXT own_state N, COLUMN (-1: none), then the wait while own_running: each
+                # frame it ends here until the engine says the state is over; refused (nothing started): no wait)
+                own_state_lines.append((args["n"], ln))
+                expr(("ext", "own_state", [("num", float(args["n"])), args["arg"] or ("num", -1.0)]), ln)
+                u8(OP["POP"])
+                top = len(code)
+                _expr(("ext", "own_running", []), ln)
+                out = jump("JZ")
+                u8(OP["NUM"]); f32(0.0); u8(OP["WAIT"])
+                u8(OP["JMP"]); u16(top)
+                land(out)
             elif name == "shoot":   # (the engine gets "type:id:name": the game's key for the shot DLL)
                 known = SHOTS if shots is None else {k: v for k, v in SHOTS.items() if k in shots}
                 if own_shots is not None:
@@ -893,9 +1057,15 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
                                           if known else "it has no projectiles of its own yet: add one in its Shots tab", ln)
                 if args["name"] not in known:
                     raise ScriptError("there is no projectile %r (there are: %s)" % (args["name"], ", ".join(sorted(known))), ln)
+                if own_shots is not None and args.get("from") is not None:
+                    raise ScriptError("'from' is for clones and base-game copies: an enemy made from scratch's "
+                                      "shots start where its own code puts them", ln)
                 t, i, _ = known[args["name"]]
                 expr(args.get("speed", ("num", 0.0)), ln); expr(args.get("angle", ("num", 0.0)), ln)
-                u8(OP["SHOOT"]); u8(string("%d:%d:%s" % (t, i, args["name"])))
+                key = shot_key(t, i, args["name"], args.get("from"))
+                if len(key) > 63:   # (the engines' string slots: hodai_vm.h Program::load; a cut key would lose its "@X,Y")
+                    raise ScriptError("this shoot's name and 'from' are too long together", ln)
+                u8(OP["SHOOT"]); u8(string(key))
             elif name == "spawn":   # (DLC enemy code can't create enemies: minions are projectiles, as Legion's)
                 raise ScriptError(SPAWN_REFUSED, ln)
             elif name == "say":
@@ -910,6 +1080,10 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
                     ext_args = [("num", float(known.index(str(args["sound"]).lower())))]
                 if args["id"] == "path_move":
                     path_lines.append(ln)
+                if args["id"] == "form":
+                    form_lines.append(ln)
+                if args["id"] in ("hitbox", "hitbox_frame"):
+                    hitbox_lines.append(ln)
                 expr(("ext", args["id"], ext_args), ln); u8(OP["POP"])
         else:
             raise ScriptError("unknown statement", ln)
@@ -937,7 +1111,8 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
         raise ScriptError("the script is too long for the AI area (%d bytes with its texts, at most %d)"
                           % (len(head) + len(code), MAX_BLOB))
     return bytes(head + code), {"states": names, "variables": variables, "strings": strings, "code_bytes": len(code),
-                                "attack_own": own, "path": path_lines, "format": FORMAT2 if fmt2[0] else FORMAT}
+                                "attack_own": own, "path": path_lines, "form": form_lines, "hitbox": hitbox_lines,
+                                "own_state": own_state_lines, "format": FORMAT2 if fmt2[0] else FORMAT}
 
 
 # ------------------------------------------------------------------------------------------------ rule list, graph
@@ -1720,6 +1895,126 @@ ATTACK_OWN_ALWAYS = (" The engine refuses it (nothing happens, the AI goes on) w
                      "even when it is refused).")
 
 
+# `form N`: the bases whose forms the DLC engine knows (hodai_engine.cpp: turn kind 2, his parts by form +17624)
+FORM_BASES = ("DLL_FcDracula",)
+FORM_OTHER = "line %d: form: only R. The Count's copies have forms (an enemy made from DLL_FcDracula)"
+
+
+def form_errors(lines, base):
+    """The AI check's refusals of `form N` lines (compile_script's meta "form") on base `base`: every one on a base
+    not in FORM_BASES."""
+    return [FORM_OTHER % ln for ln in lines] if lines and base not in FORM_BASES else []
+
+
+# `hitbox`: an attack box pushed into a DLC object's attack-shape vector (hodai_engine.cpp push_rect); the base-game
+# engine (hodai_exe.h) has no such vector: its classes hurt through their sprites' frame boxes
+HITBOX_DLC = ("line %d: hitbox: only enemies made from DLC enemies can add attack boxes from their AI (a base-game "
+              "enemy hurts through its own frames' boxes)")
+
+
+def hitbox_errors(lines, base):
+    """The AI check's refusals of `hitbox` lines (compile_script's meta "hitbox") on base `base`: every one on a
+    base-game enemy (HITBOX_DLC)."""
+    from .customenemies import BASE_GAME
+    return [HITBOX_DLC % ln for ln in lines] if lines and base in BASE_GAME else []
+
+
+# `own state N [, COLUMN]`: a DLC base's own state N run by its own code (hodai_engine.cpp HODAI_OWN_STATE, the
+# engine's per-base data; AI_ENGINE_SHARED_RULES.md §8). {base: {N: what it does}}: the states the AI may start, each
+# read for that base (docs/research/ai_copies/<base>_OWN_STATE.md); other states and other bases are refused. The
+# engine itself also refuses a state whose form or room measure is missing (OWN_STATE_RUNTIME): nothing happens then
+# and the AI goes on.
+OWN_STATES = {
+    "DLL_FcDracula": {
+        0: "measures his room (the columns his teleport and dash use; the engine runs it once at his start)",
+        1: "his rise (his intro: his head rises 44 px and his cape blinks in; ends in his first form, form 1)",
+        2: "his teleport (vanishes and comes back at a column of his room, facing the player; COLUMN: which, 0 the "
+           "room's left edge, 16 px each; left out: his own random pick)",
+        3: "his dash to an end of his room (COLUMN: rounded to the nearer end; left out: his own pick)",
+        4: "his hellfire (17 fireballs on Hard, else 1)",
+        5: "his transform into his true form (form 2): his head flies around the room, then his true form",
+        6: "his hops forward or back (true form; COLUMN: his hop pattern 0..4; left out: his own random pick)",
+        7: "his big leap toward the player (true form)",
+        8: "his flame waves (true form)",
+        9: "his charge across the room (true form: a hop back, then a flight at the far wall)",
+        10: "his far spell (true form: at the player once the player has left his room)",
+    },
+    # (Chimyriad, 2026-12-09: ai_copies/DLL_FuRyukibi_OWN_STATE.md; the engine runs his room measure, 0, at the start)
+    "DLL_FuRyukibi": {
+        2: "his rise to his hover height (100 px above his room's floor)",
+        4: "his glide to one of 16 spots across his room, with a dip (COLUMN: the spot 0..15, 0 the left end; left "
+           "out: his own random pick, never the spot he is at)",
+        5: "his flip (he vanishes, turns upside down or back, and comes back)",
+        6: "his charge along his room (COLUMN: 1 the left wall first, 0 the right; left out: the nearer wall)",
+        7: "his stream of 13 shots from a wall (COLUMN: 1 the left wall, 0 the right; left out: the nearer wall)",
+    },
+    # (R. Queen Medusa, 2026-12-09: ai_copies/DLL_FCmedusa_OWN_STATE.md)
+    "DLL_FCmedusa": {
+        1: "one round of her own attack loop (a pause, then her snakes and her flight; her own choice of where)",
+        2: "her wind-up, her own snakes and her flight (COLUMN: the flight's direction in degrees, 0 right, 90 down; "
+           "left out: toward the player, or home when the player is in her home room; with COLUMN, a home flight or not "
+           "as the last `own state 4, H` said)",
+        4: "her pause, with her wake look: her body shown and her waiting picture hidden (COLUMN: 1 her next flight "
+           "goes home, 0 not; left out: her own rule)",
+    },
+    # (Ryukotsuki, 2026-12-09: ai_copies/DLL_Ryukotsu_OWN_STATE.md; N = 10 x his form's state + move, a burst its state)
+    "DLL_Ryukotsu": {
+        3: "his first burst: he flies apart and comes back together in his second form (form 2)",
+        7: "his second burst: he flies apart and reforms where he was placed, in his third form (form 3)",
+        21: "his walk (first form, 1 s, turning at walls)",
+        22: "his hop forward (first form)",
+        23: "his vanish: he flickers, can't be hurt, and comes back at one of 8 spots across his room (COLUMN: the spot "
+            "0..7, 0 the left end; left out: a random spot inside his room)",
+        24: "his fire breath (first form)",
+        61: "his walk (second form, 1 s, turning at walls)",
+        62: "his high fire breath (second form)",
+        63: "his low fire breath (second form)",
+    },
+}
+OWN_STATE_RUNTIME = {   # (what the engine checks when it starts one: the AI check can't know the form at that time)
+    "DLL_FcDracula": ("states 0, 1, 4: forms 0 / 1; 2, 3: after his room measure (state 0); 5: form 1 after the "
+                      "measure; 8, 10: his true form (form 2); 6, 7, 9 (they jump): his true form, after the measure, "
+                      "standing on his room's floor, with the game's collision on (not after `walls off`)"),
+    "DLL_FuRyukibi": ("all: after his room measure, in the room it measured; 4, 5, 6, 7: at his hover height (after "
+                      "state 2); 5: his second picture there"),
+    "DLL_FCmedusa": "all: not dying; 1: not on an online guest",
+    "DLL_Ryukotsu": ("21-24: his first form; 61-63: his second form; 3: first form, standing within 8 px of the height "
+                     "he was placed at, with the game's collision on (not after `walls off`) and his four body pieces; "
+                     "7: first or second form, with his body pieces; 22: first form, standing, at the height he was "
+                     "placed at, collision on; 23: a spot inside his room (the room must be wide enough)"),
+}
+# (states read but not open yet: none since R-own-1, 2026-12-08; the engine turns the game's gravity on for 6 / 7 / 9)
+OWN_STATE_HELD = {}
+OWN_STATE_TITLES = {"DLL_FcDracula": "R. The Count", "DLL_FuRyukibi": "Chimyriad", "DLL_FCmedusa": "R. Queen Medusa",
+                    "DLL_Ryukotsu": "Ryukotsuki"}
+OWN_STATE_OTHER = ("line %d: own state: only copies of R. The Count, Chimyriad, R. Queen Medusa and Ryukotsuki can run "
+                   "their own states yet (enemies made from DLL_FcDracula, DLL_FuRyukibi, DLL_FCmedusa, DLL_Ryukotsu); "
+                   "other bases need their own read first")
+OWN_STATE_RANGE = "line %d: own state %d: %s's own states the AI can start are %s"
+OWN_STATE_HOLD = ("line %d: own state %d: %s (%s) is not open yet: whether it needs the game's gravity, which \"only "
+                  "my AI\" turns off, is still to be read")
+OWN_STATE_MODE = "line %d: own state %d: own states work only with \"only my AI\" (beside its own AI its own code runs them)"
+
+
+def own_state_errors(lines, base, mode=None):
+    """The AI check's refusals of `own state` lines ([(N, line)], compile_script's meta "own_state") on base `base`
+    in AI mode `mode`: a base not in OWN_STATES refuses every one, a state not open there that line, and any mode but
+    "replace" every one."""
+    out = []
+    title = OWN_STATE_TITLES.get(base, base)
+    for n, ln in lines or ():
+        states = OWN_STATES.get(base)
+        if not states:
+            out.append(OWN_STATE_OTHER % ln)
+        elif n in OWN_STATE_HELD.get(base, {}):
+            out.append(OWN_STATE_HOLD % (ln, n, "%s's state %d" % (title, n), OWN_STATE_HELD[base][n]))
+        elif n not in states:
+            out.append(OWN_STATE_RANGE % (ln, n, title, ", ".join(str(k) for k in sorted(states))))
+        elif mode and mode != "replace":
+            out.append(OWN_STATE_MODE % (ln, n))
+    return out
+
+
 def path_errors(lines, base):
     """The AI check's refusals of `move path` lines (compile_script's meta "path") on base `base`: every one on a base
     that isn't a base-game enemy (PATH_DLC)."""
@@ -1915,6 +2210,8 @@ def check(ai, base=None, sounds=None, own_shots=None):
     if base and r[2]:
         meta = compile_script(r[1], base=str(base), sounds=sounds, own_shots=own_shots)[1]
         errs = attack_own_errors(meta["attack_own"], str(base), r[0].get("mode")) + path_errors(meta["path"], str(base))
+        errs += form_errors(meta["form"], str(base)) + hitbox_errors(meta["hitbox"], str(base))
+        errs += own_state_errors(meta["own_state"], str(base), r[0].get("mode"))
         if errs:
             m = re.match(r"line (\d+): (.*)", errs[0], re.S)
             raise ScriptError(m.group(2), int(m.group(1)))
@@ -2230,7 +2527,7 @@ PRESETS = {
          "to": [{"when": {"what": "home_distance", "op": "<", "value": 16}, "state": "rage"},
                 {"when": {"what": "time_in_state", "op": ">", "value": 1.5}, "state": "rage"}]}]}},
                   {"group": "boss", "name": "Giant Bat (best on R. Phantom Bat)", "imitates": "Giant Bat", "base": "DLL_FCbigbat", "needs": "Origins"}),
-    "dracula": ("Stands his ground and fires three fireballs at once; below half HP he leaps about and adds a wave of flame (needs Origins installed)", {"level": "graph", "graph": {"states": [
+    "dracula": ("A simple lookalike, not his real AI (that is the copy \"R. The Count\" of the official AIs): stands his ground and fires three fireballs at once; below half HP he leaps about and adds a wave of flame (needs Origins installed)", {"level": "graph", "graph": {"states": [
         {"name": "stand", "enter": [{"do": "walls", "on": True}, {"do": "gravity", "on": True}, {"do": "move", "mode": "stop"}],
          "do": [{"do": "face", "to": "player"}],
          "every": [{"seconds": 3, "chance": 100, "do": [{"do": "shoot", "name": "dracula fire", "speed": 2.5, "angle": 15},
@@ -2244,7 +2541,7 @@ PRESETS = {
                                                        {"do": "shoot", "name": "dracula fire", "speed": 3, "angle": -15}]},
                    {"seconds": 3.5, "chance": 100, "do": [{"do": "move", "mode": "toward", "speed": 2}, {"do": "jump", "value": 80}, {"do": "wait", "value": 0.8},
                                                          {"do": "move", "mode": "stop"}, {"do": "shoot", "name": "dracula wave", "speed": 3, "angle": 0}]}]}]}},
-                {"group": "boss", "name": "Count Dracula (best on R. The Count)", "imitates": "Dracula", "base": "DLL_FcDracula", "needs": "Origins"}),
+                {"group": "boss", "name": "Dracula-like, simple (best on R. The Count)", "imitates": "Dracula", "base": "DLL_FcDracula", "needs": "Origins"}),
     "reaper": ("Floats after the player through walls and dashes at them; faster below half HP", {"level": "graph", "graph": {"states": [
         {"name": "drift", "enter": [{"do": "gravity", "on": False}, {"do": "walls", "on": False}],
          "do": [{"do": "move", "mode": "fly", "speed": 0.8}],
@@ -2611,7 +2908,7 @@ class SimHost:
     def __init__(self, width=1200.0, x=600.0, player_x=200.0, flyer=False, box_check=True, no_collision=False,
                  half_width=8, loops=None, gravity_k=1.0, step_cap=True, room=None, y=None, box=None,
                  player_box=None, anim_lengths=None, start_anim=None, start_loop=True, keep_loop=False,
-                 attack_keeps=False, face=None, attack_own=None, exe=False, hard_mode=False):
+                 attack_keeps=False, face=None, attack_own=None, exe=False, hard_mode=False, anim_keys=None):
         """attack_own: the base's own attacks as attack_own_preview gives them ({N: {"anim", "loop", "release",
         "projectile"}}; None: `attack own` plays nothing, as on a base without one): `attack own N` plays the attack's
         animation and adds the event ("attack_own", N, release frames or None, projectile name) for the preview's
@@ -2690,6 +2987,13 @@ class SimHost:
             try:
                 if int(v) > 0:
                     self.lengths[int(k)] = int(v)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        # (anim_keys: {animation: [(frame number, frames shown)]} from its sprite, for anim_frame; {}: 0)
+        self.keys = {}
+        for k, v in (anim_keys or {}).items():
+            try:
+                self.keys[int(k)] = [(int(f), max(1, int(d))) for f, d in v]
             except (TypeError, ValueError, OverflowError):
                 pass
         self.keep_loop, self.attack_keeps = bool(keep_loop), bool(attack_keeps)
@@ -3048,6 +3352,20 @@ class SimHost:
         elif a.get("request") or k["t"] >= int(a.get("lasts") or 0):
             self.atk = None
 
+    def _frame_now(self):
+        """The frame number the playing animation shows now (anim_keys; 0 without them): its keys in order, a looped
+        one around again, a one-shot held on its last."""
+        keys = self.keys.get(self.cur_anim)
+        if not keys:
+            return 0
+        total = sum(d for _, d in keys)
+        t = self.anim_t % total if self.anim_loop else min(self.anim_t, total - 1)
+        for f, d in keys:
+            if t < d:
+                return f
+            t -= d
+        return keys[-1][0]
+
     def _play(self, n, loop):
         """Play animation n from its start: its real length when known (anim_lengths), else 0.5 s. (With only its AI,
         another animation over an attack own ends it, as the engine.)"""
@@ -3058,7 +3376,8 @@ class SimHost:
         self.anim_left = self.anim_len
 
     def shoot(self, name, speed, angle):
-        self.events.append(("shoot", name, _fin(speed), _fin(angle)))
+        name, frm = split_shot_key(name)   # (`from X, Y`: a fifth item, [X, Y], where the preview starts it)
+        self.events.append(("shoot", name, _fin(speed), _fin(angle)) + (() if frm is None else (list(frm),)))
 
     def ext(self, i, a):
         """EXT (format 2) in the preview: its velocity, a flat world (one room, no water, the player always seen, on
@@ -3084,6 +3403,17 @@ class SimHost:
             return 1.0
         if name == "has_path":   # (the preview has no level: no path)
             return 0.0
+        if name == "anim_frame":
+            return float(self._frame_now())
+        if name == "room_left":   # (the preview's one room: 0 .. width)
+            return -self.x
+        if name == "room_right":
+            return self.width - self.x
+        if name == "own_state":   # (its base's own code runs it in the game: the preview can't, so it is over at once)
+            self.events.append(("own_state", int(_fin(a[0]))))
+            return 0.0
+        if name == "own_running":
+            return 0.0
         if name == "path_move":   # (`move path`: the preview has no path, so it stands as the game does without one)
             self.mode, self.speed = PATH_MODE, 0.0
             return 0.0
@@ -3099,7 +3429,7 @@ class SimHost:
             self.pic["scale"] = round(min(max(_fin(a[0]), 0.0), 16.0), 3)
         elif name == "show":
             self.pic["shown"] = 1 if a[0] else 0
-        elif name in ("sound", "effect", "own_sound"):
+        elif name in ("sound", "effect", "own_sound", "voice"):
             self.events.append((name, int(_fin(a[0]))))
         elif name == "teleport":
             self.x, self.y = self.x + _fin(a[0]), self.y + _fin(a[1])
@@ -3107,6 +3437,9 @@ class SimHost:
             self.pic["harmless"] = 1 if a[0] else 0
         elif name == "heal":
             self.hp = self.hp_max
+        elif name in ("hitbox", "hitbox_frame"):   # (an attack box for this frame: the preview has no player boxes or
+            # frame boxes, so it only keeps the last one asked, no event: one every frame would fill the trace)
+            self.hitbox = (name, tuple(round(_fin(v), 2) for v in a[:4 if name == "hitbox" else 1]))
         return 0.0
 
     def spawn(self, name, dx, dy):

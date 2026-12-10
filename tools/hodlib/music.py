@@ -150,6 +150,25 @@ def cue_for(title):
     return "BGM_U_%s_%s" % (base, creator_id())
 
 
+def game_cues(game_data, official_folders):
+    """The game's own music cues, sorted: the BGM_*.xsb banks of the game's data folder and the cue names in the official
+    DLC folders' bgm*_def.dat (the Level Editor's music list, and the Mod Loader's chapter music picks)."""
+    import glob
+    cues = set()
+    for f in glob.glob(os.path.join(glob.escape(game_data or ""), "data", "sound", "BGM_*.xsb")) if game_data else []:
+        cues.add(os.path.splitext(os.path.basename(f))[0])
+    for f in (g for d in official_folders for g in glob.glob(os.path.join(glob.escape(d), "data", "sound", "bgm*_def.dat"))):
+        try:
+            b = open(f, "rb").read()
+        except OSError:
+            continue
+        for o in range(0, len(b) - 0x23, 0x24):
+            name = b[o + 4:o + 0x24].split(b"\0")[0].decode("ascii", "replace")
+            if name:
+                cues.add(name)
+    return sorted(cues)
+
+
 def list_tracks():
     os.makedirs(ROOT, exist_ok=True)
     out = []

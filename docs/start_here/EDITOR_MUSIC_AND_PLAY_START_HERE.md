@@ -7,8 +7,6 @@ Read `LEVEL_EDITOR_START_HERE.md` and `MUSIC_PACKS_START_HERE.md` for the areas 
 
 History: EDITOR_MUSIC_AND_PLAY_HISTORY.md (everything moved out of this file, word for word). 
 
-Read `LEVEL_EDITOR_START_HERE.md` and `MUSIC_PACKS_START_HERE.md` for the areas around them.
-
 ## 1. Music that didn't change after Install (66a796e)
 
 **Cause 1: the game's save remembers each chapter's music.** In `savedata.dat` (15,104 bytes, no checksum, big-endian):
@@ -73,6 +71,8 @@ note "Works only when the game is started from the Mod Loader's Start or the lev
 
 ## Open tasks
 
-- Game tests: done 2026-12-05 (all PASS; Nathan / CotM / glyphs replaced by built-in start-only mods, as those ports are no longer shipped; Cerberus obsolete). Not tried: an XMA import as boss music.
-- "Any enemy as the boss": research proposed, not started (needs the user's go-ahead); Cerberus' boss-flag fix is `e.base[e.o + 62]` in `tools/cotmmodule/src/cerbs_module.cpp`.
+- Open: `docs/start_here/TASKS.md` ## editor; checks: `C-editor-*` and `C-music-*` in
+  `docs/research/TEST_STATUS_INDEX.md`; bugs: `B-editor-*` in `docs/research/proxy_notes/KNOWN_BUGS.md`.
+- Game tests: done 2026-12-05 (all PASS; Nathan / CotM / glyphs replaced by built-in start-only mods, as those ports are no longer shipped; Cerberus obsolete).
+- "Any enemy as the boss": research 0ac0f88c (`docs/research/ANY_ENEMY_BOSS.md`), built 12948e06; its game checks are `C-editor-boss-exe-copy` and `C-editor-stage-boss-any`.
 - The minor follow-ups, release builds (0.5.3, 0.5.4) and the XMA / re-export details are in the history file; `RELEASES_START_HERE.md` has the release list.

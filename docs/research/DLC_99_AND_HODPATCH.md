@@ -999,3 +999,496 @@ DLL loaded and crashed (null player, "write of guest 0x00000930" = player+2352).
 | `pkgtest.py`, `l1test.py`, `kicktest.py`, `somatest.py`, `chartable.py` | the in-game checks |
 | `*.txt` | their output |
 | `testroot*` | scratch user-data roots: copies only |
+
+---
+
+## 11. Chapters 33-99 through the HoD proxy: feasibility (T-proxy-chapters-over-32, 2026-12-08)
+
+**Verdict: feasible with limits, in single player.** The proxy keeps the records of chapters 33-99 in its own store
+and answers or shields every 32-sized place in single player with whole-function hooks (the hub's entry jumps). It
+writes nothing into the install or the exe. Limits:
+
+- online stays at 1-32: the Mod Loader refuses online starts while a chapter above 32 is installed (R14);
+- chapters 33+ get no custom music picks, only each stage's default music (picks: design in 11.7);
+- a rare score-panel clash (11.3, I) can show "no record" for one row;
+- above 32 list entries, `stage-list-99` is still needed and still untested.
+
+Nothing found needs an exe change or a mid-function patch.
+
+Method: code reading only, no game run. Wrexxial's generated sources were scanned
+(`recomps/wrexxial/HarmonyRecomp/generated/default`) for:
+
+- the save arrays' displacements and word indices (3255, 3319, 1127, 1470, 6011, 7006, 13020-14076 and the
+  game-state forms +4120);
+- compares with 31/32/33;
+- `slw` masks;
+- every caller of the chapter helpers.
+
+The scripts are `ch32scan.py`, `idx2.py`, `fasm.py`, `callers.py` and `mask108.py` in the session scratchpad (not
+kept). Guest addresses hold for both builds (§1.2). Host addresses aren't needed: the hub finds each host function
+through the runtime's dispatcher.
+
+Tags in this section:
+
+- **[read]**: seen in the code;
+- **[guess]**: reasoned and not checked;
+- **[doc]**: taken from another research doc.
+
+### 11.1 Facts the plan stands on
+
+- **Stage manager:** `[0x8291D9C8]` (`lwz -9784(0x82920000)`); its +16 is the running stage's chapter, set at stage
+  start by `sub_82593438` from `sub_82592710` **[read]**.
+- **Save block:** game state 0x82933588 + 4120 = 0x829345A0 **[read]**. Per-chapter fields, by chapter c and
+  difficulty d (0 normal, 1 hard, from game state +0xFC4 / 4036):
+
+  | Field | Address in the save block | Reset value |
+  |---|---|---|
+  | high score | +13020 + 8(c−1) + 4d | −1 |
+  | best time | +13276 + 8(c−1) + 4d | 600000 |
+  | BGM keys | +13520 + 12c + 4slot | — |
+  | BGM flags | +13913 + 3c + slot | — |
+  | clear flags | +14012 + 2(c−1) + d | — |
+
+  - The reset values are written by `sub_82224608` **[read]**.
+  - For c ≥ 33, high score aliases best time of c−32 **[read]** (arithmetic).
+  - Best time lands on BGM keys, then on BGM flags from about c = 81 and on clear flags from about c = 93. It never
+    reaches +14080 (c = 99 hard ends at +14068) **[read]** (arithmetic).
+  - The BGM keys of c land on BGM flags and clear flags, and from c = 47 on kill counts (+14080) **[read]**
+    (arithmetic).
+- **The save is never committed inside a stage.** The save helper refuses while +0xFC7 is set (set at 0x8247A3E8,
+  cleared in `sub_8247C4E0`) **[doc]** (`behaviour_api/MOD_SAVE_DATA_DESIGN.md` §2.2). So a short in-stage
+  overwrite that is put back in the same call can't reach `savedata.dat`.
+- **What the proxy can hook:** whole functions only. The hub (`hub.h`) puts a 14-byte jump at the host entry, so
+  direct calls are caught too, and calls the original through a trampoline, chained per feature. A hook is refused
+  when the host prologue isn't on the hub's movable list. `SetFunction` alone misses direct calls (`hodproxy.cpp`,
+  extended collision) **[read]**.
+- **Save timing hooks already exist:** `bh_store.h` (with `roster`) hooks the game's save request `8259E7B8`, its
+  write `8259CC08`, its load `8259CF98` and the title `8247FE00` **[read]**. The chapter store can follow the same
+  points.
+
+### 11.2 Every 32-sized place
+
+Each entry gives the function, what breaks at 33+, and how the proxy handles it. "SP" means single player.
+
+**A. `sub_822251E0(save, ch, hard, table)`: "chapter cleared".**
+
+- `(ch−1) ≥ 32` returns 0. Otherwise it reads `table[ch−1][hard]` (the lobby flags) or save +14012 **[read]**.
+- Callers: `sub_82225238`, `sub_824033C8`, `sub_82404698`, `sub_8240FDA8`, `sub_82410388`, `sub_82414380`,
+  `sub_8247CB18` **[read]**. Most pass ch 6.
+- **33+:** always "not cleared". No crash.
+- **Proxy:** hook it. For ch > 32 answer from the store; otherwise pass through.
+- **Risk:** a leaf of about 20 instructions whose host code may start with a compare and a jump. The hub may refuse
+  to move that prologue **[guess]**. Fallback: a consume-only hook kind needs no trampoline, since the handler
+  re-implements the leaf exactly (a reviewed hub change), or hook the callers.
+
+**B. `sub_82225238(save, ch, hard, table)`: "chapter unlocked". This is C1, and the reason 33+ is never listed.**
+
+- `(ch−1) ≥ 32` gives "locked" **[read]**.
+- Chapters 1-6 follow the chain: ch 1 normal is open, ch n needs n−1 cleared, and ch 1 hard needs chapter 6
+  cleared on normal. For ch > 6:
+  - with a table, it reads `table[ch−1]`;
+  - without one, normal is unlocked and hard needs chapter 6 cleared on normal **[read]**.
+- Callers: the list builder `sub_82415AF8` and `sub_824033C8`, `sub_824043D8`, `sub_824055B8`, `sub_82410388`
+  **[read]**.
+- **Proxy:** hook it. For ch > 32, apply the same ch > 6 rule without the table. The hard test calls A for chapter 6.
+  Same prologue risk as A.
+
+**C. `sub_822252D0(save)`: the packed unlock mask u64, 32 bits per difficulty (C2).**
+
+- Its loop stops at chapter 32 **[read]**.
+- Callers: `sub_8240FA38`, `sub_8240FDA8`, `sub_82410AF8` (lobby messages), and `sub_82479998` at 0x8247B23C. That
+  last call stores the mask into a lobby player record (`std r29,16`) **[read]**.
+- **33+:** missing from the mask. Online only **[guess]**: every reader found is lobby code.
+- **Proxy:** none. Online gate.
+
+**D. Lobby flag table: 32 pointers at lobby object (`[game state +19228]`) +72..+199 (C3).**
+
+- Filled by `sub_8240A058` and `sub_8240B550`, both bounded at 32 **[read]**.
+- Read through A and B when a table is passed.
+- The lobby stepping in `sub_824073A0` (0x824075DC-0x8240760C) and `sub_8240B700` walks from the lobby's chapter
+  byte (+2356) with no bound **[read]**.
+- The clear write in `sub_82479998` also writes the table, bounded (E) **[read]**.
+- **33+ online:** a read past +199, then a bad pointer: crash **[doc]**.
+- **SP:** these pages are believed not to run **[guess]**. The first live check must show it.
+- **Proxy:** no fix (inline loops). Online gate. In dev builds, a log-only counter on `sub_824073A0` and
+  `sub_8240B700`.
+
+**E. `sub_82479998`, the stage task's state machine (C5).**
+
+A switch on task +32, states 0-22 (jump table) **[read]**. Three writes matter:
+
+- **State 12, clear flag** (0x8247B01C): bounded, so it is skipped for 33+ **[read]**. 33+ is never marked cleared.
+- **State 18, records:**
+  - best time at 0x8247B6C0, `stwx` with no bound, only when the result +148 = 1;
+  - high score at 0x8247B714, no bound, for results 1, −1, −2 or −4.
+  - Both run only when game state +4040 = 0 and +4024 ≠ 2. The time is capped at 599999.
+  - The task then goes to state 20 **[read]**.
+- **33+:** these writes corrupt best times of c−32, BGM keys, BGM flags, clear flags and kill counts in the save.
+
+**Proxy:** hook it (or its only caller, `sub_82479620`) **[read]**. When the stage manager's chapter c > 32 and task
++32 = 18 at entry:
+
+1. Save the 16 bytes of c's two high-score and two best-time slots.
+2. Write c's stored records into them: high score from the store or −1; best time from the store or 600000.
+3. Call the original. The game's own compares and gates then decide.
+4. Read the slots: a changed slot is a new record for the store.
+5. Put the 16 bytes back.
+
+The same frame records "cleared(c, d)" when result +148 = 1 and the gates above hold. State 12's own write never
+fires for 33+.
+
+- **Risk:**
+  - in that one frame, other code reading the borrowed slots sees the record values. Nothing found reads them in
+    state 18 **[guess]**;
+  - the slots of c ≥ 81 lie on BGM flags and clear flags of chapters 1-32. The restore would undo a write to those
+    bytes made in the same call. State 18 writes neither: clear flags are written in state 12 **[read]**.
+- The 1-call window never meets a save commit (11.1).
+
+**F. `sub_82593438`, stage start (C6, music part).**
+
+- It reads the 3 BGM keys at save +13520 + 12c with no bound. A key of 0 means the stage definition's default cue
+  **[read]**.
+- Its only caller is `sub_82479998` **[read]**.
+- **33+:** other save bytes are taken as cue ids, giving garbage music.
+- It works only while stage manager +12 = −1. It then sets +12 to its argument (a list position; 0 when game state
+  +4024 = 2) and +16 = `sub_82592710(position)` **[read]**.
+- **Proxy:** hook it. Before the call, find c the same way through the hub's `call()` of `sub_82592710`. For
+  c > 32, save the 12 bytes, write zeros, call, then put them back. The stage gets its default music.
+- **Risk:** small. Besides that lookup it calls only the BGM lookup `sub_825992C0`, the music start `sub_82599E00`
+  and a memset **[read]**.
+
+**G. BGM picks menu (`sub_823EF8F0`, `sub_823F0158`, `sub_823F27A8`, `sub_823F1AE0`, `sub_823F2C08`).**
+
+- `sub_823EF8F0` runs from the chapter-select allocation `sub_82417E48`. It lists (chapter, slot) pairs only for
+  cleared chapters, with bounded inline clear reads, so 33+ is never listed. It then copies 32 × 3 keys to the menu
+  (+336) **[read]**.
+- `sub_823F27A8` writes keys and flags with no bound, but only for listed pairs. `sub_823F2C08` compares 32 × 3
+  **[read]**.
+- **33+:** hidden, so safe. No custom music for 33+.
+- **Proxy:** none in v1, and A must not be relied on here: these reads are inline. Custom picks for 33+ would need
+  the whole menu redone: out of scope.
+
+**H. `sub_82594168`: chapter-presence mask u32 at stage manager +0x6C (C7).**
+
+- Built with `slw 1,(c−1)` **[read]**. For c 33-64 the bit is lost. For c ≥ 65 it aliases chapter c−64, on the
+  usual `slw` semantics **[guess]**.
+- The only reader found is `sub_8247CB18`, the online chapter message (its 7-bit chapter field is C7) **[read]**.
+- **Proxy:** none. Online gate.
+
+**I. `sub_82415780`: the score panel on Select a Chapter (C6, panel part).**
+
+- It shows high score and best time for up to 2 rows of the current tab's list (+888 + 16·tab: vector at +892;
+  first row at +104), indexing with no bound **[read]**.
+- High score < 0 shows a fixed string; best time ≥ 600000 takes another branch **[read]**, probably "no record"
+  **[guess]**.
+- Callers: `sub_82414380` and `sub_82414908` **[read]**.
+- **33+:** other save data shown as scores.
+- **Proxy:** hook it. Before the call, for each visible row with c > 32, save its 16 bytes and write the stored
+  records (or −1 / 600000). Call, then put them back.
+- **Clash:** high score of c+32 is best time of c. If a visible row needs a slot that another visible row reads as
+  its own, the lower chapter wins and the other row shows "no record" **[read]** (arithmetic). This only happens
+  when chapters c and c+32 are adjacent in the list.
+
+**J. Fields that are fine to 99** **[read]**:
+
+- last chapter u8 at save +14076 (boot resume `sub_822244B0`, stored by `sub_82414908` and `sub_82414380`);
+- selected list position u8 at +0xFC3 (S5);
+- the 32-capacity reservation in `sub_82415AF8` (S3).
+
+**K. List entries (S1) and map previews (S4).**
+
+- The chapter number doesn't count against S1: 33+ needs `stage-list-99` only when the whole list (base 6 + official
+  DLC + mods) passes 32.
+- `stage-list-99` has not been built yet (C-loader-stage-list-99 is research only).
+- Its Wrexxial sites in §7.2 are for v0.3.1 and must be found again on v0.6.0.
+- It changes only host-code immediates, so the proxy could apply it at boot as the hub applies its jumps.
+
+**L. Our tools: hard 32s that mix up "chapter number" and "stage count".**
+
+| Tool | Limit |
+|---|---|
+| `tools/modloader/modloader.py` | `MAX_STAGES = 32` is used both as the slot count and as the top chapter number (`RESERVED < ch <= MAX_STAGES`, lines ~1965 and ~2117) |
+| `tools/hodlib/build_package.py` | `MAX_STAGES = 32` |
+| `tools/hodlib/savemusic.py` | `MAX_CHAPTER = 32`: correct, picks stay at 1-32 (G) |
+| `tools/dev_unlock_lib.py`, `tools/play_chapter.py` | `1 <= chapter <= 32` |
+| `chapterpack` | packages 1..31 (§3.4) |
+
+Any tool that shows records must also read the proxy's store for 33+ **[read]** (grep).
+
+**M. Outside the save** **[doc]**:
+
+- online DLC masks (P7);
+- text banks for packages 64-99 (P5).
+
+These are unchanged by this plan.
+
+### 11.3 Step plan (single player first)
+
+1. **Static (no game):**
+   - fingerprint the hook targets on Wrexxial v0.6.0, as the hub's kSpecs need: A, B, E (`sub_82479998` or
+     `sub_82479620`), F and I;
+   - check that the hub accepts each prologue. If A or B is refused, add a reviewed consume-only hook kind to the
+     hub (Opus design item: shared helper).
+2. **Tools:** split "top chapter number" (99) from "stage count" (32) in the Mod Loader, `build_package`,
+   `play_chapter` and `dev_unlock_lib`. Keep `savemusic` at 32. While no `stage-list-99` exists, the Mod Loader
+   refuses to start online when any installed chapter is above 32, and refuses more than 32 list entries (as
+   today).
+3. **Proxy feature** (a hub feature, for example `chapters`, named in `HOD_FEATURES` by the Mod Loader only when a
+   chapter above 32 is installed; generic, nothing mod-specific):
+   - hooks A, B, E, F and I as in 11.2;
+   - the store follows the game's save request, write, load and title points (as `bh_store`), with a save-identity
+     guard (as `MOD_SAVE_DATA_DESIGN` §1.4);
+   - one log line per hook and per record taken;
+   - offline unit tests of the save-write-call-restore logic on scratch memory (harness), as collision's
+     self-check does.
+4. **First live check** (below) through a Game-sense autoplay kit on a custom test level installed as chapter 33,
+   with at most 32 list entries.
+5. Then `stage-list-99` (proxy boot patch or Mod Loader `.hodpatch`, sites found again on v0.6.0) and
+   C-loader-stage-list-99, then more than 32 list entries.
+6. Online (R14) stays out: it needs code in the lobby loops and the message formats.
+
+### 11.4 What the first live check must show
+
+- `hodproxy.log`: the feature on and every hook in place. A "game code" line saying Wrexxial v0.6.0 TU2.
+- Select a Chapter lists chapter 33 on normal at once. On hard it shows only once chapter 6 normal is cleared (B).
+- Playing and clearing 33:
+  - the store gets cleared(33, d), a best time and a high score;
+  - dumps of the save block (0x829345A0, 15,104 bytes) taken before the stage and after the results are equal in
+    +13020..+15103, apart from changes the game makes for chapters 1-32 (none in this test);
+  - the counter for D's lobby functions stays 0.
+- The stage plays its default music, with no garbage cue in the log.
+- Reopening Select a Chapter shows 33's record in the score panel. A row with no record shows the same empty
+  display as a fresh chapter 1-32.
+- After a menu save, a quit and a restart, the record is still there. A save that was never committed leaves the
+  store unchanged.
+- With the feature off (no chapter above 32 installed), the save block and log are as on a stock start.
+
+### 11.5 The user's decisions (decided 2026-12-08: §11.6)
+
+1. **Where the store lives.**
+   - The task's proposal: "beside the tools".
+   - The user's 2026-11-30 decision for mod stores: next to the game save (`MOD_SAVE_DATA_DESIGN` §1.2). Records
+     then follow the save across several HoD Tools installs.
+   - Recommended: the same place, `<content root>\hodmods\_chapters\<XUID>\chapters.json`. That is outside the
+     install, but not beside the tools.
+2. **Music for 33+:** default music only (v1), or a later task for custom picks.
+3. **Online:** the Mod Loader refuses online starts while a chapter above 32 is installed (recommended), or online
+   simply hides 33+ (it can't: D crashes).
+
+### 11.6 Decided, and steps 1-3 (2026-12-08, Reserve 188)
+
+**Decisions** (Main coordinator 25, by the user's "use Opus medium to make decisions"):
+
+1. The store lives beside the game save, as mod stores do (user decision 2026-11-30):
+   `<content root>\hodmods\_chapters\<XUID>\chapters.json`. Outside the install, never beside the tools.
+2. Chapters 33+ play each stage's default music for now. Custom picks for 33+ are `T-proxy-chapters-33-music` (idea).
+3. The Mod Loader refuses online while any chapter above 32 is installed (the lobby code crashes on them).
+
+**Step 1, fingerprints (Wrexxial v0.6.0, offline).** Every hook target's host prologue is on the hub's movable list,
+so no new hook kind was needed **[read]**:
+
+| Function | Host size | FNV-1a 64 | Prologue |
+|---|---|---|---|
+| A `sub_822251E0` | 0x130 | 0x1579985AB6252163 | push x3, mov, lea, mov (15 bytes) |
+| B `sub_82225238` | 0x1E0 | 0x0B024291DDEFD235 | mov, lea, mov, cmp eax,imm8 (15 bytes) |
+| E `sub_82479998` | 0xB210 | 0x57DEC369C96F9A07 | push x8 (already hooked by boss-rules) |
+| F `sub_82593438` | 0x8A0 | 0x522F591CE75E277D | push x3, sub, mov x2, mov ebx,imm32 |
+| I `sub_82415780` | 0xB00 | 0x8BFDDC7664563AA3 | push x8 |
+| D `sub_824073A0` | 0x1500 | 0x0DE40BEA93ACB15D | push x8 |
+| D `sub_8240B700` | 0x26F0 | 0xE28DC1633F940735 | push x3, sub, mov x3 |
+
+`hubmasks.h` was made again (`gen_hubmasks.py`: 117 functions). Facts read while writing the hooks **[read]**:
+
+- A returns r3 = (flag byte != 0); `hard` counts as 1 for any nonzero low byte.
+- B above 6 with no table: normal 1; hard calls A(save, 6, 0, 0).
+- E state 18 runs in one call (`loc_8247B45C` to state 20). Its chapter is r28 = stage manager +16.
+- F's list position is r3, or 0 when game state +4024 = 2. Its chapter is `sub_82592710(position)`, the manager's vector
+  at +204/+208. The keys are read at save +13520 + 12c (slots 0-2).
+- I takes r3 = the screen and r4 = the first row. Its tab is +96 and its rows are 8-byte entries of the vector at
+  +892/+896 + 16·tab (the chapter is the first word). Its difficulty is the tab (0/1), else game state +4036.
+- Game state is fixed at 0x82933588 (`sub_82223348`).
+
+**Step 2, tools.**
+
+- `modloader.py` keeps `MAX_STAGES = 32` as the stage count and adds `TOP_CHAPTER = 99`. `top_chapter()` is 99 only
+  when the placed proxy carries `hodchapters 1` (`hodmods.Mods.chapters_ready`).
+- Install and the plan take chapters 12-99 (32 stays the editor's).
+- Start, when a chapter above 32 is installed:
+  - it writes `hodmods\chapters.keep` (the proxy stays placed);
+  - it refuses without the feature;
+  - it names `chapters` in `HOD_FEATURES`.
+- The Online panel's host, join, launch and guest are refused while one is installed (`online_chapters_check`).
+- The page lists 33-99 only when used.
+- `play_chapter.py` writes no clear flags for 33+. Hard opens chapter 6 on normal, and that is put back after.
+- Unchanged:
+  - `savemusic.py` (32, and it already skips 33+);
+  - `dev_unlock_lib.py` (its checks are the save arrays' 1-32);
+  - `build_package.py` (its 32 is the stage count).
+- Test: `tools/modloader/test_chapters_over_32.py`.
+
+**Step 3, the proxy feature** `chapters` (`tools/hodproxy/chapters.h`, rows in `features.h` with the behaviour
+engine):
+
+- A, B, E, F and I as in 11.2, and the lobby pair as a watched part (`lobby-watch`: one warning line if it runs).
+- The store follows the save's request, write, load and title points (orders 56).
+- A new game save sets the old folder aside (`.old-<date>`). An unreadable file is set aside (`.bad-<date>`), never
+  overwritten.
+- Test: `tools/hodlib/test_chapters_proxy.py`. It builds `tools/hodproxy/test_chapters.cpp` (stand-ins of the game's
+  record code on fake guest memory, 41 checks) and checks the rows against `hubmasks.h`. A full proxy build with the
+  feature compiled (scratch output, not `tools/bin`).
+
+**Limits found while writing it** **[guess]**:
+
+- The results screen may compare against the save's own slots before state 18, so a "new record" banner for 33+ can
+  be wrong (display only).
+- A run where the stage manager is gone at state 18 is passed to the game as it is (r28 is then a stale value: rare).
+
+**Step 4** is `C-proxy-chapters-33-first` (the expects of 11.4), sent to the Game test coordinator. **Step 5**
+(`stage-list-99`) waits for it.
+
+### 11.7 Music for chapters 33-99 (design, T-proxy-chapters-33-music, 2026-12-08, Reserve 224)
+
+**Status:** built offline 2026-12-08 (Reserve 224). The work was the static read below, hook F with `music.json`
+(harness: `test_chapters_proxy.py`), the Mod Loader's Music box and the live check `C-proxy-chapters-33-music`. The
+in-game music menu stays 1-32.
+
+**Step 1 result (static read, Wrexxial v0.6.0, `harmonyrecomp_recomp.33.cpp`)** **[read]**. This settles facts 1-2
+below.
+
+- **Bytes F reads.** F reads only the 3 keys, at +13520 / +13524 / +13528 + 12c, and no flag byte. It does so only
+  while stage manager +12 = −1.
+  - It finds the stage definition whose +0 is the chapter. Each key of 0 becomes `sub_825992C0` of the definition's
+    name at +36 (stage), +64 (boss) or +92 (extra).
+  - With a music manager `[0x8291D9D0]`, it calls `sub_82599E00(stage, boss, extra, def+28, def+32)`. That call
+    stores BGM-table indices at manager +40 / +44 / +48.
+- **No later read of the save.** The boss and extra switches (`sub_82599F08`, `sub_825994D0`) read those indices,
+  never the save. So restoring the 12 bytes after the call loses nothing.
+- **Only one other reader.** The keys and flags are also read by `sub_823F27A8`, the music menu (G), not stage code.
+- **A key not in the BGM table plays nothing.** `sub_82599228` answers −1, so there is no stage-default fallback;
+  only a key of 0 gets one. If the extra slot is missing it takes the boss index.
+- **The lookup is safe to call from the hook.** `sub_82599228(r3 = key)` is a pure lookup in the manager's map
+  (+24), which is filled at boot (`sub_82592A28` → `sub_82599A20`). It answers −1 when the key is absent or there is
+  no manager.
+- **Missing-cue rule.** Because of the above, the proxy looks up each picked key just before calling the original and
+  writes 0 (the level's own music) for a cue the game lacks, with one log line. The Mod Loader warns and saves.
+
+**How a chapter 1-32 gets its music.** There are two layers **[read]** (`savemusic.py`, 11.2 F, G):
+
+1. **The level's own music.** Each stage definition names 3 cues: `bgm` (slot 0, stage), `bgm_boss` (slot 1) and
+   `bgm_extra` (slot 2). Each one is a track name: a shipped `BGM_x_y`, a music pack's cue (`bgmNN_def.dat`,
+   MUSIC_PACKS §1) or the level's own `BGM_U_` bank.
+2. **Picks.** The save keeps 3 cue keys per chapter at +13520 + 12c + 4·slot. A key is the FNV-1 32-bit hash of a
+   cue name, and 0 means none. `sub_82593438` (F) reads them at stage start. A key of 0 takes layer 1. A non-zero key
+   plays that cue as long as a track of that name is in the game. The keys are written by the BGM picks menu
+   (G: `sub_823F27A8`), or first filled with the stage's own cues.
+
+**Chapters 33+ today.** Layer 1 already works: hook F gives F zeros for 33-99, so the level's own cues play. That
+should cover stage, boss and extra (boss and extra depend on fact 1 below), and includes music-pack cues (`build_package` records them; the Mod Loader warns when a
+pack is missing). So a 33+ chapter already has "its own music" whenever its level names it. Only layer 2, the picks,
+is missing. This section is about picks. *Live check:* C-proxy-chapters-33-first shows layer 1 for slot 0; the boss
+and extra slots on 33+ still need checking.
+
+**Picks: options weighed.**
+
+- **(a) The in-game menu for 33+:** rejected. G's reads are inline: it lists pairs through bounded clear-flag reads
+  and copies 32 × 3 keys to menu +336. `sub_823F2C08` compares 32 × 3. Listing 33+ would need the menu redone, or
+  mid-function patches, which the hub can't do (11.1).
+- **(b) Picks set in the Mod Loader, kept in a file the proxy reads, and fed to F instead of zeros:** chosen. This is
+  one line of behaviour change in `chapters.h` `stage_start` (today it writes 0, then puts the bytes back). It is
+  generic: the proxy hashes whatever cue names the file holds and knows no mod.
+
+**The design (b).**
+
+- **File.** `<content root>\hodmods\_chapters\music.json`, beside the records store (outside the install, 11.6 item
+  1). Only the Mod Loader writes it, and only while the game is not running. The proxy only reads it, so there is
+  never a second writer of `chapters.json`.
+
+  ```json
+  { "format": 1, "chapters": { "33": { "stage": "BGM_3_1", "boss": "", "extra": "" } } }
+  ```
+
+  - Values are cue names; an empty or missing value means the level's own music (key 0).
+  - Names are kept, not keys, so the file stays readable and the Mod Loader can check them against installed tracks.
+  - The proxy reads it at each title (8247FE00) and at the first stage start of 33+ if no title came first. Picks
+    change only while the game is off, so this is enough.
+- **Proxy (hook F).** For c in 33-99:
+  1. Look up each non-zero pick with `sub_82599228`; one that answers −1 becomes 0.
+  2. Write `fnv1(stage), fnv1(boss), fnv1(extra)` into the 12 bytes, call F, and put them back.
+
+  The existing borrow lock and restore stay. Log one line: chapter and three cue names, or "the level's own music".
+  - A name the Mod Loader could not have written (1-31 of `A-Z a-z 0-9 _ - .`) is dropped. Cue names are `char[32]`
+    in `bgmNN_def.dat`.
+  - A file that can't be read gives no picks, with one log line.
+  - Flags (+13913) are not touched: F reads only the keys **[read]** (Step 1 result).
+- **Mod Loader.** In the chapter row's details, show a "Music" box for an installed chapter above 32. It has 3
+  drop-downs (stage, boss, extra). Each lists "Level's own music" first, then the installed tracks:
+  - shipped `BGM_*` cues;
+  - every installed pack's cues (`musicpack.installed_tracks`, as the editor lists them);
+  - the player's own `BGM_U_` tracks.
+
+  On save it writes `music.json` (atomic replace, as the store). On every install or uninstall it drops picks for
+  chapters no longer installed. It warns (does not refuse) when a pick names a cue no installed package has.
+  `savemusic.py` stays at 32. This file is the 33+ counterpart of `refresh()`: the loader owns the 33+ picks, so a
+  level's changed music can't be shadowed by an old saved key.
+- **Music packs.** No change. A pack names tracks by cue, and a pick names a cue. Uninstalling the pack only makes
+  that pick fall back (next point).
+
+**Limits.**
+
+- Picks for 33+ are set only in the Mod Loader, never in the game's menu (option a).
+- Picks are shared by every profile under that content root; 1-32 picks are per save. A per-XUID file
+  (`_chapters\<XUID>\music.json`, chosen as the store chooses its profile) is a later option if two players share
+  one install.
+- Single player only: online stays refused while a chapter above 32 is installed (11.6 item 3).
+- A picked cue that is not in the game would play nothing (step 1). The proxy turns it into the level's own music
+  (Step 1 result, above); *live check:* C-proxy-chapters-33-music case M.
+- The row's done-when, "keeps a picked track across a save and restart", is expected to hold, because the pick is in
+  a loader file, not the save. Step 4 checks it.
+
+**Facts.**
+
+1. **[read] F's result sits in the music manager; nothing re-reads the save** (Step 1 result).
+2. **[read] A missing cue plays nothing; the proxy turns it into key 0** (Step 1 result). *Live:* case M.
+3. **[guess] The pick hashes the same as the game's key:** FNV-1 over the ASCII name, exact case (`savemusic.cue_key`,
+   checked on 1-32 picks). *Live:* a pick of a shipped cue plays it.
+
+**Build plan** (steps 1-3 done offline 2026-12-08; step 4 queued).
+
+1. **Static:** done (Step 1 result).
+2. **Proxy (`chapters.h`):** done. Harness checks in `test_chapters.cpp`:
+   - picks written for the call and put back after;
+   - a missing cue gives 0, and r3 survives the lookups;
+   - no music manager means no lookup;
+   - a bad name is dropped;
+   - an unreadable file or no file gives no picks.
+3. **Mod Loader:** done. The Music box, `hodlib/chaptermusic.py` (write, prune, set aside a bad file), the
+   missing-cue warning, and tests.
+4. **Live check** `C-proxy-chapters-33-music`: a Game-sense autoplay kit on a chapter 33 custom test level whose own
+   stage music is cue A. Expects:
+   - **case A** (boot): the proxy log has the feature on and a `music.json read` line;
+   - **case P** (picks): a pick of shipped cue B for stage and C for boss. The log line names B and C. The music
+     manager's stage index (`[0x8291D9D0]` +40) equals B's table index (and +44 C's); the save block +13520.. is
+     unchanged after the stage;
+   - **case M** (missing cue): a stage pick of a cue no package has. The log says "is not in the game: the level's own
+     music", and +40 is A's index, not −1.
+5. **Missing-cue rule:** set from the static read (the proxy falls back, the Mod Loader warns). Case M confirms it.
+
+### 11.8 Online forms ask A and B with no table (2026-12-09, Reserve 242; GTC 3 batch 3 sl99 LN)
+
+The F2 fix (49cea61f) gave the game's own answer to A/B calls *with* the lobby table (r6 != 0). The live check showed
+the host's Create Team Chapter field still stepping onto chapter 33: its loop calls B with r6 = 0, which the proxy took
+for single player. Every B call site, read from the generated code (page numbers from the page factory sub_82417E48):
+
+| Caller | Return address | Calls | Class |
+|---|---|---|---|
+| sub_82415AF8 (Select a Chapter list builder) | 0x82415CCC | B, r6 = table or 0 | single player (no table) and lobby list (table) |
+| sub_824033C8 (Create Team, page 7 set-up; writes lobby +2353) | 0x824034CC | B, r6 = 0 | online, confirmed |
+| sub_824043D8 (Create Team Chapter stepping, from sub_82403560) | 0x82404438 | B, r6 = 0 | online, confirmed |
+| sub_824055B8 (page 6 input sub_824047A0; writes the session's chapter) | 0x8240561C | B, r6 = 0 | online, confirmed; which screen suspected (a search/filter form) |
+| sub_82410388 (lobby/session search, under sub_8240FDA8) | 0x8241060C, 0x824107F4 | B, r6 = 0 | online, confirmed; which screen suspected |
+
+Every A call outside B passes chapter 6 (`li r4,6`), so A meets 33+ only through the list builder.
+**Proxy (chapters.h `kOnlineLr`):** A and B called from the five online return addresses run the game's own code (0
+above 32), with one log line per address the first time it asks about 33+ ("chapters: an online form asked for
+chapter N (return address X)"). Single player (0x82415CCC, no table) is unchanged. The suspected screens are told apart
+live by those log lines (kit sl99 LN logs every address that asked).

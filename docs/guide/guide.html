@@ -117,7 +117,9 @@
       character and difficulty).</li>
     <li><b>Layers</b> (left, keys <kbd>1</kbd>–<kbd>8</kbd>): Parallax, Background tiles, Foreground tiles, Collision, Rooms,
       Enemies, Gimmicks, Player starts. The layer you pick decides the palette and tools below it.
-      The eye shows or hides a layer, the lock protects it.</li>
+      The eye shows or hides a layer, the lock protects it. Under Enemies, the <b>Boss AI areas</b> view (on by default)
+      draws where Menace, Gergoth, Brauner and Dracula decide their moves in the room they are placed in (floors, ledges,
+      walk limits, aim points), as the HoD proxy moves them there.</li>
     <li><b>Palette</b> (below the layers): tiles, collision types, rooms, or the enemy/gimmick catalog.</li>
     <li><b>Map</b> (middle): scroll to zoom, right-drag or <kbd>Space</kbd>-drag to pan, <kbd>F</kbd> fits the level.
       The grid (<kbd>G</kbd>) shows the game's 16×12 screens.</li>
@@ -400,7 +402,8 @@
       picked there, so you see its AI in the game; it uses Play's slot (chapter 32).</li>
     <li>
       <b class="ui">Export .hodenemy</b> / <b class="ui">Import…</b> share single enemies. <b class="ui">Clean up builds</b>
-      removes built modules nothing uses (there are 32 places for clones' code in all).</li>
+      removes built modules nothing uses (there are 64 places for clones' code in all; the second 32 are handed out
+      only once the first 32 are in use, and need the HoD proxy that comes with these tools).</li>
     <li>In a level: Custom enemies → <b>From your enemy library</b> → <b class="ui">Add</b>. The level keeps a copy;
       <b class="ui">Update from library</b> appears when the library has a newer version. The level check says when a
       placed clone's module is missing or built for one recomp only.</li>
@@ -482,13 +485,28 @@
   </table>
   <p>Once a level uses either box, only the enemies you tag get a Target. If none is tagged, the camera goes to the
     players and nobody gets a tag, not even a stock boss that would get one in its own stage. That keeps a secret boss
-    secret. Three things can still give it away: an enemy the game treats as a boss plays its boss music when it wakes;
-    a few stock bosses make their own entrance at the stage start wherever they stand (the Puppet Master shows its
-    face), so pick another boss for a secret; and the pause map (section 7).</p>
+    secret. Two things can still give it away: an enemy the game treats as a boss plays its boss music when it wakes,
+    and the pause map (section 7). A boss that makes its own entrance at the stage start wherever it stands (the
+    Puppet Master shows his face) waits, as a secret boss, until a player reaches its room: the HoD proxy holds it.</p>
   <p>Normal and Hard keep their own boxes: tick them on each difficulty that has its own placements (a Hard with none plays Normal's). The boxes need the game mod
     <b>Enhanced Level Editor Features</b> (the level check says so, and the Mod Loader turns it on). An enemy with
     <b>Must be beaten</b> must spawn in both solo and co-op (<b>Always</b>), or the other mode could never clear: the level
     check marks it as an error and installing refuses the level. A Target tag alone may be solo or co-op only.</p>
+  <h3>Any enemy as the stage boss</h3>
+  <p>Tick <b>Stage boss</b> in the inspector to make any placed enemy the stage's boss, even a plain Skeleton. It is the
+    two boxes above together (they show ticked and locked) plus two more things the HoD proxy does in your chapter only:</p>
+  <ul>
+    <li>the enemy gets the game's boss HP and attack scaling (it grows with the number of players, like a real boss);</li>
+    <li>the level's <b>Boss music</b> starts when a player walks into the enemy's room, and fades when every Stage boss is
+      beaten. An enemy with boss music of its own (a stock boss, a clone or a DLC boss, an enemy made with the boss
+      setting) keeps its own music.</li>
+  </ul>
+  <p>The enemy keeps its normal look and moves. There is still no boss HP bar: Harmony of Despair has none. The level
+    check warns when the level has no boss music of its own (Boss music empty or the same as the stage's), and when two
+    Stage bosses are placed and one plays its own music (its death fades the music while the other still lives). In
+    Survival the boxes do nothing. An enemy that falls out of the map or leaves without dying does not count as beaten
+    when it is a Stage boss. A Bone Pillar keeps its normal HP (as a boss the game would stop it taking some damage).
+    Not yet checked in the game.</p>
   <h3>What the map shows</h3>
   <ul>
     <li>Gimmicks are drawn with their pictures from the game, in the look their settings pick (chest style, candle,
@@ -797,8 +815,9 @@ state spit:
       It goes through the Mod Loader, which picks a free chapter and package number (an installed level keeps its
       chapter when you install it again) and lists it with your other mods. Close the game first; Play and Test here
       close it for you (without saving).</li>
-    <li>Chapter 32 and package 31 are kept for Play. Installed levels and Play's copy count towards the 32 chapters;
-      take one out with the Mod Loader (section 10). A level with custom enemies plays from a free one of the packages
+    <li>Chapter 32 and package 31 are kept for Play. Installed levels and Play's copy count towards the chapter list
+      (32 stages, or up to 99 with the HoD proxy that comes with these tools; chapters 33-99 are for single player only, see
+      section 10); take one out with the Mod Loader (section 10). A level with custom enemies plays from a free one of the packages
       9, 10 and 17-20 instead of 31.</li>
     <li>All three need at least one official DLC installed in the game (section 1).</li>
   </ul>
@@ -824,8 +843,12 @@ state spit:
       keeps at once), and object memory (about 18 MB: big enemies count more)</td></tr>
     <tr><td>Player starts</td><td>needed for solo and co-op in every difficulty, or the game crashes</td></tr>
     <tr><td>DLC bosses</td><td>Origins' Dracula, Beelzebub, Legion and Ryukotsu: only one of them per stage</td></tr>
-    <tr><td>Chapters</td><td>32 in all (1–6 base game, 7–11 official DLC, kept free even without that DLC; 32 kept for Play)</td></tr>
-    <tr><td>Packages</td><td>99 numbers for all DLC and mods together, 31 kept for Play (the Mod Loader lists them); above 63 a package shows no name of its own in the game, and online play sees up to 31</td></tr>
+    <tr><td>Chapters</td><td>1–6 base game, 7–11 official DLC (kept free even without that DLC), 32 kept for Play.
+      With the HoD proxy that comes with these tools a level can also be installed as chapter 33–99, and the chapter list
+      holds up to 99 stages: chapters 33–99 are single player only (their records are kept beside the game's save,
+      which has room for 32), and online play is refused while one is installed. Without the proxy: 32 in all</td></tr>
+    <tr><td>Packages</td><td>99 numbers for all DLC and mods together, 31 kept for Play (the Mod Loader lists them); the
+      Mod Loader keeps one small package of its own below 64 for the titles of packages 64–99, and online play sees up to 31</td></tr>
   </table>
 </section>
 
@@ -875,8 +898,11 @@ state spit:
       This list is a plan: nothing changes in the game until you press <b class="ui">Install</b>.</li>
     <li><b>Mods</b> (right): the game mods (◆; a few come with the tools, such as Enhanced Level Editor Features) and your <b>.hodchapter</b> files. Drop files onto
       the window, or press <b class="ui">Add…</b>.</li>
-    <li><b>Chapters</b> (below, left): the 32 chapters as they will be after Install. 1–6 are the base game and 7–11
-      official DLC (kept free even without it); 32 is kept for the editor's Play; mods take 12–31.</li>
+    <li><b>Chapters</b> (below, left): the chapters as they will be after Install. 1–6 are the base game and 7–11
+      official DLC (kept free even without it); 32 is kept for the editor's Play; mods take 12–31, and with the HoD proxy
+      also 33–99 (single player only: the Online panel and Start with online play on refuse while one is installed). A
+      selected chapter above 32 has a <b>Music</b> box for its stage, boss and extra music (the game's own music menu
+      covers 1–32 only); the picks are kept beside the game's save.</li>
     <li><b>Other DLC</b> (below, right): the official DLC without a chapter of its own (character and music packs),
       and whether it is installed.</li>
   </ul>
@@ -919,14 +945,17 @@ state spit:
   <p>The built-in game mod <b>Hitbox overlay</b> draws what the game is checking, over the stage: attack hitboxes
     (orange for players, red for enemies), hurtboxes (green), guard boxes (yellow) and other bodies (grey), and the
     collision of the level: solid ground (blue), one-way floors (light blue), ceilings and walls (violet), half blocks,
-    slopes (teal), hazards (pink), water (dark blue) and Level Editor shapes (white). A legend in the top-left corner names
-    the colours. Turn the mod on under Mods, then use these keys in the game (the game window must be in front):</p>
+    slopes (teal), hazards (pink), water (dark blue) and Level Editor shapes (white). A legend at the top right, just
+    left of the stage timer, names the colours. A further layer, the <b>AI view</b>, shows how enemy AI reads the room:
+    every room border, each enemy's room tinted and labelled, a line to its target and ticks where it senses a wall;
+    Enemy Maker boss copies also show the room their AI was moved into and the spots it decides with. Turn the mod on under Mods, then use these keys in the game (the game window must be in front):</p>
   <table class="tight">
     <tr><th>Key</th><th>Shows or hides</th></tr>
     <tr><td><kbd>F8</kbd></td><td>everything, with the legend</td></tr>
     <tr><td><kbd>F5</kbd></td><td>hitboxes</td></tr>
     <tr><td><kbd>F9</kbd></td><td>hurtboxes and guard boxes</td></tr>
     <tr><td><kbd>F1</kbd></td><td>collision</td></tr>
+    <tr><td><kbd>End</kbd></td><td>the AI view (an option can turn it off at a stage's start)</td></tr>
   </table>
   <p>The mod's options change the keys (F1, F5, F8, F9, Insert, Home, Page Up or none), turn on a controller button
     (hold the left stick pressed in for a second: everything on or off), say whether the overlay shows when a stage starts, and
@@ -1091,6 +1120,28 @@ state spit:
     the tools) that are not in the list are taken out only when you tick that box: it starts unticked, and chapters the
     list names are never offered. The editor's Play copy (chapter 32) is never part of a list, and neither
     is official DLC: the game itself handles players with different DLC.</div>
+
+  <h3>Checking a mod in the game automatically: Game-sense</h3>
+  <p>Game-sense (the <code>hodsense</code> command of the tools program) reads the
+    running game's memory and tells you what is happening: where players and enemies are, their HP and hit boxes,
+    each hit with its damage and who dealt it, which menu row is selected, and what is equipped or owned. It can also
+    drive one virtual pad in the background (walk, attack, pick menu rows) and ends each check with a
+    <b>PASS</b> or <b>FAIL</b> line, so a test never depends on reading a screenshot. It needs no Python: it is part
+    of the tools program. Only the pad commands need the <b>ViGEmBus</b> driver (the virtual pad), which you install
+    yourself from its own project page; the reading commands work without it.</p>
+  <table class="tight">
+    <tr><th>You want to know</th><th>Command (<code>hodtools hodsense …</code>, in the tools folder)</th></tr>
+    <tr><td>is my enemy there, and can it be hit?</td><td><code>sense</code>, then <code>strike nearest --move x</code></td></tr>
+    <tr><td>how much damage an attack does</td><td><code>hits --seconds 20</code>, then fight</td></tr>
+    <tr><td>which menu row is selected</td><td><code>ui</code>; <code>goto character</code>, <code>select "Charlotte"</code></td></tr>
+    <tr><td>what a character wears or owns</td><td><code>save --char 1</code>; <code>save --out</code> and <code>save --diff</code></td></tr>
+  </table>
+  <p>A whole test can be written down as a <b>kit file</b> (your mod, a test level, the steps and the checks) and run
+    with <code>hodsense.py run</code> (this part needs the tools' source folder and Python 3.12: it is not in the
+    packaged program): it plays the game on a copy of your install, never on the install itself, and
+    records PASS or FAIL per check (the kit runner has passed offline tests only: no kit has run against the game
+    yet). <code>docs/HODSENSE_FOR_MOD_CREATORS.md</code> explains the commands, has worked
+    examples and shows how to write a kit file. Not covered yet: the chat wheel, and items dropped on the floor.</p>
 </section>
 
 <section>
@@ -1173,7 +1224,7 @@ state spit:
     <tr><td><b>guillotine</b></td><td>A blade swinging on a chain.</td><td>Chain length, swing angle, start phase, period (negative swings the other way first).</td></tr>
     <tr><td><b>ceilingEgypt, ceilingGuillotine, ceilingPocky</b></td><td>Falling ceiling traps: a slab, a blade, spikes.</td><td>Drop when triggered, on a timer (with 1 s more after each rise), or when a player enters a zone (a box you Pick on the map).</td></tr>
     <tr><td><b>hammer</b></td><td>A swinging hammer.</td><td>Crank hits: how many hits on its attackSwitch wind it back up.</td></tr>
-    <tr><td><b>ironMaiden</b></td><td>An iron maiden.</td><td>A trap that grabs players, or no trap (kind 1 also shows a stand; it is not a platform). Boss uses it marks the ones Chapter 2's boss picks.</td></tr>
+    <tr><td><b>ironMaiden</b></td><td>An iron maiden.</td><td>A trap that grabs players, or no trap (kind 1 also shows a stand; it is not a platform). Boss uses it marks the ones the Puppet Master (Chapter 2's boss) uses for his iron-maiden attack, only while he is the stage's boss (the first boss in the list): a mini-boss copy gets none. Above 3/4 health he does not move to them, so put two on the floor about 100 px to each side of him, as Chapter 2 does; with none in reach he stops attacking (read from the game's code, not yet seen in the game), and Check level says so. In reach means within about 125 px of him (measured in the game: one 125 px away worked, 134 px and more did not). Below 3/4 health he flies beside one, those with Boss uses it off first: keep those in his room. A PushBox within 22 px blocks an iron maiden.</td></tr>
     <tr><td><b>rotateNeedle</b></td><td>Spinning blades.</td><td>Start angle, seconds per turn (negative turns the other way) and up to four blades (an empty slot leaves a gap).</td></tr>
     <tr><td><b>SearchLight, viscera</b></td><td>A sweeping searchlight; the swirling background of a later chapter.</td><td>SearchLight: which way it turns; it turns only while a linked switch keeps it on. viscera: radii, slices, ripples, two colours, scroll and spin times.</td></tr>
     <tr><td><b>lightningWeather, snow</b></td><td>Lightning over the whole stage; snow (stage-wide).</td><td>snow: over the whole screen or in a box from its spot, and how many flakes. Listed at the top left of the map.</td></tr>
@@ -1313,6 +1364,7 @@ state chase:
     <tr><td style="white-space: nowrap"><code>randint(A, B)</code></td><td>A random whole number from A up to B - 1, as the game's own random number (never B itself): <code>randint(0, 3)</code> is 0, 1 or 2.</td></tr>
     <tr><td style="white-space: nowrap"><code>sign(X)</code></td><td>1 when X is above 0, -1 below, 0 for 0.</td></tr>
   </table>
+  <p><code>chance</code>, <code>random</code> and <code>randint</code> give each enemy its own numbers, different in every play (in the game: from the enemy's handle, the game's own random number for it and a number that changes each play). For tests that need the same choices every play, set the environment variable <code>HOD_AI_SEED</code> to a whole number for the game (a Game-sense kit: <code>"setup": {"env": {"HOD_AI_SEED": "1"}}</code>).</p>
   <h3>A.4 Sensors (what an enemy can sense)</h3>
   <p>Sensors are values: use them in conditions and expressions. <code>distance</code>, <code>dx</code> and <code>dy</code> take <code>(player)</code> or <code>(home)</code>; the others take nothing. In the Rules and State machine tabs they appear as conditions (A.11).</p>
   <table class="tight">
@@ -1344,6 +1396,10 @@ state chase:
     <tr><td style="white-space: nowrap"><code>in_water</code></td><td style="white-space: nowrap">1 / 0</td><td>1 when its position is in water (the game's own water test).</td></tr>
     <tr><td style="white-space: nowrap"><code>sees_player</code></td><td style="white-space: nowrap">1 / 0</td><td>1 when no wall lies between it and the player (the game's own line test), 0 with no player.</td></tr>
     <tr><td style="white-space: nowrap"><code>has_path</code></td><td style="white-space: nowrap">1 / 0</td><td>1 when the level links a patrol path to this placement (the Level Editor's Paths layer): <code>move path</code> follows it. 0 in the preview, which has no level.</td></tr>
+    <tr><td style="white-space: nowrap"><code>anim_frame</code></td><td style="white-space: nowrap">number</td><td>The frame number its animation shows now (the sprite's own frame number, the one the original enemies' code compares: R. The Count casts on frame 4). Wait for a frame with <code>when anim_frame == K</code>, not with a guessed <code>wait</code>. The preview counts the sprite's frames when it has them, else 0.</td></tr>
+    <tr><td style="white-space: nowrap"><code>room_left</code></td><td style="white-space: nowrap">px</td><td>Its room's left edge minus its x (negative: the edge is to its left), along the room cells at its feet; 0 outside a room. In the preview: its one room.</td></tr>
+    <tr><td style="white-space: nowrap"><code>room_right</code></td><td style="white-space: nowrap">px</td><td>Its room's right edge minus its x (positive: to its right); 0 outside a room.</td></tr>
+    <tr><td style="white-space: nowrap"><code>own_running</code></td><td style="white-space: nowrap">0 / 1</td><td>1 while an <code>own state N</code> it started is still running (R. The Count, Chimyriad, R. Queen Medusa, Ryukotsuki). <code>own state</code> already waits for it, so a script rarely needs it. 0 in the preview.</td></tr>
     <tr><td style="white-space: nowrap"><code>room</code></td><td style="white-space: nowrap">number</td><td><code>room</code>: the number of the room it is in; <code>room(player)</code>: the player's room; <code>room(home)</code>: the room it started in (0: outside any room). <code>room(player) == room(home)</code> is "the player is in its room".</td></tr>
     <tr><td style="white-space: nowrap"><code>placement</code></td><td style="white-space: nowrap">number</td><td><code>placement(N)</code>: the level editor's placement setting N of this enemy (1 is the first setting the level editor lists for it), as the number the box or field shows. Only on enemies whose settings are decoded (the AI check says so).</td></tr>
     <tr><td style="white-space: nowrap"><code>carrying</code></td><td style="white-space: nowrap">1 / 0</td><td>Only on the Harpy (made from the base-game Harpy): 1 while it carries something to throw (set by its activation, not a level-editor setting; its own throw clears it). Read only.</td></tr>
@@ -1361,21 +1417,25 @@ state chase:
     <tr><td style="white-space: nowrap"><code>jump HEIGHT</code></td><td>Jumps HEIGHT px high, only when it stands on the ground (else nothing). Gravity comes on for the jump unless the AI said <code>gravity off</code>. At most 1700 px (higher is cut, warned).</td><td>DLC clones: a flyer jumps only with a body box (<code>walls on</code>; a jump said while the box is being checked is done when it comes, within 0.5 s). Base-game enemies: only with collision of their own, not while its own attack holds it, and with "plus mine" not while its own code has turned gravity off.</td></tr>
     <tr><td style="white-space: nowrap"><code>anim N</code></td><td>Plays animation N of its sprite (numbers differ per base: see the Enemy Maker's Look preview).</td><td>DLC clones: the animation starts over each time it is said, so never say it every frame (it would stay on its first picture): play it once on entering a state. Base-game enemies: the animation it is already playing is not started over (a finished one-shot plays again); beside its own AI it is ignored while its own AI waits on one of its animations (warned).</td></tr>
     <tr><td style="white-space: nowrap"><code>attack N</code><br><code>attack own</code><br><code>attack own N</code></td><td><code>attack N</code>: plays animation N with its attack boxes hurting players. <code>attack own [N]</code>: a base-game enemy's own attack N (1 when left out, 1 to 4), with its real projectile: see "attack own" below.</td><td>DLC clones: <code>attack N</code> plays N and turns its touch box on for 0.6 s. Base-game enemies: N plays as a one-shot, always from its start, and the frames' own hit boxes hurt. <code>attack own</code> works on base-game enemies only, and only on the ones listed below; it is refused on the others.</td></tr>
-    <tr><td style="white-space: nowrap"><code>shoot "NAME"</code><br><code>shoot "NAME" speed SPEED</code><br><code>shoot "NAME" angle DEGREES</code></td><td>Fires a projectile from the front of its body toward the side it faces. SPEED in px a frame (1 = 60 px/s; 0 when left out, so give one); DEGREES above (positive) or below (negative) straight ahead. Give both with <code>speed 3 angle 20</code>. NAME from the projectile list below.</td><td>Both kinds. The players need the DLC the projectile comes from; without it nothing is fired. At most 3 shots a frame and 8 a second per enemy: a shoot over a cap is dropped and the AI goes on.</td></tr>
+    <tr><td style="white-space: nowrap"><code>shoot "NAME"</code><br><code>shoot "NAME" speed SPEED</code><br><code>shoot "NAME" angle DEGREES</code><br><code>shoot "NAME" from X, Y</code></td><td>Fires a projectile from the front of its body, at its middle height, toward the side it faces. SPEED in px a frame (1 = 60 px/s; 0 when left out, so give one); DEGREES above (positive) or below (negative) straight ahead. Give both with <code>speed 3 angle 20</code>. <code>from X, Y</code> starts it X px ahead of the enemy's position and Y px below it (negative: above), plain numbers within 512 px: <code>from 6, -24</code> is the Fish Man's mouth. NAME from the projectile list below.</td><td>Both kinds (<code>from</code>: not on enemies made from scratch). The players need the DLC the projectile comes from; without it nothing is fired. At most 3 shots a frame and 8 a second per enemy: a shoot over a cap is dropped and the AI goes on.</td></tr>
     <tr><td style="white-space: nowrap"><code>spawn "NAME" [at DX, DY]</code></td><td>Not in the game: refused by the compiler. Enemies can't create other enemies; for minions shoot "fly swarm" or "legion body".</td><td>Kept only so an old script says why it is refused.</td></tr>
     <tr><td style="white-space: nowrap"><code>say "TEXT"</code></td><td>Writes a line, for testing. At most 63 characters (letters, digits, plain punctuation; no <code>#</code>).</td><td>The Enemy Maker's preview shows it as a speech bubble. Base-game enemies: written to hodmods/hodproxy.log (the first 200). DLC clones: nothing in the game.</td></tr>
     <tr><td style="white-space: nowrap"><code>velocity VX, VY</code></td><td>A movement setting: it moves at VX, VY px a frame (1 = 60 px/s; positive right / down), every frame until another <code>move</code> or <code>velocity</code>, without turning it. With <code>vx</code> / <code>vy</code> it steers by accelerations: <code>velocity vx + 0.1, vy</code>.</td><td>Both kinds. The game moves an enemy at most about 8 px a frame; with gravity on the game's gravity still pulls it.</td></tr>
-    <tr><td style="white-space: nowrap"><code>offset DX, DY</code></td><td>Draws its picture DX, DY px from its body (its body and hit box stay where they are): bobs and wiggles.</td><td>Both kinds: its first picture (DLC clones: its first part).</td></tr>
+    <tr><td style="white-space: nowrap"><code>offset DX, DY</code></td><td>Draws its picture DX, DY px from its body (its body and hit box stay where they are): bobs and wiggles.</td><td>Both kinds: base-game enemies, their first picture; DLC clones, every part of their body (the parts their own turn flips: R. The Count's cape and head in his first form).</td></tr>
     <tr><td style="white-space: nowrap"><code>opacity PERCENT</code></td><td>Its picture's opacity: 100 solid, 0 invisible (it still hurts and can be hit: <code>harmless on</code> too).</td><td>Both kinds, as offset.</td></tr>
     <tr><td style="white-space: nowrap"><code>rotate DEGREES</code></td><td>Turns its picture DEGREES clockwise (from its normal look; say it every frame for a spin).</td><td>Both kinds, as offset.</td></tr>
     <tr><td style="white-space: nowrap"><code>scale SIZE</code></td><td>Its picture's size: 1 normal, 2 twice as big.</td><td>Both kinds, as offset.</td></tr>
-    <tr><td style="white-space: nowrap"><code>show</code></td><td>Shows its picture again after <code>hide</code>.</td><td>Both kinds, as offset.</td></tr>
+    <tr><td style="white-space: nowrap"><code>show</code></td><td>Shows its picture again after <code>hide</code>.</td><td>Both kinds, as offset. DLC clones: shows the parts the last <code>hide</code> hid (every body part when there was none), so a part its own code keeps hidden stays hidden.</td></tr>
     <tr><td style="white-space: nowrap"><code>hide</code></td><td>Hides its picture (it still hurts and can be hit).</td><td>Both kinds, as offset.</td></tr>
     <tr><td style="white-space: nowrap"><code>sound N</code><br><code>sound "NAME"</code></td><td>Plays the game's sound N at its position. The AI page's <b>Sounds…</b> button lists the game's sound effects by name, plays each, and puts the one you pick into the script; the "its own AI" scripts name theirs. <code>sound "NAME"</code> plays one of the enemy's own sounds, by its name in its <b>Sounds</b> list (audio files you import: up to 16, 10 s each).</td><td>Both kinds. Numbers the game doesn't have play nothing. Own sounds: clones of DLC enemies and copies of base-game enemies (not bosses); a name not in its list is an error.</td></tr>
+    <tr><td style="white-space: nowrap"><code>voice "VX_NAME"</code></td><td>Says one of the game's voice lines by its name, at its position, in the voice language the player set (English or Japanese: the game swaps <code>VX_</code> and <code>VXJ_</code> itself). Write the English name, for example <code>voice "VX_PROS_ATK"</code> (Persephone's attack voice); her preset says it with her sound 74.</td><td>Both kinds. Only <code>VX_</code> names the game's sound table has: other names are an error (<code>VXJ_</code> names are not taken, and for other game sounds write <code>sound N</code>). 45 enemy voices (Persephone, the Succubus, Frankenstein, Aliorumnas, the witches, the Zombie...) are in the always-loaded preset sounds and play anywhere; a boss's voice (for example <code>VX_ASH_*</code>) plays only where its boss sounds are loaded. The preview logs it as an event.</td></tr>
     <tr><td style="white-space: nowrap"><code>effect N</code><br><code>effect N at DX, DY</code></td><td>Shows the game's small particle N (the dust, sparkles and puffs enemies make; 2 is the Axe Knight's dust) at its position, or DX px ahead of it and DY px below.</td><td>Both kinds.</td></tr>
     <tr><td style="white-space: nowrap"><code>teleport DX, DY</code><br><code>teleport home</code></td><td>Moves it at once, DX px right and DY px down (or back to where it started).</td><td>Both kinds. Into a wall, the game's collision pushes a body with collision back out.</td></tr>
     <tr><td style="white-space: nowrap"><code>harmless on</code><br><code>harmless off</code></td><td>On: touching it does not hurt players (it can still be hit). Off: it hurts again.</td><td>Both kinds.</td></tr>
     <tr><td style="white-space: nowrap"><code>heal</code></td><td>Its HP back to its maximum.</td><td>Both kinds.</td></tr>
+    <tr><td style="white-space: nowrap"><code>form N</code></td><td>R. The Count only: switches him to form N (0 or 1: his first form, the cape and head; 2: his true form). The game then shows that form's body, plays <code>anim</code> on it and takes hits on it (his head in the first form).</td><td>Only on enemies made from R. The Count (<code>DLL_FcDracula</code>) with "only my AI"; refused on others. His preset switches at 60% HP, as his own transform.</td></tr>
+    <tr><td style="white-space: nowrap"><code>hitbox L, T, R, B</code><br><code>hitbox frame N</code></td><td>Adds an attack box that hurts players for this frame only: from L to R px ahead of it and from T to B px below its position (negative: above), or <code>hitbox frame N</code>: box N (0 the first) of the frame its animation shows now, turned with its picture. Write it every frame it should hurt, for example <code>if anim_frame == 4:</code> then <code>hitbox 8, -22, 48, -16</code> (Hellmont's whip).</td><td>Only on clones of DLC enemies (refused on base-game enemies, which hurt through their own frames' boxes). The box hurts as the enemy's own attacks do; its body's touch is unchanged (<code>harmless</code>). A frame with no box N adds nothing. The preview shows no boxes.</td></tr>
+    <tr><td style="white-space: nowrap"><code>own state N</code><br><code>own state N, COLUMN</code></td><td>R. The Count, Chimyriad, R. Queen Medusa and Ryukotsuki only (below): its own code runs its state N, as the original does, and the AI waits until it ends (then the next line runs). His states: 1 his rise (ends in his first form), 2 his teleport (COLUMN: which column of his room, 16 px each from its left edge; left out: his own random pick), 3 his backdash to an end of his room, 4 his hellfire, 5 his transform into his true form, 6 his hops (COLUMN: his hop pattern 0..4; left out: his own pick), 7 his leap, 8 his flame waves, 9 his charge, 10 his far spell (6-10: true form). State 0, his room measure, runs once by itself at his start.</td><td>Only on enemies made from those bases with "only my AI"; refused on others. R. The Count (<code>DLL_FcDracula</code>): his hops, leap and charge (6 / 7 / 9) jump with the game's gravity (turned on while they run): they start only while he stands on his room's floor with collision on (not after <code>walls off</code>). When his code can't run the state now (his room measure missing, a state of the other form, not standing on the floor), nothing happens and the AI goes on at once: test <code>time_in_state</code> before and after to fall back to script lines, as his preset does. Shown and hittable follow his own code while it runs; afterwards <code>harmless</code> decides again. The preview can't run his code: there the state is over at once. Chimyriad (<code>DLL_FuRyukibi</code>): 2 his rise to his hover height, 4 his glide (COLUMN: spot 0..15 across his room), 5 his flip (vanishes, turns upside down or back), 6 his charge and 7 his stream of 13 shots (COLUMN: 1 the left wall first, 0 the right; left out: the nearer); his room measure runs once by itself at his start; 4-7 start only at his hover height (after 2). R. Queen Medusa (<code>DLL_FCmedusa</code>): 1 one round of her own attack loop, 2 her wind-up, snakes and flight (COLUMN: the direction in degrees, 0 right, 90 down), 4 her pause with her wake look (body shown, waiting picture hidden; COLUMN: 1 her next flight goes home). Their states need no gravity: it is off while they run. Ryukotsuki (<code>DLL_Ryukotsu</code>): his form 1 moves 21 walk, 22 hop, 23 vanish (COLUMN: spot 0..7 across his room; left out: a random spot inside it; refused in a room too narrow for the spot), 24 fire breath; his form 2 moves 61 walk, 62 high and 63 low fire breath; 3 his first burst (into form 2: needs him standing at the height he was placed at, collision on) and 7 his second (into form 3, reforming where he was placed). His hop turns the game's gravity on while it runs. His copies' HP gates are off, so his HP falls past 80 % and 60 % and he can die; his bursts come only from the AI.</td></tr>
   </table>
   <div class="box warn"><b>Animations restart.</b> On DLC clones <code>anim N</code> and <code>attack N</code> start the animation over each time they run, and <code>attack N</code> always does on both kinds. A state that says them on every frame keeps the enemy on the animation's first picture: play them once (on entering a state, or under an <code>every</code>), then wait for <code>anim_done</code> or a time.</div>
   <h3>A.6 Moves</h3>
@@ -1424,13 +1484,17 @@ state chase:
     <tr><td><code>"chimyriad shot"</code></td><td>Legend of Fuma</td></tr>
     <tr><td><code>"ryukotsuki fire"</code></td><td>Legend of Fuma</td></tr>
     <tr><td><code>"ryukotsuki rock"</code></td><td>Legend of Fuma</td></tr>
+    <tr><td><code>"dokugan bomb"</code></td><td>Legend of Fuma</td></tr>
+    <tr><td><code>"ryukotsuki fan"</code></td><td>Legend of Fuma</td></tr>
+    <tr><td><code>"ryukotsuki fan lead"</code></td><td>Legend of Fuma</td></tr>
   </table>
+  <p>Some are sent as their own enemy sends them. <code>"ryukotsuki fan"</code> and <code>"ryukotsuki fan lead"</code> (Ryukotsuki's fan: the lead one is big and makes its sound) fly at 150 px/s along the <code>angle</code> you give, whatever their speed, and bounce off walls and floors twice (three times on Hard); <code>"ryukotsuki fire"</code> is his breath, straight ahead. <code>"ryukotsuki rock"</code> is a blade dropped over the player: its <code>from X, Y</code> counts X from the player's x (not turned with the enemy's facing) and Y down from the enemy's own position. <code>"oxocutioner pillar"</code> is the Oxocutioner's pillar as he sends it (the same blade); <code>"oxocutioner soul"</code> is only his souls' object: without his own code it is not thrown.</p>
   <h3>A.8 AI modes</h3>
   <table class="tight">
     <tr><th>Mode (in the Enemy Maker)</th><th>What runs</th><th>Which enemies</th></tr>
     <tr><td>Its base's own AI</td><td>The enemy acts exactly like its base: no script runs.</td><td>Every enemy.</td></tr>
     <tr><td>Its base's AI plus mine</td><td>The base's own AI runs first each frame, then yours. Good for extra attacks on a timer. Once your AI says <code>move</code>, your movement setting wins over its own; its own attacks still happen.</td><td>Every enemy.</td></tr>
-    <tr><td>Only my AI</td><td>Only your AI runs. The base's code still draws it, takes hits and dies (its death runs as its own), and it still hurts players by touch.</td><td>Every DLC clone; of the base-game enemies only Zombie, Skeleton, Axe Knight, Bat, Imp (the others show it greyed out).</td></tr>
+    <tr><td>Only my AI</td><td>Only your AI runs. The base's code still draws it, takes hits and dies (its death runs as its own), and it still hurts players by touch.</td><td>Every DLC clone; of the base-game enemies only Zombie, Skeleton, Axe Knight, Bat, Imp, Moldy Corpse, Frozen Shade, Amalaric Sniper, Fire Demon, Thunder Demon, Sea Demon (the others show it greyed out).</td></tr>
   </table>
   <ul>
     <li>Base-game enemies without collision of their own ignore <code>walls</code>, <code>gravity</code> and <code>jump</code>: Witch, Specter, Ghost, Imp, Aliorumnas, Fire Demon, Thunder Demon, Sea Demon, Spittle Bone, Frozen Shade, White Dragon, Amalaric Sniper, Bat, Ectoplasm, Harpy.</li>
@@ -1578,7 +1642,7 @@ state chase:
     <tr><td>Gaibon (best on Gaibon)</td><td>Like official enemies</td><td>State machine</td><td>Flies after the player, spits fireballs down at them, then dives and flies back up (needs Origins installed)</td></tr>
     <tr><td>Ukoback (best on Ukoback)</td><td>Like official enemies</td><td>Rules</td><td>Floats after the player and tosses fireballs down at them (needs Origins installed)</td></tr>
     <tr><td>Giant Bat (best on R. Phantom Bat)</td><td>Like official bosses</td><td>State machine</td><td>Flutters after the player, spits fireballs and swoops at them; faster, with two fireballs, below half HP (needs Origins installed)</td></tr>
-    <tr><td>Count Dracula (best on R. The Count)</td><td>Like official bosses</td><td>State machine</td><td>Stands his ground and fires three fireballs at once; below half HP he leaps about and adds a wave of flame (needs Origins installed)</td></tr>
+    <tr><td>Dracula-like, simple (best on R. The Count)</td><td>Like official bosses</td><td>State machine</td><td>A simple lookalike, not his real AI (that is the copy "R. The Count" of the official AIs): stands his ground and fires three fireballs at once; below half HP he leaps about and adds a wave of flame (needs Origins installed)</td></tr>
     <tr><td>Grim Reaper (best on R. Grim Reaper)</td><td>Like official bosses</td><td>State machine</td><td>Floats after the player through walls and dashes at them; faster below half HP</td></tr>
     <tr><td>The Creature (best on R. The Creature)</td><td>Like official bosses</td><td>State machine</td><td>Lumbers toward the player, leaps at them when close or at a wall, and stomps</td></tr>
     <tr><td>Legion (best on Legion)</td><td>Like official bosses</td><td>State machine</td><td>Hovers and sends bodies, fire and lasers at players, more often below half HP (needs The One Who is Many installed)</td></tr>

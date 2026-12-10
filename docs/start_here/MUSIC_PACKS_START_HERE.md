@@ -1,7 +1,7 @@
 # Music packs: start here
 
 Status (2026-12-06): the Music tab, `.hodmusic` packs, older-pack conversion, XACT/xma2encode XMA and ffmpeg are done and shipped (0.7.3; unchanged since). In-game tests passed, including a track edit after import (game-test-results.md).
-Still unverified: the xma2encode command-line flags (section 5).
+Open: `docs/start_here/TASKS.md` ## music (the xma2encode command-line flags are in section 5); checks: `C-music-*`; bugs and limits: `B-music-*`.
 Soundtrack packs (shipped in 0.8.0, tried in game with a Dawn of Sorrow track): a game's music (GBA, DS, DxLib) as a recipe-only `.hodmusic` the Mod Loader makes from the player's own copy; Music tab "From a game" box; spec ROM_ART_RECIPES.md section 21, examples in `examples/soundtracks/`.
 History: MUSIC_PACKS_HISTORY.md (status block of 2026-11-22, commit table, old open items).
 
@@ -115,12 +115,10 @@ and `.../musicpacks.js` on `/` (9).
   (`xma2encode in.wav /TargetFile out.xma /Quality <1-100, default 60>`). Flags stay unverified and unchanged; the
   fallback (loop set on a 128-sample grid when the output has none) and the refusal messages cover a mismatch.
   Needs a player with the SDK to settle.
-- **Previews need ffmpeg**: without it XMA tracks have no preview (the panel still saves gain / loops tick, keeping
-  the loop points). Missing previews are built when ffmpeg arrives (Get ffmpeg, or its path set): `musicpack.
-  build_missing_previews`; the warning says why and counts (2026-11-30).
-- Minor review leftovers (accepted): conversion holds the draft lock (saves wait), one convert job at a time across
-  tabs. (The 31-minute decode cap, `import_music.MAX_DECODE_SECONDS`, stays on purpose: importers refuse anything over
-  30 minutes, so nothing real is cut.)
+  The task is `T-music-xma2encode-flags` in `docs/start_here/TASKS.md`.
+- Without ffmpeg, XMA tracks have no preview (missing previews are built when ffmpeg arrives:
+  `musicpack.build_missing_previews`); closed limits are in `docs/research/proxy_notes/KNOWN_BUGS_HISTORY.md`. The 31-minute decode cap, `import_music.MAX_DECODE_SECONDS`, stays on purpose:
+  importers refuse anything over 30 minutes, so nothing real is cut.
 - **User decisions**: Mod Loader installs .hodmusic; Music tab uses library + new imports; convert accepts STFS file,
   zip or folder; levels may use pack tracks; XMA via both XACT and xma2encode; XACT downloadable from the tab (and a
   manual path); ffmpeg downloadable from the tab (ffmpeg 9.0.2 gyan.dev, pinned SHA-256); per-track loop & volume
@@ -133,10 +131,8 @@ and `.../musicpacks.js` on `/` (9).
 - Ask the user before committing (night windows had special rules; they are over).
 - Review: 3 reviewers (medium/high/max, ~5 min) per major change; rounds with only minor findings count as clean;
   commit after two clean rounds in a row (or when the user says).
-- Commits: **private index** (`GIT_INDEX_FILE=<temp>`, `git read-tree HEAD`, `git add` own files, plain `git commit`,
-  unset, then `git restore --staged -- <those paths>`). Never `git commit -- <paths>`; never stage mixed files whole.
-  Shared files (CHANGELOG.md, modloader.py, loader.js, loader/editor index.html, server.py, gamepaths.py) go to the
-  main session. End messages with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No push.
+- Commits: `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4). Shared files (CHANGELOG.md, modloader.py,
+  loader.js, loader/editor index.html, server.py, gamepaths.py) go to the main session. No push.
 - `CHANGELOG.md` is CRLF (keep it); new files LF; patch scripts keep each file's endings. Changelog lines go in the
   current release section until the user calls it final (0.4.0-ALPHA at the time of writing).
 - Wrexxial only (Dojutsu dropped). Close the game after tests; kill only your own PIDs (never by image name).

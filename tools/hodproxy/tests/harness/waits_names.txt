@@ -1,0 +1,20 @@
+# features.h definitions test_bh_waits.cpp runs on fake guest memory (extract_features.py; build_waits.cmd)
+# the voice language's bank-queue switch (g_vl_lk, owner-recursive)
+g_vl_lk
+g_vl_owner
+g_vl_wait
+kVlSwitch
+vl_with_switch
+# the Martial Arts cost line (g_bh_mcost_lk)
+BhMartialCost
+g_bh_mcost
+g_bh_mcost_lk
+g_bh_mcost_wait
+g_bh_mcost_stale
+kBhFnMartialDetail
+behaviour_martial_cursor_item
+behaviour_martial_set_line
+behaviour_game_text
+behaviour_martial_cost
+behaviour_martial_detail
+behaviour_martial_update

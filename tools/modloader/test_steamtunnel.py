@@ -459,6 +459,78 @@ def test_host_left(tmp):
     h2.restore_when_closed()
 
 
+def test_stale_room(tmp):
+    """B-loader-online-join-stale-room (two-PC kit R5): a guest still "joined" to an earlier room (its launch was
+    refused, then the host left and Steam made the guest the owner of the empty room) joins the host's new room: the
+    old room is left first, not refused. Also launch(anyway=True) reaches the game's launch."""
+    cloud = Cloud()
+    game_dir = os.path.join(tmp, "sr")
+    os.makedirs(game_dir)
+    toml = os.path.join(game_dir, "harmonyrecomp.toml")
+    exe = os.path.join(game_dir, "harmonyrecomp.exe")
+    with open(exe, "wb") as f:
+        f.write(b"exe v1")
+    with open(toml, "wb") as f:
+        f.write(TOML.encode())
+    running = {"on": False}
+    launched = []
+    game = {"running": lambda: running["on"], "launch": lambda **kw: launched.append(kw), "toml_path": lambda: toml,
+            "exe": lambda: exe}
+    status = {"running": True, "signed_in": True}
+    host = st.Online(os.path.join(tmp, "s1"), lambda: FakeSteam(cloud, 101, "Soma"), game, log=lambda m: None)
+    box = st.Online(os.path.join(tmp, "s2"), lambda: FakeSteam(cloud, 202, "Shanoa"), game, log=lambda m: None)
+    for o in (host, box):
+        o._thread = object()
+
+    def ticks(*who):
+        for _ in range(3):
+            for o in who:
+                o.tick()
+    host.host()
+    host.tick()
+    old_code = host.state(status)["code"]
+    old_lobby = host.lobby
+    host.host()   # (already hosting: the same room)
+    check(host.lobby == old_lobby and host.state(status)["code"] == old_code, "host again while hosting: same room")
+    box.join(old_code)
+    ticks(box, host)
+    check(box.phase == "joined", "the box joined the first room")
+    box.join(old_code)   # (already in that room: nothing changes)
+    check(box.phase == "joined" and box.lobby == old_lobby, "join the same room again: no change, no error")
+    host.leave()   # (the host's game closed: it left; the box is alone, Steam made it the owner)
+    ticks(box)
+    check(box.phase == "joined" and box.lobby == old_lobby and cloud.lobbies[old_lobby]["members"] == [202],
+          "the stale state: the box still 'joined', alone, owner of the old room")
+    host.host()
+    host.tick()
+    new_code = host.state(status)["code"]
+    err = raises(box.join, new_code)
+    check(err is False, "join the host's new room from the stale room: no refusal (%r)" % err)
+    ticks(box, host)
+    check(box.phase == "joined" and box.lobby == host.lobby and 202 not in cloud.lobbies[old_lobby]["members"],
+          "the box left the old room and is in the new one")
+    box.launch(anyway=True)
+    running["on"] = True
+    check(launched == [{"anyway": True}] and box.phase == "playing", "launch(anyway=True) reaches the game's launch")
+    check(raises(box.join, old_code) is not False and box.phase == "playing",
+          "join while its game runs: still refused (the game's settings point at this room)")
+    check(raises(box.host) is not False and box.phase == "playing", "host while its game runs: still refused")
+    box.leave()
+    running["on"] = False
+    box.restore_when_closed()
+    host.leave()
+    box_joined = st.Online(os.path.join(tmp, "s3"), lambda: FakeSteam(cloud, 303, "Maria"), game, log=lambda m: None)
+    box_joined._thread = object()
+    host.host()
+    host.tick()
+    box_joined.join(host.state(status)["code"])
+    ticks(box_joined, host)
+    check(raises(box_joined.host) is False and box_joined.phase == "creating" and box_joined.lobby is None,
+          "host while joined to another room: that room is left, a new one is being made")
+    box_joined.leave()
+    host.leave()
+
+
 def test_toml(tmp):
     game, data = os.path.join(tmp, "game"), os.path.join(tmp, "data")
     os.makedirs(game)
@@ -979,6 +1051,84 @@ def test_room_share(tmp):
     host.leave()
 
 
+def test_room_share_owner_change(tmp):
+    """B-modloader-share-consent-owner-change: A allows downloads and leaves; Steam makes B the owner. B never agreed,
+    so the switch A left in the lobby must not count as B's: no files from B, and the lobby keys speak for B (share,
+    share_by, ver)."""
+    from modloader import roomshare
+    cloud = Cloud()
+    exes, exports, onl = {}, {}, {}
+    for sid, name in ((101, "Alucard"), (202, "Bert"), (303, "Cleo")):
+        d = os.path.join(tmp, "oc_%d" % sid)
+        os.makedirs(d)
+        exes[sid] = os.path.join(d, "game.exe")
+        with open(exes[sid], "wb") as f:
+            f.write(b"EXE-%d" % sid)   # (a different build each: ver must follow the owner)
+        exports[sid] = []
+
+        def export(with_files, sid=sid, d=d):
+            exports[sid].append(with_files)
+            p = os.path.join(d, "files.hodlist" if with_files else "list.hodlist")
+            with open(p, "wb") as f:
+                f.write(b"FILES" if with_files else b"LIST")
+            return p
+        onl[sid] = st.Online(os.path.join(d, "o"), lambda sid=sid, name=name: FakeSteam(cloud, sid, name),
+                             {"running": lambda: False, "exe": lambda sid=sid: exes[sid], "toml_path": lambda: "",
+                              "launch": lambda: None, "setup": lambda sid=sid: ("CODE-%d" % sid, {"c": [], "m": []}),
+                              "export_list": export, "share_dir": lambda d=d: d,
+                              "check_list": lambda token: {"same": True, "complete": True, "missing": 0, "titles": [],
+                                                           "host_code": "X"}},
+                             log=lambda m: None)
+        onl[sid]._thread = object()
+    a, b, c = onl[101], onl[202], onl[303]
+    status = {"running": True, "signed_in": True}
+
+    def run(until, secs=5.0, who=(a, b, c)):
+        t = time.time()
+        while time.time() - t < secs:
+            for o in who:
+                o.tick()
+            if until():
+                return True
+            time.sleep(0.02)
+        return False
+    a.host()
+    a.tick()
+    lid = a.lobby
+    b.join(st.encode_code(lid))
+    b.tick()
+    c.join(st.encode_code(lid))
+    run(lambda: b.phase == "joined" and c.phase == "joined" and len(cloud.lobbies[lid]["members"]) == 3)
+    data = cloud.lobbies[lid]["data"]
+    check(data.get("ver") == st.game_version(exes[101]), "owner change: the first owner's game version in the room")
+    a.set_share(True)
+    check(run(lambda: c.state(status)["room"]["share_on"]) and data.get("share_by") == "101",
+          "owner change: A allows downloads (share_by names A)")
+    a.leave()   # (Steam makes B the owner; A's lobby data stays)
+    check(cloud.lobbies[lid]["members"][0] == 202 and data.get("share") == "1",
+          "owner change: B owns the room, A's switch still in the lobby")
+    check(raises(c.fetch) and not c.state(status)["room"]["share_on"],
+          "owner change: before B's next tick, A's switch already counts as off (share_by is not B)")
+    run(lambda: data.get("share") == "0" and "share_by" not in data, 3.0, (b, c))
+    check(data.get("share") == "0" and "share_by" not in data and not b.share_on,
+          "owner change: B rewrites the switch from its own setting (off)")
+    check(data.get("ver") == st.game_version(exes[202]), "owner change: ver now names B's game version")
+    room_b = b.state(status)["room"]
+    check(room_b["host"] and not room_b["share_on"], "owner change: B's dialog shows its own switch off")
+    c._ensure_share().ask(202, roomshare.BUNDLE)   # (an older Mod Loader that skips fetch's own check)
+    run(lambda: "hasn't allowed" in c.share_msg, 3.0, (b, c))
+    check(True not in exports[202] and "hasn't allowed" in c.share_msg,
+          "owner change: asked anyway, B refuses and packs nothing")
+    b.set_share(True)
+    check(run(lambda: c.state(status)["room"]["share_on"], 3.0, (b, c)) and data.get("share_by") == "202",
+          "owner change: B's own consent opens downloads again")
+    b.set_share(False)
+    check(run(lambda: not c.state(status)["room"]["share_on"], 3.0, (b, c)) and "share_by" not in data,
+          "owner change: B switches off; share_by goes")
+    b.leave()
+    c.leave()
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hodtunnel_")
     try:
@@ -996,8 +1146,10 @@ def main():
         test_online(tmp)
         test_online_guests(tmp)
         test_host_left(tmp)
+        test_stale_room(tmp)
         test_print_log()
         test_room_share(tmp)
+        test_room_share_owner_change(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%s" % ("all passed" if not FAILS else "%d FAILED" % len(FAILS)))

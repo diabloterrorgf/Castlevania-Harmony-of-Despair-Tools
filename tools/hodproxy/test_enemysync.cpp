@@ -119,6 +119,25 @@ static void test_steer() {
   CHECK(!esync::steer(5000, 1, 0, 0, 6600, 1.0 / 60, &vx, &vy) && !esync::steer(8, 1, std::nanf(""), 0, 6600, 1.0 / 60, &vx, &vy));
 }
 
+// Net id 0 (a stage's first enemy: the manager's counter starts at 0) is kept end to end: note -> pick -> pack/unpack ->
+// receive -> steer (B-proxy-esync-net-id-zero: the think thunk dropped it as "no id")
+static void test_id_zero() {
+  CHECK(esync::id_ok(0) && esync::id_ok(4095) && !esync::id_ok(4096));
+  reset();
+  esync::Out o[2];
+  esync::note(0, 3, 400, 120, 20000);
+  int n = esync::pick(3, 20000, o, 2);
+  CHECK(n == 1 && o[0].id == 0 && o[0].x == 400 && o[0].y == 120);
+  esync::Packed p = esync::pack(o[0].id, o[0].x, o[0].y, o[0].still);
+  uint32_t id = 99;
+  float x, y;
+  bool st;
+  CHECK(esync::unpack(p.r4, p.r7, p.r8, (float)p.f1, &id, &x, &y, &st) && id == 0 && x == 400 && y == 120);
+  esync::receive(id, 3, x, y, st, 20010);
+  double vx, vy;
+  CHECK(esync::steer(0, 3, 390, 120, 20010, 1.0 / 60, &vx, &vy) && approx(vx, 80) && approx(vy, 0));
+}
+
 // OE-1: the game's three-call host check, with a fake session (each call's answer, whether it failed, what it was given)
 struct FakeSession {
   uint64_t on, me, host;
@@ -167,6 +186,7 @@ int main() {
   test_pick();
   test_steer();
   test_role();
+  test_id_zero();
   std::printf("test_enemysync: %d checks, %d failed\n", g_n, g_fail);
   return g_fail ? 1 : 0;
 }

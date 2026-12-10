@@ -32,5 +32,5 @@ Not covered here (need game files or a local game build, so not in a clean clone
 
 ## Branch notes
 
-- `api-textures` adds `wasm_test/texture.c` and `test_bh_game_draw.inc` changes: `build_game.cmd` already has a guarded
-  `texture.wasm` build line (marked `[api-textures]`); it is skipped until `texture.c` exists. Keep it in the round-2 merge.
+- `wasm_test/texture.c` (spec v0.52 `assets.textures`) builds `texture.wasm` for `test_bh_game_draw.inc`'s
+  `test_texture`; `build_game.cmd` skips the line while the file is missing.

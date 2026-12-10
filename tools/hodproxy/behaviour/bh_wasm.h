@@ -103,6 +103,7 @@ struct WasmMod {
   bool reg_open;         // a stage_start handler of this module runs: `on` is open
   uint64_t event_mask;   // the events it has handlers for (a racy read: hooks' fast path)
   uint8_t cur_event;     // the event whose handler runs (bh_events.h ev_wasm_run), 0 none (hod.store_flush)
+  bool replay;           // (v0.68) a remote copy's `input` replay runs (bh_character.h char_input_replay): is_replay
   // an answered event's handler runs (bh_events.h ev_block / ev_input): hod.answer's target, a copy of the event's
   // state taken only when the handler ends cleanly. ans_fn: -1 not a key of the event, 0 ignored, 1 taken
   int (*ans_fn)(void* st, const char* key, size_t n, double v, int mod);
@@ -224,7 +225,7 @@ static bool wm_sync_memory(WasmMod* wm) {
 }
 
 static void wm_fail_closed(WasmMod* wm, const char* why) {
-  if (!wm->mod->off.exchange(true)) mod_log(*wm->mod, "turned off for the rest of this start: %s", why);
+  if (!wm->mod->off.exchange(true)) mod_log_must(*wm->mod, "turned off for the rest of this start: %s", why);
 }
 
 }  // namespace bh
@@ -354,6 +355,7 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
   m3_SetResourceLimit(wm->rt, c_m3Limit_GasUnits, units);
   wm->mod->dstats.entry_no++;   // (hod.debug.mark / measure pair inside one entry)
   guard_start(wm->guard, cpu_ms);
+  wm->mod->entry_snd_n = 0, wm->mod->entry_snd_qpc = 0;   // (the game's sound calls: excluded, bh_sound.h SoundExcl)
   wm->timed_out = false;
   wm->active = true;
   store_tx_begin(*wm->mod);   // (the entry's store changes: one transaction, v0.22 D)
@@ -383,7 +385,7 @@ static WasmCallResult wm_call_fn(WasmMod* wm, IM3Function f, const char* name, u
                     : r == m3Err_trapOutOfGas  ? "gas budget spent"
                                                : r;
     snprintf(wm->last_error, sizeof wm->last_error, "%s: %s", name, why);
-    mod_log(*wm->mod, "WebAssembly trap in %s", wm->last_error);
+    mod_log_must(*wm->mod, "WebAssembly trap in %s", wm->last_error);
     char tb[2048];   // (the frames wasm3 recorded as the trap unwound, bh_wasmtrace.h)
 #if HOD_WASM_AOT
     if (wm->aot_inst)

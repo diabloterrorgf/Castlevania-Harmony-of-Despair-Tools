@@ -1,7 +1,7 @@
 # Custom time limit: start here
 
-Status (2026-12-06): since 2026-12-06 the time limit is part of **Enhanced Level Editor Features** (`collision-shapes` v11; `time-limit` and its uuid are aliases: `hodlib/levelrefs.py` FOLDED_*, `shippedmods.FOLDED`); the merged mod is owed a game re-check. Before: done and shipped (0.6.0-SUPERALPHA on). A level can ask for its own stage countdown (3-99 minutes); the built-in game mod **Custom time limit** (`time-limit`) has the Mod Loader write it as the stage starts. Tried in game on v0.6.0 (5:00 on Chapter 1, and through Play).
-Not tried: online, the setup build `wrexxial-v0.6.0`. Research and reasons: `docs/research/TIME_LIMIT.md`.
+Status (2026-12-06): since 2026-12-06 the time limit is part of **Enhanced Level Editor Features** (`collision-shapes` v11; `time-limit` and its uuid are aliases: `hodlib/levelrefs.py` FOLDED_*, `shippedmods.FOLDED`); the merged mod's game re-check is `C-timelimit-elef-merged`. Before: done and shipped (0.6.0-SUPERALPHA on). A level can ask for its own stage countdown (3-99 minutes); the built-in game mod **Custom time limit** (`time-limit`) has the Mod Loader write it as the stage starts. Tried in game on v0.6.0 (5:00 on Chapter 1, and through Play).
+Checks: `C-timelimit-*` in `docs/research/TEST_STATUS_INDEX.md` (online and the setup build `wrexxial-v0.6.0`: `C-timelimit-online-setup`). Research and reasons: `docs/research/TIME_LIMIT.md`.
 History: `TIME_LIMIT_HISTORY.md`.
 
 ## Files

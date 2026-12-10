@@ -52,7 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from hodlib import behaviourmod, hodmod   # noqa: E402
+from hodlib import behaviourmod, hodmod, itemslots, texture_art   # noqa: E402
 
 RUNNER = os.path.join(TOOLS, "bin", "hodmodtest", "hodmod_test.exe")
 BUILD = os.path.join(TOOLS, "hodmodtest", "build.cmd")
@@ -147,9 +147,19 @@ def _block(patch, test):
             if "host" in ref:
                 got[name].update(behaviourmod.host_keys(ref))
         b["characters_data"] = over.get("characters", got)
-    if b.get("items") is not None:
-        b["items_data"] = over.get("items", {name: {"kind": None, "type": 0, "index": i + 1, "id": i + 1, "cast": 0,
-                                                    "uuid": None} for i, name in enumerate(b["items"])})
+    if (b.get("assets") or {}).get("textures"):   # (assets.textures: the frames the loader's check gives them)
+        b["textures_data"] = texture_art.files(patch.id, b["assets"]["textures"], lambda n: patch.files.get(n))[1]
+    if b.get("items") is not None:   # (an official entry has its real numbers; the others get offline ids that skip those)
+        got = {name: itemslots.official_info(ref, "behaviour.items.%s" % name)
+               for name, ref in b["items"].items() if itemslots.is_official(ref)}
+        used, n = {x["id"] for x in got.values()}, 0
+        for name in b["items"]:
+            if name not in got:
+                n += 1
+                while n in used:
+                    n += 1
+                got[name] = {"kind": None, "type": 0, "index": n, "id": n, "cast": 0, "uuid": None}
+        b["items_data"] = over.get("items", {name: got[name] for name in b["items"]})
     return b
 
 

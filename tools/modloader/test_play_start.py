@@ -147,6 +147,9 @@ def setup_and_play(tmp):
             check(False, "an installed chapter that needs an off mod stops the loader's start")
         except ml.chapterpack.PackError:
             check(True, "")
+        # (B-loader-online-launch-elef-refusal: the online launch's "anyway" starts with only a note)
+        notes = [n for n in ml.start_setup(cfg, allow_unmet=True)["save_notes"] if "started anyway" in n]
+        check(len(notes) == 1 and "a chapter" in notes[0], "allow_unmet: no refusal, a note names the chapter: %r" % notes)
         keep_dir = os.path.join(tmp, "game", enemyproxy.FOLDER)
         os.makedirs(keep_dir, exist_ok=True)
         for f in ("refectio", "familiars"):   # (markers of the retired compiled features, left by an older build)
@@ -164,6 +167,30 @@ def setup_and_play(tmp):
         check(os.path.isfile(os.path.join(tmp, "game", enemyproxy.FOLDER, "redirects.keep")), "the proxy is kept next to the game")
         full = ml.start_env(env, {"PATH": "x", "HOD_REDIRECTS": "old", hodmod.HUB_DATA_VAR: "old", "HOD_COLLSHAPES": "1"})
         check(full == dict(env, PATH="x"), "start_env: earlier game mod variables out, this start's in: %r" % full)
+
+        # The level editor's own installs have no manifest: their needs come from the built project. Play's copy only
+        # gets a note; another editor install is refused like a chapter
+        ml.chapter_needs = saved["chapter_needs"]
+        folder = os.path.join(tmp, "content", "HoDEditor_31")
+        os.makedirs(folder, exist_ok=True)
+
+        def editor_install(pid):
+            with open(os.path.join(folder, "editor_project.json"), "w") as fh:
+                json.dump({"id": pid, "needs_hodmods": ["cotm-enemies"]}, fh)
+            ml.packages = lambda cfg: [{"kind": "editor", "name": "HoDEditor_31", "title": "My level", "folder": folder,
+                                        "package": 31, "stages": [], "mod": None}]
+        editor_install(ml.chapterpack.EDITOR_TEST_ID)
+        notes = [n for n in ml.start_setup(cfg)["save_notes"] if "Play copy" in n]
+        check(len(notes) == 1 and "My level" in notes[0], "Play's copy missing a mod: the start goes ahead, with a note: %r" % notes)
+        check(not [n for n in ml.start_setup(cfg, check_needs=False)["save_notes"] if "Play copy" in n],
+              "Play's own start adds no note about its copy")
+        editor_install("old-level")
+        try:
+            ml.start_setup(cfg)
+            check(False, "an older editor install that needs an off mod stops the start")
+        except ml.chapterpack.PackError:
+            check(True, "")
+        ml.packages = lambda cfg: []
 
         # The editor's Play: the loader's setup for the game Play starts; another game in the loader: none
         import server
@@ -345,6 +372,52 @@ def play_env(tmp):
         os.environ.update(old_env)
 
 
+def pad_daemon_press():
+    """play_chapter --pad-daemon: menu presses go to the paddaemon (here a stand-in on a free port), never to keys."""
+    import socket
+    import threading
+    import play_chapter as pc
+    lines = []
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+
+    def serve():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            f = c.makefile("rw")
+            for line in f:
+                lines.append(line.strip())
+                f.write("ok\n")
+                f.flush()
+            c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    real = (pc.PAD_PORT, pc.PAD_GAP, pc.send_vk, pc.focus, pc.find_window)
+    keys = []
+    try:
+        pc.PAD_PORT, pc.PAD_GAP = srv.getsockname()[1], 0.0
+        pc.send_vk = lambda *a, **k: keys.append(a)
+        pc.focus = lambda *a: keys.append(a)
+        pc.find_window = lambda: 1
+        sent = sum(pc.press(0, k, gap=0) for k in ("start", "space", "s", "w", "back"))
+        check(sent == 5 and not keys, "five pad presses, no keys, no focus: %r %r" % (sent, keys))
+        check(lines[::2] == ["set START", "set A", "set D", "set U", "set B"] and set(lines[1::2]) == {"reset"},
+              "the buttons, each released: %r" % lines)
+        srv.close()
+        pc.PAD_PORT = 1   # (nothing listens there)
+        try:
+            pc.press(0, "space", gap=0)
+            check(False, "a missing pad daemon is an error")
+        except SystemExit as e:
+            check("pad daemon" in str(e), "the error names the pad daemon: %s" % e)
+    finally:
+        pc.PAD_PORT, pc.PAD_GAP, pc.send_vk, pc.focus, pc.find_window = real
+        srv.close()
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="playstart_test_")
     try:
@@ -355,6 +428,7 @@ def main():
             print("plain-mod part skipped: paths.json names no game exe")
         setup_and_play(tmp)
         play_env(tmp)
+        pad_daemon_press()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("%d ok, %d failed" % (ok, fails))

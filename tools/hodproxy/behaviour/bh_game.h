@@ -56,9 +56,9 @@ enum GameFn : uint8_t {
                      //  behaviour_martial: op 0 -> r3 the command index that answers art (< 0: -1 no commands, -2 not
                      //  this character's art, -3 not usable, -4 a request pending), f1 the art's cost; op 1 (the input
                      //  hook only) also places the request through ctrl entry 89 -> r3 1 placed / 0 not
-  GF_GRANT_ITEM,     // (hod.grant_item) args: player object, character id 1-15, item id, change -9..9 (as an int32): the
+  GF_MODIFY_ITEM,     // (hod.modify_item) args: player object, character id 1-15, item id, change -9..9 (as an int32): the
                      //  chest's give 82459050 (clamped to 823C9800's maximum) or the consumable's take 82459188, then
-                     //  8245ABE8; a take to 0 unequips the item (features.h behaviour_grant_item) -> r3 1 changed, 0 not
+                     //  8245ABE8; a take to 0 unequips the item (features.h behaviour_modify_item) -> r3 1 changed, 0 not
                      //  (full, nothing to take, or a maximum of 0); this machine's player only
   GF_HURT_SELF,      // (hod.hurt_self, spec "v0.46: hod.hurt_self") args: player object, opts (kHurtReaction /
                      //  kHurtLethal / kHurtFromBack), element bits (kElementMask only); f1 = the amount: the game's
@@ -66,6 +66,13 @@ enum GameFn : uint8_t {
                      //  poison tick (8244DF80, no reaction) call it; the mark below is set around the call. r3: its
                      //  answer (0 applied, < 0 refused); false: not called (not this machine's player, no guest block,
                      //  a non-lethal reaction hit without the HP clamp hook). This machine's player only
+  GF_STR_TOTAL,      // (v0.55 stat getters) 82452658 (player object) -> f1: the STR total (as INT's: component vt+780 +
+                     //  vt+708, or the cached +0x908 when +0x930 is not 1; the engine's str modifiers too)
+  GF_DEF_TOTAL,      // 82451AA8 (player object) -> f1: the physical DEF total (the engine's def modifiers too)
+  GF_LCK_TOTAL,      // 822300F0 (player object) -> f1: the LCK total, component vt+796 + vt+724 (lck modifiers too)
+  GF_CON_TOTAL,      // (v0.60) no exe getter: the bridge calls the player component's (+0x924) vt+788 and vt+716 (each
+                     //  r3 = component -> f1) and sums them, as 82451AA8 does inline (player object) -> f1: the CON total
+  GF_MND_TOTAL,      // (v0.60) the same with vt+792 and vt+720 -> f1: the MND total
   GF_COUNT
 };
 // hod.hurt_self's opts (GF_HURT_SELF args[1]; WASM hurt_self's opts are the same bits)
@@ -123,6 +130,8 @@ enum PlayerField : uint8_t {
   PF_BOX_TOP,    //  +0x8D4 + box +2432, top = +0x8D8 + +2436, right = +0x8D4 + +2440, bottom = +0x8D8 + +2444 (= PF_FEET_Y);
   PF_BOX_RIGHT,  //  PF_X / PF_Y are its middle. Music zones test it (2026-12-05: a zone anywhere on the body switches,
   PF_BOX_BOTTOM, //  not only one at the feet)
+  PF_MP_MAX,     // (v0.58) stats +20 + stats +32: every character module's max-MP getter (ctrl +88 -> +32 + +20; the
+                 //  MP setter clamps to the same sum); hp_max's pair is +16 + +28 (RESEARCH_BEHAVIOUR_FACTS Q4)
   PF_EQUIP0,    // the equipment's 15 item words: PF_EQUIP0 + slot
   PF_COUNT = PF_EQUIP0 + 15
 };
@@ -183,7 +192,8 @@ enum ShotField : uint8_t {
   SF_OWNER,     // the wrapper's owner (+0xA4, a game handle) when it is an enemy: that enemy's object; else 0
   // plan part D2 (the souls' and spells' shots, made by the skill factory 82487EF8 -> 8248E1C8):
   SF_CASTER,    // the wrapper's owner's object whatever it is (a player's, an enemy's), 0 none
-  SF_LEVEL,     // module +0x204 (byte): the cast's level (a soul's or spell's, 0-based as the game keeps it)
+  SF_LEVEL,     // module +0x204 (byte): the cast's level (a soul's or spell's, 0-based as the game keeps it); 0 there
+                //   before the shot's first update: the wrapper's +0x9E, the constructor's copy (features.h)
   SF_STRUCK,    // a stamp of the wrapper's contact record (+0xB8/+0xBC, written by the game's contact callback
                 //  82484918): a whole number 0..0xFFFFFFFF that changes when the game records a new contact; 0 none
   SF_ENDS,      // how many "end now" calls hod.shot_keep swallowed (a template with an end_now slot)
@@ -305,7 +315,9 @@ struct GameBridge {
   // is the known code (checked once, then remembered); false: the row leaves box 0 alone and the call gives nil
   bool (*hurtbox_site)(uint8_t* base);
 };
-enum SolidOp { SOLID_READ, SOLID_FILL, SOLID_CLEAR, SOLID_HELD };
+// SOLID_ROOM (the AI view overlay, AI_VIEW_OVERLAY_DESIGN.md): the grid word's room byte (its high byte, as the game's
+// room of a point sub_823C3150 reads it): 0 off the grid or no grid, -1 no stage map; no write
+enum SolidOp { SOLID_READ, SOLID_FILL, SOLID_CLEAR, SOLID_HELD, SOLID_ROOM };
 static GameBridge g_game;   // (set once at boot, before any hook runs; tests set their own)
 static std::atomic<uint8_t*> g_game_base{nullptr};
 

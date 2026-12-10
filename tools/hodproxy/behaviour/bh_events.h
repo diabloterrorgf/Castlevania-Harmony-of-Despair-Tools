@@ -189,7 +189,7 @@ static bool ev_lock(LoadedMod* m, uint8_t ev, WaitClass wc = WAIT_OTHER) {
   }
   if (stage) {
     if (!m->mod.off.exchange(true))
-      mod_log(m->mod, "turned off for the rest of this start: its lock was busy for 100 ms at %s", kEventNames[ev]);
+      mod_log_must(m->mod, "turned off for the rest of this start: its lock was busy for 100 ms at %s", kEventNames[ev]);
   } else {
     g_lock_skips.fetch_add(1, std::memory_order_relaxed);
   }
@@ -397,6 +397,8 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
       if (modlock_acquire(md.lock, &md, WAIT_OTHER) == LOCK_OK) {   // (the Mod Loader's budget meter reads these
         mod_budget_report(md);                                       //  lines; a busy lock keeps them for the next)
         dx_stage_report(md);                                         // (debug mode: measures and stats, bh_debugx.h)
+        mod_sound_report(md);  // (the game's sound calls' cost this stage: bh_sound.h SoundExcl)
+        mod_log_dropped(md);   // ("N log lines dropped this start": past the script and engine caps)
         modlock_release(md.lock);
       }
       if (!md.off.load() && ev_lock(g_mods[i], ev)) {
@@ -1621,7 +1623,7 @@ static void ev_cast_notify(uint8_t ev, const CastState& st, int32_t pindex, bool
     if (!defer_notify(m->mod.defer, owner, keep ? DC_KEEP : DC_NOTE, ev, a, nargs, kSeqAll, -2, 0, cast_match, mud,
                       g_stage_gen.load()) &&
         keep && !m->mod.off.exchange(true))
-      mod_log(m->mod, "turned off for the rest of this start: its queue of paid cast notices is full");
+      mod_log_must(m->mod, "turned off for the rest of this start: its queue of paid cast notices is full");
   }
 }
 
@@ -2342,16 +2344,20 @@ static bool ev_draws_wanted() {
 static void ev_draws_publish(int index) {
   if (index < 0 || index >= kDrawOwners || !ev_draws_wanted()) return;
   uint32_t frame = g_frame_no.load(std::memory_order_relaxed);
+  uint64_t now = 0;
   for (int i = 0; i < g_nmods; i++) {
     Mod& md = g_mods[i]->mod;
     DrawList& d = md.draws[index];
-    if (!d.buf[0] || md.off.load(std::memory_order_relaxed)) continue;
+    bool note = md.debug && md.stop_note_until && dd_art(md) >= 0;   // (an unlocked peek; dd_stop_note checks again)
+    if ((!d.buf[0] && !note) || md.off.load(std::memory_order_relaxed)) continue;
     if (modlock_acquire(md.lock, &md, WAIT_TRY) != LOCK_OK) continue;
     // (the buffer being filled is published as it is: the frame mark may have moved on since its handlers ran, on
     //  another worker; only one left from frames ago starts again, empty)
     DrawBuf* w = d.writing >= 0 ? d.buf[d.writing] : nullptr;
     if (w && frame - w->frame > 1) w->ncmd = w->nvert = 0, w->frame = frame;
-    if (w || drawlist_back(d, frame)) drawlist_publish(d);
+    if (note && dd_stop_note(md, d, frame, now ? now : (now = now_ms())))   // (a time stop's line, debug mode: 5 s)
+      w = d.buf[d.writing];
+    if (w || (d.buf[0] && drawlist_back(d, frame))) drawlist_publish(d);
     modlock_release(md.lock);
   }
 }

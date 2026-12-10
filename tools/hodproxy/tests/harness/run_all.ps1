@@ -3,11 +3,16 @@
 param([switch]$NoBuild)
 $d = $PSScriptRoot
 Set-Location $d
-$suites = @("core", "lua", "wasm", "loader", "api", "data", "timers", "state", "debug", "events", "deferred", "rules", "budget", "game", "store", "char", "fields_golden", "timing", "art", "castfire", "hubguest", "pure")
+$suites = @("core", "lua", "wasm", "loader", "api", "data", "timers", "state", "debug", "events", "deferred", "rules", "budget", "game", "store", "char", "fields_golden", "timing", "art", "castfire", "hubguest", "hubparts", "pure", "waits")
 if (-not $NoBuild) {
   foreach ($s in $suites) {
     $o = cmd /c "`"$d\build_$s.cmd`"" 2>&1 | Select-String -NotMatch "vswhere|operable program"
     if ($LASTEXITCODE -ne 0) { "BUILD FAILED: $s"; $o | Select-Object -Last 20; exit 1 }
+  }
+  # the enemy-sync suite (tools\hodproxy\test_enemysync.cpp) and the injection pass's differential test's C side
+  foreach ($b in @("enemysync", "prep")) {
+    $o = cmd /c "`"$d\build_$b.cmd`"" 2>&1 | Select-String -NotMatch "vswhere|operable program"
+    if ($LASTEXITCODE -ne 0) { "BUILD FAILED: $b"; $o | Select-Object -Last 20; exit 1 }
   }
 }
 $bad = 0
@@ -26,4 +31,14 @@ foreach ($s in $suites) {
   $fails | ForEach-Object { "   $_" }
   if ($last -notmatch " 0 failed$") { $bad++ }   # (Start-Process with a redirect doesn't keep the exit code)
 }
+$es = & "$d\out\test_enemysync.exe" 2>&1
+$last = $es | Select-Object -Last 1
+"enemysync : $last"
+$es | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
+if ($last -notmatch " 0 failed$") { $bad++ }
+$ij = py -3 -I "$d\..\..\..\..\tools\hodlib\test_wasminject.py" 300 2>&1
+$last = $ij | Select-Object -Last 1
+"inject (differential) : $last"
+$ij | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
+if ($last -notmatch " 0 failed$") { $bad++ }
 exit $bad

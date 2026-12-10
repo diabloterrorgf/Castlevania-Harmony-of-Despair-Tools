@@ -19,6 +19,7 @@ import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = "Group Switch Example"
+UUID = "266ef528-9d69-43b3-af07-0b9991807c83"   # fixed: a rebuild keeps the level's identity (UUID_IDENTITY_DESIGN)
 UP = 24       # rows added under the ceiling: 176 x 72 cells, over the editor's minimum 120 x 68 (the game's view)
 F = 46 + UP   # floor row (solid)
 FEET = 735 + 16 * UP   # feet y on that floor
@@ -70,6 +71,7 @@ for m in ("normal", "hard"):
     p[m].update(enemies=copy.deepcopy(enemies), spawners=[], gimmicks=copy.deepcopy(gimmicks), players=players)
 for k, b in layers.items():
     p[k] = base64.b64encode(bytes(b)).decode()
+p["uuid"] = UUID
 p.update(height=H, name=NAME, title="Group Switch\nExample", boss_room=0)
 for k in ("package", "chapter", "stage", "id"):
     p.pop(k, None)

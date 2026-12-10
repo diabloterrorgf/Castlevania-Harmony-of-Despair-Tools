@@ -4,22 +4,30 @@
   "standard": {
    "attack_player": "FF8000", "attack_enemy": "FF2020", "hurt": "30FF60", "guard": "FFE040", "body": "C0C0C0",
    "solid": "3070FF", "oneway": "40E0FF", "ceiling": "A060FF", "half": "80A8FF", "slope": "20C0A0",
-   "hazard": "FF30C0", "water": "2040C0", "shape": "FFFFFF"
+   "hazard": "FF30C0", "water": "2040C0", "shape": "FFFFFF",
+   "room": "FFFFFF", "enemy_room": "FFA040", "ai_target": "FF4080", "ai_wall": "FFFF40", "ai_area": "40FF40", "ai_shape": "FF60FF",
+   "ai_probe": "A0FF00", "ai_sight": "E0E0FF", "ai_feed": "C0C0FF"
   },
   "contrast": {
    "attack_player": "FFFF00", "attack_enemy": "FF0000", "hurt": "00FF00", "guard": "00FFFF", "body": "FFFFFF",
    "solid": "0030FF", "oneway": "00FFFF", "ceiling": "FF00FF", "half": "8080FF", "slope": "00FF80",
-   "hazard": "FF0080", "water": "0000A0", "shape": "FFFFFF"
+   "hazard": "FF0080", "water": "0000A0", "shape": "FFFFFF",
+   "room": "FFFFFF", "enemy_room": "FF8000", "ai_target": "FF00FF", "ai_wall": "FFFF00", "ai_area": "00FF00", "ai_shape": "FF00FF",
+   "ai_probe": "80FF00", "ai_sight": "FFFFFF", "ai_feed": "A0A0FF"
   },
   "colorblind": {
    "attack_player": "E69F00", "attack_enemy": "D55E00", "hurt": "009E73", "guard": "F0E442", "body": "BBBBBB",
    "solid": "0072B2", "oneway": "56B4E9", "ceiling": "882255", "half": "88CCEE", "slope": "44AA99",
-   "hazard": "CC79A7", "water": "332288", "shape": "FFFFFF"
+   "hazard": "CC79A7", "water": "332288", "shape": "FFFFFF",
+   "room": "DDDDDD", "enemy_room": "E69F00", "ai_target": "CC79A7", "ai_wall": "F0E442", "ai_area": "009E73", "ai_shape": "56B4E9",
+   "ai_probe": "AA4499", "ai_sight": "DDCC77", "ai_feed": "88CCEE"
   },
   "pastel": {
    "attack_player": "FFC080", "attack_enemy": "FF9090", "hurt": "A0FFB0", "guard": "FFF0A0", "body": "E0E0E0",
    "solid": "90B0FF", "oneway": "A0F0FF", "ceiling": "D0B0FF", "half": "C0D4FF", "slope": "90E0D0",
-   "hazard": "FFA0E0", "water": "8090E0", "shape": "FFFFFF"
+   "hazard": "FFA0E0", "water": "8090E0", "shape": "FFFFFF",
+   "room": "F0F0F0", "enemy_room": "FFD0A0", "ai_target": "FFB0D0", "ai_wall": "FFFFC0", "ai_area": "B0FFB0", "ai_shape": "FFC0FF",
+   "ai_probe": "D0FF90", "ai_sight": "F0F0FF", "ai_feed": "D8D8FF"
   }
  },
  "colors": {},

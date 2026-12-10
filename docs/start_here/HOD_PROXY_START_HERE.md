@@ -1,35 +1,16 @@
 # HoD proxy: start here
 
-The "HoD Proxy" session's hand-over (updated 2026-12-05; history in `HOD_PROXY_HISTORY.md`). Read this first to pick the proxy work up again.
+The "HoD Proxy" session's hand-over (updated 2026-12-06; history in `HOD_PROXY_HISTORY.md`). Read this first to pick the proxy work up again.
 The session also owns Nathan's module code (`tools/nathanmodule/`).
 
-## Status (2026-12-05)
+## Status (2026-12-06)
 
-- **Multi-instance test harness (2026-12-05):** `py -3.12 -I work\mi_harness.py run <2-6> --case room,c1,c2,c3 --lock-ok`
-  starts N instances of `game_mi`, one ViGEm pad each, hosts + joins one at a time, collects logs and a peak-meter
-  capture, stops by PID; the owed `mp_sandbox` checklist is scripted as cases. How-to: `MULTI_INSTANCE_HARNESS.md`.
-- **Two copies on one PC (2026-12-05, Opus):** per-copy options `HOD_GAME_PORT` / `game_port` (`gameport.h`: the
-  exe's WS2_32 bind/getsockname/closesocket slots; the game socket's 49000 binds elsewhere, getsockname says 49000;
-  online rooms only) and `HOD_PAD` / `pad` (`padmap.h`: rexruntime's GetProcAddress slot wraps the XInput driver's
-  functions, user 0 = pad n; `<n>f` = only while the window is in front; needs `input_backend = "xinput"`; with
-  `HOD_PAD_OWNER=<name>` (tests, 2026-12-05) a `<n>f` copy reads its pad while shared memory `Local\<name>` names its
-  HOD_INSTANCE instead, so windows stay in the background: `MULTI_INSTANCE_HARNESS.md`), read from the env or `hodmods\copy.txt`
-  (`copyopts.h`); also `HOD_AUDIO_DEVICE` (`audiodev.h`: rexruntime's CoCreateInstance slot wraps the
-  MMDeviceEnumerator, default render endpoint = the chosen id) and `HOD_INSTANCE` / `HOD_INSTANCE_DIR` (`instance.h`:
-  title suffix; `<exe>\harmonyrecomp.toml` read/written as the instance's via msvcp140 `_Fiopen` slots; log folder).
-  The Mod Loader's Start Instance 2-6 sets them (`tools/modloader/instances.py`). Tests `test_gameport.cpp` (115),
-  `test_instance.cpp` (58). Design `LOCAL_COOP.md` section 5. Boot and G1-G4 PASS (2026-12-05, six in one room).
-- **Character roster (2026-12-05, Opus, proxy half):** `roster.h` (hub feature "roster", mark `hodroster 1`; pure part
-  `roster_core.h`, tests `test_roster.cpp`; dev probe `roster_probe.h` under `HOD_ROSTER_PROBE`) reads
-  `HOD_FEATURE_DATA\roster.txt`, pulls bench records (ids 17-31) out of the character table after each build, swaps
-  a seat on Character Select with **RB** (records, save rows, `redirects::set_alias` same-size aliases, art, engine
-  `bh::char_swap`) and writes `characters.json` after each save. Design `docs/research/CHARACTER_ROSTER_DESIGN.md`.
-  Game-tested 2026-12-05 (joint check with the Mod Loader half, game-test-results.md). **Online (2026-12-05, Opus):** a swap is told to the room as the game's message type 63 (`82441518` / `82613B68`), per-seat versions, the standing player's PC is the seat's authority, applied on Character Select or the stage enter (design §2b; `test_roster` peer simulation). Room test fixed after GT-2a (18935369: session interface + 2 members; `8243F6D0` reads off line in the lobby). Game (GT-2a rerun, two instances, 5ef4e83d): boot, swap seen, occupied seat, joiner PASS. **No bench (2026-12-05, user decision):** a room member on a seat whose character this PC doesn't have is shown as Axe Armor through the game's own unowned-DLC path (`8245C6E8` answers -1 at its four id-16 retry sites: `roster.h` `id_lookup`, design §2b). Game: PASS (GT-2a case 2, 9e9e67e5): Axe Armor in the lobby and a stage, no crash, both log lines.
-- The proxy and the behaviour engine are built through the spec's steps; the last full account is the 2026-12-03 block in `HOD_PROXY_HISTORY.md` (body tint, pure kinds `hit_filter` / `cell_height` / `stat_curve`, collision_shapes v2, `air_jumps` / `backdash` / `kick`; K10 G1-G6 passed).
-- Since then, in the proxy and game-checked: `hod.strike_touched` fix (759319b), online role / one-way stair / patrol-path review fixes (97f9d50, 18a74f2, d252657), host characters' select voice (e33c2ff), online players' own owner slots (726c9cc), Getsu host sword wave (e5dcb9f, game check PASS), `hod.voice_language` (95a6a48, game check PASS).
-- 2026-12-05, game-checked (SB1-SB5 PASS, game-test-results.md): `hod.sound_bank` loads `package:` banks from the package's `DLCnn:` mount, and `hod.sound` answers true only when a loaded bank has the cue (behaviour/bh_soundfind.h, features.h; offline test tools\hodproxy\tests\harness\test_bh_soundfind.cpp). Spec section "Package sound banks". Found there: `hod.voice_language` set at load did not get Soma's Japanese bank queued in a fast-start chapter (her swapped cues are silent; `hod.sound` now answers false).
-- Released proxy: the 0.8.1-SUPERALPHA build (2026-12-06, md5 909112a7, game-checked; `RELEASES_START_HERE.md`). Every new build needs the boot check (section 4). Owed in game: the equip-move EM items not yet PASS in game-test-results.md (EM2, EM6, EM9, EM10, EM12-EM14 passed), `hit_filter` enemy-shot `noshot` (5, 2) and the shield guard's tuple.
-- History: `HOD_PROXY_HISTORY.md` (old status blocks, the engine's step-1 file table, the 3 review MAJORs, the steps plan, the build/test recipe; section 'Moved from START_HERE 2026-12-05').
+- **Released proxy:** the 0.8.1-SUPERALPHA build (md5 909112a7, game-checked; `RELEASES_START_HERE.md`). Every new build needs the boot check (section 4, 8.5).
+- **Built and game-checked:** the behaviour engine (spec v0.2-v0.52; its "Next" section lists what is left), hub features, the character roster (online too), per-copy options (`HOD_GAME_PORT`, `HOD_PAD`, `HOD_AUDIO_DEVICE`, `HOD_INSTANCE`; Mod Loader Start Instance 2-6), `hod.sound_bank` package banks (SB1-SB5 PASS). Multi-instance harness: `MULTI_INSTANCE_HARNESS.md`.
+- **Open:** `docs/start_here/TASKS.md` ## proxy; checks: `C-proxy-*`
+  in `docs/research/TEST_STATUS_INDEX.md` (with `C-api-voice-language-jp-bank` and the equipment-move items in
+  dana open checks (closed)); bugs: `B-proxy-*` in `docs/research/proxy_notes/KNOWN_BUGS.md`.
+- **History:** `HOD_PROXY_HISTORY.md` (section "Moved from START_HERE 2026-12-06" holds the old status block word for word, plus the older blocks).
 
 ## 1. What this session owns
 
@@ -112,10 +93,13 @@ first review and boot check) is in `HOD_PROXY_HISTORY.md`. The AOB warning lines
 - **Behaviour engine: see section 8.** Each change: one Sonnet high review (two clean rounds, cap 3) and a boot check. The earlier step plan (old 8.3) is in `HOD_PROXY_HISTORY.md`.
 - **Known bugs** (§8.7): `docs/research/proxy_notes/KNOWN_BUGS.md` (current list; the 0.5.0-era items are fixed or
   obsolete, see `KNOWN_BUGS_HISTORY.md`).
-- **Owed game tests:** collision 226/230/231, base clones 162/163/168 (main group's `owed-game-tests.md`).
-- **Minor follow-ups** (Enemy Maker hand-over): done 2026-11-30 except one: the moving-platform (object) paths are
-  still not in the boot self-check (the game functions they call need the game's image, which the check runs before;
-  moving the check later needs a game test). `build_exe` now keeps a dll built from the same sources
+- **Open work, checks and bugs:** `TASKS.md` ## proxy, `C-proxy-*`, `B-proxy-*`
+  (to-do migration 2026-12-06).
+- **Minor follow-ups** (Enemy Maker hand-over): done 2026-11-30; `T-proxy-moving-platform-selfcheck` (2026-12-07,
+  uncommitted until the coordinator commits): the boot self-check now ends with an object pass (`collshapes::sc::objects`,
+  the 140 image words those paths read put into its scratch, `sc::kImageWords`, checked against the image by
+  `test_collshapes.py`); the on line reads `collshapes: on (self-check: N comparisons equal in M ms, K of them on
+  collision objects; ...)`, K > 0 (offline 10662). A boot check on a game copy is owed. `build_exe` now keeps a dll built from the same sources
   (`--rebuild-proxy` forces a build).
 
 ## 6. Standing rules
@@ -123,9 +107,7 @@ first review and boot check) is in `HOD_PROXY_HISTORY.md`. The AOB warning lines
 - A new or changed WASM import must also update `tools/hodlib/wasmcheck.py` `HOD_IMPORTS` in the same commit (rule db639b3; full text in `HOD_PROXY_HISTORY.md`).
 
 - **No exe or runtime rebuilds.** The proxy is the only native code, built by its owner.
-- **Commits:** local only, never push. In shared files, use a private index (`GIT_INDEX_FILE=.git/index.mk`,
-  `git read-tree HEAD`, add only your files, commit, then `git reset -q -- <files>`). Never the shared index,
-  `git commit -- paths`, stash, reset or a branch switch.
+- **Commits:** local only, never push. `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4).
 - **Reviews:** one Sonnet high reviewer per change, about 5 minutes, until 2 clean rounds in a row, cap 3. The Opus
   max reviewer runs only when reviewing to ship a build, over every change since the last release (2026-11-28). (Only
   MINOR findings = clean). Wording issues and rare edge cases are MINOR. CVHDmods-style plans: finish the plan, then

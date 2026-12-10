@@ -72,6 +72,15 @@ local function fade(c, k)
   return (c255((c >> 24 & 255) * k) << 24) | (c & 0xFFFFFF)
 end
 D.fade = fade
+-- tint_of(color) -> 0xRRGGBB, opacity share: a colour split for hod.draw (its tint takes 0xRRGGBB only; anything over
+-- 0xFFFFFF is an error that turns the mod off). The alpha byte becomes an opacity share (multiplied into the draw's
+-- opacity); alpha 0, as in a plain 0xRRGGBB, counts as opaque, so RGB colours stay visible.
+local function tint_of(c)
+  c = floor(c) & 0xFFFFFFFF
+  local a = c >> 24
+  return c & 0xFFFFFF, a == 0 and 1 or a / 255
+end
+D.tint_of = tint_of
 
 -- ================================================================================================ easing and tweens
 
@@ -178,8 +187,8 @@ function D.frame(o)
     B.detail = min(1, B.detail + 0.02)
   end
   if o then
-    if o.limit then B.limit = min(D.MAX_VERTS, max(4, floor(o.limit))) end
-    if o.draws then B.draw_limit = min(D.MAX_DRAWS, max(1, floor(o.draws))) end
+    if o.limit and o.limit == o.limit then B.limit = min(D.MAX_VERTS, max(4, floor(o.limit))) end
+    if o.draws and o.draws == o.draws then B.draw_limit = min(D.MAX_DRAWS, max(1, floor(o.draws))) end
     if o.quiet ~= nil then B.quiet = o.quiet end
   end
   B.used, B.draws, B.cut = 0, 0, 0
@@ -190,6 +199,7 @@ function D.stats() return {used = B.used, limit = B.limit, draws = B.draws, cut 
                           detail = B.detail} end
 -- segments for a round shape of radius r (more for bigger ones, times D.detail), even, 6..max_seg (64)
 function D.segments(r, max_seg)
+  if r ~= r then r = 1 end   -- (NaN)
   local n = floor(sqrt(max(r, 1)) * 4 * B.detail)
   n = max(6, min(max_seg or 64, n))
   return n + (n & 1)
@@ -197,6 +207,18 @@ end
 local function take_draw()
   if B.draws >= B.draw_limit then B.cut = B.cut + 1 B.cut_total = B.cut_total + 1 return false end
   B.draws = B.draws + 1
+  return true
+end
+
+-- one hod.draw call (a sprite quad, 4 corners): a draw and 4 vertices of the frame's budget, or false (counted as cut)
+-- when either is spent; nothing is spent then
+local function take_quad_draw()
+  if B.draws >= B.draw_limit or B.limit - B.used < 4 then
+    B.cut = B.cut + 1 B.cut_total = B.cut_total + 1
+    return false
+  end
+  B.draws = B.draws + 1
+  B.used = B.used + 4
   return true
 end
 
@@ -275,7 +297,7 @@ end
 
 -- room for k more quads in the frame budget (each 4 corners); counts the ones that don't fit as cut
 local function reserve(k)
-  if k <= 0 then return 0 end
+  if not (k > 0) then return 0 end   -- (also NaN)
   local room = (B.limit - B.used) // 4
   if k <= room then B.used = B.used + 4 * k return k end
   if room < 0 then room = 0 end
@@ -340,7 +362,7 @@ function Batch:line(x1, y1, x2, y2, w, c1, c2)
   c2 = c2 or c1
   local dx, dy = x2 - x1, y2 - y1
   local len = sqrt(dx * dx + dy * dy)
-  if len <= 1e-9 then return true end
+  if not (len > 1e-9) then return true end   -- (a zero or NaN length)
   local nx, ny = -dy / len * w * .5, dx / len * w * .5
   return self:quad(x1 - nx, y1 - ny, 0, 0, c1, x2 - nx, y2 - ny, 1, 0, c2, x2 + nx, y2 + ny, 1, 1, c2,
                    x1 + nx, y1 + ny, 0, 1, c1)
@@ -351,10 +373,15 @@ end
 function Batch:beam(x1, y1, x2, y2, w, core, edge, u0, u1)
   local dx, dy = x2 - x1, y2 - y1
   local len = sqrt(dx * dx + dy * dy)
-  if len <= 1e-9 then return true end
+  if not (len > 1e-9) then return true end   -- (a zero or NaN length)
   u0, u1 = u0 or 0, u1 or 1
   local nx, ny = -dy / len * w * .5, dx / len * w * .5
-  if reserve(2) < 2 then return false end
+  -- both quads or neither: reserve(2) with room for one would spend that one and leave half a beam
+  if (B.limit - B.used) // 4 < 2 then
+    B.cut, B.cut_total = B.cut + 2, B.cut_total + 2
+    return false
+  end
+  B.used = B.used + 8
   push4(self, x1 - nx, y1 - ny, u0, 0, edge,
         x2 - nx, y2 - ny, u1, 0, edge,
         x2, y2, u1, .5, core,
@@ -404,7 +431,7 @@ function Batch:ring(cx, cy, r0, r1, ci, co, o)
     a0, a1, n, radial = o.a0 or 0, o.a1 or (o.a0 or 0) + TAU, o.segments, o.uv == "radial"
   end
   local span = a1 - a0
-  if span <= 0 then return true end
+  if not (span > 0) then return true end   -- (also NaN)
   n = n or max(2, floor(D.segments(r1) * span / TAU + 0.5))
   local k = reserve(n)
   local step = span / n
@@ -441,7 +468,7 @@ function Batch:pie(cx, cy, r, a0, a1, c, o)
   local cc, n = c, nil
   if o then cc, n = o.center or c, o.segments end
   local span = a1 - a0
-  if span <= 0 then return true end
+  if not (span > 0) then return true end   -- (also NaN)
   n = n or max(2, floor(D.segments(r) * span / TAU + 0.5))
   n = n + (n & 1)
   local step = span / n
@@ -572,7 +599,7 @@ function Batch:strip(pts, o)
       ST[i] = total
     end
   end
-  if total <= 1e-9 then return true end
+  if not (total > 1e-9) then return true end   -- (also NaN)
   -- widths, colours, join normals (scaled so the band keeps its width at a bend, up to the miter limit)
   for i = 1, cnt do
     local t = ST[i] / total
@@ -692,7 +719,8 @@ end
 
 -- D.afterimages(p, opts) -> draws made: copies of p's body as it was count * step ... step updates ago, oldest first,
 -- with hod.draw (one draw each). opts: count (4), step (4; count * step at most 47), sprite (default hod.body_sprite(p)),
--- tint (0xRRGGBB), blend ("add"), opacity (of the newest, 0.6) and fade (of the oldest, 0.15), relative
+-- tint (0xRRGGBB, or 0xAARRGGBB: the alpha scales opacity and fade; alpha 0 = opaque), blend ("add"), opacity (of
+-- the newest, 0.6) and fade (of the oldest, 0.15), relative
 -- ("before_body": behind the player), layer / list / depth, flip_left (true: mirror the copies of a player who faced
 -- left then; [unchecked in the game] the body's frames face right).
 function D.afterimages(p, o)
@@ -701,17 +729,19 @@ function D.afterimages(p, o)
   if not spr then return 0 end
   local count, step = o.count or 4, o.step or 4
   local op0, op1 = o.opacity or 0.6, o.fade or 0.15
+  local tint, share
+  if o.tint then tint, share = tint_of(o.tint) op0, op1 = op0 * share, op1 * share end
   local made = 0
   for k = count, 1, -1 do
     local n = k * step
     if n > 47 then n = 47 end
     local x, y, frame, facing = hod.body_history(p, n)
     if x and frame and frame >= 0 then
-      if not take_draw() then break end
+      if not take_quad_draw() then break end
       local t = count > 1 and (k - 1) / (count - 1) or 0
       local args = {opacity = op0 + (op1 - op0) * t, blend = o.blend or "add",
                     relative = o.relative or "before_body", flip = (o.flip_left ~= false) and facing == -1 or nil}
-      if o.tint then args.tint = o.tint end
+      if tint then args.tint = tint end
       if o.layer then args.layer = o.layer elseif o.list then args.list = o.list end
       if o.depth then args.depth = o.depth end
       if hod.draw(spr, frame, x, y, args) then made = made + 1 end
@@ -859,7 +889,7 @@ end
 
 -- D.text(font_sprite, s, x, y [, opts]) -> glyphs drawn: text in the debug font (the debug-font-art recipe's sprite:
 -- frames 32-126 are the ASCII characters, 5x7 in 6x8 cells), one hod.draw a glyph. opts: scale (1), color
--- (0xRRGGBB, white), opacity, space ("world": stage pixels, default; "screen": x, y on the 1280x720 screen and the
+-- (0xRRGGBB or 0xAARRGGBB, white; the alpha is multiplied into opacity, alpha 0 = opaque), opacity, space ("world": stage pixels, default; "screen": x, y on the 1280x720 screen and the
 -- scale in screen pixels), align ("left" | "center" | "right"), layer / list / depth, blend. "\n" starts a new line.
 function D.text(font, s, x, y, o)
   o = o or {}
@@ -869,8 +899,9 @@ function D.text(font, s, x, y, o)
     if not wx then return 0 end
     x, y, scale = wx, wy, scale * k
   end
-  local args = {scale_x = scale, scale_y = scale, tint = o.color or 0xFFFFFF}
-  if o.opacity then args.opacity = o.opacity end
+  local tint, share = tint_of(o.color or 0xFFFFFF)
+  local args = {scale_x = scale, scale_y = scale, tint = tint}
+  if o.opacity or share < 1 then args.opacity = (o.opacity or 1) * share end
   if o.blend then args.blend = o.blend end
   if o.layer then args.layer = o.layer elseif o.list then args.list = o.list end
   if o.depth then args.depth = o.depth end
@@ -881,7 +912,7 @@ function D.text(font, s, x, y, o)
     for i = 1, #ln do
       local ch = ln:byte(i)
       if ch > 32 and ch < 127 then
-        if not take_draw() then return made end
+        if not take_quad_draw() then return made end
         if hod.draw(font, ch, lx + (i - 1) * adv, y + line * 8 * scale, args) then made = made + 1 end
       end
     end

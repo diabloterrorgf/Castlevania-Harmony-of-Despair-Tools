@@ -25,7 +25,8 @@
 //   switched      (activation "switched"; a file with such a row starts "kinds 2"; ENEMY_GATES.md) the mirror is off
 //                 until the gimmick it is linked under sends it on (message 522, byte +20 = 1; the mirror's own handler
 //                 823AF7D0 ignores 522): while off it is not drawn, makes no prompt and drops message 521 (the use);
-//                 off again on 522 with +20 = 0. Each mirror object starts off when its parameter reader runs
+//                 off again on 522 with +20 = 0. Each mirror object starts off when its parameter reader runs (on,
+//                 a normal mirror, when the hub left out the message hook: features.h part "switched")
 // The parameter reader's handler records the object and its tag row. Every warpMirror runs the parameter reader when it
 // is set up, so an object address reused by a later mirror is recorded or cleared again then; one reused by another
 // kind of object never reaches the mirror's draw, and the message handlers check the object's vtable.
@@ -185,16 +186,19 @@ static uint32_t mirror_of(uint8_t* b, uint32_t w, F want, const Tag** row = null
   return o;
 }
 static void record(uint32_t o, int k) {
+  // (a switched mirror starts off; with the hub's part "switched" off, its message hook is not installed and no switch
+  //  could turn it on: it starts on, a normal mirror, B-proxy-feature-id-sharing)
+  const uint8_t on0 = hub::part_on("gimmick-tags", "switched") ? 0 : 1;
   AcquireSRWLockExclusive(&g_lock);
   int i = 0;
   while (i < g_n && g_obj[i] != o) i++;
   bool full = false;
   if (i < g_n) {
-    if (k) g_kind[i] = (uint8_t)k, g_on[i] = 0;
+    if (k) g_kind[i] = (uint8_t)k, g_on[i] = on0;
     else --g_n, g_obj[i] = g_obj[g_n], g_kind[i] = g_kind[g_n], g_on[i] = g_on[g_n];   // (a normal mirror now: off the list)
   } else if (k) {
-    if (g_n < kMax) g_obj[g_n] = o, g_kind[g_n] = (uint8_t)k, g_on[g_n] = 0, g_n++;
-    else g_obj[g_next] = o, g_kind[g_next] = (uint8_t)k, g_on[g_next] = 0, g_next = (g_next + 1) % kMax, full = true;   // (the oldest first)
+    if (g_n < kMax) g_obj[g_n] = o, g_kind[g_n] = (uint8_t)k, g_on[g_n] = on0, g_n++;
+    else g_obj[g_next] = o, g_kind[g_next] = (uint8_t)k, g_on[g_next] = on0, g_next = (g_next + 1) % kMax, full = true;   // (the oldest first)
   }
   ReleaseSRWLockExclusive(&g_lock);
   if (full && !InterlockedExchange(&g_full_logged, 1))

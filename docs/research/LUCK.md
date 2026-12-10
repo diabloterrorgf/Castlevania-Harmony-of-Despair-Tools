@@ -59,12 +59,12 @@ The rare item is rolled first. If it drops, the common item is not rolled.
 
 ## 2. What the player sees versus what the code uses
 
-The player's stat block (pointer at status object `+0x58`) holds three separate sets of the five attributes (STR, CON, INT, MND, LCK). LCK is always the fifth one.
+The player's stat block (pointer at status object `+0x58`) holds three separate sets of the five attributes (STR, INT, CON, MND, LCK). LCK is always the fifth one.
 
 | Offset | Meaning | Where it comes from | Confidence |
 |---|---|---|---|
 | `+0x4C..+0x5C` (LCK at `+0x5C`) | **Base** stats | `player_default.def`, per character (see the table below), copied in by status vtable `+36` | [code][data] |
-| `+0x60..+0x70` (LCK at `+0x70`) | **Equipment** totals | Sum over 15 equipment slots of each item's `guardset` attribute fields (`+46..+54`, LCK at `+54`) | [code] |
+| `+0x60..+0x70` (LCK at `+0x70`) | **Equipment** totals | Sum over 15 equipment slots of each item's `guardset` attribute fields (`+46..+54`: STR, INT, CON, MND, LCK; LCK at `+54`) | [code] |
 | `+0xE8..+0xF8` (LCK at `+0xF8`) | **Timed effects** | Sum over a list of active timed effects (112-byte entries), rebuilt every tick | [code] (what creates the entries: [inferred]) |
 
 **The LCK the formulas read is `trunc(base + equipment + timed)`.** The function is `sub_822300F0`: status vtable `+796` (equipment + timed) plus vtable `+724` (base).
@@ -73,7 +73,7 @@ The game has no levels, so base LCK never grows. HoD's status screen most likely
 
 Base LCK by character (`player_default.def`, record byte `+0x26`) **[data]**:
 
-| Character | STR CON INT MND **LCK** (file order) |
+| Character | STR INT CON MND **LCK** (file order) |
 |---|---|
 | Soma | 5 5 5 5 **5** |
 | Alucard | 6 5 5 5 **4** |
@@ -82,7 +82,7 @@ Base LCK by character (`player_default.def`, record byte `+0x26`) **[data]**:
 | Charlotte | 4 7 3 6 **5** |
 | Axe Armor | 0 0 0 0 **0** |
 
-The fifth value is LCK. The first four follow the copy order into the stat block. We did not confirm their names from code, so they are **[inferred]**. The DLC characters' values are not in this file.
+The fifth value is LCK. The first four follow the copy order into the stat block: STR, INT, CON, MND. That order was seen in game on 2026-12-07 (C-proxy-con-mnd: the status page's CON and MND match `p.con` / `p.mnd`, and the Royal Crown raises INT, the second field), so it is **[game]**. The DLC characters' values are not in this file.
 
 Equipment LCK examples (`guardset.dat`, s16 at `+54`) **[data]**:
 

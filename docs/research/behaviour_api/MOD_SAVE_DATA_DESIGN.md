@@ -870,6 +870,11 @@ without a save; 82480E90: create one).
 1. **Hook log:** one test start with log-only hooks on 8259E7B8 (op, LR, thread id), 8259CC08 and 8259CF98 (entry +
    return, +0xE8, +0x20, thread id) and the present thread's id. Expect: requests on the game thread, jobs on another
    thread, the dispatcher catching both vtable methods (R8-e).
+   **Ran 2026-12-07 20:35** (kit `mod_save_data` L1 H1 PASS; dev build `work/save_hook_log_1207`, `-DHOD_SAVE_LOG=1`,
+   `tools/hodproxy/savelog.h`). The write and load jobs ran on one pool worker through one dispatcher LR, 82607FF8.
+   The page commit (op 2) came on the menu thread, but the title's op 1 and op 3 came from two other threads. The
+   only commit on C2's route was op 2 from the save helper (LR 823DBE68), called from page 38 (8241E498), on A after
+   a stage; main, gear and shop did not commit. Details: game-test-results.md 20:35-20:37.
 2. Which pages commit, by player action: equip, shop, options, the main menu, back from a stage to the lobby, to the
    main menu, and to the title (the LR of each op 2).
 3. New save: rename `dchd_savedata`, boot, Start, accept "create". Expect op 3 → 0x12, then op 2 with +0xE8 == 0.

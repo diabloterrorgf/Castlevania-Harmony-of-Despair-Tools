@@ -1063,6 +1063,7 @@ function drawNow() {
   drawCompare(ctx, z);
   drawZones(ctx, z);
   drawPaths(ctx, z);
+  if (typeof drawBossAreas === 'function') drawBossAreas(ctx, z);   // (bossareas.js: Enemies > Boss AI areas)
   drawEntities(ctx, z);
   drawGimmickGuides(ctx, z);
   drawPrefabInstances(ctx, z);
@@ -3405,6 +3406,15 @@ function ceBossSet(c) {
   const v = c ? (c.clone ? c.clone.boss : c.boss) : undefined;
   return typeof v === 'boolean' ? v : undefined;
 }
+// Whether a placement's enemy starts boss music of its own (ANY_ENEMY_BOSS.md §2): a stock boss or a copy of one, a
+// clone, DLC or game-mod boss, or one made from scratch with the boss setting. A base-game copy of a normal enemy made
+// a boss in the Enemy Maker has none (the Stage boss row gives it the stage's).
+function ownBossMusic(name) {
+  if (!isBossName(name)) return false;
+  const c = customOf(name), b = baseOf(name);
+  return !(c && ceIsBaseGame(b) && !BOSSES.has(b));
+}
+const BIG_HP = 16777216;   // (hodlib/bossrules.py BIG_HP)
 function isBossName(name) {
   const b = baseOf(name), set = ceBossSet(customOf(name));
   if (set !== undefined) return set;   // (made a boss, or a boss made a normal enemy, in the Enemy Maker)
@@ -3639,7 +3649,8 @@ function ceMiniRender() {
   $('ce-mini-note').textContent = 'Fights like the boss, but beating it does not clear the stage, and a stage can have several. ' +
     (bg ? 'A base-game copy: the HoD proxy runs it (nothing to build); it fights with the boss\'s own AI and colours.' + (sel.value === 'fafni' ? ' Gergoth keeps the floor: no stomp through a tower, so any room works.' : '') +
       (sel.value === 'x1dr00' ? ' Dracula keeps his own stats and drops, and his forms still play the boss music.' : '') +
-      (sel.value === 'asyu' ? ' Astarte\'s data comes from the Pyramid Map Pack: this PC and players installing the level need that DLC.' : '')
+      (sel.value === 'asyu' ? ' Astarte\'s data comes from the Pyramid Map Pack: this PC and players installing the level need that DLC.' : '') +
+      (sel.value === 'puppet' ? ' ' + PUPPET_MINI_NOTE : '')
       : 'Its module is built on this PC (clone building, as in the Enemy Maker).');
 }
 $('ce-mini').onchange = () => ceMiniRender();
@@ -4999,6 +5010,8 @@ function survivalNotes(p) {
                  `so place ${SURVIVAL_STARTS} (they may share spots)`, at: { mode: m } });
     }
     q.enemies.forEach((e, i) => {
+      if (e.boss === true || e.boss_tag || e.boss_need) out.push({ sev: 'warn', msg: `${modeWord(m)}: ${enemyLabel(e.name)} has Stage boss, Target tag or Must be beaten: in Survival these do nothing (the HoD proxy keeps the boss rules off there)`,
+                                                                 at: { x: e.x >> 1, y: e.y & 0x3FFF, mode: m, sel: { kind: 'enemy', i } } });
       if (isBossName(e.name)) out.push({ sev: 'warn', msg: `${modeWord(m)} places a boss (${enemyLabel(e.name)}): Survival ends on its timer or when one player is left, and a beaten boss can end the stage`,
                                          at: { x: e.x >> 1, y: e.y & 0x3FFF, mode: m, sel: { kind: 'enemy', i } } });
     });
@@ -5299,21 +5312,60 @@ const BREAK_CELL_BYTES = 10332;   // each block of a cellController grid is an o
 // difficulty's objects q (on: an object's gate bits load it). Stock bosses only, unless said; clones say their own.
 const GERGOTH_LAND_Y = 1968;   // (fafni's fall ends only once his feet reach this y: hard-coded for Chapter 1's tower)
 const RYUKOTSU_X = [3700, 4200];   // (Ryukotsuki's vanish spots and steps: hard-coded x, px)
+const DRACULA_ROOM_MAX = 640;   // (R. The Count's copies, OA Dracula: seen straying far in a boss room, user 2026-12-06; Dracula's stock room is 512 wide, so a quarter more)
+const RYUKOTSU_W = 624;   // (his stock room's width, x 3664-4288: his clones' x follow their own room, centre to centre)
+// (form 3: he reforms where he is placed (+17704, 0x8BF11E20), is drawn facing left, turns his side when left of his
+// stage's x 4055 and turns a step back when it would leave 3880-4170; his own stage places him at 4128. As shares of
+// the room, as RoomXScope maps the words: the right part between the 4055 line and the band's right edge)
+const RYUKOTSU_FORM3 = [(4055 - 3664) / 624, (4170 - 3664) / 624];
+// Menace, Brauner and Dracula copies (Enemy Maker, run by the HoD proxy): their stage-tied x/y follow the room they
+// stand in, measured along their own row and column (hodproxy.cpp RoomTable, BOSS_STAGE_DEPENDENCIES.md §6.2; game
+// check C-proxy-boss-room-consts PASS 2026-12-07). The values are mapped from the stock room's edges, so a copy's room
+// should be at least the stock size [w, h] (h 0: no height need; Dracula's are mapped from the centre).
+const BOSS_COPY_ROOM = { last: [2592, 1328], brau: [672, 192], x1dr00: [512, 0] };
+const MENACE_FLOOR_MAX = 1984;   // (a Menace copy's target pick keeps the stock floor band's bottom, y 2000 (shared): right for floors at y <= 1984)
+// Puppet Master, stock or a copy (docs/research/ai_copies/puppet.md): his iron-maiden attack uses the ironMaiden
+// gimmicks that report to the stage's boss (the boss slot) every frame, picked at random among those with Boss uses it
+// on (below 3/4 health those with it off first), and starts only with one of the dolls at his side within 110 px of the
+// chosen one. Above 3/4 health he does not move (Chapter 2: maidens 100 px to each side of him, 60 px lower: 116 px).
+const PUPPET_MAIDEN_REACH = 125;   // (px from his placed point to the maiden's point, measured by kit puppet_reach in game 2026-12-10: one maiden 110 px to his side and 59 px lower (125 px) got state 7 three times, at 120 / 130 / 140 / 150 / 200 / 250 / 300 px sideways (134 px and more away) none: it is his dolls' points that must be within 110 px of the maiden, never the player's distance; the exact limit lies between 125 and 134 px, 125 is the proven end [C-editor-puppet-maidens])
+const PUPPET_MINI_NOTE = 'Iron maidens serve only the stage\'s boss, so a Puppet Master that is not the stage\'s boss never gets one: ' +
+  'after his first iron-maiden try (3 picks in 5) he stops attacking.';
 // The inspector's read-only note on a boss: its boss flags (bytes +61..+65 of the live enemy, written by its own code
 // while the game runs: no level setting) and what it needs from its stage.
 const BOSS_FLAGS_NOTE = 'Boss flags (set by its own code in game, not in the level): +61 "is a boss" (the first one the game creates is the boss of the stage), ' +
   '+62 boss start (boss music), +63 and +65 on defeat (the music fades, the stage clears, the boss chest appears).';
 const BOSS_NEEDS = {
-  fafni: 'Gergoth: needs his tower of fafniFloor gimmicks. Below 75% HP he stomps through them and falls, and he cannot be beaten before his fall ends on ground at y 1968 or lower (the Chapter 1 tower).',
-  puppet: 'Puppet Master: any room. PushBox gimmicks near a player seem to give cover from its iron-maiden grab (optional).',
-  last: 'Menace: any room.', brau: 'Brauner: any room.',
+  fafni: 'Gergoth: needs his tower of fafniFloor gimmicks. Below 75% HP he stomps through them and falls, and he cannot be beaten before his fall ends on ground at y 1968 or lower (the Chapter 1 tower). ' +
+    'He starts his attacks only while he walks across the middle of his room (x 3280-3360 in Chapter 1), and his charge stops near its walls (x 3100/3530); copies made in the Enemy Maker get these moved to their own room by the HoD proxy, the stock one keeps Chapter 1\'s x.',
+  puppet: 'Puppet Master: any room, with iron maidens. His fight starts once a player stands in the room at his own point; until then hits do nothing to him. ' +
+    'His iron-maiden attack (3 picks in 5) uses ironMaiden gimmicks with Boss uses it on: put two on the floor about 100 px to each side of him (Chapter 2 places him 84 px above the floor, between two at 100 px). ' +
+    'Above 3/4 health he does not move to them, and without one in reach he stops attacking after his first try (read from the game\'s code, not yet seen in the game). Below 3/4 health he flies beside an iron maiden, those with Boss uses it off first; whether one in another room counts is not known, so keep iron maidens with it off in his room. ' +
+    'A PushBox within 22 px of an iron maiden blocks it. At the stage start he shows his entrance close-up wherever he stands, then goes back to his spot; as a secret boss (Must be beaten, no Target tag) he waits until a player reaches his room.',
+  last: 'Menace: needs a big room (his own is x 560-3152, y 656-1984, floor at y 1984). His AI uses fixed spots of his own stage: it picks moves by how close his body is to x 700-3000, keeps where he walks to x 1050-2650, aims at fixed points, and ignores players below y 1987. ' +
+    'Elsewhere he picks wrong moves and walks off toward those x: put the stock Menace\'s room at those coordinates. His copies made in the Enemy Maker use their own room instead (below).',
+  brau: 'Brauner: his fight starts only when the player he targets stands inside x 3169-3808, y 464-624 (his own stage\'s room x 3152-3824, y 448-640, less 16 px at each edge); anywhere else he never starts. ' +
+    'Build the stock Brauner\'s room at x 3152-3824, y 448-640 with him and the players in it. His copies made in the Enemy Maker use their own room instead (below).',
   asyu: 'Astarte: any room. She waits as a picture and wakes, at any distance, the moment a player walks into the room of the floor she stands on. That floor must be in her own room: on a floor of another room (or of none) she never wakes and can\'t be hit.',
   death: 'Death: keeps within the map size; any room.',
-  x1dr00: 'Dracula: any room. He wakes when a player is in his room and within 192 px of him across (the shaded band when he is selected), then his first form starts its intro.',
+  x1dr00: 'Dracula: He wakes when a player is in his room and within 192 px of him across (the shaded band when he is selected), then his first form starts its intro. ' +
+    'His second and third forms use x 320, the middle of his own stage\'s room (x 64-576): the second picks some moves only near it, and the third\'s three big attacks first walk to x 320 and fire only within 8 px of it, so in a room elsewhere they never fire. ' +
+    'Put the stock Dracula\'s room at x 64-576. His copies made in the Enemy Maker use their own room instead (below).',
   DLL_Region: 'Legion: any room it floats in, with every side of it in reach (it has 9 breakable corpse parts; its core opens when the front one breaks). Its clones with "only my AI" need modules built by these tools (before, their parts never fell and the core never opened).',
   DLL_PsBeel: 'Beelzebub: any room. Only one of Beelzebub, Legion, Ryukotsuki or R. The Count per stage (the stock ones share one code address; clones do not).',
-  DLL_FcDracula: 'R. The Count: measures his room by its floor and side walls, so it needs solid walls on both sides.',
-  DLL_Ryukotsu: 'Ryukotsuki: vanishes to fixed spots at x 3700-4200 px (from his own stage): his room must cover them.',
+  DLL_FcDracula: 'R. The Count: measures his room by its floor and side walls, so it needs solid walls on both sides. His copies (such as OA Dracula) wander far from the player in a wide room: keep them in a small room, ' + DRACULA_ROOM_MAX + ' px wide at most (the room of Dracula himself is 512).',
+  DLL_Ryukotsu: 'Ryukotsuki: vanishes to fixed spots, steps and drops his rocks only within x 3710-4180 (his own stage\'s room, x 3664-4288). The stock one and his variants need a room that covers it. ' +
+    'His clones use the room they stand in instead (modules built since 2026-12-06): give them a room at least 624 px wide.',
+};
+// The same bosses' copies made in the Enemy Maker (the HoD proxy maps their stage-tied x/y to the room they stand in)
+const BOSS_COPY_NEEDS = {
+  last: `Menace (a copy): his walk limits, floor, aim points and the top of his floor target band follow the room he stands in, measured from its left edge and its bottom (his floor: the room's bottom row of cells), so he fights in a room of at least ${BOSS_COPY_ROOM.last[0]} x ${BOSS_COPY_ROOM.last[1]} px (his own stage's room) whose floor is at y ${MENACE_FLOOR_MAX} or less, no lower in the level: the band's bottom stays at y 2000 of his own stage, so with a lower floor he finds no player on it and aims at his default spot. ` +
+    'Still at his own stage\'s x: his move picks by how close his body is to x 700-3000, and his left-ledge and rooms-above target spots, so some move choices differ from his own stage.',
+  brau: `Brauner (a copy): his intro area, his arena's centre and his perches follow the room he is first found in, measured from its left edge and its bottom, so build that room ${BOSS_COPY_ROOM.brau[0]} x ${BOSS_COPY_ROOM.brau[1]} px (his own stage's fight room; a bigger one works, but only its bottom-left ${BOSS_COPY_ROOM.brau[0]} x ${BOSS_COPY_ROOM.brau[1]} px is his arena) with him and the players in it; his fight starts once the player he targets stands in that area, 16 px from its edges. ` +
+    'His falling children still land at his own stage\'s height (y 624).',
+  x1dr00: 'Dracula (a copy): he wakes when a player is in his room and within 192 px of him across (the shaded band when he is selected). ' +
+    `His third form's three big attacks walk to the middle of the room he stands in and fire there; give him a room at least ${BOSS_COPY_ROOM.x1dr00[0]} px across (his own stage's room). ` +
+    'Still tied to x 320 of his own stage: his second form always picks from its "near a side" moves, and his third form\'s slide between attacks (toward the roomier side while more than 64 px from x 320) can run him into a wall.',
 };
 // Oxocutioner, Chimyriad and Decapiclops (stock or as variants) only act in the Fuma DLC stage's own layout.
 const FUMA_TRIO = ['DLL_FuKyokotsu', 'DLL_FuRyukibi', 'DLL_FuDokugan'];
@@ -5321,8 +5373,10 @@ const FUMA_TRIO_NOTE = (b) => `Fuma trio enemies only act in their own DLC stage
 function bossNote(name) {
   const c = customOf(name), b = baseOf(name), set = ceBossSet(c);
   const keepsFloor = b === 'fafni' && c && c.floor_break === false;
-  const need = keepsFloor ? 'Gergoth that keeps the floor: no stomp and no fall, so any room works (no tower needed).' : BOSS_NEEDS[b];
-  if (set === false && BOSSES.has(b)) return [`A mini-boss: fights like ${enemyLabel(b)}, but is a normal enemy to the game (beating it does not clear the stage).`, need].filter(Boolean).join(' ');
+  const need = keepsFloor ? 'Gergoth that keeps the floor: no stomp and no fall, so any room works (no tower needed).' : (c && BOSS_COPY_NEEDS[b]) || BOSS_NEEDS[b];
+  // (a mini-boss Puppet Master never holds the boss slot, so no iron maiden reports to him: the placing advice is moot)
+  const miniNeed = b === 'puppet' ? `${PUPPET_MINI_NOTE} His fight starts once a player stands in the room at his own point; until then hits do nothing to him.` : need;
+  if (set === false && BOSSES.has(b)) return [`A mini-boss: fights like ${enemyLabel(b)}, but is a normal enemy to the game (beating it does not clear the stage).`, miniNeed].filter(Boolean).join(' ');
   if (!isBossName(name)) return '';
   if (set === true && !BOSSES.has(b)) return `Made a boss in the Enemy Maker: if it is the first boss the stage creates, it gets the boss intro, and beating it clears the stage. ` +
     (ceIsBaseGame(b) ? 'Needs the HoD proxy.' : 'Needs its module built again after a change.');
@@ -5337,9 +5391,47 @@ function bossStageNotes(q, on, m) {
     if (!floors.length) out.push(`${m} mode: Gergoth (fafni) has no fafniFloor under him. Below 75% HP he stomps to break the floor he stands on, and until he has fallen through it he can't drop below half HP: he can't be beaten (add his tower of fafniFloor, or use another boss)`);
     else if (p.height * CELL <= GERGOTH_LAND_Y) out.push(`${m} mode: Gergoth's fall through his fafniFloors ends only on ground at y ${GERGOTH_LAND_Y} or lower (Chapter 1's tower), but the level is ${p.height * CELL} px tall: he would stay falling, and can't be beaten`);
   }
+  let ryuClone = false, ryuStock = false, ryuSide = false;   // (one note of each kind)
   for (const e of ens.filter((x) => baseOf(x.name) === 'DLL_Ryukotsu')) {
     const r = roomOf(e), [x0, x1] = r ? span(r) : [0, 0];
-    if (!r || x0 > RYUKOTSU_X[0] || x1 < RYUKOTSU_X[1]) { out.push(`${m} mode: Ryukotsuki vanishes to and steps between fixed spots at x ${RYUKOTSU_X[0]}-${RYUKOTSU_X[1]} px (his own stage's): his room should cover them, or he reappears outside it`); break; }
+    // (a clone's engine moves his fixed x to the room he stands in, centre to centre: enemyclone.ROOM_X, measured
+    // along his own row; the stock one and variants keep his stage's x)
+    if ((customOf(e.name) || {}).clone) {
+      if (!ryuClone && r && x1 - x0 < RYUKOTSU_W) { ryuClone = true; out.push(`${m} mode: ${enemyName(e.name)}'s room is ${x1 - x0} px wide: his vanish spots, steps and rocks span his own room's ${RYUKOTSU_W} px, so some may land outside it (make the room at least ${RYUKOTSU_W} px wide at his height)`); }
+      const share = r && x1 > x0 ? ((e.x >> 1) - x0) / (x1 - x0) : -1;
+      if (!ryuSide && r && (share < RYUKOTSU_FORM3[0] || share > RYUKOTSU_FORM3[1])) {
+        const a = Math.round(x0 + RYUKOTSU_FORM3[0] * (x1 - x0)), b = Math.round(x0 + RYUKOTSU_FORM3[1] * (x1 - x0));
+        ryuSide = true; out.push(`${m} mode: Ryukotsuki faces left in form 3 and reforms where he is placed: place ${enemyName(e.name)} in the right part of his room, at x ${a}-${b} px (his own stage places him 74% across his room); elsewhere his form-3 steps drift toward a wall`);
+      }
+      continue;
+    }
+    if (!ryuStock && (!r || x0 > RYUKOTSU_X[0] || x1 < RYUKOTSU_X[1])) { ryuStock = true; out.push(`${m} mode: Ryukotsuki vanishes to and steps between fixed spots at x ${RYUKOTSU_X[0]}-${RYUKOTSU_X[1]} px (his own stage's): his room should cover them, or he reappears outside it`); }
+  }
+  // (Menace, Brauner and Dracula copies: the room along the copy's own row and column, as the proxy measures it
+  // (stage_room_rect: the run of cells with its room byte); one note per boss kind)
+  const copyRoomSeen = new Set();
+  for (const e of ens.filter((x) => customOf(x.name) && BOSS_COPY_ROOM[baseOf(x.name)])) {
+    const b = baseOf(e.name), [nw, nh] = BOSS_COPY_ROOM[b];
+    const cx = Math.floor((e.x >> 1) / CELL), cy = Math.floor(((e.y & 0x3FFF) - 8) / CELL);
+    if (copyRoomSeen.has(b) || !inBounds(cx, cy)) continue;
+    const rm = (i, j) => p.hit[j * p.width + i] >> 8, r = rm(cx, cy);
+    if (!r) continue;   // (outside every room: the room checks say so)
+    let a = cx, c = cx, u = cy, d = cy;
+    while (a > 0 && rm(a - 1, cy) === r) a--;
+    while (c < p.width - 1 && rm(c + 1, cy) === r) c++;
+    while (u > 0 && rm(cx, u - 1) === r) u--;
+    while (d < p.height - 1 && rm(cx, d + 1) === r) d++;
+    const w = (c - a + 1) * CELL, h = (d - u + 1) * CELL;
+    const lowFloor = b === 'last' && (d + 1) * CELL > MENACE_FLOOR_MAX;
+    if (w >= nw && h >= nh && !lowFloor) continue;
+    copyRoomSeen.add(b);
+    if (w >= nw && h >= nh) { out.push(`${m} mode: ${enemyName(e.name)}'s room has its floor at y ${(d + 1) * CELL}: a Menace copy's floor target band still ends at y 2000 of his own stage, so with the floor below y ${MENACE_FLOOR_MAX} he finds no player on the floor (move the room up so its floor is at y ${MENACE_FLOOR_MAX} or less)`); continue; }
+    out.push(`${m} mode: ${enemyName(e.name)}'s room is ${w} x ${h} px at his place: a copy of ${enemyLabel(b)} maps his own stage's spots onto the room he stands in, which needs ${nh ? `${nw} x ${nh} px` : `${nw} px across`} at least, so in a smaller room some of his moves aim outside it (make the room bigger)`);
+  }
+  let dracRoom = false;   // (one note: T-editor-dracula-small-room)
+  for (const e of ens.filter((x) => baseOf(x.name) === 'DLL_FcDracula' && (customOf(x.name) || {}).clone)) {
+    const r = roomOf(e), [x0, x1] = r ? span(r) : [0, 0];
+    if (!dracRoom && r && x1 - x0 > DRACULA_ROOM_MAX) { dracRoom = true; out.push(`${m} mode: ${enemyName(e.name)}'s room is ${x1 - x0} px wide: R. The Count's copies wander far from the player in a big room, so keep it at most ${DRACULA_ROOM_MAX} px wide`); }
   }
   const dp = ens.findIndex((e) => baseOf(e.name) === 'DLL_FcDraPet'), dc = ens.findIndex((e) => baseOf(e.name) === 'DLL_FcDracula');
   if (dp >= 0 && dc >= 0 && dp < dc) out.push(`${m} mode: R. The Count's helper (DLL_FcDraPet) comes before him in the enemy list: it also counts as a boss, so it would become the stage's boss (put it after him)`);
@@ -5353,6 +5445,39 @@ function bossStageNotes(q, on, m) {
   // style-4 chest in the list is the boss chest; the stage clear's message 533 goes to it alone)
   if (bossChests.length > 1) out.push(`${m} mode has ${bossChests.length} boss chests (treasureBoxes of style 4, the first at x ${bossChests[0].x}, y ${bossChests[0].y}): the game uses only the first one in the list, so the others never appear and their contents are never given (keep one)`);
   if (bossList.length > 1) out.push(`${m} mode has ${bossList.length} bosses (${[...new Set(bossList.map((e) => enemyLabel(e.name)))].join(', ')}): only the first one the game creates (the first in the list) is the stage's boss, whose defeat clears the stage; for the others use mini-bosses (Custom enemies)`);
+  // Puppet Master, stock or a copy (ai_copies/puppet.md [code]): every idle ironMaiden posts message 518 to the enemy in
+  // the boss slot (823944B8), the first enemy created with the boss byte; he keeps the ones received since his last think
+  // (822AE5E8, cleared in 822AE278) and picks at random among those with Boss uses it on, those with it off first below
+  // 3/4 health (822B5A28). With none, the chooser 822AF728 keeps the iron-maiden pick and never rolls again: no attacks.
+  const pms = ens.filter((e) => baseOf(e.name) === 'puppet');
+  if (pms.length) {
+    const sess = !on(0x4000) ? 'solo' : !on(0x8000) ? 'co-op' : '', mt = `${m} mode${sess ? ` (${sess})` : ''}`;   // (solo/co-op twins merge into one line)
+    const slot = ens.find((e) => isBossName(e.name) || (e.boss === true && bossByteApplies(e.name)));
+    const maidens = q.gimmicks.filter((g) => on(g.flags || 0) && baseName(fullName(g)) === 'ironMaiden');
+    const usedBy = (g) => (hexWords(g.params || '')[1] | 0) !== 0;   // (w1: Boss uses it, +0xF4 = w1 != 0)
+    const pmName = (e) => enemyName(e.name) || 'Puppet Master';
+    for (const e of pms) {
+      const ex = e.x >> 1, ey = e.y & 0x3FFF;
+      if (e !== slot) {
+        const why = isBossName(e.name) || e.boss === true ? `the first boss in the list is ${slot ? enemyName(slot.name) || slot.name : 'another'}` : 'a mini-boss';
+        out.push(`${mt}: ${pmName(e)} at x ${ex}, y ${ey} is not the stage's boss (${why}): iron maidens serve only the stage's boss, so he never gets one, and after his first iron-maiden try (3 picks in 5) he stops attacking`);
+        continue;
+      }
+      const used = maidens.filter(usedBy);
+      if (!used.length) {
+        out.push(`${mt}: ${pmName(e)} has no iron maiden with Boss uses it on: his iron-maiden attack (3 picks in 5) finds none, and after his first try he stops attacking ` +
+                 '(put two ironMaiden gimmicks, kind trap, Boss uses it on, on the floor about 100 px to each side of him, as in Chapter 2)');
+      }
+      const far = used.filter((g) => Math.hypot(g.x - ex, GY(g.y) - ey) > PUPPET_MAIDEN_REACH);
+      if (far.length) {
+        out.push(`${mt}: ${far.length} of ${pmName(e)}'s ${used.length} iron maidens with Boss uses it on stand more than ${PUPPET_MAIDEN_REACH} px from him (measured from his dolls' points to the maiden, not from the player; the first at x ${far[0].x}, y ${GY(far[0].y)}): ` +
+                 `above 3/4 health he does not move to them, so when he picks one of those he stops attacking until he is below 3/4 health (keep them within ${PUPPET_MAIDEN_REACH} px of him: Chapter 2's stand 100 px to each side, 60 px lower)`);
+      }
+      // (no note for iron maidens with Boss uses it off in other rooms: below 3/4 health he would pick those first and fly
+      // there, but whether a gimmick away from the camera still reports is not known, and Chapter 2 itself has eight such
+      // maidens in other rooms: the inspector note and the iron maiden's tip give the advice instead; C-editor-puppet-maidens)
+    }
+  }
   return out;
 }
 // These boss modules load at the same fixed address: a stage can hold only one of them.
@@ -5549,20 +5674,30 @@ function checkLevel() {
   for (const m of ceCheck(p)) add(m.sev, m.msg);
   for (const m of shapeNotes(p)) add(m.sev, m.msg, m.at || {});
   for (const n of survivalNotes(p)) add(n.sev, n.msg, n.at || {});
-  // Boss rules (hodlib/bossrules.py problems(): the same two rules)
+  // Boss rules (hodlib/bossrules.py problems(): the same rules) and Stage bosses (ANY_ENEMY_BOSS.md E2)
   {
-    let needs = 0;
+    let needs = 0, stage = 0;
     for (const mode of placeModes(p)) {
+      const own = [];   // (this layer's Stage bosses with boss music of their own)
+      let sbs = 0;
       (p[mode].enemies || []).forEach((e, i) => {
-        if (!e.boss_tag && !e.boss_need) return;
-        needs += e.boss_need ? 1 : 0;
+        const at = { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } }, need = e.boss === true || e.boss_need;
+        if (!e.boss && !e.boss_tag && !e.boss_need) return;
+        needs += need ? 1 : 0;
+        if (e.boss === true) { stage++; sbs++; if (ownBossMusic(e.name)) own.push(enemyLabel(e.name)); }
         const gate = (e.y >>> 0) & 0xC000;   // 0x4000 co-op only, 0x8000 solo only, both = always
-        if (e.boss_need && (gate === 0x4000 || gate === 0x8000)) add('error', `${e.name}${modeTag(mode)} must be beaten but is placed only in ${gate === 0x4000 ? 'co-op' : 'solo'}: the stage would never clear in ${gate === 0x4000 ? 'solo' : 'co-op'}. Place it for both, or untick Must be beaten (install will refuse it)`, { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } });
+        if (need && (gate === 0x4000 || gate === 0x8000)) add('error', `${e.name}${modeTag(mode)} must be beaten but is placed only in ${gate === 0x4000 ? 'co-op' : 'solo'}: the stage would never clear in ${gate === 0x4000 ? 'solo' : 'co-op'}. Place it for both, or untick ${e.boss === true ? 'Stage boss' : 'Must be beaten'} (install will refuse it)`, at);
       });
+      if (sbs > 1 && own.length) add('warn', `${modeWord(mode)} has ${sbs} Stage bosses and ${own.join(', ')} play${own.length === 1 ? 's' : ''} boss music of ${own.length === 1 ? 'its' : 'their'} own: when ${own.length === 1 ? 'it dies' : 'one dies'}, the music fades even while another boss lives`, { mode });
     }
+    for (const c of ceList()) if (Number(c.hp) > BIG_HP) add('warn', `${c.name} has ${Number(c.hp)} HP: the game keeps HP as a float, which above 16,777,216 loses whole points (damage may not show, and other code may misread it)`);
     const chest = placeModes(p).some((m) => (p[m].gimmicks || []).some((g) => baseName(fullName(g)) === 'treasureBox' && (hexWords(g.params || '')[0] | 0) === 4));
     if (needs && !chest) add('warn', 'Enemies must be beaten to clear the stage, but the level has no boss chest (a treasureBox of style 4): nothing comes when they die');
-    if (needs || placeModes(p).some((m) => (p[m].enemies || []).some((e) => e.boss_tag))) add('info', 'Boss tags and Must be beaten need the game mod Enhanced Level Editor Features (the level asks for it)');
+    for (const mode of placeModes(p)) (p[mode].enemies || []).forEach((e, i) => {
+      if (e.boss === true && selfVanishes(e.name) && !oneRoomLevel()) add('warn', `${enemyLabel(e.name)}${modeTag(mode)} is a Stage boss, but it vanishes for good when it leaves its start room and the stage would never clear: keep it in one room (every cell the same room number)`, { x: e.x >> 1, y: e.y & 0x3FFF, mode, sel: { kind: 'enemy', i } });
+    });
+    if (stage && (!p.bgm_boss || p.bgm_boss === p.bgm)) add('warn', 'The level has a Stage boss but no boss music of its own (Boss music is empty or the stage\'s own): the music will not change when a player reaches the boss');
+    if (needs || placeModes(p).some((m) => (p[m].enemies || []).some((e) => e.boss_tag))) add('info', 'Stage bosses, boss tags and Must be beaten need the game mod Enhanced Level Editor Features (the level asks for it)');
   }
   // Enemy-switch groups (ENEMY_GATES.md): each layer's switches and the enemies that list their group
   for (const mode of ['normal', 'hard'].filter((m) => p[m])) {
@@ -5657,6 +5792,13 @@ function checkLevel() {
       else if (!(S.index.drops || {})[e.name] && !S.index.enemies.some((x) => x.name === e.name)) add('warn', `${e.name}${tag} is not a known enemy (typo or missing DLC?)`, at);
       const wb = baseOf(e.name);
       if (wb === 'x1dr00' && !(c >> 8)) add('error', `${enemyName(e.name)}${tag} is outside every room: he can never wake`, at);
+      // Puppet Master (and his copies): his fight starts once a player stands in the room at his own point (vt+16
+      // 0x822AD018 compares the rooms at his +0x58/+0x5C and at the player), and his damage handler 0x822AEEA8 refuses
+      // hits until then (ai_copies/puppet.md)
+      if (wb === 'puppet') {
+        const pc = cellAt(x, y);
+        if (pc !== null && !(pc >> 8)) add('error', `${enemyName(e.name) || 'Puppet Master'}${tag} is outside every room at his own point (x ${x}, y ${y}): his fight starts only when a player stands in the room there, and until then players' hits do nothing to him, so they can't beat him (paint a room there)`, at);
+      }
       // Astarte (and her copies) wakes only when a player is in the room of the floor cell under her (her wake test
       // 0x82266250 reads the map's room at her ground point, game-tested 2026-11-29): a floor in another room (or in
       // none) and she never wakes, nor can she be hit. (Dracula reads his room 60 px above his floor and needs a player
@@ -6876,8 +7018,16 @@ function renderInspectorExtras(o, k) {
   // boss rules (hodlib/bossrules.py, MULTI_BOSS.md): this placement's Target tag at the start and "must be beaten"
   $('p-bossrules').classList.toggle('hidden', k !== 'enemy');
   if (k === 'enemy') {
-    $('br-tag').checked = o.boss_tag === true;
-    $('br-need').checked = o.boss_need === true;
+    const sb = o.boss === true;   // (Stage boss: a boss row, which is a tag and a must-be-beaten row too)
+    $('br-boss').checked = sb;
+    const nb = sb && !bossByteApplies(o.name), sv = sb && selfVanishes(o.name) && !oneRoomLevel();
+    $('br-boss-note').classList.toggle('hidden', !nb && !sv);
+    $('br-boss-note').textContent = (nb ? `The boss byte doesn't apply to ${enemyLabel(o.name)}'s class: normal HP (tag, clear and music still apply).` : '') +
+      (sv ? `${nb ? ' ' : ''}${enemyLabel(o.name)} vanishes for good when it leaves the room it started in, and the stage then never clears: keep it in one room (every cell the same room number).` : '');
+    $('br-tag').checked = sb || o.boss_tag === true;
+    $('br-need').checked = sb || o.boss_need === true;
+    $('br-tag').disabled = sb;
+    $('br-need').disabled = sb;
     $('br-gates').value = Array.isArray(o.gates) ? o.gates.join(', ') : '';
   }
   $('p-patrol').classList.toggle('hidden', k !== 'enemy');
@@ -6951,6 +7101,31 @@ $('p-cond').addEventListener('click', (e) => {
   if ($(id).checked) o[key] = true; else delete o[key];
   showProps(); draw();
 }));
+// Stage boss: a placement's "boss" (ANY_ENEMY_BOSS.md: the proxy's boss row: tag + must be beaten + boss music + boss
+// scaling); kept only while true
+// The boss byte (boss HP scaling and the boss slot) only for the classes on the boss-byte list (tools/hodproxy/bossbyte.h,
+// served as boss_byte_classes) or a copy of one, and the bosses whose own code sets it (BOSSES, a game mod's boss, a
+// custom enemy made a boss in its module): any other class keeps normal HP; its tag, clear and music still apply.
+// DLL_FCbat and its clones: leaving the home room puts the bat into a vanish state (hidden, speed 0, never thinks again)
+// while its object and HP stay, so as a Stage boss it can never be beaten (KNOWN_BUGS.md B-boss-selfvanish-handle-alive).
+function selfVanishes(name) { return baseOf(name) === 'DLL_FCbat'; }
+function oneRoomLevel() { const h = S.project && S.project.hit; if (!h || !h.length) return false; const r = h[0] >> 8; for (let i = 1; i < h.length; i++) if ((h[i] >> 8) !== r) return false; return true; }   // (every cell the same room number: the bat has nowhere to leave to)
+function bossByteApplies(name) {
+  const base = baseOf(name), c = customOf(name), list = (S.index && S.index.boss_byte_classes) || null;
+  if (!list) return true;   // (an older server: no note)
+  if (list.includes(base) || BOSSES.has(base)) return true;
+  if (c && c.clone && c.clone.boss === true) return true;   // (its module's boss-flag getter)
+  if (c && c.own && c.own.boss === true) return true;   // (made from scratch: built into its module)
+  if (ceIsMod(base)) { const b = ceBaseInfo(base); return !!(b && b.boss); }
+  return false;
+}
+$('br-boss').addEventListener('change', () => {
+  const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
+  if (!o) return;
+  snapshot();
+  if ($('br-boss').checked) o.boss = true; else delete o.boss;
+  showProps(); draw();
+});
 // Enemy-switch groups: the placement's "gates" (1-255, each once; none: the key goes)
 $('br-gates').addEventListener('change', () => {
   const o = S.sel && S.sel.kind === 'enemy' && getObj(S.sel);
@@ -9008,7 +9183,7 @@ const GIMMICK_SPECS = {
   hammer: [{ w: 0, label: 'Crank hits', kind: 'int', tip: 'Hits on its attackSwitch to wind it back up; 0 = 1' }],
   ironMaiden: [
     { w: 0, label: 'Kind', kind: 'enum', options: { 0: 'trap (grabs players)', 1: 'no trap, on a stand (looks only)', 2: 'no trap' }, tip: 'The trap snaps to a floor up to 64 px below' },
-    { w: 1, label: 'Boss uses it', kind: 'bool', on: 'yes', tip: "Chapter 2's boss picks iron maidens with this on; below 3/4 health it prefers the ones with it off" }],
+    { w: 1, label: 'Boss uses it', kind: 'bool', on: 'yes', tip: `The Puppet Master (stock or a copy, while he is the stage's boss) picks iron maidens with this on for his iron-maiden attack and does not move to them above 3/4 health: keep them within about ${PUPPET_MAIDEN_REACH} px of him (tried in game: one 125 px away worked, 134 px and more did not; the distance is from his dolls to the maiden, not from the player; Chapter 2: 100 px to each side, 60 px lower). Below 3/4 health he prefers the ones with it off and flies beside one: keep those in his room. A PushBox within 22 px blocks an iron maiden` }],
   SearchLight: [{ w: 0, label: 'Turns', kind: 'enum', options: { '-1': 'clockwise', 1: 'counter-clockwise' },
                   tip: 'While its switch is on: 10° every 3 s, back and forth over 60°. The number multiplies each step (2 = 20°, 0 = it does not turn). Of two lights whose beams cross, one must be positive for the crossing to hit' }],
   chandelier: [{ w: 0, label: 'Look', kind: 'enum', options: { 0: 'look 0', 1: 'look 1' } }],

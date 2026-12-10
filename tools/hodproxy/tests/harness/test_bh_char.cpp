@@ -258,6 +258,7 @@ hod.on("character_spawn", function(p)
   ok_scale = hod.set(p, "move.walk_speed", 2.0)
   off1 = hod.native_off(p, "weapon_y", false)
   e_grp = err(function() hod.native_off(p, "nope", true) end)
+  hero_p = p
   bad_state = hod.set_state(p, 39)   -- (a slot with no script state)
   native_state = hod.set_state(p, 15)
 end)
@@ -317,6 +318,18 @@ static void test_hero() {
   CHECK(gs("e_grp").find("no group") != std::string::npos, "hod.native_off: an unknown group");
   CHECK(gb("bad_state") == 0 && gb("native_state") == 1 && at(g_p[0], charhost::FO_CTRL, 580) == 15,
         "set_state: an empty slot refused, a native id taken");
+  {   // (Gunner feedback 2026-12-06: in a hurt state (Simon 26-30) or death the game sends a new state straight back)
+    at(g_p[0], charhost::FO_CTRL, 580) = 0;
+    at(g_p[0], charhost::FO_CTRL, 572) = 28;
+    luaL_dostring(L, "hurt_set = hod.set_state(hero_p, 15)");
+    CHECK(gb("hurt_set") == 0 && at(g_p[0], charhost::FO_CTRL, 580) == 0, "set_state: refused in the knock-back (28)");
+    at(g_p[0], charhost::FO_CTRL, 572) = t.death;
+    luaL_dostring(L, "death_set = hod.set_state(hero_p, 15)");
+    CHECK(gb("death_set") == 0, "set_state: refused while dying");
+    at(g_p[0], charhost::FO_CTRL, 572) = 2;
+    luaL_dostring(L, "calm_set = hod.set_state(hero_p, 15)");
+    CHECK(gb("calm_set") == 1 && at(g_p[0], charhost::FO_CTRL, 580) == 15, "set_state: taken again out of it");
+  }
   CHECK(char_state_air(14, 38) && !char_state_air(14, 37), "slam is an air state (no floor check)");
   // state changes: state_enter with the character filter, land
   {
@@ -423,6 +436,7 @@ hod.on("character_spawn", function(p)
     e_name = err(function() hod.play_motion(p, "nope") end)
     muted = hod.mute_native_voice(p, true)
     mapped = hod.motion_map(p, {[187] = 31, [191] = 33})
+    offed = hod.native_off(p, "weapon_y", true)
     e_mm_id = err(function() hod.motion_map(p, {[9999] = 1}) end)
     e_mm_anim = err(function() hod.motion_map(p, {[187] = 70000}) end)
     local big = {} for i = 1, 17 do big[i] = 1 end
@@ -430,6 +444,8 @@ hod.on("character_spawn", function(p)
     e_mm_kind = err(function() hod.motion_map(p, {[187] = "x"}) end)
     turned = hod.facing(p, -1)
     e_dir = err(function() hod.facing(p, 0) end)
+    reset_done = hod.reset_attack(p)
+    e_ra = err(function() hod.reset_attack(nil) end)
     clipped = hod.weapon_clip(p, 5, 0x91)
     e_wc_clip = err(function() hod.weapon_clip(p, 70000) end)
     e_wc_frac = err(function() hod.weapon_clip(p, 1.5) end)
@@ -437,8 +453,10 @@ hod.on("character_spawn", function(p)
     e_wc_p = err(function() hod.weapon_clip(nil, 3) end)
   else
     remote_turned = hod.facing(p, -1)
+    remote_reset = hod.reset_attack(p)
     remote_clipped = hod.weapon_clip(p, 32)
     remote_played = hod.play_motion(p, "whip_spin")
+    remote_mapped = hod.motion_map(p, {[188] = 40})
   end
 end)
 )";
@@ -501,7 +519,7 @@ static void test_motions() {
   CHECK(gb("muted") == 1 && char_voice_muted(13), "mute_native_voice: the seat's switch on");
   {
     int32_t mid[16], man[16];
-    int mn = char_motion_map(13, mid, man, 16);
+    int mn = char_motion_map(13, g_p[0].guest, mid, man, 16);
     bool both = mn == 2 && ((mid[0] == 187 && man[0] == 31 && mid[1] == 191 && man[1] == 33) ||
                             (mid[1] == 187 && man[1] == 31 && mid[0] == 191 && man[0] == 33));
     CHECK(gb("mapped") == 1 && both, "motion_map: the seat's entries (K7 C4 prep)");
@@ -510,8 +528,17 @@ static void test_motions() {
               gs("e_mm_many").find("at most 16 entries") != std::string::npos &&
               gs("e_mm_kind").find("ids within") != std::string::npos,
           "motion_map: a bad id, anim, size or value raises");
-    CHECK(char_motion_map(13, mid, man, 16) == 2, "motion_map: a refused call leaves the map as it was");
-    CHECK(char_motion_map(14, mid, man, 16) == 0, "motion_map: another seat has none");
+    CHECK(char_motion_map(13, g_p[0].guest, mid, man, 16) == 2, "motion_map: a refused call leaves the map as it was");
+    CHECK(char_motion_map(14, g_p[0].guest, mid, man, 16) == 0, "motion_map: another seat has none");
+    // (B-proxy-motion-map-per-seat: two players on one host character, each with its own map)
+    CHECK(gb("remote_mapped") == 1 && char_motion_map(13, g_p[1].guest, mid, man, 16) == 1 && mid[0] == 188 &&
+              man[0] == 40,
+          "motion_map: the other player of the seat (a remote copy) has its own map");
+    CHECK(char_motion_map(13, g_p[0].guest, mid, man, 16) == 2, "motion_map: the other player's call left this one's map");
+    CHECK(char_motion_map(13, 0x7FFF0000u, mid, man, 16) == 0, "motion_map: a player object with no call has none");
+    int wy = charhost::group_index(*char_template(m->mod.chars[0]), "weapon_y", 8);
+    CHECK(gb("offed") == 1 && wy >= 0 && (char_off_groups(13) & (1u << wy)) && !(char_off_groups(13, false) & (1u << wy)),
+          "native_off: this machine's player's switch, kept over a remote copy's spawn; a remote copy gets the load's");
   }
   CHECK(gb("turned") == 1 && at(g_p[0], charhost::FO_CTRL, 592) == 1, "hod.facing(p, -1): ctrl+592 = 1");
   CHECK(gb("clipped") == 1 && wclip_for(g_p[0].guest, 0x91) == 5 && wclip_for(g_p[0].guest, 0x92) == -1,
@@ -529,6 +556,12 @@ static void test_motions() {
   CHECK(wclip_for(g_p[1].guest, 0x92) == -1 && wclip_for(g_p[0].guest, 0x91) == 5, "weapon_clip: cleared per player");
   CHECK(gs("e_dir").find("1 (right) or -1") != std::string::npos, "hod.facing: a bad direction raises");
   CHECK(gb("remote_turned") == 0 && at(g_p[1], charhost::FO_CTRL, 592) == 0, "hod.facing: never a remote copy");
+  CHECK(gb("reset_done") == 1 && at(g_p[0], charhost::FO_CTRL, 608) == 6 && at(g_p[0], charhost::FO_CTRL, 612) == 3 &&
+            at(g_p[0], charhost::FO_CTRL, 604) == 6,
+        "hod.reset_attack(p): the module's attack reset, ctrl+608 = 6, +612 = 3, +604 = 6 (v0.61)");
+  CHECK(gb("remote_reset") == 0 && at(g_p[1], charhost::FO_CTRL, 608) == 0 && at(g_p[1], charhost::FO_CTRL, 604) == 0,
+        "hod.reset_attack: never a remote copy");
+  CHECK(gs("e_ra").find("must be a player handle") != std::string::npos, "hod.reset_attack(nil) raises");
   CHECK(gb("replay_out") == 0, "hod.is_replay: false at load");
   CHECK(state(1, 3, 38) == CRUN_RAN && gb("replay_in") == 1, "hod.is_replay: true in a display handler");
   CHECK(!char_voice_muted(14), "another seat: not muted");
@@ -536,7 +569,8 @@ static void test_motions() {
   CHECK(!char_voice_muted(13) && char_state_motion(13, 37) == -1, "fallen: voice back, no state motion");
   {
     int32_t mid[16], man[16];
-    CHECK(char_motion_map(13, mid, man, 16) == 0, "fallen: no motion map (the words come back)");
+    CHECK(char_motion_map(13, g_p[0].guest, mid, man, 16) == 0 && char_motion_map(13, g_p[1].guest, mid, man, 16) == 0,
+          "fallen: no motion map (the words come back)");
   }
   CHECK(char_motion_writes(13, mw, 8) == 3, "fallen: the motions stay (data, CH-2)");
 
@@ -664,21 +698,27 @@ static void test_wasm() {
   }
   {
     int32_t mid[16], man[16];
-    int mn = char_motion_map(13, mid, man, 16);
-    CHECK(wi(m, "p_mmap") == 1 && (mn = char_motion_map(13, mid, man, 16)) == 2 &&
+    int mn = char_motion_map(13, g_p[0].guest, mid, man, 16);
+    CHECK(wi(m, "p_mmap") == 1 && (mn = char_motion_map(13, g_p[0].guest, mid, man, 16)) == 2 &&
               ((mid[0] == 187 && man[0] == 31 && mid[1] == 191 && man[1] == 33) ||
                (mid[1] == 187 && man[1] == 31 && mid[0] == 191 && man[0] == 33)),
           "motion_map(p, {187, 31, 191, 33}, 2)");
-    CHECK(wi(m, "p_mmap_clear") == 1 && char_motion_map(13, mid, man, 16) == 0, "motion_map(p, 0, 0): cleared");
+    CHECK(char_motion_map(13, g_p[1].guest, mid, man, 16) == 0, "motion_map(p, ...): only player p's map");
+    CHECK(wi(m, "p_mmap_clear") == 1 && char_motion_map(13, g_p[0].guest, mid, man, 16) == 0, "motion_map(p, 0, 0): cleared");
   }
   CHECK(wi(m, "p_mute") == (char_template(c)->voice_entry > 0 ? 1 : 0) &&
             char_voice_muted(13) == (char_template(c)->voice_entry > 0),
         "mute_native_voice(p, 1): as the Lua call (simon's voice slot)");
+  at(g_p[0], charhost::FO_CTRL, 604) = 0, at(g_p[0], charhost::FO_CTRL, 608) = 0, at(g_p[0], charhost::FO_CTRL, 612) = 1;
+  CHECK(wi(m, "p_reset_attack") == 1 && at(g_p[0], charhost::FO_CTRL, 608) == 6 &&
+            at(g_p[0], charhost::FO_CTRL, 612) == 3 && at(g_p[0], charhost::FO_CTRL, 604) == 6,
+        "reset_attack(p) from WASM: ctrl+608 = 6, +612 = 3, +604 = 6 (v0.61)");
   CHECK(wi(m, "late") == INT32_MIN && m->mod.off.load(), "hod_state after the load traps (the mod off)");
   // the parity calls' refusals trap (each on a fresh copy: a trap turns the mod off)
   static const char* const kTraps[][2] = {{"p_set_ro", "not a writable host field"},
                                           {"p_off_bad", "no such group"},
-                                          {"p_mmap_bad", "anims 0-65535"}};
+                                          {"p_mmap_bad", "anims 0-65535"},
+                                          {"p_reset_attack0", "hod.reset_attack: the first argument must be a player"}};
   for (auto& t : kTraps) {
     char id[24];
     snprintf(id, sizeof id, "wtrap-%s", t[0] + 2);

@@ -28,7 +28,7 @@
     if (lib.length) {
       $('mp-lib').value = lib[0].cue;
       $('mp-lib-add').click();
-      for (let k = 0; k < 100 && !(M.cur && M.cur.tracks.length); k++) await sleep(50);
+      for (let k = 0; k < 100 && !(M.cur && M.cur.tracks.length && $('mp-tracks').querySelector('tr[data-i]')); k++) await sleep(50);   // (the row is drawn after the add's reload)
       ok('library track added', M.cur.tracks.length === 1 && M.cur.tracks[0].cue === lib[0].cue);
       ok('listed in the table', $('mp-tracks').querySelectorAll('tr[data-i]').length === 1);
       ok('library option now disabled', $('mp-lib').querySelector(`option[value="${lib[0].cue}"]`).disabled);

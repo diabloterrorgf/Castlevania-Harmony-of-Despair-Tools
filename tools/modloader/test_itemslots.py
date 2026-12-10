@@ -919,6 +919,27 @@ def test_patch():
         raises(lambda: hodmod.Patch(hodmod.build_patch(stamp({"format": "hodmod", "format_version": 1, "id": "x", "version": 1,
                                                         "needs": ["file-overlay"], "item_slots": [glyph("a")]}), {})),
                "items without item-slots in needs", "item-slots")
+        # official items in behaviour.items (the game's own, by fixed number)
+        check(itemslots.official_info({"official": 7, "kind": "glyph"}, "t") ==
+              {"kind": "glyph", "type": 9, "index": 7, "id": 0x80D + 7, "cast": 6, "uuid": None},
+              "official_info: glyph 7, no identity")
+        for ref, why in (({"official": 8, "kind": "glyph"}, "0-7"), ({"official": 145, "kind": "weapon"}, "0-144"),
+                         ({"official": 101, "kind": "soul"}, "0-89"), ({"official": -1, "kind": "weapon"}, "0-144"),
+                         ({"official": True, "kind": "weapon"}, "0-144"), ({"official": "3", "kind": "weapon"}, "0-144"),
+                         ({"official": 0, "kind": "money"}, "not inventory"), ({"official": 0, "kind": "hearts"}, "not inventory"),
+                         ({"official": 0, "kind": "sword"}, "is one of"), ({"official": 0}, "is one of"),
+                         ({"official": 0, "kind": "weapon", "as": "id"}, "takes only"),
+                         ({"official": 0, "kind": "weapon", "name": 5}, "80 characters")):
+            raises(lambda: itemslots.official_info(ref, "t"), "official refused: %s" % ref, why)
+        check(not itemslots.is_ref({"official": 5, "kind": "weapon"}) and
+              not itemslots.has_refs({"x": {"official": 5, "kind": "weapon"}}), "an official entry is not a reference")
+        taken = [(k, i) for k, d in list(itemslots.PINS.items()) + list(itemslots.SEED.items())
+                 for i in (d.values() if k in itemslots.SEED else d)]
+        taken += [(k, i) for _m, k, i in itemslots.FIXED.values()] + \
+                 [(k, i) for k, s_ in itemslots.RESERVED.items() for i in s_]
+        check(all(i >= itemslots.KINDS[k].official for k, i in taken) and
+              all(0 < itemslots.BASE_COUNT[k] <= itemslots.KINDS[k].official for k in itemslots.KINDS),
+              "no pinned, fixed, reserved or seeded number is official; BASE_COUNT covers every kind")
         # behaviour rows and the items data file
         lua = b"local IT = hod.data('items')\n"
         bh = {"api": 1, "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}], "families": ["wrexxial"],
@@ -947,6 +968,28 @@ def test_patch():
                                itemslots.assign({}, [], {}))
             check(res["status"] == "incompatible" and "is not on this start" in res["reason"],
                   "an item that isn't on this start: incompatible (%s)" % res["reason"])
+
+            def official(entries):
+                b = {k: v for k, v in dict(bh, items=entries).items() if k != "rows"}
+                m = {"format": "hodmod", "format_version": 1, "id": "giver", "version": 1,
+                     "needs": ["behaviour"], "behaviour": b}
+                m["builds"] = [{"name": hodmod.identify(exe)["build"], "family": "wrexxial", "sha256": "", "tested": True}]
+                return hodmod.Patch(hodmod.build_patch(stamp(m), {"files/behaviour/main.lua": lua}))
+            po = official({"sword": {"official": 5, "kind": "weapon"}})
+            res = hodmod.check(po, exe, gd, None, None, root, hodmod.Stack(gd, None, root), None,
+                               itemslots.assign({}, [], {}))
+            check(res["status"] != "incompatible" and res["plan"]["behaviour"]["items"] == {"sword": {
+                "kind": "weapon", "type": 3, "index": 5, "id": 0x38, "cast": 1, "uuid": None}},
+                "official entries only: fits with no item on this start (%s)" % res["reason"])
+            empty = os.path.join(tmp, "nodlc")
+            os.makedirs(empty, exist_ok=True)
+            res = hodmod.check(official({"s": {"official": 140, "kind": "weapon", "name": "Late"}}), exe, gd, None, None,
+                               empty, hodmod.Stack(gd, None, empty), None, itemslots.assign({}, [], {}))
+            check(res["status"] == "incompatible" and "official DLC weapon 140 (Late)" in res["reason"],
+                  "an official DLC item without its DLC: incompatible (%s)" % res["reason"])
+            raises(lambda: official({"s": {"official": 145, "kind": "weapon"}}), "an official number past the table",
+                   "0-144")
+            raises(lambda: official({"s": {"official": 0, "kind": "money"}}), "money as an item", "not inventory")
             block = dict(pb.m["behaviour"], rows=res["plan"]["behaviour"]["rows"] if res["plan"] else [],
                          items_data={"refectio": {"index": 12}})
             out = os.path.join(tmp, "feat")

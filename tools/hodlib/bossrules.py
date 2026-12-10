@@ -20,6 +20,12 @@ an enemySwitch gimmick whose params word 1 is GATE_MAGIC | id (the editor's "Wat
 linked under it once every placement of its group is beaten, instead of watching the nearest enemy. Rows
 {"kind": "gate", "x", "y", "name", "gate": id, "layer"?}; a file with them starts "kinds 2" and needs a proxy with
 GATES_MARK.
+
+Stage bosses (docs/research/ANY_ENEMY_BOSS.md §5): "boss": true on an enemy placement (the editor's "Stage boss" box)
+makes it the stage's boss whatever enemy it is: a Target tag, must be beaten, and, in the proxy, the boss byte before
+its HP is set (boss HP and attack scaling, the boss slot) plus the boss music when a player reaches it, faded when every
+stage boss is beaten. Rows {"kind": "boss", "x", "y", "name", "layer"?}; a file with them starts "kinds 3" and needs a
+proxy with BOSS_MARK (text(..., boss=False) writes them as a tag row and a need row for an older proxy).
 """
 import json
 import os
@@ -35,6 +41,9 @@ STAGE_RE = re.compile(r"^[A-Za-z0-9_]{1,31}\Z")
 GATE_MAGIC = 0x45470000       # (enemySwitch params word 1: "EG" << 16 | group id 1-255; bossrules.h kGateMagic)
 MAX_GATE = 255
 GATES_MARK = b"hodgates 1"    # (a proxy that runs gate rows and switched mirror tags: bossrules.h kGatesMark)
+BOSS_MARK = b"hodboss 1"      # (a proxy that runs boss rows, "kinds 3": bossrules.h kBossMark; also kinds.BOSS_MARK)
+KINDS = ("tag", "need", "gate", "boss")
+BIG_HP = 16777216             # (the game keeps HP as a float: above this it loses whole points)
 
 
 def _int(v):
@@ -45,7 +54,7 @@ def clean_rows(v):
     """Rows cleaned: [{"kind", "x", "y", "name", "layer"?}], each once, at most MAX_ROWS; bad rows left out."""
     out, seen = [], set()
     for r in v if isinstance(v, list) else []:
-        if not isinstance(r, dict) or r.get("kind") not in ("tag", "need", "gate") or not NAME_RE.match(str(r.get("name") or "")):
+        if not isinstance(r, dict) or r.get("kind") not in KINDS or not NAME_RE.match(str(r.get("name") or "")):
             continue
         gate = r.get("gate") if r["kind"] == "gate" else None
         if r["kind"] == "gate" and not (_int(gate) and 1 <= gate <= MAX_GATE):
@@ -74,9 +83,12 @@ def _layer_rows(layer):
         name = e.get("name")
         if isinstance(name, str) and name.startswith("@"):   # (made from scratch: named at install, matched by position)
             name = "*"
-        for flag, kind in (("boss_tag", "tag"), ("boss_need", "need")):
-            if e.get(flag) is True:
-                rows.append({"kind": kind, "x": e.get("x"), "y": e.get("y"), "name": name})
+        if e.get("boss") is True:   # (the "Stage boss" box: tag + need + music + the boss byte, one row)
+            rows.append({"kind": "boss", "x": e.get("x"), "y": e.get("y"), "name": name})
+        else:
+            for flag, kind in (("boss_tag", "tag"), ("boss_need", "need")):
+                if e.get(flag) is True:
+                    rows.append({"kind": kind, "x": e.get("x"), "y": e.get("y"), "name": name})
         for g in e.get("gates") if isinstance(e.get("gates"), list) else []:
             rows.append({"kind": "gate", "x": e.get("x"), "y": e.get("y"), "name": name, "gate": g})
     return clean_rows(rows)
@@ -128,7 +140,8 @@ def gated_needs(project):
     out = []
     for layer in ("normal", "hard"):
         for e in ((project.get(layer) or {}).get("enemies") or []):
-            if isinstance(e, dict) and e.get("boss_need") and _int(e.get("y")) and (e["y"] & 0xC000) in (0x4000, 0x8000):
+            need = isinstance(e, dict) and (e.get("boss_need") or e.get("boss") is True)
+            if need and _int(e.get("y")) and (e["y"] & 0xC000) in (0x4000, 0x8000):
                 out.append("%s at (%s, %s) must be beaten but is placed only in %s: the stage would never clear in %s"
                            % (e.get("name"), e.get("x"), e.get("y") & 0x3FFF,
                               *(("co-op", "solo") if e["y"] & 0xC000 == 0x4000 else ("solo", "co-op"))))
@@ -137,13 +150,17 @@ def gated_needs(project):
 
 def problems(project):
     """The level check's lines for the flags: a required placement the game places only in solo or only in co-op
-    (gated_needs), and required enemies with no boss chest (treasureBox style 4) to open."""
+    (gated_needs), required enemies with no boss chest (treasureBox style 4) to open, and a Stage boss with no boss
+    music of the level's own (an empty bgm_boss, or the stage's: the proxy's switch changes nothing)."""
     out = []
     rows = project_rows(project)
     if not rows:
         return out
     out += gated_needs(project)
-    if any(r["kind"] == "need" for r in rows):
+    if any(r["kind"] == "boss" for r in rows) and (not project.get("bgm_boss") or project.get("bgm_boss") == project.get("bgm")):
+        out.append("the level has a Stage boss but no boss music of its own (bgm_boss empty or the stage's): the music "
+                   "will not change when a player reaches the boss")
+    if any(r["kind"] in ("need", "boss") for r in rows):
         chest = any(isinstance(g, dict) and g.get("name") == "treasureBox" and str(g.get("params") or "")[:8] == "00000004"
                     for layer in ("normal", "hard") for g in ((project.get(layer) or {}).get("gimmicks") or []))
         if not chest:
@@ -182,17 +199,28 @@ def rows_from_content(content_dir):
     return out
 
 
-def text(stage_rows):
+def downgrade(rows):
+    """Rows for a proxy without BOSS_MARK: each boss row as a tag row and a need row (no boss music, no boss byte)."""
+    out = []
+    for r in clean_rows(rows):
+        out += [dict(r, kind="tag"), dict(r, kind="need")] if r["kind"] == "boss" else [r]
+    return clean_rows(out)
+
+
+def text(stage_rows, boss=True):
     """The kind file's text for {stage: rows}, or "" with no rows (at most MAX_ROWS in all: the rest left out). With a
-    gate row it starts "kinds 2" (a proxy without GATES_MARK refuses it)."""
+    gate row it starts "kinds 2" (a proxy without GATES_MARK refuses it), with a boss row "kinds 3" (a proxy without
+    BOSS_MARK refuses it). boss=False: boss rows go out as tag + need rows (downgrade())."""
     lines, n = ["kinds 1"], 0
     for stage in sorted(stage_rows):
-        for r in clean_rows(stage_rows[stage]):
+        for r in (clean_rows if boss else downgrade)(stage_rows[stage]):
             if n >= MAX_ROWS:
                 break
             lines.append("%s%s %s %d %d %s%s" % (r["kind"], LAYERS.get(r.get("layer"), ""), stage, r["x"], r["y"], r["name"],
                                                  " %d" % r["gate"] if r["kind"] == "gate" else ""))
             n += 1
-    if any(ln.startswith("gate") for ln in lines[1:]):
+    if any(ln.startswith("boss") for ln in lines[1:]):
+        lines[0] = "kinds 3"
+    elif any(ln.startswith("gate") for ln in lines[1:]):
         lines[0] = "kinds 2"
     return "\n".join(lines) + "\n" if n else ""

@@ -36,3 +36,10 @@ pi 0x88D81CC8, 1e-5 0x88D81CCC.
 
 - Gaibon fire: shot type 11, id 3 (DLC "Gaibon" pack, `DLL_PSgaibon`): its burst's fireballs. In the script as
   `# shoot "gaibon fire"`.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Burst 0x88D91F78: (x + side * e.x, y + e.y) from the burst table entry (0x88DB1204, 24 bytes: count, flags,
+  power, interval, x, y): calm (20, 10), enraged (10, 0): `from 20, 10` / `from 10, 0`.

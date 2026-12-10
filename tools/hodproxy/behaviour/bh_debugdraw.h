@@ -156,6 +156,29 @@ static bool dd_watch(Mod& m, DrawList* d, int g, const char* name, size_t nn, co
   return dd_text(m, d, g, s.ox + x * s.k, s.oy + y * s.k, line, strlen(line), 0xFFFFFFFFu, s.k);
 }
 
+// The engine's own on-screen line for a survivable CPU time stop (T-api-stop-overlay; Gunner feedback item 3): stops 1
+// and 2 of 3 (lm_call writes m.stop_note; the 3rd turns the mod off and its lists go), for 5 s after the stop. Debug
+// mode only: the font art is served only then. Called by ev_draws_publish (bh_events.h) at the end of a player's update,
+// the mod's lock held, so the line goes into that player's list just before it is published; the first player's list
+// of a frame takes it (one line a frame). Screen space, bottom-left, one row per mod (load order), yellow. Not counted
+// in the mod's 256 debug draws, and skipped (no limit line) when the list hasn't room. false: nothing drawn.
+static bool dd_stop_note_due(const Mod& m, uint32_t frame, uint64_t now) {
+  return m.debug && m.stop_note_until && now < m.stop_note_until && m.stop_note_frame != frame;
+}
+static bool dd_stop_note(Mod& m, DrawList& d, uint32_t frame, uint64_t now) {
+  if (m.stop_note_until && now >= m.stop_note_until) m.stop_note_until = 0;   // (over: the publish stops asking)
+  if (!dd_stop_note_due(m, frame, now)) return false;
+  int g = dd_art(m);
+  DdSpace s;
+  if (g < 0 || !dd_space(true, s)) return false;
+  size_t n = strnlen(m.stop_note, sizeof m.stop_note - 1);
+  DrawBuf* b = drawlist_back(d, frame);
+  if (!b || b->ncmd + n > kMaxDraws) return false;
+  m.stop_note_frame = frame;
+  double y = 720 - 16 - 10.0 * (m.index % 8);
+  return dd_text(m, &d, g, s.ox + 8 * s.k, s.oy + y * s.k, m.stop_note, n, 0xFFFFD040u, s.k);
+}
+
 // --- Lua ------------------------------------------------------------------------------------------------------------
 
 // Phase 0 of every call: debug mode, the art, a player's update and the frame's room; null with false pushed

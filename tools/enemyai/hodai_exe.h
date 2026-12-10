@@ -69,9 +69,25 @@
 #include <cstring>
 
 #include "hodai_game.h"
+#include "hodai_sound.h"   // (`voice`: the game's sound table, hodsnd::voice_entry_ok)
 #include "hodai_vm.h"
 
+// (HOD_AI_SEED, the fixed-seed switch for tests: kernel32's, the same declaration as windows.h's)
+extern "C" __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char*, char*, unsigned long);
+
 namespace hodexe {
+
+// The seeds (hodai::SeedSwitch, docs/research/AI_ENGINE_SHARED_RULES.md §1): HOD_AI_SEED read once; a seed per play
+// otherwise offline from the process's nonce, online from the host's stage seed (Services::online) (the proxy has no checked rand service to ask the game's own number)
+inline hodai::SeedSwitch g_seed;
+inline const hodai::SeedSwitch& seed_switch() {
+  if (g_seed.state < 0) {
+    char v[24] = {};
+    unsigned long n = GetEnvironmentVariableA("HOD_AI_SEED", v, sizeof v);
+    g_seed.set(n > 0 && n < sizeof v ? v : nullptr);
+  }
+  return g_seed;
+}
 
 constexpr int kEngine = 3;   // the program file's "engine" line (hodlib/enemyproxy.EXE_ENGINE): bump with any change
                              // to what a program means on exe objects (2: shoot, wall_ahead / ledge_ahead, patrol
@@ -145,6 +161,26 @@ constexpr uint32_t kProsState = 0x127DC, kProsSpeed = 0x127F0, kProsWalkState = 
 // frdm / thdm / sedm: sub_8234EEB8 writes the object at obj+0xF3A8 (facing right +0x28 = 1 and +0x10 bit 0 set, left
 // +0x28 = 0 and the bit cleared; 0x8234EF3C..0x8234EF9C) and its side +0xF3C0
 constexpr uint32_t kDmPart = 0xF3A8, kDmPartRead = 0x2C;
+// ExeHost::dm_sync / dm_request (docs/research/ai_copies/thdm_MODE2.md): the part object ("jnt2", 0xE0 bytes): +8 its
+// load state (3 loaded), +0x10 flags (bit 4 a request pending, bit 2 a pose pending), +0x14 its visible byte (the only
+// switch the draw hooks 0x8231D0E8 / 0x8234E5B8 test), +0x18/+0x1C its position (ints), +0x3C/+0x40 the same as floats,
+// +0x48 its step flags (8 key advanced, 4 wrapped, 2 ended; each step clears 8 / 4 first, 0x823D10A4; a request clears
+// 0xE), +0x50 the applied request's flags (2 loop, read at 0x823D11FC), +0x54 the animation applied, the
+// request +0x6C (animation) / +0x70 (start key) / +0x74 (2 loop) / byte +0x78 (snap), +0x8C its data (byte +0x2C the
+// animation count sub_823D13F8 tests). The bob +0xF3D4 / +0xF3D8 (each state's tail writes it; kept in mode 2)
+constexpr uint32_t kDmPartSize = 0xE0, kDmLoad = 0x8, kDmFlags = 0x10, kDmShown = 0x14, kDmIntX = 0x18, kDmPosX = 0x3C,
+                   kDmStep = 0x48, kDmApFlags = 0x50, kDmApplied = 0x54, kDmReq = 0x6C, kDmData = 0x8C,
+                   kDmDataCount = 0x2C;
+constexpr uint32_t kDmBob = 0xF3D4, kDmFields = 0xF3A8, kDmFieldsEnd = 0xF3F4;
+// its looks (T-em-ai-dm-part-looks, read 2026-12-09: ctor 0x823CECC0, pose solve 0x823CFFC8, draw 0x823D01A0): +0x20 /
+// +0x24 float its scale x / y (1.0; the pose solve's bone lengths 0x823D00B8 / 0x823D00D4 and each piece's quad
+// 0x823D03CC / 0x823D03D8), +0x30 u16 its whole-body angle (0x10000 = 360 deg; added to the root's and the unlinked
+// joints' angles 0x823D0068 / 0x823D0100, negated with x while facing right: +0x10 bit 0), +0x58 u32 the current key
+// of its animation (0-based, +0x88 the key count), +0xCC its joint pointer vector (count: byte +0x26 of its data). A
+// joint: +0x1C its colour (bytes R, G, B, A; the draw puts it on the quad, 0x823D0444; only its appear writes it)
+constexpr uint32_t kDmScale = 0x20, kDmAngle = 0x30, kDmKey = 0x58, kDmKeyCount = 0x88, kDmJoints = 0xCC,
+                   kDmDataJoints = 0x26, kDmJointColor = 0x1C;
+constexpr float kDmPartY = -40.0f, kDmSprY = -5.0f;   // (the thinks' constants, all three classes: 0x82921310 / 0x82921300 ...)
 // ent: its activation 0x8230A950 sets its side +0x13414 (1.0 / -1.0 from +120) and, facing right, its model object's
 // mirror flags once; its think reads the side (its attacks' places) and never writes either: it never turns
 // (ClassInfo::no_turn)
@@ -154,6 +190,8 @@ constexpr uint32_t kEntSide = 0x13414;
 // five entries from +0xF3EC: +0x14 = +0xC, +0x18 = 0.0 (stride 0x18)
 constexpr uint32_t kBuerList = 0xF3A8, kBuerTable = 0xF3EC, kBuerTableEnd = 0xF3EC + 4 * 0x18 + 0x1C;
 constexpr uint32_t kSprListMax = 64;   // (sprites a list may hold before it is not believed)
+constexpr uint32_t kSprBaseSize = 0x48;   // (a pose sprite of +244: the base sprite class sub_8223F810, 0x48 bytes as
+                                          // sub_82242C88 allocates it; +0x38 its colour the last field written)
 constexpr double kGravity = hodgame::kGravity;   // px/s^2 (the engine's own gravity while walls are off: hodgame::fall)
 constexpr double kMaxSpeed = 3000.0;             // px/s: the most the engine ever writes (and never NaN or inf)
 // the probes (px from the position). A class with collision of its own: from its own points (ExeHost::wall_points,
@@ -283,6 +321,16 @@ struct Services {
   GuestFn spr_pos = nullptr;     // sub_822400E0(out, obj, i, list): a sprite's world position (the axe / maze syncs)
   GuestFn spr_place = nullptr;   // sub_82271ED0(obj, &point, i, list): a sprite placed at a world position
   GuestFn spr_show = nullptr;    // sub_8225BF70 (a sprite's vt+0x20: stb r4,0xC(r3); blr), when checked
+  // ClassInfo::dm_sync, when the proxy checked this class's think words (its two calls, the placement constants) and the
+  // shared latch / part code (fail closed: nothing of dm_sync / dm_request without): sub_82360348(obj), the touch latch
+  // +0xF3E9, and sub_823CEEA0(part, f1 dt), the part's request and animation step
+  bool dm_ok = false;
+  // with dm_ok: the part's look code is as read (the proxy's kDmLook: the pose solve's and draw's reads of +0x20 / +0x24
+  // / +0x30, the joints +0xCC / data +0x26 and the joint colour, the step's key +0x58 / +0x88): `opacity`, `scale` and
+  // `rotate` act on its part too (ExeHost::dm_looks), `anim_frame` reads its key
+  bool dm_look = false;
+  GuestFn dm_latch = nullptr;
+  GuestFn dm_step = nullptr;
   // pros's turn (EXTRA_PROS, when its code was checked): sub_82232BA0(&handle) -> the object of a handle (0: none),
   // and sub_82281500(obj, f1, f2, r6), which places sprite r6 of +260 at offset (f1, f2) through sub_82240070
   GuestFn handle_obj = nullptr;
@@ -364,6 +412,11 @@ struct Services {
   // own_sound: the copy's own sound n (its "sound" line: its bank VX_ENEMY_<tag>, loaded once a stage from its package,
   // cue VX_<tag>_S<nn>) played at (x, y) by name, sub_82239218; false: nothing played (no line, no bank, n past its count)
   bool (*own_sound)(void* ctx, uint8_t* base, uint32_t obj, int n, double x, double y) = nullptr;
+  // voice: sub_82239218(name, int x, int y, force 0), the game's play by name (825993B0: the VX_ / VXJ_ swap to the voice
+  // language, only while the stage runs); `voice "VX_NAME"` (EXT 49) passes the name's entry of the game's sound table
+  // (hodsnd::kSoundTable + id * 0x80, read only: the swap copies it). The proxy fills it when hodsnd::code_ok and
+  // hodsnd::table_ok passed.
+  GuestFn voice = nullptr;
   // the placement's patrol path (the proxy's enemy paths, enemypaths.h; null: none in this game): path_step one frame
   // along it, its velocity (px/s; speed 0: the path's own) in vx / vy: 1 moving, 0 waiting at a point, 2 a "once" path
   // ended, -1 no path; path_has 1 when the placement has a path (`move path` and has_path, format 2's EXT 44 / 9)
@@ -373,6 +426,30 @@ struct Services {
   // its stand, its stand when it waits and the sprite shows its walk (the proxy's own path walk plays the same two);
   // any other animation (an attack, the AI's own `anim`) is left alone
   int (*path_anim)(uint8_t* base, uint32_t obj, int k) = nullptr;
+  // sub_8243F6D0 (), the game's own online test (& 0xFF: a session with more than one member; the enemies' and the DLC
+  // stand-in's test, read only): online an AI's seed is the same on every machine (its handle and the host's stage
+  // seed, AI_ENGINE_SHARED_RULES.md §1); null, or a failed call: taken as online (never one machine's own numbers when
+  // it cannot tell)
+  GuestFn online = nullptr;
+  // The AI view overlay (hod.ai_view, the proxy's bh_aiview.h): when set, think() fills it with what this think's
+  // senses read (Senses; filled false when the AI did not step: not activated, dying, an attack own running). Only
+  // set while a script asks: nothing is computed for it otherwise
+  struct Senses* view = nullptr;
+};
+// What one think's senses read, for the AI view overlay (Services::view): only what the AI asked this think, nothing
+// asked again for it. Answers: 1 yes, 0 no, -1 not asked this think. Sides: [0] left, [1] right
+struct Senses {
+  bool filled = false;
+  double x = 0, y = 0;                  // (its position: where the probes and the sight ray start)
+  bool target = false;                  // (+96 / +100 not (0, 0): the game's nearest player)
+  double tx = 0, ty = 0;
+  int8_t wall[2] = {-1, -1};            // wall_ahead's answer per side
+  double wp[2][2] = {};                 // (where: the last wall point asked; the fixed probe's point when no wall
+                                        // query was made: the +277 flag, a class's own check)
+  int8_t ledge[2] = {-1, -1};           // ledge_ahead's answer per side
+  double lp[2][2] = {};                 // (where: the floor line kFloorX ahead, or a flyer's probe)
+  int8_t sight = -1;                    // sees_player: 1 clear, 0 blocked, -1 not asked or not known
+  int pdir = 0;                         // patrol's own side (Enemy::pdir; 0 not patrolling)
 };
 // how a class's own check (Services::own_check) reads its side and answers: fm68's from vx's sign (> 0.0 right),
 // answering 1 for a wall or a ledge (it turns); the axe knight's from +0xF3C0's (< 0.0 left), answering 1 when it can
@@ -395,6 +472,9 @@ struct ClassInfo {
                                // would need the freeze-safe box check: not on exe objects yet)
   bool show_at_start = false;  // mode 2: its activation hides its body (the zombie, until its think raises it): the
                                // first sprite is shown once, after the activation
+  bool hidden_start = false;   // mode 2 (AI_ENGINE_SHARED_RULES.md §4): that show is held back, and its touch damage
+                               // (+168) with it, until a player is in its room (format 2's room(player) == room, not 0)
+                               // or the AI uses show / hide / opacity (its intro: the AI owns its look from then)
   // How its own code turns it (the proxy's kTurn, read in each class's code: ENEMY_AI.md 4.5 "Turning"):
   //   TURN_BASE  no turn code of its own (or its own not checked): the base class's face helper sub_82242A88
   //   TURN_FACE  its own code turns through sub_82242A88 / sub_82242960: the same helper (copy_b0: and it copies +260's
@@ -451,6 +531,10 @@ struct ClassInfo {
                                // sprite's flip every frame (0x822F3324..0x822F35B4): ExeHost::axe_sync after every
                                // turn of the engine's and, in mode 2 (its think does not run), every think
   bool maze_sync = false;      // maze: its think's preamble (0x82332354..0x8233260C) the same way (ExeHost::maze_sync)
+  // frdm / thdm / sedm in mode 2: their body is a jointed part object (+0xF3A8) that only their think places, steps and
+  // arms (ExeHost::dm_sync after every mode-2 think), whose poses are part requests (`anim` / `attack N`: dm_request)
+  // and whose visible byte a show sets too (thdm_MODE2.md "Build")
+  bool dm_sync = false;
   // its own wall / ledge turns write a side field (the proxy's kOwnTurn: fm68 vx, the axe knight +0xF3C0, evil
   // +0xF3C8, buer +0xF3BC) and it collides: only then does ExeHost::note_own look for them (a side field its own code
   // turns toward its target or on a timer, as succ's +0xF40C or halfh's +0xF58C, is not a wall)
@@ -476,11 +560,22 @@ struct ClassInfo {
                                // (vt+0x74 = sub_82316CC8) has no cap: its speed is not capped and its jump is solved
                                // without the cap (hodai_game.h)
   int8_t loop[16];             // per animation: the loop flag its own code plays it with; -1 not known (the sprite's)
+  // Its body (docs/research/AI_ENGINE_SHARED_RULES.md §3, base-game; the proxy's kBody, read in each class's code):
+  // bit i of body_a = sprite i of +260, of body_b = sprite i of +244. The picture actions (offset, opacity, rotate,
+  // scale, show / hide) act on each of them; anim_idx is the sprite of +260 its own code plays its animations on (`anim`,
+  // `attack N`, anim_done, anim_frame). Default: +260's first for both. A body of more than that sprite (cyupa, halfh:
+  // +244's first; maze: +244's first four) holds pose sprites, each one frame of the same opd (sub_82242C88: the base
+  // sprite class, +8 a frame), which its own code shows instead of the animated one: before each animation it hides
+  // them and shows the anim sprite, and so do `anim` / `attack N` (ExeHost::body_swap)
+  uint32_t body_a = 1, body_b = 0;
+  uint8_t anim_idx = 0;
   ClassInfo() { memset(loop, -1, sizeof loop); }
 };
 
 inline uint32_t ld32(uint8_t* b, uint32_t a) { uint32_t v; memcpy(&v, b + a, 4); return __builtin_bswap32(v); }
 inline void st32(uint8_t* b, uint32_t a, uint32_t v) { v = __builtin_bswap32(v); memcpy(b + a, &v, 4); }
+inline uint16_t ld16(uint8_t* b, uint32_t a) { return uint16_t(b[a] << 8 | b[a + 1]); }
+inline void st16(uint8_t* b, uint32_t a, uint16_t v) { b[a] = uint8_t(v >> 8); b[a + 1] = uint8_t(v); }
 inline float ldf(uint8_t* b, uint32_t a) { uint32_t u = ld32(b, a); float f; memcpy(&f, &u, 4); return f; }
 inline void stf(uint8_t* b, uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); st32(b, a, u); }
 // the object has feet points to stand on (a count of 1..kFeetMax, readable): collision on without them is a fall
@@ -566,6 +661,20 @@ struct Enemy {
   hodai::Rate snd, fx;   // (sound / effect caps: hodai::Rate)
   bool hit = false, harmless = false;
   float attack_kept = 0;
+  // ClassInfo::hidden_start: held, its show still held back; held_harm, the engine holds +168 at 0 meanwhile (the
+  // value in attack_kept, shared with `harmless`: put back when both are off)
+  bool held = false, held_harm = false;
+  // `hide` (show 0): the body sprites it hid (they were shown; bit i as ClassInfo::body_a / body_b), shown again by the
+  // next `show`; hid: a hide since the last show (AI_ENGINE_SHARED_RULES.md §3, as the DLC engine's hid_mask)
+  uint32_t hid_a = 0, hid_b = 0;
+  bool hid = false;
+  // frdm / thdm / sedm (ClassInfo::dm_sync): the AI's looks for its part, applied by dm_sync every frame (the part may
+  // load later, and its placement is rewritten every frame): `offset` (added to its place), `opacity` (its joints'
+  // alpha, -1 none), `scale` (-1 none), `rotate` (its angle as the part's u16, when dm_rot_set)
+  float dm_ox = 0, dm_oy = 0, dm_scale = -1;
+  int dm_alpha = -1;
+  bool dm_rot_set = false;
+  uint16_t dm_rot = 0;
 };
 
 struct ExeHost : hodai::Host, hodgame::Query {
@@ -588,6 +697,10 @@ struct ExeHost : hodai::Host, hodgame::Query {
   bool pts_c = false;                                   // (this think's points(): read once, the AI never moves them)
   hodgame::Points pts_v;
   double dt = 1.0 / 60;                                 // (this think's dt, as the class's own think got it: think())
+  // (the AI view, only with Services::view: each side's probe points and the sight answer, Senses)
+  bool tap = false, tapped = false;                     // (wall(): note the point asked while tap)
+  double tap_p[2] = {}, wpt[2][2] = {}, lpt[2][2] = {};
+  int8_t sight_c = -1;
   ExeHost(void* c, uint8_t* b, uint32_t o, Enemy& en, const Services& s, const ClassInfo& k, int m = MODE_REPLACE)
       : ctx(c), base(b), obj(o), e(en), sv(s), ci(k), mode(m) {}
 
@@ -1024,6 +1137,118 @@ struct ExeHost : hodai::Host, hodgame::Query {
     flip_list(kSprites2, ClassInfo::kAll, f);
     flip_list(kSprites, ClassInfo::kAll & ~1u, f);
   }
+  // frdm / thdm / sedm (ClassInfo::dm_sync, with Services::dm_ok): its part object when it is there and loaded (+8 3:
+  // what its think, its draw and its touch box wait for), its fields and the part readable; else 0
+  uint32_t dm_part_obj() {
+    if (!ci.dm_sync || mode != MODE_REPLACE || !sv.dm_ok || !sv.ok(base, obj + kDmFields, kDmFieldsEnd - kDmFields, 4))
+      return 0;
+    uint32_t q = ld32(base, obj + kDmPart);
+    return q && sv.ok(base, q, kDmPartSize, 4) && ld32(base, q + kDmLoad) == 3 ? q : 0;
+  }
+  // What its think does every frame for its part (thdm 0x8235FB24..0x8235FC80; frdm 0x8231CE14.., sedm 0x8234E2E4..: the
+  // same values), run after every mode-2 think, where its think does not run: the part placed at its position + (0, -40)
+  // + the bob +0xF3D4 (ints rounded as fctiwz of x + 0.5, the floats from them), +260's first sprite's offset (0, -45) +
+  // the bob (what its vt+0x38 sub_8223F8C8 stores, only when that is its vt+0x38), then, only while the part is shown
+  // (+0x14), its touch latch sub_82360348 (it arms the joints' damage boxes on a player's touch, as its think does;
+  // hidden or held back, never armed), then sub_823CEEA0(part, dt): a pending request applied and its animation stepped.
+  // Velocity, facing and the bob's own motion stay out (its acceleration, speed cap and state tails are not run)
+  void dm_sync() {
+    uint32_t q = dm_part_obj();
+    if (!q) return;
+    float bx = ldf(base, obj + kDmBob), by = ldf(base, obj + kDmBob + 4);
+    if (!std::isfinite(bx) || !std::isfinite(by)) bx = by = 0.0f;
+    // (the AI's `offset`: part and +260[0] moved together, before the rounding)
+    const float px = (ldf(base, obj + kPosX) + 0.0f) + bx + e.dm_ox, py = (ldf(base, obj + kPosY) + kDmPartY) + by + e.dm_oy;
+    if (std::isfinite(px) && std::isfinite(py) && std::fabs(px) < 1e7f && std::fabs(py) < 1e7f) {
+      const int32_t ix = int32_t(px + 0.5f), iy = int32_t(py + 0.5f);   // (fctiwz: toward zero)
+      st32(base, q + kDmIntX, uint32_t(ix));
+      st32(base, q + kDmIntX + 4, uint32_t(iy));
+      stf(base, q + kDmPosX, float(ix));
+      stf(base, q + kDmPosX + 4, float(iy));
+    }
+    if (offset_sprite(kSprites, 0)) {
+      uint32_t p = ld32(base, ld32(base, obj + kSprites + 4));
+      stf(base, p + kSprOffX, bx + 0.0f + e.dm_ox);
+      stf(base, p + kSprOffX + 4, (by + kDmSprY) + kDmPartY + e.dm_oy);
+    }
+    dm_looks(q);
+    uint64_t r = 0;
+    if (base[q + kDmShown] && !base[obj + kDying]) {
+      uint64_t la[1] = {obj};
+      sv.call(ctx, base, sv.dm_latch, la, 1, nullptr, &r);
+    }
+    double t = dt > 0 && dt < 1 ? dt : 1.0 / 60;
+    uint64_t sa[1] = {q};
+    sv.call(ctx, base, sv.dm_step, sa, 1, &t, &r);
+  }
+  // the AI's `opacity` / `scale` / `rotate` on the part (Services::dm_look; Enemy::dm_alpha / dm_scale / dm_rot), every
+  // frame before its step (whose pose solve and draw read them): its joints' alpha bytes (RGB kept; nothing else
+  // rewrites them after the load, but a write before the part loads is lost), its scale x and y, its angle
+  void dm_looks(uint32_t q) {
+    if (!sv.dm_look) return;
+    if (e.dm_alpha >= 0) {
+      const uint32_t d = ld32(base, q + kDmData), v = ld32(base, q + kDmJoints);
+      const uint32_t n = d && sv.ok(base, d + kDmDataJoints, 1, 1) ? base[d + kDmDataJoints] : 0;
+      if (n && v && sv.ok(base, v, n * 4, 4))
+        for (uint32_t i = 0; i < n; i++) {
+          const uint32_t j = ld32(base, v + 4 * i);
+          if (j && sv.ok(base, j, kDmJointColor + 4, 4)) base[j + kDmJointColor + 3] = uint8_t(e.dm_alpha);
+        }
+    }
+    if (e.dm_scale >= 0) {
+      stf(base, q + kDmScale, e.dm_scale);
+      stf(base, q + kDmScale + 4, e.dm_scale);
+    }
+    if (e.dm_rot_set) st16(base, q + kDmAngle, e.dm_rot);
+  }
+  // the demons' looks are kept for their part (ClassInfo::dm_sync, its placement checked): offset needs only that,
+  // opacity / scale / rotate also Services::dm_look
+  bool dm_looks_on() const { return ci.dm_sync && mode == MODE_REPLACE && sv.dm_ok; }
+  // `anim N` / `attack N` on frdm / thdm / sedm: a part request as its handlers write it on entry (thdm 0x823617D0..
+  // 0x823617F4): +0x6C N, +0x70 0, +0x74 2 looped / 0 once (loop < 0: as its own code plays N, ClassInfo::loop, else
+  // looped), +0x78 0, +0x10 |= 4, +0x48 &= ~0xE; applied by dm_sync's part step this frame. Refused (false, nothing
+  // written) when the part is not there or loaded, or N is not one of its animations (sub_823D13F8 ignores those). Not
+  // forced, N is already its animation (applied or pending) and still running (looped, or not ended): nothing, as
+  // SetAnimation's force 0 (Services::anim_keep). +260's first sprite as its handlers play it beside: animation 1 with
+  // the dive (4) and death (6), 0 with the hover (0), looped, force 0
+  bool dm_request(int n, int loop, bool force) {
+    uint32_t q = dm_part_obj();
+    if (!q || n < 0) return false;
+    uint32_t d = ld32(base, q + kDmData);
+    if (!d || !sv.ok(base, d + kDmDataCount, 1, 1) || n >= int(base[d + kDmDataCount])) return false;
+    const uint32_t fl = ld32(base, q + kDmFlags), st = ld32(base, q + kDmStep);
+    if (!force) {
+      if ((fl & 4) && ld32(base, q + kDmReq) == uint32_t(n)) return true;
+      if (!(fl & 4) && ld32(base, q + kDmApplied) == uint32_t(n) && ((ld32(base, q + kDmApFlags) & 2) || !(st & 2))) return true;
+    }
+    if (loop < 0) loop = n < 16 && ci.loop[n] >= 0 ? ci.loop[n] : 1;
+    st32(base, q + kDmReq, uint32_t(n));
+    st32(base, q + kDmReq + 4, 0);
+    st32(base, q + kDmReq + 8, loop ? 2u : 0u);
+    base[q + kDmReq + 0xC] = 0;
+    st32(base, q + kDmFlags, fl | 4u);
+    st32(base, q + kDmStep, st & ~0xEu);
+    done_c = -1;
+    if (n == 4 || n == 6) play(1, 1, false);
+    else if (n == 0) play(0, 1, false);
+    return true;
+  }
+  // anim_done on frdm / thdm / sedm: the part's animation ended (a once: its step's "ended" bit 2; looped: a cycle's
+  // end, bit 4 "wrapped", which each step clears first), none pending; -1 when the part can't be asked
+  int dm_done() {
+    uint32_t q = dm_part_obj();
+    if (!q) return -1;
+    if (ld32(base, q + kDmFlags) & 4) return 0;
+    const uint32_t st = ld32(base, q + kDmStep);
+    return (ld32(base, q + kDmApFlags) & 2) ? ((st & 4) ? 1 : 0) : ((st & 2) ? 1 : 0);
+  }
+  // its part's visible byte (+0x14), with a show or hide of its body: false when the part is not there or loaded
+  bool dm_show(bool on) {
+    uint32_t q = dm_part_obj();
+    if (!q) return false;
+    base[q + kDmShown] = on ? 1 : 0;
+    return true;
+  }
   // the drawn side lined up with +120 (in the class's own meaning) at the mode-2 start (the class's own think, which
   // would turn it, does not run)
   void line_up() {
@@ -1398,6 +1623,18 @@ struct ExeHost : hodai::Host, hodgame::Query {
     uint32_t inner = ld32(base, p + 4);
     return inner && sv.ok(base, inner, kInnerMin, 4) ? p : 0;
   }
+  // sprite i of the list at `list` (+260 / +244) as sprite0 asks for the first: `size` bytes of it readable (0x50 for
+  // an animated one, kSprBaseSize for a pose sprite of +244) and its inner object; 0 when not there or not believed
+  uint32_t sprite_at(uint32_t list, uint32_t i, uint32_t size) {
+    uint32_t b = ld32(base, obj + list + 4), en = ld32(base, obj + list + 8);
+    if (!b || en < b + 4 * (i + 1) || (en - b) % 4 || (en - b) / 4 > kSprListMax || !sv.ok(base, b + 4 * i, 4, 4)) return 0;
+    uint32_t p = ld32(base, b + 4 * i);
+    if (!p || !sv.ok(base, p, size, 4)) return 0;
+    uint32_t inner = ld32(base, p + 4);
+    return inner && sv.ok(base, inner, kInnerMin, 4) ? p : 0;
+  }
+  // the sprite its own code plays its animations on (ClassInfo::anim_idx of +260; the first: sprite0)
+  uint32_t anim_sprite() { return ci.anim_idx ? sprite_at(kSprites, ci.anim_idx, 0x50) : sprite0(); }
   // the first sprite shown through its own vt+0x20 (sub_8225BF70, checked: the sprite's slot holds it and the proxy
   // read its code; else nothing is shown): true when shown
   bool show0() {
@@ -1406,7 +1643,11 @@ struct ExeHost : hodai::Host, hodgame::Query {
     uint32_t vt = ld32(base, p);
     if (!vt || !sv.ok(base, vt + 0x20, 4, 4) || ld32(base, vt + 0x20) != kFnSprShow) return false;
     uint64_t args[2] = {p, 1}, r = 0;
-    return sv.call(ctx, base, sv.spr_show, args, 2, nullptr, &r);
+    bool shown = sv.call(ctx, base, sv.spr_show, args, 2, nullptr, &r);
+    // (frdm / thdm / sedm: their part too, its visible byte, as their appear 0x82360C10 / wait A 0x82360964 set it; not
+    // there or loaded yet: false, so the show is asked again next think)
+    if (shown && ci.dm_sync) return dm_show(true);
+    return shown;
   }
   // sub_82240348(obj, 1, 0) answers "airborne" (see the top): on the ground = it answered 0. With its collision on it
   // answers +294, the collision's own flag. With its collision off (+293 0: the AI's `walls off`, or the class's own)
@@ -1465,12 +1706,16 @@ struct ExeHost : hodai::Host, hodgame::Query {
   // with its collision off: moving vertically, else its feet points' floor; "not standing" when it can't be asked:
   // fail closed), or the think after the AI's jump (Enemy::lift). Never on a class without collision of its own
   bool air_refuse() { return ci.collides && (!on_ground() || e.lift); }
-  // the first sprite's animation ended, as a DLC part's "finished" (sub_82254840): !(loop ? +0x4A : +0x49): a one-shot
-  // once it stopped playing, a looped one at a cycle's end (once a think, and again after this think played
-  // something: play() forgets the answer)
+  // its anim sprite's animation ended (the first sprite but for ClassInfo::anim_idx), as a DLC part's "finished"
+  // (sub_82254840): !(loop ? +0x4A : +0x49): a one-shot once it stopped playing, a looped one at a cycle's end (once a
+  // think, and again after this think played something: play() forgets the answer)
   bool anim_done() {
+    if (done_c < 0 && ci.dm_sync) {   // (frdm / thdm / sedm: its part's animation, ExeHost::dm_done)
+      int dd = dm_done();
+      if (dd >= 0) done_c = int8_t(dd);
+    }
     if (done_c < 0) {
-      uint32_t p = sprite0();
+      uint32_t p = anim_sprite();
       done_c = int8_t(p && base[p + (base[p + 0x48] ? 0x4A : 0x49)] == 0 ? 1 : 0);
     }
     return done_c != 0;
@@ -1559,6 +1804,7 @@ struct ExeHost : hodai::Host, hodgame::Query {
   // an object that falls through platforms (+300, as sub_82243EA8 passes it) sub_823C2D80 itself with r6 1, asked only
   // with the stage pointer set (as the service and sub_82243EA8 guard it); the cell: sub_823C31D8 given the stage
   bool wall(int side, int32_t qx, int32_t qy, int32_t* r) override {
+    if (tap) tapped = true, tap_p[0] = qx, tap_p[1] = qy;
     return ask(side > 0 ? sv.wall_right : sv.wall_left, uint64_t(int64_t(qx)), uint64_t(int64_t(qy)), 0, r);
   }
   bool floor(int32_t qx, int32_t qy, int32_t* r) override {
@@ -1611,8 +1857,17 @@ struct ExeHost : hodai::Host, hodgame::Query {
         // it: in the air the probe; else the probes)
         bool own = !p.nw && feet && (sv.own_kind == OWN_EVIL || (sv.own_kind == OWN_DISC && on_ground())) &&
                    own_check_at(d, &hit);
+        tap = sv.view != nullptr, tapped = false;
         if (!own && !p.nw) hit = query(fn, x() + d * kWallX, y() + (feet ? line + kWallY : flying() ? kFlyWallY : kWallY)) > 0;
         else if (!own) hit = hodgame::wall_ahead(*this, x(), y(), d, p, push_up());
+        tap = false;
+      }
+      if (sv.view) {   // (the AI view: the last wall point asked, else the fixed probe's point)
+        double line = 0;
+        bool feet = !tapped && hodgame::feet_line(points(), &line);
+        wpt[i][0] = tapped ? tap_p[0] : x() + d * kWallX;
+        wpt[i][1] = tapped ? tap_p[1] : y() + (feet ? line + kWallY : flying() ? kFlyWallY : kWallY);
+        tapped = false;
       }
       wall_c[i] = int8_t(hit ? 1 : 0);
     }
@@ -1629,8 +1884,13 @@ struct ExeHost : hodai::Host, hodgame::Query {
       const hodgame::Points& p = points();
       double line = 0;
       bool feet = hodgame::feet_line(p, &line), ledge;
-      if (!feet && flying()) ledge = query(sv.floor_q, x() + d * kFlyFloorX, y() + kFlyFloorY, true) == 0 && on_ground();
+      const bool fly1 = !feet && flying();
+      if (fly1) ledge = query(sv.floor_q, x() + d * kFlyFloorX, y() + kFlyFloorY, true) == 0 && on_ground();
       else ledge = hodgame::ledge_ahead(*this, x(), y(), d, p, feet, line, on_ground(), !on_ground() && ldf(base, obj + kVelY) < 0);
+      if (sv.view) {   // (the AI view: the flyer's probe, else the floor line kFloorX ahead, as ledge_ahead starts)
+        lpt[i][0] = x() + d * (fly1 ? kFlyFloorX : hodgame::kFloorX);
+        lpt[i][1] = y() + (fly1 ? kFlyFloorY : feet ? line : 0);
+      }
       floor_c[i] = int8_t(ledge ? 1 : 0);
     }
     return floor_c[i] != 0;
@@ -1646,6 +1906,21 @@ struct ExeHost : hodai::Host, hodgame::Query {
   bool on_feet() {
     double line;
     return feet_line(&line);
+  }
+  // What this think's senses read (Services::view, the AI view overlay): the target, each side's probe answer and point
+  // asked this think, the sight answer, patrol's side
+  void senses(Senses& s) {
+    s = Senses();
+    s.filled = true;
+    s.x = x(), s.y = y();
+    s.target = has_target();
+    if (s.target) s.tx = ldf(base, obj + kTgtX), s.ty = ldf(base, obj + kTgtY);
+    for (int i = 0; i < 2; i++) {
+      s.wall[i] = wall_c[i], s.ledge[i] = floor_c[i];
+      s.wp[i][0] = wpt[i][0], s.wp[i][1] = wpt[i][1], s.lp[i][0] = lpt[i][0], s.lp[i][1] = lpt[i][1];
+    }
+    s.sight = s.target ? sight_c : -1;
+    s.pdir = e.pdir;
   }
   double sensor(int id) override {
     double tx = ldf(base, obj + kTgtX), ty = ldf(base, obj + kTgtY);
@@ -1764,12 +2039,12 @@ struct ExeHost : hodai::Host, hodgame::Query {
     }
     return e.jc.speed(h, gravity_k(), std::isfinite(vx) ? std::fabs(vx) : 0.0, step_cap(), g, f);
   }
-  // play n on the first sprite as the class's own code does (sub_8225CEC0, r7 1, from its start; forced, or with
-  // force 0 when !force: the same animation then goes on where it is while it loops or its first run is not over,
-  // as the game's own repeats): looped as its own code plays that animation when known (ClassInfo::loop), else with
-  // the sprite's current loop setting (true when the call was made)
+  // play n on its anim sprite (the first but for ClassInfo::anim_idx) as the class's own code does (sub_8225CEC0, r7
+  // 1, from its start; forced, or with force 0 when !force: the same animation then goes on where it is while it loops
+  // or its first run is not over, as the game's own repeats): looped as its own code plays that animation when known
+  // (ClassInfo::loop), else with the sprite's current loop setting (true when the call was made)
   bool play(int n, int loop, bool force = true) {
-    uint32_t p = sprite0();
+    uint32_t p = anim_sprite();
     if (!p || n < 0 || n > 0xFFFF || !sv.set_anim) return false;
     if (loop < 0) loop = n < 16 && ci.loop[n] >= 0 ? ci.loop[n] : base[p + 0x48];
     uint64_t args[5] = {p, uint64_t(n), uint64_t(loop ? 1 : 0), uint64_t(force ? 1 : 0), 1}, r = 0;
@@ -1823,10 +2098,16 @@ struct ExeHost : hodai::Host, hodgame::Query {
   }
   // (the same animation it is playing is not restarted: SetAnimation with force 0, Services::anim_keep, as the game's
   // own code asks for its repeats: a looped one goes on, a one-shot goes on until its first run is over, then replays)
-  void anim(int n) override { if (!own_anim_busy()) play(n, -1, !sv.anim_keep); }
+  void anim(int n) override {
+    if (ci.dm_sync && mode == MODE_REPLACE) { dm_request(n, -1, !sv.anim_keep); return; }   // (frdm / thdm / sedm: a part request)
+    if (!own_anim_busy() && play(n, -1, !sv.anim_keep)) body_swap();
+  }
   // (a one-shot, so anim_done sees it end; the class's own box code hurts with the frames' hitboxes: ENEMY_AI.md 4.5;
   // forced, so `attack N` over the same animation looped starts it again as a one-shot)
-  void attack(int n) override { if (!own_anim_busy()) play(n, 0); }
+  void attack(int n) override {
+    if (ci.dm_sync && mode == MODE_REPLACE) { dm_request(n, 0, true); return; }   // (frdm / thdm / sedm: a part request, once, forced)
+    if (!own_anim_busy() && play(n, 0)) body_swap();
+  }
   // `attack own n` (see AttackOwn): the class's own attack n, refused (nothing done, the AI goes on) when it is not
   // activated (think() waits for that), dying, its +0x117 is off (its vt+108 would not run: a request would wait and
   // fire later), its first sprite or that sprite's inner object can't be read (its vt+108 reads them unchecked: the
@@ -1850,7 +2131,7 @@ struct ExeHost : hodai::Host, hodgame::Query {
     const AttackOwn& a = sv.own_atk[n - 1];
     const int m = mode == MODE_EXTEND ? 0 : 1;
     if (!(a.modes & (m ? ATK_M2 : ATK_M1)) || e.atk_on) return;
-    if (!base[obj + kActivated] || base[obj + kDying] || !base[obj + 0x117] || (!a.no_sprite && !sprite0())) return;
+    if (!base[obj + kActivated] || base[obj + kDying] || !base[obj + 0x117] || (!a.no_sprite && !anim_sprite())) return;
     uint32_t s = 0;
     if (a.state_off) {
       if (!sv.ok(base, obj + a.state_off, 4, 4)) return;
@@ -1921,7 +2202,7 @@ struct ExeHost : hodai::Host, hodgame::Query {
     }
     if (mode == MODE_REPLACE && a.restore) {
       if (!st || s != a.atk_state) { e.atk_on = false; return; }
-      uint32_t p = sprite0();
+      uint32_t p = anim_sprite();
       bool other = !p || e.atk_anim < 0 || ld32(base, p + kSpriteAnim) >> 16 != uint32_t(e.atk_anim);
       bool ended = !other && base[p + kSpritePlaying] == 0;
       if (other || ended || late) atk_end();
@@ -1947,7 +2228,8 @@ struct ExeHost : hodai::Host, hodgame::Query {
   bool atk_still() { return atk_holds() && mode == MODE_EXTEND && sv.own_atk[e.atk_idx].still; }
   // a full DLC shot, as the DLC engine's request (hodai_engine.cpp shoot) with the exe object's own attack values. It
   // starts at the front edge of the clone's own box, at its middle height (its wall points: the widest one's x ahead,
-  // halfway between the highest and the lowest one); without wall points (kShotX, kShotY): a 27 px walker's head
+  // halfway between the highest and the lowest one); without wall points (kShotX, kShotY): a 27 px walker's head;
+  // `shoot ... from X, Y` (hodai::shot_from): X px ahead, Y px down of its position instead
   void shoot(const char* key, double speed, double angle) override {
     int type = 0, id = 0;
     if (!sv.shoot || sscanf(key, "%d:%d", &type, &id) != 2 || type < 0 || id < 0) return;
@@ -1958,7 +2240,10 @@ struct ExeHost : hodai::Host, hodgame::Query {
     auto putf = [&](int o, float f) { uint32_t u; memcpy(&u, &f, 4); put32(o, u); };
     double ox = kShotX, oy = kShotY;
     const hodgame::Points& pt = points();
-    if (uint32_t n = pt.nw) {
+    const bool from = hodai::shot_from(key, ox, oy);
+    if (from) {
+      // (`shoot ... from X, Y`: X px ahead, Y px down of its position)
+    } else if (uint32_t n = pt.nw) {
       const double *wx = pt.wx, *wy = pt.wy;
       double lo = wy[0], hi = wy[0];
       ox = 0;
@@ -1969,14 +2254,19 @@ struct ExeHost : hodai::Host, hodgame::Query {
       }
       oy = (lo + hi) / 2;
     }
-    double px = x() + dir * ox, py = y() + oy;
+    // (a shot its base drops over the player, hodai::shot_at_target: X px from the player's x, Y down of its own y)
+    const bool at = hodai::shot_at_target(key) && has_target();
+    double px = at ? ldf(base, obj + kTgtX) + (from ? ox : 0.0) : x() + dir * ox, py = y() + oy;
     if (!std::isfinite(px) || !std::isfinite(py)) return;
     putf(0, float(px)); putf(4, float(py));
     putf(8, float(clampv(dir * speed * 60 * std::cos(a)))); putf(12, float(clampv(-speed * 60 * std::sin(a))));
     put32(16, uint32_t(type)); put32(20, uint32_t(id));
     put32(24, dir < 0 ? 1 : 0);
+    // (its argument, as its own base passes it: the bone's 1; Ryukotsuki's fan its direction, by the game's difficulty)
+    const bool hard = sv.hard_var && sv.ok(base, sv.hard_var, 1, 1) && base[sv.hard_var];
+    put32(32, hodai::shot_arg(type, id, key, hodai::shot_deg(dir, angle), hard));
     // (its attack value: the one kept while `harmless` holds +168 at 0, so its shots still hurt)
-    float atk = e.harmless ? e.attack_kept : ldf(base, obj + kAttack);
+    float atk = e.harmless || e.held_harm ? e.attack_kept : ldf(base, obj + kAttack);
     uint32_t atk_bits;
     memcpy(&atk_bits, &atk, 4);
     put32(36, atk_bits); put32(40, 0x4000002Au); put32(44, ld32(base, obj + kAttack2));
@@ -1987,6 +2277,18 @@ struct ExeHost : hodai::Host, hodgame::Query {
   // The room number at a point (format 2's `room`): the high byte of the stage's cell word there, as the classes'
   // sub_823C3150(stage, x, y) reads it (the u16 layer at stage+0x14, width / height in its header +4 / +6, 16 px
   // cells; out of the map 0, as its 3 gives): a plain read of the layer stage() checked readable
+  // ClassInfo::hidden_start: a player in its room (format 2's room(player) == room, outside any room never)
+  bool player_in_room() {
+    if (!has_target()) return false;
+    const double r = room_at(x(), y());
+    return r != 0 && room_at(ldf(base, obj + kTgtX), ldf(base, obj + kTgtY)) == r;
+  }
+  // the hold over (a player in its room, or the AI owns its look): its touch damage back unless `harmless` holds it
+  void release_hold() {
+    e.held = false;
+    if (e.held_harm && !e.harmless) stf(base, obj + kAttack, e.attack_kept);
+    e.held_harm = false;
+  }
   double room_at(double px, double py) {
     if (st_c == kNoStage) st_c = stage();
     if (!st_c || !std::isfinite(px) || !std::isfinite(py) || px < 0 || py < 0) return 0;
@@ -1997,17 +2299,76 @@ struct ExeHost : hodai::Host, hodgame::Query {
     uint32_t a = l1 + 2 * (cy * w + cx);
     return double(base[a]);   // (big-endian u16: its high byte first)
   }
-  // the first sprite of +260 (any loaded one: sprite0 asks for its inner object) for the picture actions
-  // (format 2's picture actions: its first sprite, when its own vtable holds the leaves the proxy checked (vt+0x20
-  // visible, vt+0x38 offset, vt+0x64 rotation, vt+0x8C colour) and Services::pic_ok; else 0, nothing done)
-  uint32_t pic() {
-    uint32_t p = sv.pic_ok ? sprite0() : 0;
+  // The x extent [*l, *r) of the room of the cell at (px, py) along its row, as room_at reads the layer (stage() checked
+  // it readable): format 2's room_left / room_right (docs/research/AI_ENGINE_SHARED_RULES.md §5; the DLC engine's
+  // roomx_row). false: no stage, outside the map, or no room there
+  bool room_row(double px, double py, double* l, double* r) {
+    if (st_c == kNoStage) st_c = stage();
+    if (!st_c || !std::isfinite(px) || !std::isfinite(py) || px < 0 || py < 0) return false;
+    uint32_t hdr = ld32(base, st_c + 0x10), l1 = ld32(base, st_c + 0x14);
+    uint32_t w = uint32_t(base[hdr + 4] << 8 | base[hdr + 5]), hgt = uint32_t(base[hdr + 6] << 8 | base[hdr + 7]);
+    uint32_t cx = uint32_t(px / 16), cy = uint32_t(py / 16);
+    if (!l1 || cx >= w || cy >= hgt) return false;
+    const uint32_t row = l1 + 2 * (cy * w);
+    const uint8_t rm = base[row + 2 * cx];
+    if (!rm) return false;
+    uint32_t a = cx, b = cx;
+    while (a > 0 && base[row + 2 * (a - 1)] == rm) a--;
+    while (b + 1 < w && base[row + 2 * (b + 1)] == rm) b++;
+    *l = a * 16.0;
+    *r = (b + 1) * 16.0;
+    return true;
+  }
+  // format 2's anim_frame: its anim sprite's frame (the first but for ClassInfo::anim_idx) as the classes' own checks
+  // ask it, sub_823D4098(inner, animation) (Services::box_frame; the DLC part's +8 is the same function's answer:
+  // 82254840), the inner object's two times put back as own_check_at does; 0 when the service or the sprite isn't there
+  double anim_frame() {
+    uint32_t p = anim_sprite();
+    if (!p || !sv.box_frame || !sv.call) return 0;
+    uint32_t inner = ld32(base, p + 4);
+    if (!sv.ok(base, inner, kInnerBox, 4)) return 0;
+    const uint32_t t0 = ld32(base, inner + kInnerTime), t1 = ld32(base, inner + kInnerTimeF);
+    uint64_t fa[2] = {inner, uint64_t(uint32_t(base[p + 8]) << 8 | base[p + 9])}, fr = 0;
+    bool got = sv.call(ctx, base, sv.box_frame, fa, 2, nullptr, &fr);
+    if (ld32(base, inner + kInnerTime) != t0) st32(base, inner + kInnerTime, t0);
+    if (ld32(base, inner + kInnerTimeF) != t1) st32(base, inner + kInnerTimeF, t1);
+    return got ? double(uint32_t(fr) & 0xFFFF) : 0;
+  }
+  // sprite i of the list at `list` (any loaded one: sprite_at asks for its inner object) for the picture actions
+  // (format 2's picture actions: a body sprite, when its own vtable holds the leaves the proxy checked (vt+0x20
+  // visible, vt+0x38 offset, vt+0x64 rotation, vt+0x8C colour; the animated class 0x821E1408 and the pose sprites' base
+  // class 0x821E1330 share them) and Services::pic_ok; else 0, nothing done)
+  uint32_t pic_at(uint32_t list, uint32_t i) {
+    uint32_t p = sv.pic_ok ? sprite_at(list, i, kSprBaseSize) : 0;
     if (!p) return 0;
     uint32_t vt = ld32(base, p);
     if (!vt || !sv.ok(base, vt, 0x90, 4) || ld32(base, vt + 0x20) != kFnSprShow || ld32(base, vt + 0x38) != kFnSprOffBox ||
         ld32(base, vt + 0x64) != kFnSprRot || ld32(base, vt + 0x8C) != kFnSprColor)
       return 0;
     return p;
+  }
+  // f(list 0 = +260 / 1 = +244, index, sprite) for each body sprite there (ClassInfo::body_a / body_b, pic_at)
+  template <class F> void for_body(F f) {
+    for (int l = 0; l < 2; l++) {
+      const uint32_t m = l ? ci.body_b : ci.body_a;
+      for (uint32_t i = 0; i < 32 && (m >> i); i++)
+        if (m >> i & 1)
+          if (uint32_t p = pic_at(l ? kSprites2 : kSprites, i)) f(l, i, p);
+    }
+  }
+  // a body of more than its anim sprite (cyupa, halfh, maze): after `anim` / `attack N` played, the pose sprites hidden
+  // and the anim sprite shown, as its own code does around each of its animations (cyupa 0x822FEC2C..0x822FEC7C, maze
+  // 0x823335C4..0x823335FC, halfh's landing 0x82323AB8..0x82323AF0). After a script's `hide` (Enemy::hid) nothing is
+  // shown: the next `show` shows the anim sprite alone
+  void body_swap() {
+    const uint32_t ka = 1u << ci.anim_idx;
+    if (!((ci.body_a & ~ka) | ci.body_b) || !(ci.body_a & ka)) return;
+    if (e.hid) {
+      e.hid_a = ka;
+      e.hid_b = 0;
+      return;
+    }
+    for_body([&](int l, uint32_t i, uint32_t p) { base[p + kSprVisible] = (l == 0 && i == ci.anim_idx) ? 1 : 0; });
   }
   // a guest call with f1 (radians, scale...) through Services::call
   bool call_f(GuestFn fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, int n, double f1) {
@@ -2036,6 +2397,19 @@ struct ExeHost : hodai::Host, hodgame::Query {
         if (a0 == 2) return room_at(e.home_x, e.home_y);
         return room_at(x(), y());
       }
+      case 10: {   // (frdm / thdm / sedm: their part's current key, +0x58, while below its key count; Services::dm_look)
+        if (uint32_t q = sv.dm_look ? dm_part_obj() : 0) {
+          const uint32_t k = ld32(base, q + kDmKey);
+          return k < ld32(base, q + kDmKeyCount) ? double(k) : 0;
+        }
+        return anim_frame();
+      }
+      case 11: case 12: {   // room_left / room_right: its room's edges along the cell row at its feet (8 and 32 px above
+                            // first, as the DLC engine), minus its x
+        double l = 0, r = 0;
+        if (!room_row(x(), y() - 8, &l, &r) && !room_row(x(), y() - 32, &l, &r) && !room_row(x(), y(), &l, &r)) return 0;
+        return id == 11 ? l - x() : r - x();
+      }
       case 7: {   // field(offset, kind): its own object, read only (the compiler's placement reads)
         if (!(a0 >= 0 && a0 < 0x20000) || a0 != std::floor(a0)) return 0;
         uint32_t o = obj + uint32_t(a0);
@@ -2052,6 +2426,7 @@ struct ExeHost : hodai::Host, hodgame::Query {
         if (!has_target()) return 0;
         bool clear = true;
         if (sv.sight && !sv.sight(ctx, base, x(), y(), ldf(base, obj + kTgtX), ldf(base, obj + kTgtY), &clear)) return 1;
+        if (sv.sight) sight_c = int8_t(clear ? 1 : 0);   // (the AI view: only an answer the game gave)
         return clear ? 1 : 0;
       }
       case 9:   // has_path: 1 when its placement has a patrol path (the proxy's enemy paths)
@@ -2065,39 +2440,79 @@ struct ExeHost : hodai::Host, hodgame::Query {
         e.vel_x = std::isfinite(a0) ? a0 : 0;
         e.vel_y = std::isfinite(a1) ? a1 : 0;
         return 0;
-      case 33: {   // offset: the first sprite's offset (+0x10 / +0x14, what its vt+0x38 sub_8223F8C8 stores)
-        uint32_t p = pic();
-        if (p && std::isfinite(a0) && std::isfinite(a1)) {
-          stf(base, p + kSprOffX, float(std::fmax(-4096.0, std::fmin(4096.0, a0))));
-          stf(base, p + kSprOffX + 4, float(std::fmax(-4096.0, std::fmin(4096.0, a1))));
+      // (the picture actions act on every body sprite: ClassInfo::body_a / body_b, the first sprite but for cyupa,
+      // halfh and maze; AI_ENGINE_SHARED_RULES.md §3)
+      case 33:   // offset: each body sprite's offset (+0x10 / +0x14, what its vt+0x38 sub_8223F8C8 stores)
+        if (std::isfinite(a0) && std::isfinite(a1))
+          for_body([&](int, uint32_t, uint32_t p) {
+            stf(base, p + kSprOffX, float(std::fmax(-4096.0, std::fmin(4096.0, a0))));
+            stf(base, p + kSprOffX + 4, float(std::fmax(-4096.0, std::fmin(4096.0, a1))));
+          });
+        if (std::isfinite(a0) && std::isfinite(a1) && dm_looks_on()) {   // (its part and +260[0] placed by dm_sync)
+          e.dm_ox = float(std::fmax(-4096.0, std::fmin(4096.0, a0)));
+          e.dm_oy = float(std::fmax(-4096.0, std::fmin(4096.0, a1)));
         }
         return 0;
-      }
-      case 34: {   // opacity: the alpha byte of the sprite's RGBA colour (+0x38, its vt+0x8C's store; the Imp's death fade)
-        uint32_t p = pic();
-        if (!p || !std::isfinite(a0)) return 0;
-        base[p + kSprColor + 3] = uint8_t(std::fmax(0.0, std::fmin(100.0, a0)) * 2.55 + 0.5);
+      case 34:   // opacity: the alpha byte of each body sprite's RGBA colour (+0x38, its vt+0x8C's store; the Imp's death fade)
+        if (e.held) {   // (still held back: a fade means it is to be seen, so its body is shown first; its look is the AI's)
+          release_hold();
+          if (ci.show_at_start && !e.shown) show0();
+          e.shown = true;
+        }
+        if (std::isfinite(a0))
+          for_body([&](int, uint32_t, uint32_t p) { base[p + kSprColor + 3] = uint8_t(std::fmax(0.0, std::fmin(100.0, a0)) * 2.55 + 0.5); });
+        if (std::isfinite(a0) && dm_looks_on() && sv.dm_look) e.dm_alpha = int(std::fmax(0.0, std::fmin(100.0, a0)) * 2.55 + 0.5);
         return 0;
-      }
-      case 35: {   // rotate: radians at +0x28 and its inner object's +0x38 (its vt+0x64's stores; the Imp's death spin)
-        uint32_t p = pic();
-        if (!p || !std::isfinite(a0)) return 0;
-        float r = float(std::fmod(a0, 360.0) * hodai::kDeg);
-        uint32_t inner = ld32(base, p + 4);
-        stf(base, p + kSprRot, r);
-        if (inner && sv.ok(base, inner + kInnerRot, 4, 4)) stf(base, inner + kInnerRot, r);
+      case 35:   // rotate: radians at +0x28 and its inner object's +0x38 (its vt+0x64's stores; the Imp's death spin, the
+                 // Cave Troll's on its pose sprite 0x822FED28)
+        if (std::isfinite(a0)) {
+          const float r = float(std::fmod(a0, 360.0) * hodai::kDeg);
+          for_body([&](int, uint32_t, uint32_t p) {
+            uint32_t inner = ld32(base, p + 4);
+            stf(base, p + kSprRot, r);
+            if (inner && sv.ok(base, inner + kInnerRot, 4, 4)) stf(base, inner + kInnerRot, r);
+          });
+          if (dm_looks_on() && sv.dm_look) {   // (its part: the draw stores minus the joint angle at the sprite's +0x38)
+            e.dm_rot = uint16_t(int32_t(std::lround(-std::fmod(a0, 360.0) * 65536.0 / 360.0)) & 0xFFFF);
+            e.dm_rot_set = true;
+          }
+        }
         return 0;
-      }
-      case 36: {   // scale: its vt+0x50 (both scales)
-        uint32_t p = pic();
-        if (p && ld32(base, ld32(base, p) + 0x50) == kFnSprScaleFn && std::isfinite(a0)) call_f(sv.scale, p, 0, 0, 0, 1, std::fmax(0.0, std::fmin(16.0, a0)));
+      case 36:   // scale: each body sprite's vt+0x50 (both scales)
+        if (std::isfinite(a0))
+          for_body([&](int, uint32_t, uint32_t p) {
+            if (ld32(base, ld32(base, p) + 0x50) == kFnSprScaleFn) call_f(sv.scale, p, 0, 0, 0, 1, std::fmax(0.0, std::fmin(16.0, a0)));
+          });
+        if (std::isfinite(a0) && dm_looks_on() && sv.dm_look) e.dm_scale = float(std::fmax(0.0, std::fmin(16.0, a0)));
         return 0;
-      }
-      case 37: {   // show / hide: the first sprite's visible byte (+0xC, what its vt+0x20 sub_8225BF70 stores)
-        uint32_t p = pic();
-        if (p) base[p + kSprVisible] = a0 != 0 ? 1 : 0;
+      case 37:   // show 1 / hide (show 0): the visible byte (+0xC, what vt+0x20 sub_8225BF70 stores) of the body sprites.
+                 // hide hides those shown and remembers them; show shows those again, so a pose its own code keeps
+                 // hidden stays hidden. Without a hide before (or one that found none shown): the anim sprite, the one
+                 // body sprite of every class but cyupa, halfh and maze, whose bodies are one sprite at a time
+        if (e.held) {   // (still held back: its intro; the engine's show no longer comes)
+          release_hold();
+          e.shown = true;
+        }
+        if (a0 == 0) {
+          uint32_t ma = 0, mb = 0;
+          for_body([&](int l, uint32_t i, uint32_t p) {
+            if (base[p + kSprVisible]) (l ? mb : ma) |= 1u << i;
+            base[p + kSprVisible] = 0;
+          });
+          if (!e.hid) { e.hid_a = ma; e.hid_b = mb; }
+          else { e.hid_a |= ma; e.hid_b |= mb; }
+          e.hid = true;
+        } else {
+          uint32_t wa = e.hid_a, wb = e.hid_b;
+          if (!e.hid || !(wa | wb)) { wa = 1u << ci.anim_idx; wb = 0; }
+          for_body([&](int l, uint32_t i, uint32_t p) {
+            if ((l ? wb : wa) >> i & 1) base[p + kSprVisible] = 1;
+          });
+          e.hid = false;
+          e.hid_a = e.hid_b = 0;
+        }
+        if (ci.dm_sync) dm_show(a0 != 0);   // (frdm / thdm / sedm: their part's visible byte with the body)
         return 0;
-      }
       case 38:   // sound: sub_82250AD8(id, int x, int y)
         if (e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 && a0 < 0x10000)
           call_f(sv.sound, uint32_t(a0), uint64_t(int64_t(std::floor(x()))), uint64_t(int64_t(std::floor(y()))), 0, 3, 0.0);
@@ -2117,9 +2532,10 @@ struct ExeHost : hodai::Host, hodgame::Query {
         }
         return 0;
       case 41: {   // harmless: its attack value +168 0 while on (players take no touch damage), put back when off
+        // (while the engine's hold keeps +168 at 0, attack_kept already holds its value: neither read nor put back)
         bool on = a0 != 0;
-        if (on && !e.harmless) { e.attack_kept = ldf(base, obj + kAttack); stf(base, obj + kAttack, 0.0f); }
-        else if (!on && e.harmless) stf(base, obj + kAttack, e.attack_kept);
+        if (on && !e.harmless && !e.held_harm) { e.attack_kept = ldf(base, obj + kAttack); stf(base, obj + kAttack, 0.0f); }
+        else if (!on && e.harmless && !e.held_harm) stf(base, obj + kAttack, e.attack_kept);
         e.harmless = on;
         return 0;
       }
@@ -2131,6 +2547,13 @@ struct ExeHost : hodai::Host, hodgame::Query {
       case 43:   // own_sound N (`sound "NAME"`): its own bank's cue N at its position (the proxy's, Services::own_sound)
         if (sv.own_sound && e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 && a0 < 16)
           sv.own_sound(ctx, base, obj, int(a0), std::floor(x()), std::floor(y()));
+        return 0;
+      case 49:   // voice "VX_NAME": the sound table's entry a0 by name at its position (Services::voice, sub_82239218)
+        if (sv.voice && sv.ok && e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 && a0 < hodsnd::kSoundTableN) {
+          uint32_t nm = hodsnd::kSoundTable + uint32_t(a0) * hodsnd::kSoundTableRec;
+          if (hodsnd::voice_entry_ok(base, nm, [&](uint32_t a, uint32_t n) { return sv.ok(base, a, n, 1); }))
+            call_f(sv.voice, nm, uint64_t(int64_t(std::floor(x()))), uint64_t(int64_t(std::floor(y()))), 0, 4, 0.0);
+        }
         return 0;
       default: return 0;
     }
@@ -2280,6 +2703,7 @@ struct ExeHost : hodai::Host, hodgame::Query {
 template <typename Own>
 inline void think(void* ctx, uint8_t* base, uint32_t obj, double dt, int mode, const hodai::Program& prg, Enemy& e,
                   const Services& sv, const ClassInfo& ci, Own own) {
+  if (sv.view) sv.view->filled = false;   // (the AI view: filled below only when the AI steps)
   // (Services::vy_keep: while the AI's jump is in the air, the state and vertical speed its own think starts with)
   bool vk = mode == MODE_EXTEND && e.flight && sv.vy_keep_off && sv.vy_keep_states && sv.ok &&
             sv.ok(base, obj + sv.vy_keep_off, 4, 4);
@@ -2290,10 +2714,11 @@ inline void think(void* ctx, uint8_t* base, uint32_t obj, double dt, int mode, c
   if (base[obj + kDying]) {   // dying: the AI rests; its own think plays the death
     e.flight = false;
     e.atk_on = false;         // (an attack own is let go; its death code set its own state: nothing put back)
-    if (e.harmless) {         // (format 2's harmless: its attack value back, for a revive)
+    if (e.harmless || e.held_harm) {   // (format 2's harmless, the start hold: its attack value back, for a revive)
       stf(base, obj + kAttack, e.attack_kept);
-      e.harmless = false;
+      e.harmless = e.held_harm = false;
     }
+    e.held = false;
     if (e.move >= 0) {        // (the AI moved it: it stops)
       stf(base, obj + kVelX, 0.0f);
       if (!base[obj + kGravityOn] || !base[obj + kCollide]) stf(base, obj + kVelY, 0.0f);
@@ -2308,10 +2733,27 @@ inline void think(void* ctx, uint8_t* base, uint32_t obj, double dt, int mode, c
   if (!base[obj + kActivated]) return;
   if (!e.started) {
     uint32_t h = ld32(base, obj + kHandle);
-    if (e.harmless) stf(base, obj + kAttack, e.attack_kept);   // (format 2's harmless: its attack value back)
+    if (e.harmless || e.held_harm) stf(base, obj + kAttack, e.attack_kept);   // (harmless / the hold: its value back)
     e = Enemy();
     e.started = true;
-    e.rng = h * 2654435761u + 1;
+    {   // (its seed: offline its handle and this process's nonce; online, or when the game can't be asked, the same on
+        // every machine: its handle and the host's stage seed, or its handle's alone while that seed is not here;
+        // HOD_AI_SEED's either way: AI_ENGINE_SHARED_RULES.md §1)
+      uint64_t on = 1;
+      if (!sv.online || !sv.call || !sv.call(ctx, base, sv.online, nullptr, 0, nullptr, &on)) on = 1;
+      int net = hodai::SEED_OFFLINE;
+      uint32_t stage = 0;
+      if (on & 0xFF) {
+        net = hodai::SEED_ONLINE_WAIT;
+        const uint32_t lobby = sv.ok && sv.ok(base, hodai::kGameState + hodai::kGameLobby, 4, 4)
+                                   ? ld32(base, hodai::kGameState + hodai::kGameLobby) : 0;
+        if (lobby && sv.ok(base, lobby, hodai::kLobbySeed + 4, 4) && base[lobby + hodai::kLobbySeeded]) {
+          net = hodai::SEED_ONLINE;
+          stage = ld32(base, lobby + hodai::kLobbySeed);
+        }
+      }
+      e.rng = seed_switch().seed(h, 0, net, stage);
+    }
     // home: where it stands when its AI starts (after the activation, whose snap to the floor moves only +92: the spawn
     // point +80/+84 can lie 19 px over it, so "distance(home) < 8" would never hold), as hodai_engine.cpp and the preview
     e.home_x = ldf(base, obj + kPosX);
@@ -2324,6 +2766,11 @@ inline void think(void* ctx, uint8_t* base, uint32_t obj, double dt, int mode, c
     if (mode == MODE_REPLACE) {   // its own think would have set these: a walker collides and falls, a flyer floats
       if (ci.collides && has_feet(base, obj, sv.ok)) base[obj + kCollide] = 1;
       base[obj + kGravityOn] = ci.flyer || !ci.collides ? 0 : 1;
+      if (ci.hidden_start && ci.show_at_start) {   // (held back: its body stays as its activation hid it, no touch damage)
+        e.held = e.held_harm = true;
+        e.attack_kept = ldf(base, obj + kAttack);
+        stf(base, obj + kAttack, 0.0f);
+      }
     }
   }
   ExeHost h(ctx, base, obj, e, sv, ci, mode);
@@ -2345,7 +2792,9 @@ inline void think(void* ctx, uint8_t* base, uint32_t obj, double dt, int mode, c
     h.keep_hold();
     h.air_side();
   }
-  if (mode == MODE_REPLACE && ci.show_at_start && !e.shown) e.shown = h.show0();   // (once; again after a revive)
+  // (ClassInfo::hidden_start: held back until a player is in its room; the AI's show / hide / opacity ends it too)
+  if (mode == MODE_REPLACE && e.held && h.player_in_room()) h.release_hold();
+  if (mode == MODE_REPLACE && ci.show_at_start && !e.shown && !e.held) e.shown = h.show0();   // (once; again after a revive)
   // (once at the mode-2 start, again after a revive: the drawn flip as +120 says. The zombie's activation sets none,
   // and the class's own think, which would turn it, does not run here)
   if (mode == MODE_REPLACE && !e.lined) {
@@ -2372,6 +2821,10 @@ inline void think(void* ctx, uint8_t* base, uint32_t obj, double dt, int mode, c
   }
   hodai::step(prg, e.vm, h);
   h.apply(dt > 0 && dt < 1 ? dt : 1.0 / 60);
+  // (mode 2, frdm / thdm / sedm: what their think does for their part every frame, after the AI's step so its `anim`
+  // request is applied this frame, as their handlers' are by the part step that follows them: ExeHost::dm_sync)
+  if (mode == MODE_REPLACE && ci.dm_sync) h.dm_sync();
+  if (sv.view) h.senses(*sv.view);
 }
 
 }  // namespace hodexe

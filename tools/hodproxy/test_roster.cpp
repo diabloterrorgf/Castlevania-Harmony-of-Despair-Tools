@@ -289,11 +289,11 @@ static void test_net_wire() {
   CHECK(net_encode(a.n, buf) == kNetHead && buf[0] == 'R' && buf[1] == 1 && buf[2] == 0 && buf[3] == 0);
   net_sent(a.n, 5);
   CHECK(!net_due(a.n, 5 + 10 * kNetEveryMs));   // (nothing to say: no periodic state)
-  net_set_stand(a.s, a.n, 13);
+  net_set_stand(a.s, a.n, 13, 6);
   CHECK(a.n.stand == 13 && net_due(a.n, 6));
   net_sent(a.n, 6);
   CHECK(!net_due(a.n, 6 + kNetEveryMs - 1) && net_due(a.n, 6 + kNetEveryMs));   // (a stand: every 2 s)
-  net_set_stand(a.s, a.n, 3);   // (Charlotte: a stock character is no seat)
+  net_set_stand(a.s, a.n, 3, 6);   // (Charlotte: a stock character is no seat)
   CHECK(a.n.stand == 0 && a.n.dirty);
   local_swap(a, 0, 2);
   size_t n = net_encode(a.n, buf);
@@ -335,7 +335,7 @@ static void test_net_peers() {
   Peer a, b;
   CHECK(make_peer(a, base(), 100) && make_peer(b, base(), 200));
   net_set_online(a.s, a.n, true), net_set_online(b.s, b.n, true);
-  net_set_stand(b.s, b.n, 12);
+  net_set_stand(b.s, b.n, 12, 999);
   // 1. P1 swaps a seat, P2 (which has the character, nobody of its own on the seat) shows it
   local_swap(a, 1 - 1, 2);   // (seat 12 -> U3)
   CHECK(deliver(a, b, 1000));   // (b stands on 12 ...)
@@ -346,7 +346,7 @@ static void test_net_peers() {
   CHECK(net_remote_stands(a.n, 0, 1002) && !net_remote_stands(a.n, 1, 1002));
   CHECK(!net_remote_stands(a.n, 0, 1001 + kNetPeerMs));   // (a stand is forgotten without messages)
   // b's player leaves seat 12: P1's swap goes through now
-  net_set_stand(b.s, b.n, 0);
+  net_set_stand(b.s, b.n, 0, 1099);
   CHECK(deliver(b, a, 1100) && !net_remote_stands(a.n, 0, 1101));
   local_swap(a, 0, 3);   // (seat 12 -> U4)
   CHECK(a.n.ver[0].seq == 3 && a.n.ver[0].nonce == 100);
@@ -367,9 +367,9 @@ static void test_net_peers() {
   CHECK(c.last.find("the seat's row here keeps " + std::string(U1)) != std::string::npos);
   CHECK(net_fallback(c.s, c.n, 0) && !net_fallback(c.s, c.n, 1) && kFallbackId == 16);
   CHECK(!net_fallback(c.s, c.n, -1) && !net_fallback(c.s, c.n, kSeats));
-  net_set_stand(c.s, c.n, 12);
+  net_set_stand(c.s, c.n, 12, 3301);
   CHECK(!net_fallback(c.s, c.n, 0));   // (this PC's own player on the seat: never a fallback; it answers instead)
-  net_set_stand(c.s, c.n, 0);
+  net_set_stand(c.s, c.n, 0, 3301);
   c.n.ver[0] = a.n.ver[0];   // (back to the room's version: the answer above claimed the seat for c)
   CHECK(net_fallback(c.s, c.n, 0));
   net_set_online(c.s, c.n, false);
@@ -418,13 +418,13 @@ static void test_net_peers() {
   CHECK(deliver(h2, g2, 30) && g2.s.holder[0] == 2);
   g2.s.holder[0] = 3;     // (g2's player swaps to U4 and confirms it, between two ticks: the claim below is the tick's)
   g2.n.ver[0] = h2.n.ver[0];
-  net_set_stand(g2.s, g2.n, 12);
+  net_set_stand(g2.s, g2.n, 12, 30);
   CHECK(g2.n.ver[0].seq == 2 && g2.n.ver[0].nonce == 600 && !memcmp(g2.n.ver[0].hash, g2.s.ch[3].hash, 8));
   CHECK(deliver(g2, h2, 31) && h2.s.holder[0] == 3);
-  net_set_stand(g2.s, g2.n, 12);   // (again: nothing more to answer)
+  net_set_stand(g2.s, g2.n, 12, 31);   // (again: nothing more to answer)
   CHECK(g2.n.ver[0].seq == 2);
   // going off line forgets the room: versions and stands
-  net_set_stand(f.s, f.n, 13);
+  net_set_stand(f.s, f.n, 13, 40);
   net_set_online(f.s, f.n, false);
   CHECK(!f.n.ver[0].seq && !f.n.online && !net_due(f.n, 100000));
 }
@@ -462,6 +462,86 @@ static void test_net_apply_order() {
   CHECK(net_apply(d.s, d.n, [&](int si, int k) { d.s.holder[si] = k; return true; }, quiet) == 2);
 }
 
+// review MAJOR 2 (B-proxy-roster-seat-pingpong): two PCs whose players both stand on seat 12, with different holders
+// there, must not answer each other (before the fix: one claim per round trip until seq saturated at 0xFFFF)
+static void test_net_two_authorities() {
+  auto quiet_rounds = [](Peer& a, Peer& b, uint64_t& t, int rounds) {
+    for (int i = 0; i < rounds; i++) {
+      if (!deliver(a, b, t++)) return false;
+      net_set_stand(b.s, b.n, 12, t++);   // (the 500 ms stand read in between)
+      if (!deliver(b, a, t++)) return false;
+      net_set_stand(a.s, a.n, 12, t++);
+    }
+    return true;
+  };
+  // 1. the review's trace: A swapped seat 12 to U3 earlier, B has the seat line's U1
+  {
+    Peer a, b, c;
+    CHECK(make_peer(a, base(), 100) && make_peer(b, base(), 200) && make_peer(c, base(), 300));
+    a.s.holder[0] = 2;
+    net_set_online(a.s, a.n, true), net_set_online(b.s, b.n, true), net_set_online(c.s, c.n, true);
+    net_set_stand(a.s, a.n, 12, 1), net_set_stand(b.s, b.n, 12, 1);
+    CHECK(a.n.ver[0].seq == 1 && b.n.ver[0].seq == 0);   // (going online: only A has a swap of its own to claim)
+    uint64_t t = 10;
+    CHECK(quiet_rounds(a, b, t, 50));
+    CHECK(a.n.ver[0].seq == 1 && b.n.ver[0].seq == 1 && b.n.ver[0].nonce == 100);   // (one exchange, no answers)
+    CHECK(a.s.holder[0] == 2 && b.s.holder[0] == 0);   // (each keeps its own player's character)
+    CHECK(!net_fallback(a.s, a.n, 0) && !net_fallback(b.s, b.n, 0));
+    CHECK(b.last.find("another player in the room is on it too") != std::string::npos);
+    int said = b.said;
+    CHECK(quiet_rounds(a, b, t, 5) && b.said == said);   // (said once per version: no log line per message)
+    CHECK(deliver(a, c, t++) && c.s.holder[0] == 2);    // (a third PC shows the room's record)
+    // B's player leaves the seat: A has nothing to answer (the room's record is A's own)
+    net_set_stand(b.s, b.n, 0, t++);
+    CHECK(deliver(b, a, t++));
+    net_set_stand(a.s, a.n, 12, t++);
+    CHECK(a.n.ver[0].seq == 1);
+  }
+  // 2. both swapped before going online (U3 on A, U4 on B): both claim seq 1, the larger nonce stands for the room
+  {
+    Peer a, b, c;
+    CHECK(make_peer(a, base(), 100) && make_peer(b, base(), 200) && make_peer(c, base(), 300));
+    a.s.holder[0] = 2, b.s.holder[0] = 3;
+    net_set_online(a.s, a.n, true), net_set_online(b.s, b.n, true), net_set_online(c.s, c.n, true);
+    net_set_stand(a.s, a.n, 12, 1), net_set_stand(b.s, b.n, 12, 1);
+    uint64_t t = 10;
+    CHECK(quiet_rounds(a, b, t, 50));
+    CHECK(a.n.ver[0].seq == 1 && a.n.ver[0].nonce == 200 && b.n.ver[0].seq == 1 && b.n.ver[0].nonce == 200);
+    CHECK(a.s.holder[0] == 2 && b.s.holder[0] == 3);
+    CHECK(deliver(a, c, t++) && c.s.holder[0] == 3 && deliver(b, c, t++) && c.s.holder[0] == 3);   // (same on both)
+    // a third PC's relay of the room's state (it doesn't stand) brings no answer either while both stand
+    CHECK(deliver(c, a, t++) && deliver(c, b, t++) && a.n.ver[0].seq == 1 && b.n.ver[0].seq == 1);
+    // a message from a third PC that doesn't stand, with a newer version, while both stand: no answer from either
+    Peer d;
+    CHECK(make_peer(d, base(), 400));
+    net_set_online(d.s, d.n, true);
+    d.n.ver[0] = c.n.ver[0];
+    local_swap(d, 0, 0);   // (d: seat 12 back to U1, seq 2; its swap button would refuse, a stale stand could let it)
+    CHECK(deliver(d, a, t++) && deliver(d, b, t++));
+    CHECK(a.n.ver[0].seq == 2 && b.n.ver[0].seq == 2 && !a.n.dirty && !b.n.dirty);
+    CHECK(a.s.holder[0] == 2 && b.s.holder[0] == 3);
+    // B's player leaves the seat: now A is the seat's only authority and answers once (seq 3, its holder)
+    net_set_stand(b.s, b.n, 0, t++);
+    CHECK(deliver(b, a, t++));
+    net_set_stand(a.s, a.n, 12, t++);
+    CHECK(a.n.ver[0].seq == 3 && a.n.ver[0].nonce == 100 && !memcmp(a.n.ver[0].hash, a.s.ch[2].hash, 8));
+    CHECK(deliver(a, b, t++) && b.s.holder[0] == 2 && deliver(a, c, t++) && c.s.holder[0] == 2);
+    net_set_stand(a.s, a.n, 12, t++);
+    CHECK(a.n.ver[0].seq == 3);   // (nothing more to answer)
+    // a peer's stand is forgotten without messages: then the authority answers again
+    Peer e, f;
+    CHECK(make_peer(e, base(), 500) && make_peer(f, base(), 600));
+    e.s.holder[0] = 2, f.s.holder[0] = 3;
+    net_set_online(e.s, e.n, true), net_set_online(f.s, f.n, true);
+    net_set_stand(e.s, e.n, 12, 1), net_set_stand(f.s, f.n, 12, 1);
+    CHECK(deliver(f, e, 100));   // (f's (1, 600, U4) is newer: e takes it, no answer)
+    net_set_stand(e.s, e.n, 12, 101);
+    CHECK(e.n.ver[0].nonce == 600);
+    net_set_stand(e.s, e.n, 12, 100 + kNetPeerMs);
+    CHECK(e.n.ver[0].seq == 2 && e.n.ver[0].nonce == 500);
+  }
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   test_parse();
@@ -474,6 +554,7 @@ int main() {
   test_net_wire();
   test_net_peers();
   test_net_apply_order();
+  test_net_two_authorities();
   std::printf("%d checks, %d failed\n", g_n, g_fail);
   return g_fail ? 1 : 0;
 }

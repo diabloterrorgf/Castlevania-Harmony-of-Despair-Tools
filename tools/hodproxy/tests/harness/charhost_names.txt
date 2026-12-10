@@ -1,0 +1,4 @@
+# features.h definitions test_charhost.cpp runs on its fake guest space (extract_features.py; build_charhost.cmd)
+# attack_speed's "attacking" test (B-proxy-attack-speed-state53): the template's action state 53 counts
+behaviour_tmpl_quiet
+behaviour_attacking

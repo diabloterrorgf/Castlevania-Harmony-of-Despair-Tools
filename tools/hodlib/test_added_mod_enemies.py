@@ -86,7 +86,12 @@ def run(tmp):
     except ValueError as e:
         check("has no enemy" in str(e), "an enemy the added mod does not have is refused")
     # new clones of levels avoid the kit's slot
-    free = {enemylib.free_slot(tmp) for _ in range(60)}
+    used = enemylib.used_slots   # (this PC's own enemy library left out: a full one has no free slot to pick)
+    enemylib.used_slots = lambda market=None: set()
+    try:
+        free = {enemylib.free_slot(tmp) for _ in range(60)}
+    finally:
+        enemylib.used_slots = used
     check(0x86000000 not in free and free, "free_slot never picks an added kit's slot")
     # the packed chapter: format 11 and the need by UUID
     hdr = os.path.join(tmp, "x.header")

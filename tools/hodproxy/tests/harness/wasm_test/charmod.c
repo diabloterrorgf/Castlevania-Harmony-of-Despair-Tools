@@ -93,6 +93,7 @@ IMP("grounded") int hod_grounded(int p);
 IMP("native_off") int hod_native_off(int p, const char* group, int len, int off);
 IMP("motion_map") int hod_motion_map(int p, const int* ents, int n);
 IMP("mute_native_voice") int hod_mute_native_voice(int p, int on);
+IMP("reset_attack") int hod_reset_attack(int p);
 static char g_name[8];
 EXP("p_set") int p_set(void) { return hod_set(g_pl, "velocity.x", 10, 150.0); }
 EXP("p_get") int p_get(void) { return (int)hod_get_num(g_pl, "velocity.x", 10); }
@@ -115,6 +116,8 @@ EXP("p_mmap_bad") int p_mmap_bad(void) {   // (traps: anim over 65535)
   return hod_motion_map(g_pl, e, 1);
 }
 EXP("p_mute") int p_mute(void) { return hod_mute_native_voice(g_pl, 1); }
+EXP("p_reset_attack") int p_reset_attack(void) { return hod_reset_attack(g_pl); }   // (v0.61)
+EXP("p_reset_attack0") int p_reset_attack0(void) { return hod_reset_attack(0); }   // (traps: no player)
 
 // Lua/WASM parity stage 4: the character events (no player/character filter: the mod's own character's players)
 static int ev_cs_n, ev_cs_p, ev_se_n, ev_se_s = -99, ev_sx_n, ev_sx_s = -99, ev_land_n, ev_dsp_n, ev_dsp_s = -99,

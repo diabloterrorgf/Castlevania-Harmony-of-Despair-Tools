@@ -93,6 +93,17 @@
    "event": "update",
    "expect": {
     "log": [
+     "PASS beam budget and NaN ("
+    ],
+    "no_log": [
+     "FAIL"
+    ]
+   }
+  },
+  {
+   "event": "update",
+   "expect": {
+    "log": [
      "PASS sort ("
     ],
     "no_log": [

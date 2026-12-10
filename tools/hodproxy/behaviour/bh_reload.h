@@ -282,7 +282,7 @@ static ReloadResult reload_mod(LoadedMod* lm, bool now, int engine_api, char* wh
   md.nbanks = 0;
   md.rec_args_said = false;
   md.logged = 0, md.log_capped = false;   // (fresh log caps for the new scripts and the engine's lines about them:
-  md.engine_logged = 0, md.engine_capped = false;   //  the reload answers must reach the Mod Loader)
+  md.engine_logged = 0, md.engine_capped = false, md.must_logged = 0;   //  the reload answers must reach the Mod Loader)
   md.limits_said.store(0);
   md.draw_owner = -1;
   memset(md.dd_frame, 0, sizeof md.dd_frame);

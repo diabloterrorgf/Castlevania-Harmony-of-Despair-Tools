@@ -418,7 +418,8 @@ class Mods:
                 res = {"status": "incompatible", "build": res.get("build"), "plan": None,
                        "reason": "it adds or changes game files (served by the HoD proxy), which only the proxy's "
                                  "file redirects can serve (not in this tools' proxy yet)"}
-            if res["status"] != "incompatible" and p.m["overlays"] and not self.redirects_ready():   # (the game's own
+            if res["status"] != "incompatible" and (p.m["overlays"] or ((p.m.get("behaviour") or {}).get("assets") or {})
+                                                    .get("textures")) and not self.redirects_ready():   # (the game's own
                 # files are never changed: every mod's version of a game file is handed to the game by the HoD proxy)
                 res = {"status": "incompatible", "build": res.get("build"), "plan": None,
                        "reason": "it changes game files, which only the HoD proxy's file redirects hand the game (the "
@@ -531,7 +532,7 @@ class Mods:
                         # (works only in a game the Mod Loader's Start or the editor's Play starts: every mod that
                         # changes anything, plain file-replacing ones too, whose files the HoD proxy hands the game)
                         "needs_start": bool(res.get("plan")),
-                        # (a behaviour mod whose scripts name hod.grant_item: said before it goes on, saves backed up)
+                        # (a behaviour mod whose scripts name hod.modify_item: said before it goes on, saves backed up)
                         "grants_items": grants,
                         "backup": sorted(set(p.m["backup"]) | ({"saves"} if grants else set())),
                         "warning": p.m["warning"],
@@ -548,6 +549,9 @@ class Mods:
                         # H7; and the last start's fallback to the bare host, CH-2)
                         "hosts": self.hosts_for_page(p, res, cfg.get("exe"), packages),
                         "fallback": self.fallback_note(cfg.get("exe"), p.id),
+                        # (the last start's CPU time guard stops and why it was turned off, if it was: Gunner
+                        # feedback 2026-12-06)
+                        "stops": self.stops_note(cfg.get("exe"), p.id),
                         "resources": res_st and {"ready": res_st["ready"], "sources": res_st["sources"], "size": res_st["size"],
                                                  "job": self.jobs.view(p.id)},
                         "changes": self.describe(p, res.get("plan")), "patch": p, "check": res})
@@ -1219,6 +1223,12 @@ class Mods:
     # (in a HoD proxy build that reads roster.txt and swaps benched characters in on the character-select screen:
     # docs/research/CHARACTER_ROSTER_DESIGN.md §7. Without it, a character mod with no seat is incompatible)
     ROSTER_MARK = b"hodroster 1"
+    # (in a HoD proxy build with the "chapters" feature, chapters.h: the records of chapters 33-99 kept beside the save,
+    # docs/research/DLC_99_AND_HODPATCH.md §11. Without it no chapter above 32 is installed or started)
+    CHAPTERS_MARK = b"hodchapters 1"
+    # (in a HoD proxy build with "stage-list-99", stagelist.h: Select a Chapter holds 99 entries, not 32,
+    # docs/research/DLC_99_AND_HODPATCH.md §7.2. Without it the chapter list stays at 32 stages)
+    STAGELIST_MARK = b"hodstagelist99 1"
 
     @classmethod
     def _proxy_marks(cls):
@@ -1237,7 +1247,7 @@ class Mods:
                 return set()
             cls._ready_val = {m for m in (cls.REDIRECT_MARK, cls.NEW_FOLDERS_MARK, modstores.PROXY_MARK,
                                           modstores.PROXY_MARK2, modstores.PROXY_MARK3,
-                                          cls.ROSTER_MARK) if m in b}
+                                          cls.ROSTER_MARK, cls.CHAPTERS_MARK, cls.STAGELIST_MARK) if m in b}
             cls._ready_key = key
         return cls._ready_val
 
@@ -1251,6 +1261,16 @@ class Mods:
     def roster_ready(cls):
         """Whether the tools' HoD proxy has the character roster (ROSTER_MARK): benched characters, roster.txt."""
         return cls.ROSTER_MARK in cls._proxy_marks()
+
+    @classmethod
+    def chapters_ready(cls):
+        """Whether the tools' HoD proxy has the chapters feature (CHAPTERS_MARK): chapters 33-99 in single player."""
+        return cls.CHAPTERS_MARK in cls._proxy_marks()
+
+    @classmethod
+    def stagelist_ready(cls):
+        """Whether the tools' HoD proxy has "stage-list-99" (STAGELIST_MARK): Select a Chapter holds 99 entries."""
+        return cls.STAGELIST_MARK in cls._proxy_marks()
 
     @classmethod
     def redirects_new_folders(cls):
@@ -1468,7 +1488,8 @@ class Mods:
         return act
 
     DEBUG_ART_FILES = ("data/opd/skill/dbg/p_dbg00.opd", "data/opd/skill/dbg/f_dbg00.csr",
-                       "data/opd/skill/dbg/c_dbg00.col")   # (debug_font_art.py's outputs in its folder)
+                       "data/opd/skill/dbg/c_dbg00.col", "data/opd/skill/dbg/p_dbg01.opd",
+                       "data/opd/skill/dbg/f_dbg01.csr", "data/opd/skill/dbg/c_dbg01.col")   # (debug_font_art.py's outputs)
 
     def add_debug_art(self, act, stack):
         """The debug-font art (hodlib/debug_font_art.py) among the start's files when a script mod that is on has its
@@ -1577,6 +1598,39 @@ class Mods:
         {"why": what the line added after it, or ""}, or None."""
         return cls._proxy_log(exe)[2].get(mod_id) if exe else None
 
+    # A behaviour mod's CPU time guard stop (proxy bh_lua.h): "<mod>: handler stopped by the CPU time guard (n of 3
+    # within 10 s)", from proxies after 0.8.1 followed by ": <handler>[ #n], script CPU ..."; and its fail-closed line
+    # "<mod>: turned off for the rest of this start: <why>"
+    STOP_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,39}): handler stopped by the CPU time guard \((\d+) of \d+ within 10 s\)"
+                         r"(?:: ([A-Za-z0-9_:.-]+(?: #\d+)?))?")
+    OFF_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,39}): turned off for the rest of this start: (.*?)\s*$")
+
+    @classmethod
+    def parse_stops(cls, lines):
+        """{mod id: {"count": time stops, "last": the last stopped handler's label or "", "off": why the mod was turned
+        off or None}} from hodproxy.log lines; only mods with a stop or a fail-closed line."""
+        out = {}
+        for ln in lines:
+            m = cls.STOP_RE.match(ln)
+            if m:
+                d = out.setdefault(m.group(1), {"count": 0, "last": "", "off": None})
+                d["count"] += 1
+                d["last"] = m.group(3) or d["last"]
+                continue
+            m = cls.OFF_RE.match(ln)
+            if m and m.group(1) in out or m and "CPU time guard" in m.group(2):
+                d = out.setdefault(m.group(1), {"count": 0, "last": "", "off": None})
+                d["off"] = d["off"] or m.group(2)
+        return out
+
+    @classmethod
+    def stops_note(cls, exe, mod_id):
+        """Behaviour mod `mod_id`'s CPU time guard stops at the game's last start (parse_stops), or None."""
+        if not exe:
+            return None
+        cls._proxy_log(exe)
+        return (getattr(cls, "_pstops", None) or {}).get(mod_id)
+
     @classmethod
     def parse_fallback(cls, lines):
         """{mod id: {"why"}} of hodproxy.log's fallback lines (FALLBACK_RE): the first line of each mod."""
@@ -1605,6 +1659,7 @@ class Mods:
             try:   # (a log from before these tools' proxy was made is an older proxy's: 0.5.0's said "off" for
                 #     what 0.5.1's runs; the next start writes a new one)
                 if st.st_mtime_ns < os.stat(enemyproxy.PROXY).st_mtime_ns:
+                    cls._pstops = {}
                     return {}, {}, {}
             except OSError:
                 pass
@@ -1615,6 +1670,7 @@ class Mods:
             with open(log, encoding="utf-8", errors="replace") as f:
                 lines = f.read(1 << 20).splitlines()
         except (OSError, TypeError, ValueError):
+            cls._pstops = {}
             return {}, {}, {}
         out = {}
         for ln in lines:
@@ -1635,6 +1691,7 @@ class Mods:
                 out[fid].append(note)
         budget = cls.parse_budget(lines)
         fallback = cls.parse_fallback(lines)
+        cls._pstops = cls.parse_stops(lines)
         cls._pnote = (key, out, budget, fallback)
         return out, budget, fallback
 
@@ -1695,6 +1752,7 @@ class Mods:
             ({"kinds3"} if kinds.PROXY_MARK3 in b else set()) | \
             ({"kinds4"} if kinds.PROXY_MARK4 in b else set()) | \
             ({"gates"} if kinds.GATES_MARK in b else set()) | \
+            ({"boss"} if kinds.BOSS_MARK in b else set()) | \
             ({"labels"} if kinds.LABELS_MARK in b else set()) | \
             ({"fields"} if behaviourmod.FIELDS_MARK in b else set()) | \
             ({"motions"} if behaviourmod.MOTIONS_MARK in b else set())   # (engine kinds: it reads HOD_FEATURE_DATA\kinds\;
@@ -1858,6 +1916,7 @@ class Mods:
             plan = (m.get("check") or {}).get("plan") or {}
             b, got = dict(m["patch"].m["behaviour"], built=built(m, plan)), plan.get("behaviour")
             return dict(b, rows=got["rows"], items_data=got["items"], characters_data=got.get("characters"),
+                        textures_data=got.get("textures"),   # (assets.textures: the sprite's frames, v0.52)
                         item_rows=got.get("item_rows") or [],   # (item_rows: spec v0.27 "item" lines)
                         motion_lines=got.get("motions") or []) if got else b   # (base-module motions)
         clash = behaviourmod.row_clashes([(m["id"], block(m)["rows"]) for m in mods])
@@ -2048,6 +2107,12 @@ class Mods:
                 sess.stage_limits = stagetime.limits_from_content(self._packages(cfg) if self._packages else None)
             except Exception:  # noqa: BLE001  (no content folder: no chapter asks for one)
                 sess.stage_limits = {}
+            if not sess.stage_limits:   # (no chapter has its own limit: stage_time needs no loader for this game;
+                for m in act:            # Enhanced Level Editor Features carries it for every start)
+                    plan = m["check"]["plan"]
+                    if plan.get("stage_time") and not (plan.get("modules") or plan.get("early_lib")
+                                                       or plan.get("survival_arena")):
+                        sess._set(m["id"], needs_loader=False)
         return sess
 
     def status(self):

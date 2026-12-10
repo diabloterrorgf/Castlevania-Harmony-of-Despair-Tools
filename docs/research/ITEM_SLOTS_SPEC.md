@@ -203,7 +203,8 @@ names items by UUID only.
 - **Behaviour mods:** rows resolve to `(cast kind, index, native)` (then `row_clashes`); a block with
   `"items": {"<local name>": ref}` gets a data file `items` (`{"<name>": {"kind": "glyph", "type": 9, "index": 8,
   "id": 2069, "cast": 6, "uuid": "b13f8b09-..."}}`: `uuid` the item's) and its `data items` line; a mod may not carry
-  its own data file named `items`. The local names are the script's own variable names, not identities.
+  its own data file named `items`. The local names are the script's own variable names, not identities. An `items` entry may also be one of the game's
+  own items, `{"official": <index>, "kind": "<kind>"}` (BEHAVIOUR_API_SPEC.md v0.41 addendum: `uuid` null).
 
 ## 9. Pins (compatible / potential)
 
@@ -354,7 +355,7 @@ bank): the step's overlay records mark them not new.
   registry written at start, `hub_settings` from `plan["settings"]`, behaviour rows/data from the plan.
 - `tools/make_hodmods.py`: the glyphs mod's next version (item_slots block, chests and settings by reference; no table,
   text or `first`).
-- `tools/hodproxy/behaviour/proof/*`: read `hod.data("items")`; `work/behaviour_dev/bh_proof.py` writes their
+- `tools/hodproxy/behaviour/proof/*`: read `hod.data("items")`; `tools/hodproxy/tests/harness/bh_proof.py` writes their
   `items.json` from the glyphs mod's start.
 - Tests: `tools/modloader/test_itemslots.py`; the existing suites kept passing.
 - S8 (2026-11-30): `itemslots.FIXED`/`FIXED_IDS`/`RESERVED` (Nathan's cards), the `martial` kind (`base_only`,

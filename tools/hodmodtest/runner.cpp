@@ -77,7 +77,7 @@ static double fnum(const char* n, double def) {
 static void fset(const std::string& n, double v, int ty) { g_f[n] = {v, ty}; }
 static void fields_reset() {
   g_f.clear();
-  fset("hp", 100, 0), fset("hp_max", 100, 0), fset("mp", 50, 0), fset("is_local", 1, 1), fset("alive", 1, 1);
+  fset("hp", 100, 0), fset("hp_max", 100, 0), fset("mp", 50, 0), fset("mp_max", 50, 0), fset("is_local", 1, 1), fset("alive", 1, 1);
   fset("index", 0, 2), fset("x", 100, 0), fset("y", 200, 0), fset("feet_x", 100, 0), fset("feet_y", 222, 0);
   fset("facing", 1, 2), fset("scale_x", 1, 0), fset("scale_y", 1, 0), fset("guard", 0, 2), fset("held", 0, 2);
   fset("character", 1, 2), fset("playtime", 0, 2);
@@ -104,8 +104,9 @@ static std::string host_name(int obj, uint32_t off) {
 static const char* const kFnNames[GF_COUNT] = {"recover", "add_mastery", "skill_power", "int_total", "hearts",
                                                "floor_push", "wall_left", "wall_right", "spawn_event", "ceiling_push",
                                                "item_row", "weapon_atk", "has_status", "cure_status", "equip",
-                                               "weapon_base_atk", "drain_hp", "clear_shots", "martial", "grant_item", "hurt_self"};
-// hod.grant_item's fake inventory: a count per item id (0 at each test's start), the game's clamps (0..9) applied at
+                                               "weapon_base_atk", "drain_hp", "clear_shots", "martial", "modify_item", "hurt_self",
+                                               "str_total", "def_total", "lck_total", "con_total", "mnd_total"};
+// hod.modify_item's fake inventory: a count per item id (0 at each test's start), the game's clamps (0..9) applied at
 // the drain; hod.owned reads it (an id, or a type and index the mod declared in its `items` data)
 static std::map<int, int> g_inv;
 static LoadedMod* g_mod;
@@ -138,15 +139,20 @@ static bool mock_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, cons
     case GF_ITEM_ROW: return r3 && (*r3 = 1, true);
     case GF_WEAPON_ATK: case GF_WEAPON_BASE_ATK: return f1_out && (*f1_out = fnum("atk", 50), true);
     case GF_INT_TOTAL: return f1_out && (*f1_out = fnum("int", 20), true);
+    case GF_STR_TOTAL: return f1_out && (*f1_out = fnum("str", 20), true);   // (v0.55 stat getters)
+    case GF_DEF_TOTAL: return f1_out && (*f1_out = fnum("def", 20), true);
+    case GF_LCK_TOTAL: return f1_out && (*f1_out = fnum("lck", 20), true);
+    case GF_CON_TOTAL: return f1_out && (*f1_out = fnum("con", 20), true);   // (v0.60)
+    case GF_MND_TOTAL: return f1_out && (*f1_out = fnum("mnd", 20), true);
     case GF_SKILL_POWER: return f1_out && (*f1_out = fnum("skill_power", 100), true);
     case GF_HAS_STATUS: return r3 && (*r3 = n > 1 ? (uint32_t)fnum(("status." + std::to_string(a[1])).c_str(), 0) : 0, true);
     case GF_EQUIP: return r3 && (*r3 = 1, true);
-    case GF_GRANT_ITEM: {
+    case GF_MODIFY_ITEM: {
       if (n < 4) return false;
       int id = (int)a[2], change = (int32_t)(uint32_t)a[3], have = g_inv[id];
       int now = change > 0 ? (std::min)(9, have + change) : (std::max)(0, have + change);
       g_inv[id] = now;
-      call_note("grant_item %d %+d -> %d", id, now - have, now);
+      call_note("modify_item %d %+d -> %d", id, now - have, now);
       return r3 && (*r3 = now != have, true);
     }
     default: if (r3) *r3 = 0; return true;

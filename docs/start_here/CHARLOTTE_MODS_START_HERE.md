@@ -2,7 +2,7 @@
 
 **Status (2026-12-06, Behaviour API follow-up A):**
 - Both mods are behaviour scripts, no code or memory patches: `charlotte-triple-jump` v7, `charlotte-jump-kick` v6 (scripts in `tools/modloader/builtin/charlotte-*`; design and results: BEHAVIOUR_API_SPEC.md "Base-module motions"; offline test `tools/modloader/test_charlotte_mods.py`).
-- Game-checked 2026-12-05: CM1-CM5 PASS; CM6, a remote Charlotte on a second machine, is still owed.
+- Game-checked 2026-12-05: CM1-CM5 PASS; ~~CM6, a remote Charlotte on a second machine~~ PASS 2026-12-05 (two instances, host and guest kicks; one way also on the Sandbox PC): game-test-results.md, rows "CM6 reverse (Charlotte dive kick, host -> guest)" and "C1 Charlotte CM6".
 - Sections 3-4 below describe the old patches (side-by-side runs from git only; helpers in `charlotte_mods/` work only on an older checkout). History: `CHARLOTTE_MODS_HISTORY.md`.
 
 
@@ -47,15 +47,9 @@ Details of the mechanism (controller bytes, the three writes, version 1's bug, f
 
 ## 5. Open items
 
-- Both mods on together: tried 2026-12-05 (the scripts and the patched v5 + v4 alike): Down + Jump after one or two
-  air jumps kicks.
-- ~~v0.5.1 builds: compatible offline, never tried in the game.~~ Obsolete 2026-12-06: the patched builds are
-  replaced by the v7/v6 scripts.
-- A known edge, also in the base game: if the water flag flips between TryDoubleJump and the enter, the count could
-  reach 3 ("below 2" still refused, landing reset it). Version 5 (2026-11-30, S8) keeps it at 2: the enter's
-  57 bytes now load the count, `cmp al,2; adc al,0`, mask it with ctx.r8's low byte and store it (the page step is
-  `sbb; inc` to make room; `make_hodmods.py` TRIPLE_ENTER_NEW). Obsolete 2026-12-06: the v5 patch no longer ships
-  (the v7 script replaced it); its owed `tj_drive.py` water check went with it.
+- Open: `docs/start_here/TASKS.md` ## charmods; checks: `C-charmods-*` in `docs/research/TEST_STATUS_INDEX.md`;
+  bugs: `B-charmods-*` in `docs/research/proxy_notes/KNOWN_BUGS.md` (to-do migration 2026-12-06; the settled items
+  once listed here are in git history).
 - **Decided 2026-12-06: not done.** The user wants her kick to feel the same as the other characters'. The script only switches on the game's own `TryJumpKick` (Down held + Jump pressed, the same check for everyone), so it already does; a `hold_for` window would make her differ. The old idea, for the record (it changes the feel against v4): the jump kick script could add
   `hod.input.hold_for{player = p, first = "jump", with = "down", window = 2, when = {airborne = true}}` (4d465fd;
   example `examples/script_features/input_tools`) so a pad's Down arriving a read after Jump still kicks (spec §5.4
@@ -68,12 +62,7 @@ Details of the mechanism (controller bytes, the three writes, version 1's bug, f
 - Ask the user before committing, except in a night window the user opens for it.
 - Reviews: three reviewers (medium, high, max), about 5 minutes each, in rounds until two in a row have no major
   findings. Rounds with only minor findings count as clean.
-- Commits in the shared checkout:
-  - Use a private index: set `GIT_INDEX_FILE` to a temp file, then `git read-tree HEAD`.
-  - Stage only your own changes. For files with other sessions' changes too, build HEAD plus your edits with
-    `update-index`.
-  - Do a plain `git commit`, unset `GIT_INDEX_FILE`, then run `git restore --staged -- <the paths committed>`.
-  - Never use `git commit -- <paths>`, `add -A` or `commit -a`. Never push, amend or tag.
+- Commits: `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4). Never push, amend or tag.
 - Line endings: `CHANGELOG.md` is CRLF, the rest LF. Keep each file's endings. Every change goes in `CHANGELOG.md`
   under Unreleased.
 - Wrexxial v0.6.0 only (Dojutsu is dropped).

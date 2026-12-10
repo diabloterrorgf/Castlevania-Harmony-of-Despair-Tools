@@ -756,15 +756,17 @@ def used_slots(market=None):
 def free_slot(market=None):
     """A free guest address, picked at random among the free ones: authors who never met each other then rarely pick
     the same one (two levels whose clones share an address cannot be installed together). The slots the CotM
-    enemies' modules keep for themselves (moduleclone.RESERVED_SLOTS) are never picked."""
-    from .enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE
+    enemies' modules keep for themselves (moduleclone.RESERVED_SLOTS) are never picked. Slots 0-31 come first while
+    one is free (a clone there also loads with a proxy older than the 64 slots); then slots 32-63."""
+    from .enemyclone import SLOTS, SLOT_RUNS, SLOT_COUNT
     from .moduleclone import RESERVED_SLOTS
     used = set(used_slots(market)) | set(RESERVED_SLOTS) | customenemies.kit_slots()   # (and the game mods' enemy kits')
-    free = [b for b in range(SLOT_FIRST, SLOT_LAST + 1, SLOT_SIZE) if b not in used]
-    if not free:
-        raise EnemyLibError("every guest address for cloned enemies is in use (%d): free one first"
-                            % ((SLOT_LAST - SLOT_FIRST) // SLOT_SIZE + 1))
-    return random.SystemRandom().choice(free)
+    first = SLOT_RUNS[0][1]
+    for run in (SLOTS[:first], SLOTS[first:]):
+        free = [b for b in run if b not in used]
+        if free:
+            return random.SystemRandom().choice(free)
+    raise EnemyLibError("every guest address for cloned enemies is in use (%d): free one first" % SLOT_COUNT)
 
 
 def new(base, kind, content_dir, market=None):

@@ -189,6 +189,28 @@ G[#G + 1] = {"2D winding", function()
   b:clear()
 end}
 
+G[#G + 1] = {"beam budget and NaN", function()
+  -- a beam needs room for both its quads: with room for one it draws nothing and spends nothing
+  D.frame{limit = 8}
+  local b = sink()
+  ok(b:quad(0, 0, 0, 0, -1, 1, 0, 1, 0, -1, 1, 1, 1, 1, -1, 0, 1, 0, 1, -1), "one quad fits")
+  local used = D.budget.used
+  ok(b:beam(0, 0, 30, 0, 4, 0xFFFFFFFF, 0) == false, "a beam with room for one quad is cut")
+  ok(D.budget.used == used and b:count() == 1, "the cut beam spent and drew nothing")
+  -- NaN inputs draw nothing and leave the budget numbers whole
+  D.frame{limit = 2000}
+  local nan = 0 / 0
+  b:clear()
+  b:line(0, 0, nan, 5, 4, -1) b:beam(nan, 0, 3, 3, 4, -1, 0) b:ring(0, 0, 5, 9, -1, -1, {a0 = nan, a1 = 3})
+  b:pie(0, 0, 5, nan, 3, -1) b:polyline({0, 0, nan, 4, 8, 8}, 4, -1)
+  ok(b:count() == 0, "NaN shapes draw nothing")
+  ok(D.reserve(nan) == 0 and D.budget.used == D.budget.used and D.budget.cut == D.budget.cut, "reserve(NaN) is nothing")
+  D.frame{limit = nan}
+  ok(D.budget.limit == 2000, "a NaN limit is ignored")
+  b:clear()
+  D.frame(FREE) D.budget.detail, D.budget.cut = 1, 0   -- (leave the budget as the other groups expect it)
+end}
+
 -- -------------------------------------------------------------------------------------------- sort order
 G[#G + 1] = {"sort", function()
   D.frame(FREE)
@@ -469,6 +491,31 @@ G[#G + 1] = {"engine", function(p)
     ok(type(pts) == "table", "history points")
     ok(D.afterimages(p, {count = 3}) >= 0, "afterimages")
   end
+  -- 0xAARRGGBB colours reach hod.draw as tint 0xRRGGBB (the engine refuses more: an error that turns the mod off),
+  -- the alpha as opacity; a plain 0xRRGGBB (alpha 0) stays opaque. hod.draw is wrapped to read the args the real
+  -- one gets; hod.body_history is stood in for so the afterimages are drawn offline.
+  local real_draw, real_hist, seen = hod.draw, hod.body_history, {}
+  hod.draw = function(s, f, x, y, a) seen[#seen + 1] = {tint = a and a.tint, opacity = a and a.opacity} return real_draw(s, f, x, y, a) end
+  hod.body_history = function() return 0, 0, 0, 1 end
+  local okt, err = pcall(function()
+    seen = {}
+    ok(D.text(ART, "A", 10, 10, {color = 0x80FFFF00}) == 1, "ARGB text draws a glyph")
+    ok(seen[1] and seen[1].tint == 0xFFFF00, "ARGB text: tint 0xFFFF00")
+    near(seen[1] and seen[1].opacity, 0x80 / 255, 1e-9, "ARGB text: the alpha as opacity")
+    seen = {}
+    D.text(ART, "A", 10, 10, {color = 0xFF0000})
+    ok(seen[1] and seen[1].tint == 0xFF0000 and seen[1].opacity == nil, "plain RGB text: opaque (no opacity)")
+    seen = {}
+    D.text(ART, "A", 10, 10, {color = D.rgb(0x00FF00, 0.5), opacity = 0.5})
+    near(seen[1] and seen[1].opacity, 0.5 * 0x80 / 255, 1e-9, "ARGB text: alpha times opacity")
+    seen = {}
+    ok(D.afterimages(p, {count = 2, sprite = ART, tint = 0x80FF0000}) == 2, "ARGB afterimages draw")
+    ok(#seen == 2 and seen[1].tint == 0xFF0000 and seen[2].tint == 0xFF0000, "ARGB afterimages: tint 0xFF0000")
+    near(seen[2] and seen[2].opacity, 0.6 * 0x80 / 255, 1e-9, "ARGB afterimages: the newest's opacity")
+    near(seen[1] and seen[1].opacity, 0.15 * 0x80 / 255, 1e-9, "ARGB afterimages: the oldest's fade")
+  end)
+  hod.draw, hod.body_history = real_draw, real_hist
+  ok(okt, "ARGB colours: " .. tostring(err))
 end}
 
 -- -------------------------------------------------------------------------------------------- the cost of a spell's frame

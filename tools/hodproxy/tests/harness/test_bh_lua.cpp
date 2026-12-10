@@ -182,6 +182,50 @@ static void test_time() {
   rm(t);
 }
 
+// hod.last_stop / hod.clear_stop (spec v0.49): the record of the latest survivable time stop
+static void test_last_stop() {
+  g_log.clear();
+  T* t = mk("laststop", "function spin() while true do end end\n"
+                        "function none() return last_stop() == nil and 1 or 0 end\n"
+                        "function rd() local s = last_stop(); return string.format('%s|%s|%s|%d|%d|%s|%s', s.why, s.handler,"
+                        " tostring(s.nth), s.count, s.recent, tostring(s.cpu_ms >= 0), tostring(s.ago >= 0)) end\n"
+                        "function clr() return clear_stop() and 1 or 0 end\n"
+                        "function inner() return nest(function() while true do end end) end");
+  lua_register(t->lm->L, "last_stop", lm_api_last_stop);
+  lua_register(t->lm->L, "clear_stop", lm_api_clear_stop);
+  lua_register(t->lm->L, "nest", t_nest);
+  CHECK(run(t, "none") == ENTRY_OK && top_int(t) == 1, "no stop yet: nil");
+  CHECK(run(t, "clr") == ENTRY_OK && top_int(t) == 0, "clear_stop with nothing: false");
+  CHECK(run(t, "spin", 1000000000000LL, 20) == ENTRY_STOP_TIME, "a survivable stop");
+  CHECK(run(t, "rd") == ENTRY_OK && top_str(t) == "time|spin|nil|1|1|true|true", "the record: why, handler, count, recent");
+  CHECK(logged("laststop: handler stopped by the CPU time guard (1 of 3 within 10 s): spin, script CPU ") &&
+            logged(", game sound calls 0 (0.0 ms, not counted)"),
+        "the stop line names the entry, its CPU and the sound calls (Gunner feedback)");
+  CHECK(run(t, "rd") == ENTRY_OK && top_str(t) == "time|spin|nil|1|1|true|true", "kept until cleared (read twice)");
+  CHECK(run(t, "clr") == ENTRY_OK && top_int(t) == 1, "clear_stop: true");
+  CHECK(run(t, "none") == ENTRY_OK && top_int(t) == 1, "nil after clear");
+  CHECK(run(t, "inner", 1000000000000LL, 20) == ENTRY_STOP_TIME, "a nested stop carries up");
+  CHECK(run(t, "rd") == ENTRY_OK && top_str(t) == "time|inner|nil|1|2|true|true", "a nested stop: the outer entry, counted once");
+  CHECK(!t->mod.off, "two stops: still on");
+  rm(t);
+  // a hod.on-style handler's number among its event's handlers (the stat row's rank)
+  t = mk("laststop2", "function spin() while true do end end\n"
+                      "function rd() local s = last_stop(); return s.handler .. '#' .. tostring(s.nth) end");
+  lua_register(t->lm->L, "last_stop", lm_api_last_stop);
+  t->lm->nhandlers = 3;
+  t->lm->handlers[0].event = 5;
+  t->lm->handlers[1].event = 7;
+  t->lm->handlers[2].event = 5;
+  t->lm->call_handler = 2;
+  CHECK(run(t, "spin", 1000000000000LL, 20) == ENTRY_STOP_TIME, "a handler's stop");
+  t->lm->call_handler = -1;
+  t->lm->nhandlers = 0;
+  CHECK(run(t, "rd") == ENTRY_OK && top_str(t) == std::string(kEventNames[5]) + "#2", "handler: the event and its number");
+  CHECK(logged((std::string("within 10 s): ") + kEventNames[5] + " #2, script CPU").c_str()),
+        "the stop line: the handler's event and number");
+  rm(t);
+}
+
 static void test_nested() {
   g_log.clear();
   T* t = mk("nest", "function f() return nest(function() return 5 end) end\n"
@@ -417,6 +461,7 @@ int main() {
   test_memory();
   test_reserve();
   test_time();
+  test_last_stop();
   test_nested();
   test_unprotected();
   test_libs();

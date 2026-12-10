@@ -120,7 +120,7 @@ code in the clone.
   cues.
 - **Stats and rules:** `hod.modifier`, `hod.damage_rule`, `hod.attack_rule`, `hod.buff`.
 - **Items:** starting equipment and permission bits come from the def-clone (S3). Card or spell kinds are the mod's
-  items (item slots). `hod.grant_item` takes only declared items.
+  items (item slots). `hod.modify_item` takes only declared items.
 - **Menus:** `menu`, `menu_value`, `menu_slot_icon`, `item_text` (status page, footer, martial-art page).
 - **Progress:** the mod's store (v0.22), per profile.
 
@@ -367,7 +367,7 @@ code (`recomps/wrexxial/HarmonyRecomp/generated/dllsimon/`, `dllsoma/`, `default
 | **R5** movement fields | Where walk speed, jump velocity, gravity and air-jump count are read, and whether writing them per player is safe (Nathan's speed scope: stats+388/+392 around 836DC9A0 and 836D7C50) | Readers of those fields in the template; the movement object +0x150/+0x158 |
 | **R6** boxes | Whether the body hurtbox and weapon hit clips come from the art's frames (so new art brings its own boxes) | Nathan's WeaponClip (823D31C8, 823D4098) and the collision-shape research (`COLLISION_SHAPES.md`) |
 | **R7** hurt reaction | Where the hurt reaction (knockback, stagger, launch) is chosen and the state it sets, for `hurt_react` | The incoming-damage path into the player (hub kIncomingDamage, `ONLINE_SYNC` PADM) and the template's hurt states |
-| **R8** remote copies | Whether a remote player's module runs its update (with what input) or only applies PAMA records, so which script handlers run on replays | `82440108` and `sub_824626F0` (PAMA) into the player; the module update's local test (ctrl+556) |
+| **R8** remote copies | Whether a remote player's module runs its update (with what input) or only applies PAMA records, so which script handlers run on replays | `82440108` and `sub_824626F0` (PAMA) into the player; the module update's local test (ctrl+556). **Answered 2026-12-06 from code** (`charhost/REMOTE_COPY_RE.md`): the per-frame update `824470B8` drains and replays the queued records (`82463A68` → `824626F0`, remote only), then runs `82447D40` and the module update for every player (skipped while +2380 ≥ 2, ride/hold, or +2932 == 1). Remote copies get no buttons (input builder local only; states gate input on ctrl+556 == 1), so `update` runs each frame and `enter`/`exit` run on PAMA's setState (char vt+344); input handlers don't. PAMA owns the state id, its 8-bit arg, facing and position; strikes take HP only where the attacker is local (`8224E700`). Live rate left: `C-online-remote-mirror-rate` |
 
 ## 10. Owed game checks (each needs the user's OK; on a copy, never `game_fresh_v060`)
 

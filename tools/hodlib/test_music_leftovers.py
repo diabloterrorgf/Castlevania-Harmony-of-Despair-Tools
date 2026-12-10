@@ -53,6 +53,38 @@ def main():
 
         xmatracks.ffmpeg_path = lambda: None
         check(musicpack.build_missing_previews() == 0, "no ffmpeg: nothing is built")
+
+        # (converting a new pack leaves the draft lock free: another pack's save goes through, and a title saved to the
+        # half-made pack stays)
+        import threading
+        parse, prev = musicpack.parse_files, musicpack._preview
+        musicpack.parse_files = lambda files, source="": {"tracks": [trk("BGM_U_CONV_1", False)],
+                                                          "banks": {"BGM_U_CONV_1": (b"s", b"w")}, "pictures": {}}
+        seen = {}
+
+        def during(did, cue, xwb):
+            def save():
+                mine = musicpack.load_draft(did)
+                musicpack.save_draft(did, dict(mine, title="Renamed"))
+                musicpack.new_draft("Other")
+                seen["saved"] = True
+            t = threading.Thread(target=save, daemon=True)
+            t.start()
+            t.join(5)
+            seen["free"] = not t.is_alive()
+            return False
+        musicpack._preview = during
+        try:
+            d = musicpack.convert_files({}, "old.zip")
+        finally:
+            musicpack.parse_files, musicpack._preview = parse, prev
+        check(seen.get("free") and seen.get("saved"), "a save does not wait for a new pack's conversion: %r" % seen)
+        check(d["title"] == "Renamed" and [t["cue"] for t in d["tracks"]] == ["BGM_U_CONV_1"],
+              "the converted pack keeps the title saved meanwhile and has its track: %r" % d)
+        musicpack.delete_draft(d["id"])
+        for x in musicpack.list_drafts():
+            if x["title"] == "Other":
+                musicpack.delete_draft(x["id"])
         w = musicpack.load_draft(pid)["warnings"]
         check(len(w) == 1 and "2 tracks" not in w[0] and "BGM_U_CARRY_1, BGM_U_CARRY_3 have no preview" in w[0]
               and "ffmpeg is missing" in w[0] and "Get ffmpeg" in w[0], "the warning says why and names both: %r" % w)

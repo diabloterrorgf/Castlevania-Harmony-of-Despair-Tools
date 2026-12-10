@@ -1,0 +1,146 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-lamulana2-art",
+ "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000006",
+ "version": 1,
+ "title": "Example: art and a sound from La-Mulana 2 (Steam)",
+ "summary": "Example for mod makers: the resources block for the player's own installed La-Mulana 2 (Steam, a Unity 2017.2 game: the player picks LaMulana2.exe; told by its Assembly-CSharp.dll's sha256), a rom-sprite recipe making four of Lumisa's frames (Sprites p1 to p41 of set a2495e0f, in a Sprite Atlas in resources.assets) a HoD sprite (pc-frames, origin bottom-center: her feet), and a rom-sound bank of her voice se05_lumissa (Vorbis, decoded by the player's ffmpeg). Icon: ../lamulana2_icons. Nothing is shipped; the install is only read. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": [
+  "resources",
+  "packages",
+  "pcgame-convert"
+ ],
+ "resources": {
+  "sources": [
+   {
+    "id": "lamulana2",
+    "kind": "pc-game",
+    "label": "La-Mulana 2 (Steam) install",
+    "hint": "Choose LaMulana2.exe in the game's folder.",
+    "accept": [
+     {
+      "id": "steam",
+      "label": "Steam",
+      "game_code": "LAMULANA2-STEAM",
+      "files": {
+       "LaMulana2_Data/Managed/Assembly-CSharp.dll": "1c8bff6aeb07f067e71bd85d8234529d9d63e50b9ebd8153e0affc9d1620e3c5"
+      }
+     }
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "raw/lamulana2/lumisa.frames",
+    "from": "lamulana2",
+    "get": {
+     "path": "LaMulana2_Data/resources.assets/sprites/p/a2495e0f"
+    },
+    "sha256": "581e763d1ee3219e80dd8c6591d14e724ee52fb6e32edabbc08b61b773ca4fc7"
+   },
+   {
+    "name": "raw/lamulana2/se05_lumissa.ogg",
+    "from": "lamulana2",
+    "get": {
+     "path": "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa"
+    },
+    "sha256": "3bc6067318bd5e3388b0175c798bfe4c55156a111667f29fe366cb8ae869e42b"
+   }
+  ],
+  "make": []
+ },
+ "packages": [
+  {
+   "id": "ex-lamulana2-art",
+   "uuid": "5b7e2c90-4d1a-4e6b-8f3c-000000000007",
+   "title": "Example Lumisa art",
+   "built_package": 17,
+   "make": {
+    "data/lamulana2/": {
+     "kind": "rom-sprite",
+     "params": {
+      "rom": "LAMULANA2-STEAM",
+      "sources": {
+       "s": {
+        "format": "pc-frames",
+        "file": "LaMulana2_Data/resources.assets/sprites/p/a2495e0f",
+        "origin": "bottom-center",
+        "palette": "sheet"
+       }
+      },
+      "template": {
+       "opd": "opd/skill/rbc/p_rbc08.opd",
+       "csr": "opd/skill/rbc/f_rbc08.csr",
+       "col": "opd/skill/rbc/c_rbc08.col"
+      },
+      "sprites": [
+       {
+        "opd": "p_lumi.opd",
+        "pages": "f_lumi",
+        "col": "c_lumi.col",
+        "to": "package:data/lamulana2/",
+        "pack": "rows",
+        "palettes": [
+         {
+          "src": "s",
+          "index": 0
+         }
+        ],
+        "frames": [
+         {
+          "src": "s",
+          "frame": 0,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 1,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 3,
+          "palette": 0
+         },
+         {
+          "src": "s",
+          "frame": 4,
+          "palette": 0
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "data/sound/": {
+     "kind": "rom-sound",
+     "params": {
+      "rom": "LAMULANA2-STEAM",
+      "sounds": {
+       "voice": {
+        "format": "pc-wav",
+        "file": "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa",
+        "seconds": 1
+       }
+      },
+      "banks": [
+       {
+        "name": "VX_LUMISA",
+        "to": "package:data/sound/",
+        "cues": [
+         {
+          "name": "VX_LUMISA_01",
+          "sound": "voice"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

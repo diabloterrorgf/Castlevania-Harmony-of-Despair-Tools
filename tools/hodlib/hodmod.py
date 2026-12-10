@@ -165,7 +165,7 @@ import uuid
 import zipfile
 
 from . import aotcache, behaviourmod, charseats, gamepaths, identity, item_icons, itemslots, kinds, modpackage, nathan_dss_data, \
-    opd, recipes, resources, resrecipes, version
+    opd, recipes, resources, resrecipes, texture_art, version
 
 FORMAT, FORMAT_VERSION = "hodmod", 1
 EXT = ".hodmod"
@@ -226,13 +226,13 @@ CAPABILITIES = {
                         "game (built-in mods only)",
     "sotn-convert": "makes the mod's sprites, sounds and data from files taken from your own Symphony of the Night "
                     "disc and your own game files, on your machine (the mod holds none of them)",
-    "ooe-convert": "makes the mod's sprites from files taken from your own Order of Ecclesia ROM (or, where the mod "
+    "ooe-convert": "makes the mod's sprites and item icons from files taken from your own Order of Ecclesia ROM (or, where the mod "
                    "allows it, without them) and your own game files, on your machine (the mod holds none of them)",
     "cotm-convert": "makes the mod's sprites, sounds and data from your own Circle of the Moon ROM and your own game "
                     "files, on your machine (the mod holds none of them)",
-    "dos-convert": "makes the mod's sprites and sounds from files taken from your own Dawn of Sorrow ROM and your own "
+    "dos-convert": "makes the mod's sprites, icons and sounds from files taken from your own Dawn of Sorrow ROM and your own "
                    "game files, on your machine (the mod holds none of them)",
-    "por-convert": "makes the mod's sprites and sounds from files taken from your own Portrait of Ruin ROM and your "
+    "por-convert": "makes the mod's sprites, icons and sounds from files taken from your own Portrait of Ruin ROM and your "
                    "own game files, on your machine (the mod holds none of them)",
     "hodis-convert": "makes the mod's sprites, icons and sounds from your own Harmony of Dissonance ROM and your own "
                      "game files, on your machine (the mod holds none of them)",
@@ -1755,7 +1755,9 @@ def parse_manifest(m, names=(), frozen=None):
         if not SHA_RE.match(ns) or (es if new else not SHA_RE.match(es)):
             raise PatchError("overlay %s: %s" % (oid, "sha256 is 64 hex digits, and a new file has no expect_sha256 (the "
                                                        "game has no copy of it)" if new else
-                                                       "expect_sha256 and sha256 are 64 hex digits"))
+                                                       "expect_sha256 and sha256 are 64 hex digits")
+                             + " (write 64 zeros for now; `hodtools build-hashes <file.hodmod>` then writes the real hashes its "
+                               "recipes make)")
         p["overlays"].append({"id": oid, "file": f, "build": build, "target": tgt, "expect_sha256": es, "sha256": ns,
                               "new": new, "if": _conds(o.get("enabled_if"), "overlay %s enabled_if" % oid)})
         if raw is not None:   # (the params as written: check(slots=) resolves them for each start)
@@ -1854,10 +1856,18 @@ def parse_manifest(m, names=(), frozen=None):
             bh_items = bh.pop("items", None)
             if bh_items is not None and (not isinstance(bh_items, dict) or not 1 <= len(bh_items) <= 64 or
                                          not all(isinstance(k, str) and behaviourmod.ID_RE.match(k) and
-                                                 itemslots.is_ref(v) for k, v in bh_items.items())):
-                raise PatchError("behaviour.items: {local name: {\"item\": ...}} for up to 64 items")
+                                                 (itemslots.is_ref(v) or itemslots.is_official(v))
+                                                 for k, v in bh_items.items())):
+                raise PatchError("behaviour.items: {local name: {\"item\": ...} or {\"official\": index, "
+                                 "\"kind\": ...}} for up to 64 items")
             if bh_items is not None:
-                probe(bh_items, "behaviour.items")
+                for k, v in bh_items.items():
+                    if itemslots.is_official(v):   # (one of the game's own items: nothing to number or resolve)
+                        try:
+                            itemslots.official_info(v, "behaviour.items.%s" % k)
+                        except itemslots.ItemError as e:
+                            raise PatchError(str(e)) from None
+                probe({k: v for k, v in bh_items.items() if itemslots.is_ref(v)}, "behaviour.items")
             if by_item:
                 raw_rows = bh["rows"]
                 bh["rows"] = _item_rows(raw_rows, lambda v, w: probe(v, w), p["id"], p["item_slots"])
@@ -2717,6 +2727,11 @@ def _composing(o):
     return bool(o.get("build")) and not o.get("file") and not o.get("new") and o["build"]["kind"] in COMPOSING_KINDS
 
 
+# A note of an overlay made on another mod's version of its file (check()'s reason then says such a stack is usually
+# fine: Gunner feedback 2026-12-06)
+STACKED_RE = re.compile(r" is made on .+'s version, not on the file it was tested with$")
+
+
 def _composes(stack, o, before, chain):
     """Whether the overlay o, made on what the mods before it (before: their titles) and this mod's own earlier
     overlays on its target left, is as tested by design: its recipe composes (COMPOSING_KINDS), every mod before it
@@ -2817,6 +2832,33 @@ def shadowing_packages(packages_root, o):
         return []
     rel = o["target"].split("/")
     return sorted(d for d in os.listdir(packages_root) if os.path.isfile(os.path.join(packages_root, d, *rel)))
+
+
+def _texture_files(patch, plan, stack, notes):
+    """A behaviour mod's assets.textures (spec v0.52): its PNGs made into one new sprite (texture_art.files,
+    from the mod's files only), added to plan["files"] as new game files (plan["names"] their spelling) -> the "assets"
+    data file's "textures" ({id: {"path", "frame", "w", "h"}}), or None when the block has none. A file the game or a
+    mod above this one already has is refused; the conversion's notes join notes."""
+    tx = ((patch.m.get("behaviour") or {}).get("assets") or {}).get("textures")
+    if not tx:
+        return None
+    try:
+        out, info, tnotes = texture_art.files(patch.id, tx, lambda n: patch.files.get(n))
+    except texture_art.TextureError as e:
+        raise PatchError("behaviour.assets.%s" % e) from None
+    if not stack.game_data and not stack.files:
+        raise PatchError("the game's data folder was not found (the textures' sprite goes there)")
+    for t in sorted(out):
+        before = [stack.titles.get(x, x) for x in stack.by.get(t, [])]
+        if before:
+            raise PatchError("%s adds %s too: only one mod may add a new file (two mods with the same textures' "
+                             "file name)" % (before[-1], t))
+        if t in plan["files"] or stack.original(t) is not None:
+            raise PatchError("the game or this mod already has %s (the textures' file name is taken)" % t)
+        plan["files"][t] = out[t]
+        plan["names"][t] = t   # (the redirect table's key: the full game path, lower case already)
+    notes.extend(tnotes)
+    return info
 
 
 class NeedsResources(Exception):
@@ -3285,6 +3327,14 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
             if bh.get("items") is not None:
                 data = {}
                 for name, ref in bh["items"].items():
+                    if itemslots.is_official(ref):
+                        got = data[name] = itemslots.official_info(ref, "behaviour.items.%s" % name)
+                        kind, i = got["kind"], got["index"]
+                        if i >= itemslots.BASE_COUNT[kind] and dlc_stack.dlc_root and                                 i not in itemslots.disk_tables(dlc_stack.dlc_root)[kind]:   # (never a save entry for
+                            raise PatchError("it gives or takes the official DLC %s %d%s, and that DLC is not "  # an
+                                             "installed" % (kind, i, " (%s)" % ref["name"] if ref.get("name")  # item
+                                                            else ""))                       # the game has no row for)
+                        continue
                     (key, kind), = itemslots.ref_kinds(ref, patch.id, items, "behaviour.items.%s" % name)
                     k = itemslots.KINDS[kind]
                     i = resolve(dict(ref, **{"as": "index"}), "behaviour.items.%s" % name)
@@ -3318,6 +3368,8 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                                          resources, {}, plan["names"], plan["feature_data"], plan["features"],
                                          plan["feature_values"], resolve, plan["behaviour_data"], record,
                                          plan["icon_cells"])
+        if plan.get("behaviour") is not None:   # (assets.textures, spec v0.52: the mod's own pictures as one
+            plan["behaviour"]["textures"] = _texture_files(patch, plan, stack or Stack(game_data), notes)   # new sprite)
         for it in patch.m.get("item_slots") or []:   # (its items' {"icon": id}: placed with these options)
             gone = [iid for _n, iid in it.get("icon_sets") or () if iid not in plan["icon_cells"]]
             if gone:
@@ -3393,7 +3445,14 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
             why.insert(0, "a build of %s's family this mod was not made for: every pattern and guard checks" % fam.capitalize())
         elif feats and not (build and build in named):
             why.insert(0, "a build of %s's family this mod was not made for" % fam.capitalize())
-        res["reason"] = "; ".join(why) + ": it may still not work"
+        # (Gunner feedback 2026-12-06: overlays stacked on another mod's version of one file read "it may still not
+        #  work", which worried players when the stack was fine. When every reason is such a stack, say what was
+        #  checked and what to try instead)
+        if why and all(STACKED_RE.search(w) for w in why):
+            res["reason"] = ("; ".join(why) + ": the result was checked for its structure only, which is usually "
+                             "enough; if this mod misbehaves, try it without the other mod")
+        else:
+            res["reason"] = "; ".join(why) + ": it may still not work"
     res["plan"] = plan
     return res
 
@@ -3663,11 +3722,18 @@ class Session:
         the game runs (hodlib/stagetime.py). pids: the entries whose plan has stage_time."""
         from . import stagetime
         n = len(self.stage_limits)
+        plans = dict(self.entries)
         idle = ("on: no installed chapter asks for its own time limit" if not n else
                 "on: sets the time limit of %d chapter%s as %s stages start (keep the Mod Loader open)"
                 % (n, "" if n == 1 else "s", "its" if n == 1 else "their"))
+        # (a mod the HoD proxy runs too, Enhanced Level Editor Features since 2026-12-06: its own line, with the time
+        # limits only when a chapter has one, and a time limit that can't be set never fails the rest of it)
+        own = {pid: "on: the HoD proxy runs it" if plans[pid].get("features") else "in place (it changes game files only)"
+               for pid in pids if plans[pid].get("features") or plans[pid].get("files")}
+        shared = set(own)
+        line = {pid: (own[pid] + ("; " + idle[len("on: "):] if n else "")) if pid in shared else idle for pid in pids}
         for pid in pids:
-            self._set(pid, state="applied", msg=idle, needs_loader=bool(n))
+            self._set(pid, state="applied", msg=line[pid], needs_loader=bool(n))
         if not n:
             return
         w = stagetime.Watcher(self.proc, self.stage_limits)
@@ -3677,17 +3743,21 @@ class Session:
                 done = w.tick()
             except stagetime.GameMismatch as err:
                 for pid in pids:
-                    self._set(pid, state="failed", msg=str(err))
+                    if pid in shared:
+                        self._set(pid, needs_loader=False, msg="%s; the time limits can't be set in this game (%s)"
+                                  % (own[pid], err))
+                    else:
+                        self._set(pid, state="failed", msg=str(err))
                 return
             except OSError as err:   # (one write that did not hold: said, and tried again at the next stage start)
                 for pid in pids:
-                    self._set(pid, msg="%s (the time limit could not be set: %s)" % (idle, err))
+                    self._set(pid, msg="%s (the time limit could not be set: %s)" % (line[pid], err))
                 done = None
             if done:
                 count += 1
                 for pid in pids:
                     self._set(pid, state="applied", applied=count,
-                              msg="%s; set %s for %s" % (idle, stagetime.show(done[1]), done[0]))
+                              msg="%s; set %s for %s" % (line[pid], stagetime.show(done[1]), done[0]))
             time.sleep(0.1)
 
     def _survival_arena(self, pids):
