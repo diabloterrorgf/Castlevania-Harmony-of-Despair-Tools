@@ -15,7 +15,12 @@ settings (no FLAG_FIELDS entry). It has collision and gravity of its own; it hur
 - **0 (0x823243F0):** +0xF58C from +0x120 (its placed facing), +0xF584 = its position, animation 1 looped.
 - **1 walk (0x82323FB8..0x823243EC):** vx = +0xF58C x 240.0 (0x821F8D80). Turns (state 2) when 70.0 (0x821F8B30) past
   +0xF584 on its side, or the stage wall query `sub_823C2720` 50.0 (0x821F8B40) ahead finds a wall. Foot steps: sound
-  0x62 at two frames of its walk (0x82324058 / 0x823240E4, frames 10-20). Leap: +0xF5BB set, +0xF5A0 < 0.05
+  0x62 (98) at ticks 10 and 20 of each cycle of its walk (its sprite's tick counter inner +0x14, 1/60 s a tick, counted
+  within the cycle: 0x82323FF4 ticks 10-19, latch +0xF5B9; 0x82324088 ticks >= 20, latch +0xF5BA; each clears the
+  other). Animation 1 is frames 5-9, 6 ticks each (p_halfh.opd): 4 ticks into frame 6 and 2 into frame 8. In the copy's
+  walk since 2026-12-08 (T-em-ai-tick-sounds). After a leap it walks with animation 0 still looping (frames 0-4, 6 ticks
+  each: steps 4 ticks into frame 1 and 2 into frame 3), as the landing plays no animation (state 3 below); the copy
+  steps on those frames too since 2026-12-08 (B-em-halfh-silent-walk-after-leap). Leap: +0xF5BB set, +0xF5A0 < 0.05
   (0x821BFA40), `sub_825C08C8(0, 20) == 0` (RandInt: 1 in 20 a frame) and `sub_8224F0F8(200, -100, 100)` (a player
   ahead within 200, 100 up or down) -> state 3.
 - **2 skid (0x82323C3C..0x82323F6C):** animation 2; speed 240 - 12 every frame (frame-counted) to 0; then animation 1,
@@ -23,7 +28,9 @@ settings (no FLAG_FIELDS entry). It has collision and gravity of its own; it hur
   frames.
 - **3 leap (0x8232394C..0x82323B6C):** animation 0; 200.0 (0x821F8C40) along its side for 0.2 s; then vy = -300.0
   (0x821D82C0), **sound 0x61** (`sub_82599310`), +0xF5A0 = 0; animations 14 / 15 / 16 on its second sprite at 0.1 /
-  0.2 s; on the ground with vy >= 0 back to state 1.
+  0.2 s; on the ground with vy >= 0 back to state 1. The landing (0x82323AA4..0x82323B18) shows +260[0] again, hides
+  the pose sprite and sets state 1, step 0, without playing an animation: animation 0, played looped on entering state 3
+  (0x823243D8 -> 0x82324480), keeps playing in the walk until the next skid plays animation 2.
 - **Every frame, end of the think (0x82324498):** when `sub_82240348(obj, 1, 0)` is true [inferred: in the air] vy +=
   5.0 (0x821F8A10) a frame (an extra fall acceleration of its own; vx unchanged). The old note "changes vx in the air"
   was wrong.

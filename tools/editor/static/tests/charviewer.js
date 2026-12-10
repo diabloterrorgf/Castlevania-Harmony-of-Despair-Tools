@@ -20,6 +20,9 @@
       document.querySelectorAll('#cv-pick option').length);
     ok('frame rate choices 30-144', [...$('cv-fps').options].map((o) => o.value).join(',') === '30,60,90,120,144' && $('cv-fps').value === '60');
     ok('Soma opened by ?key=', await wait(() => CV.D && CV.D.character.key === 'soma' && CV.img && CV.img.complete), CV.key);
+    ok('Save links: sheet PNG and frame data JSON for Soma', !$('cv-save-sheet').classList.contains('hidden') && /\/api\/charview\/sheet\?key=soma$/.test($('cv-save-sheet').href) && $('cv-save-sheet').download === 'soma_sheet.png'
+      && /\/api\/charview\/data\?key=soma$/.test($('cv-save-data').href) && $('cv-save-data').download === 'soma_frames.json', $('cv-save-sheet').href);
+    ok('the frame data link serves JSON', ((await (await fetch($('cv-save-data').href)).json()).frames || []).length > 100);
     ok('the state list shows named states', await wait(() => [...document.querySelectorAll('#cv-list .row .nm')].some((e) => e.textContent === 'stand')));
     // stand: motion 2, animation 0
     const stand = [...document.querySelectorAll('#cv-list .row')].find((r) => r.dataset.id === '1');
@@ -117,6 +120,8 @@
     const bare = pixels();
     set('cv-weapon', String(wi));
     ok('the weapon loads', await wait(() => CV.W.D && CV.W.img && CV.W.img.complete), CV.W.cur && CV.W.cur.name);
+    ok('Save links: the weapon sheet and data', !$('cv-save-wsheet').classList.contains('hidden') && /weaponsheet\?key=soma&index=\d+&n=\d+$/.test($('cv-save-wsheet').href) && /_sheet\.png$/.test($('cv-save-wsheet').download)
+      && /\/api\/charview\/weapon\?key=soma/.test($('cv-save-wdata').href), $('cv-save-wsheet').href);
     ok('the weapon is drawn on the attack state', /weapon key 1\/\d+/.test($('cv-readout').textContent) && pixels() > bare, [bare, pixels(), $('cv-readout').textContent.slice(-80)]);
     ok('the info names what the weapon starts', /<b>[^<]+: motion 145\.<\/b>/.test($('cv-info').innerHTML), $('cv-info').innerHTML.slice(0, 200));
     ok('the swing sound is listed', /SE_PL_ATK_AXE/.test($('cv-state-sounds').textContent) && /weapon swing/.test($('cv-state-sounds').textContent), $('cv-state-sounds').textContent.slice(-120));
@@ -127,6 +132,7 @@
     const wr = await fetch('/api/charview/weapon?key=soma&index=99999&n=0');
     ok('an unknown weapon is an error', wr.status === 404);
     set('cv-weapon', '');
+    ok('Save links: the weapon links hide with no weapon', await wait(() => $('cv-save-wsheet').classList.contains('hidden') && $('cv-save-wdata').classList.contains('hidden')));
     // Alucard's swing by weapon index (design 9.1)
     set('cv-pick', 'alucard');
     ok('Alucard loads', await wait(() => CV.D && CV.D.character.key === 'alucard' && CV.W.list.length > 20 && row(23)), CV.key);

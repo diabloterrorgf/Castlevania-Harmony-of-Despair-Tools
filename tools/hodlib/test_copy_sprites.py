@@ -206,10 +206,12 @@ class Install(unittest.TestCase):
         ens = [{"id": "g0", "base": "fafni", "name": "Gergoth (mini-boss)", "boss": False, "floor_break": False},
                {"id": "d1", "base": "dula00", "name": "Dullahan boss", "boss": True},
                {"id": "p2", "base": "puppet", "name": "Puppet", "boss": True},   # (as its base: nothing)
-               {"id": "z3", "base": "zombi", "name": "Zombie", "boss": False}]   # (as its base: nothing)
-        _, out = self._package("lvl_boss", 20, ens)
+               {"id": "z3", "base": "zombi", "name": "Zombie", "boss": False},   # (as its base: nothing)
+               {"id": "z4", "base": "zombi", "name": "Zombie boss", "boss": True}]   # (kept, but not on bossbyte.ALLOW:
+        _, out = self._package("lvl_boss", 20, ens)                                  # no poke, normal HP)
         inst = json.load(open(os.path.join(self.market, "lvl_boss", *ce.RECIPE.split("/")), encoding="utf-8"))["installed"]["enemies"]
-        self.assertEqual([(o.get("boss"), o.get("floor_break")) for o in inst], [(False, False), (True, None), (None, None), (None, None)])
+        self.assertEqual([(o.get("boss"), o.get("floor_break")) for o in inst],
+                         [(False, False), (True, None), (None, None), (None, None), (True, None)])
         text, notes = enemyproxy.base_clone_settings(self.market)
         lines = text.splitlines()
         g, d = out[0]["game_name"], out[1]["game_name"]
@@ -217,10 +219,25 @@ class Install(unittest.TestCase):
         self.assertEqual(lines[i + 1:i + 3], ["poke %s EC 00" % g, "poke %s F3C1 01" % g])
         i = lines.index("clone %s 0 0 -" % d)
         self.assertEqual(lines[i + 1], "poke %s EC 01" % d)
-        self.assertFalse(any(out[k]["game_name"] in ln for k in (2, 3) for ln in lines))
+        self.assertFalse(any(out[k]["game_name"] in ln for k in (2, 3, 4) for ln in lines))
         self.assertEqual(notes, [])
         with self.assertRaises(ce.CustomEnemyError):   # (data only)
             ce.check_project({"custom_enemies": [{"id": "x", "base": "death", "gravity": 2}]})
+
+    def test_room_boss_copies_always_get_a_line(self):
+        """A plain Gergoth, Menace or Brauner copy (no setting of its own) gets a bare clone line: the proxy's factory
+        runs its RoomScope (enemyproxy.ALWAYS_LINE_BASES; B-tools-baseclones-filter: the pre-filter let only Dracula
+        through, so these got no line). A plain Puppet Master copy still gets none."""
+        ens = [{"id": "f0", "base": "fafni", "name": "Gergoth copy"}, {"id": "l1", "base": "last", "name": "Menace copy"},
+               {"id": "b2", "base": "brau", "name": "Brauner copy"}, {"id": "p3", "base": "puppet", "name": "Puppet copy"}]
+        _, out = self._package("lvl_rooms", 20, ens)
+        text, notes = enemyproxy.base_clone_settings(self.market)
+        lines = text.splitlines()
+        for o in out[:3]:
+            self.assertIn("clone %s 0 0 -" % o["game_name"], lines)
+            self.assertFalse(any(ln.split()[1:2] == [o["game_name"]] for ln in lines if not ln.startswith("clone ")))
+        self.assertFalse(any(out[3]["game_name"] in ln for ln in lines))
+        self.assertEqual(notes, [])
 
     def test_astarte_needs_pyramid(self):
         """Astarte's record is the Pyramid Map Pack's (customenemies.BASE_GAME_DLC): without it, a clear error."""

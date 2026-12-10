@@ -18,9 +18,19 @@
 //     is the same here) or "before_body"; blend "alpha" (default) or "add"; scale_x / scale_y 1/64..64 (the body's
 //     own scale is p.scale_x / p.scale_y); angle in radians; opacity 0..1; flip mirrors it; tint 0xRRGGBB. false when
 //     the list is full (512 draws a frame) or no buffer was free this frame (a dropped frame, v0.9).
-//   hod.draw_quads{source = {sprite, frame}, verts = {{x, y, u, v, color}, ...} [, blend, relative]} -> bool: quads of
+//   hod.draw_quads{source = {sprite, frame} or {texture = id} (v0.52, bh_texture.h), verts = {{x, y, u, v,
+//     color}, ...} [, blend, relative]} -> bool: quads of
 //     that frame's texture, 4 vertices each (top-left, top-right, bottom-right, bottom-left), x/y world pixels, u/v
 //     0..1 across the frame's own texture, color 0xAARRGGBB (default white); 2048 vertices a frame.
+//   space (both; v0.66) "world" (default) or "screen": x / y and the quads' x / y are pixels of this machine's view as a
+//   1280x720 screen (0, 0 its top-left) and hod.draw's scale is texels per such pixel; the owner draw makes them world
+//   pixels with the camera of that moment, each draw (a quad: its first corner) on a whole pixel of the back buffer, so
+//   a HUD-like draw stays still and sharp while the view scrolls (a draw made world-space from hod.camera in the update
+//   lags the camera the game draws with, and lands between pixels). The game's shake is taken off again (v0.67): a
+//   screen-space draw stays put while the view shakes.
+//   snap (hod.draw; v0.67) true: a world draw's origin is put on a whole back buffer pixel and its scale on a whole
+//   number of back buffer pixels a texel, with the camera the owner draw has, so small point-sampled text keeps its
+//   shape while the view scrolls (rounding in the update, against hod.camera, lands differently each frame).
 //   pivot_x / pivot_y (hod.draw: whole frame pixels, -4096..4096) shift the frame's pivot (the renderer subtracts them,
 //   as the compiled Shield Rod's art does; 0 = the frame's own origin).
 //   depth (both; -1e6..1e6) and list (both; 0-6) place the draw (Familiars G2): the draw's depth is the larger of
@@ -366,6 +376,8 @@ static int api_body_sprite(lua_State* L) {
   return 1;
 }
 
+static int texture_find(const Mod& m, const char* s, size_t n, uint32_t* frame);   // (bh_texture.h)
+
 // The shared options of draw and draw_quads (the table at t)
 static void lua_draw_opts(lua_State* L, int t, const char* fn, DrawCmd& c, bool quads) {
   static const struct {
@@ -383,6 +395,17 @@ static void lua_draw_opts(lua_State* L, int t, const char* fn, DrawCmd& c, bool 
     const char* s = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
     if (!strcmp(s, "add")) c.blend = 1;
     else if (strcmp(s, "alpha")) luaL_error(L, "%s: blend is \"alpha\" or \"add\"", fn);
+  }
+  lua_pop(L, 1);
+  if (lua_getfield(L, t, "snap") != LUA_TNIL) {   // (v0.67: hod.draw only; a world draw on whole pixels at the draw)
+    if (lua_type(L, -1) != LUA_TBOOLEAN) luaL_error(L, "%s: snap is true or false", fn);
+    c.snap = lua_toboolean(L, -1) ? 1 : 0;
+  }
+  lua_pop(L, 1);
+  if (lua_getfield(L, t, "space") != LUA_TNIL) {   // (v0.66: screen pixels, placed with the camera of the draw)
+    const char* s = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+    if (!strcmp(s, "screen")) c.screen = 1;
+    else if (strcmp(s, "world")) luaL_error(L, "%s: space is \"world\" or \"screen\"", fn);
   }
   lua_pop(L, 1);
   double v = 0;
@@ -433,7 +456,8 @@ static DrawList* lua_draw_list(lua_State* L, const char* fn) {
 static int api_draw(lua_State* L) {
   const char* fn = "hod.draw";
   static const char* const kOk[] = {"relative", "blend", "scale_x", "scale_y", "angle", "opacity", "flip", "tint",
-                                    "layer", "depth", "list", "palette", "palette_of", "pivot_x", "pivot_y", nullptr};
+                                    "layer", "depth", "list", "palette", "palette_of", "pivot_x", "pivot_y", "space",
+                                    "snap", nullptr};
   int g = lua_sprite_arg(L, 1, fn);
   int isint = 0, nx = 0, ny = 0;
   lua_Integer f = lua_tointegerx(L, 2, &isint);
@@ -458,17 +482,33 @@ static int api_draw(lua_State* L) {
 static int api_draw_quads(lua_State* L) {
   const char* fn = "hod.draw_quads";
   static const char* const kOk[] = {"source", "verts", "relative", "blend", "layer", "depth", "list", "palette",
-                                    "palette_of", nullptr};   // (pivot_x / pivot_y: hod.draw only; an unknown key here)
+                                    "palette_of", "space", nullptr};   // (pivot_x / pivot_y: hod.draw only; an unknown key here)
   luaL_checktype(L, 1, LUA_TTABLE);
   rl_keys(L, 1, fn, kOk, nullptr);
-  if (lua_getfield(L, 1, "source") != LUA_TTABLE) return luaL_error(L, "%s: source = {sprite, frame} is required", fn);
-  lua_geti(L, -1, 1);
-  int g = lua_sprite_arg(L, -1, fn);
-  lua_pop(L, 1);
-  lua_geti(L, -1, 2);
-  int isint = 0;
-  lua_Integer f = lua_tointegerx(L, -1, &isint);
-  if (!isint || !draw_frame_ok(g, f)) return luaL_error(L, "%s: the source's frame must be one of the sprite's frames", fn);
+  if (lua_getfield(L, 1, "source") != LUA_TTABLE)
+    return luaL_error(L, "%s: source = {sprite, frame} or {texture = id} is required", fn);
+  int g = -1, isint = 0;
+  lua_Integer f = 0;
+  if (lua_getfield(L, -1, "texture") != LUA_TNIL) {   // (assets.textures, v0.52: bh_texture.h)
+    size_t n = 0;
+    const char* s = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &n) : nullptr;
+    uint32_t tf = 0;
+    int id = s ? texture_find(*lm_of(L)->mod, s, n, &tf) : 0;
+    if (!id) return luaL_error(L, "%s: source.texture is not one of this mod's textures (its assets.textures ids)", fn);
+    if (lua_geti(L, -2, 1) != LUA_TNIL || lua_geti(L, -3, 2) != LUA_TNIL)
+      return luaL_error(L, "%s: source is {sprite, frame} or {texture = id}, not both", fn);
+    lua_pop(L, 2);
+    g = sprite_of(*lm_of(L)->mod, id), f = tf;
+    if (g < 0 || !draw_frame_ok(g, f)) return luaL_error(L, "%s: the texture's frame is not in its sprite file", fn);
+  } else {
+    lua_geti(L, -2, 1);
+    g = lua_sprite_arg(L, -1, fn);
+    lua_pop(L, 1);
+    lua_geti(L, -2, 2);
+    f = lua_tointegerx(L, -1, &isint);
+    if (!isint || !draw_frame_ok(g, f)) return luaL_error(L, "%s: the source's frame must be one of the sprite's frames", fn);
+    lua_pop(L, 1);
+  }
   lua_pop(L, 2);
   DrawCmd c = draw_cmd(g, (uint32_t)f, 0, 0);
   lua_draw_opts(L, 1, fn, c, true);
@@ -511,9 +551,10 @@ static int api_draw_quads(lua_State* L) {
 // sprite(path ptr, len) -> i32 id (only in hod_init; names: the defaults; 0 when no sprite is left)
 // sprite_ready(id) -> i32; frame_rect(id, frame, out ptr) -> i32 (1: 4 f32 x, y, w, h written; 0 not known yet)
 // draw(id, frame, f64 x, f64 y, f64 scale_x, f64 scale_y, f64 angle, f64 opacity, i32 flags, i32 tint) -> i32
-//   flags: bit 0 additive, bit 1 flipped, bit 2 before the body; tint 0xRRGGBB
+//   flags: bit 0 additive, bit 1 flipped, bit 2 before the body, bit 3 screen space (v0.66), bit 4 snap (v0.67); tint
+//   0xRRGGBB
 // draw_quads(id, frame, verts ptr, i32 count, i32 flags) -> i32: count vertices of 20 bytes (f32 x, y, u, v; u32 color
-//   0xAARRGGBB), a multiple of 4, ≤2048; flags: bit 0 additive, bit 2 before the body
+//   0xAARRGGBB), a multiple of 4, ≤2048; flags: bit 0 additive, bit 2 before the body, bit 3 screen space (v0.66)
 // body_sprite(p) -> i32: the body sprite value of player p (0 when p is stale or can't be read; not a player: traps)
 // draw_placed(the draw's arguments, f64 depth, i32 list) / draw_quads_placed(the draw_quads' arguments, f64 depth,
 //   i32 list) -> i32: with G2's depth (NaN: the body's own) and list (-1: the body's own; else 0-6)
@@ -577,7 +618,7 @@ static const char* wd_draw(IM3Runtime runtime, int32_t id, int32_t frame, double
   if (pivot_x < -4096 || pivot_x > 4096 || pivot_y < -4096 || pivot_y > 4096)
     return "hod.draw_pivot: pivot_x and pivot_y are whole frame pixels, -4096..4096";
   if (!draw_finite(x, 1e7) || !draw_finite(y, 1e7) || !(sx >= 1.0 / 64 && sx <= 64) || !(sy >= 1.0 / 64 && sy <= 64) ||
-      !draw_finite(angle, 1e6) || !(opacity >= 0 && opacity <= 1) || (flags & ~7) || tint < 0 || tint > 0xFFFFFF ||
+      !draw_finite(angle, 1e6) || !(opacity >= 0 && opacity <= 1) || (flags & ~31) || tint < 0 || tint > 0xFFFFFF ||
       !(depth != depth || draw_finite(depth, 1e6)) || list < -1 || list > kMaxDrawList || palette < -1 || palette > 255)
     return "hod.draw: a value out of range";
   DrawList* d = draw_list_here(*wm->mod);
@@ -585,7 +626,8 @@ static const char* wd_draw(IM3Runtime runtime, int32_t id, int32_t frame, double
   if (!wm_pay(runtime, kDrawCost)) return wm_pay_trap(runtime);
   DrawCmd c = draw_cmd(g, (uint32_t)frame, x, y);
   c.scale_x = (float)sx, c.scale_y = (float)sy, c.angle = (float)angle, c.opacity = (float)opacity;
-  c.blend = flags & 1, c.flip = (flags >> 1) & 1, c.relative = (flags & 4) ? 1 : 2;
+  c.blend = flags & 1, c.flip = (flags >> 1) & 1, c.relative = (flags & 4) ? 1 : 2, c.screen = (flags >> 3) & 1;
+  c.snap = (flags >> 4) & 1;
   c.tint = 0xFF000000u | (uint32_t)tint;
   if (depth == depth) c.depth = (float)depth;
   if (list >= 0) c.list = (uint8_t)list, c.layer_abs = layer_abs ? 1 : 0;
@@ -640,7 +682,7 @@ static const char* wd_draw_quads(IM3Runtime runtime, int32_t id, int32_t frame, 
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   int g = wd_sprite(wm, id);
   if (g < 0 || !draw_frame_ok(g, frame)) return "hod.draw_quads: not one of this mod's sprites and frames";
-  if (n < 4 || n % 4 || n > (int32_t)kMaxQuadVerts || (flags & ~5)) return "hod.draw_quads: 4, 8, ... vertices, at most 2048";
+  if (n < 4 || n % 4 || n > (int32_t)kMaxQuadVerts || (flags & ~13)) return "hod.draw_quads: 4, 8, ... vertices, at most 2048";
   if (!(depth != depth || draw_finite(depth, 1e6)) || list < -1 || list > kMaxDrawList || palette < -1 || palette > 255)
     return "hod.draw_quads: a value out of range";
   DrawList* d = draw_list_here(*wm->mod);
@@ -654,7 +696,7 @@ static const char* wd_draw_quads(IM3Runtime runtime, int32_t id, int32_t frame, 
       return "hod.draw_quads: a vertex out of range (x, y finite, u and v 0..1)";
   }
   DrawCmd c = draw_cmd(g, (uint32_t)frame, 0, 0);
-  c.blend = flags & 1, c.relative = (flags & 4) ? 1 : 2;
+  c.blend = flags & 1, c.relative = (flags & 4) ? 1 : 2, c.screen = (flags >> 3) & 1;
   if (depth == depth) c.depth = (float)depth;
   if (list >= 0) c.list = (uint8_t)list, c.layer_abs = layer_abs ? 1 : 0;
   c.palette = palette, c.palette_of = palette_of;

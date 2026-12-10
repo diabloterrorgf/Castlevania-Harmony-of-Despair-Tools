@@ -38,11 +38,23 @@
     ok('the boss says so', modRows().some((li) => li.textContent.includes('Cerberus') && li.textContent.includes('boss')));
     // an enemy of a game mod a player added: listed with its own tag
     const ADDED = 'mod:my-mod/DLL_Abcde';
-    S.index.custom_enemy_bases.push(mk(ADDED, 'Abcde', false, { mod: 'my-mod', added: true, mod_uuid: '11111111-2222-5333-8444-555555555555', dlc: 'Game mod: My mod' }));
+    const MU = '11111111-2222-5333-8444-555555555555', EU = '22222222-3333-5444-8555-666666666666';
+    S.index.custom_enemy_bases.push(mk(ADDED, 'Abcde', false, { mod: 'my-mod', added: true, mod_uuid: MU, enemy_uuid: EU, mod_title: 'My mod', dlc: 'Game mod: My mod' }));
     renderCatalog(); await sleep(30);
     const addedRow = modRows().find((li) => li.textContent.includes('Abcde'));
     ok('an enemy of an added game mod is listed, tagged "added game mod"', addedRow && /added game mod/.test(addedRow.textContent) && modRows().length === 3, modRows().map((l) => l.textContent));
     ok('a built-in one keeps its plain tag', modRows().filter((li) => /added game mod/.test(li.textContent)).length === 1);
+    {   // picked: a custom enemy of the level from it, named by the mod's and the enemy's UUIDs when saved (examples/mod_enemies)
+      addedRow.click(); await sleep(30);
+      const a = ceList().find((c) => c.base === ADDED);
+      ok('picking the added mod\'s enemy makes a custom enemy of the level from it', a && a.name === 'Abcde', a);
+      const lv = JSON.parse(JSON.stringify(S.project));
+      identityFill(lv);
+      const c = (lv.custom_enemies || []).find((x) => x.base === ADDED);
+      ok('saved, it names the added mod and its enemy by UUID', c && c.mod && c.mod.uuid === MU && c.mod.name === 'My mod' && c.enemy && c.enemy.uuid === EU, c);
+      if (a) S.project.custom_enemies = S.project.custom_enemies.filter((x) => x !== a);
+      $('dlg-enemies').open && $('dlg-enemies').close();
+    }
     S.index.custom_enemy_bases = S.index.custom_enemy_bases.filter((b) => b.name !== ADDED);
     renderCatalog(); await sleep(30);
     modRows().find((li) => li.textContent.includes('Poison Worm')).click(); await sleep(30);

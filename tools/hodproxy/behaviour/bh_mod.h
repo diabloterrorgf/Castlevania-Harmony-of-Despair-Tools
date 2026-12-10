@@ -27,8 +27,14 @@ struct BinSet;    // bh_bytes.h
 
 static const int kMaxNetOwners = 16;              // players with their own net rate (bh_net.h)
 static const int kFirstHostSeat = 12, kMaxHostChars = 4;   // host characters' seats 12-15 (v0.23 B)
-// hod.grant_item's declared items: the Mod Loader's `items` data file (a block's behaviour.items, this start's numbers;
+// hod.modify_item's declared items: the Mod Loader's `items` data file (a block's behaviour.items, this start's numbers;
 // bh_game_api.h grants_config). The only items a mod may give or take.
+static const int kMaxModTextures = 16;   // assets.textures per mod (bh_texture.h; v0.52)
+struct ModTex {
+  char id[41];
+  int8_t sprite;   // the mod's sprite id (1-based)
+  uint8_t frame;
+};
 static const int kMaxGrants = 256;
 struct Grant {
   uint16_t id;      // the item id 1-8330
@@ -43,12 +49,22 @@ static const size_t kModEngineLogCap = 16u << 10; // the engine's own lines abou
 // A host character (v0.23 B-G, bh_character.h): its `character` line, its template, the `characters` data entry's
 // keys, its script states (hod.state, at load) and its run-time switches. Written at load only, except the atomics.
 static const int kMaxScriptStates = 16, kMaxCharCommands = 32, kCharMoveScales = 3, kMaxCharMotions = 128;
-static const int kMaxMotionMap = 16;   // hod.motion_map's entries per character (Dana's DSS remaps 187-193: 7)
+static const int kMaxMotionMap = 16;   // hod.motion_map's entries per player (Dana's DSS remaps 187-193: 7)
+static const int kMaxMapPlayers = 16;  // hod.motion_map's rows per character (HoD seats at most 6 players at once)
+struct CharPlayerMap {         // one player object's hod.motion_map
+  uint32_t guest;              // the player object (0: a free row)
+  uint64_t at;                 // (its last call: a full table reuses a gone player's row, else the oldest)
+  uint32_t e[kMaxMotionMap];   // ((id + 1) << 16) | anim per entry, 0 none
+};
+static SRWLOCK g_char_mmap_lk = SRWLOCK_INIT;   // (every HostChar's pmap rows)
 static const uint32_t kCharFacingAt = 592;   // (ctrl+592: 1 left, 0 right; both templates' ctrl vtable entry 15 writes it)
 struct ScriptStateDecl {
   char id[41];
   int8_t slot;                 // its index in the template's slots (base state = slots[slot])
   bool air;                    // the no-floor interrupt is skipped (air moves); TryHurt never is
+  bool mirror;                 // (v0.59) `mirror`: remote copies also run update and exit, as replays (display's rules)
+  uint8_t stream;              // (v0.68, M3) 0 none; 1 mirror = "stream" (the script's 16 bits a frame), 2 mirror =
+                               //  "buttons" (the owner's held buttons a frame; copies run `input` as replays). mirror is true
   int16_t motion;              // `motion`: the motion id its enter requests (-1: none, the previous motion stays)
   int enter, update, exit, display;   // Lua registry references (LUA_NOREF: none)
   int motion_end;              // Lua: motion_end(p), the game's motion-end call in this state (LUA_NOREF: none)
@@ -131,14 +147,20 @@ struct HostChar {
   std::atomic<bool> hurt_busy_said;   // hurt_react's busy fallback to the rules logged (once per load)
   int nborrow;
   CharBorrow borrow[kMaxCharBorrows];   // the entry's "borrow" moves (immutable after load)
-  std::atomic<bool> mute_voice;   // hod.mute_native_voice: the seat's voice cue answers "silent" (reset at load)
-  std::atomic<uint32_t> mmap[kMaxMotionMap];   // hod.motion_map: ((id + 1) << 16) | anim per entry, 0 none (reset at
-                                               //  load; a call writes them in order, a reader may see one mixed frame)
+  std::atomic<uint32_t> mute_guest[kMaxMapPlayers];   // hod.mute_native_voice: the player objects whose voice cue
+                                                      //  answers "silent" (0 free; B-proxy-mute-voice-per-seat: per
+                                                      //  player object; written under g_char_mmap_lk; reset at load)
+  CharPlayerMap pmap[kMaxMapPlayers];   // hod.motion_map, one row per player object (B-proxy-motion-map-per-seat: two
+                                        //  players on one host character each have their own; bh_character_api.h
+                                        //  char_mmap_put, under g_char_mmap_lk; reset at load)
   uint16_t layout;             // the state record's 12-bit layout tag (its states and motions; set after the scripts load)
   uint64_t rec_times[8];       // the state record's last sends (ms; at most 8 a second, the channel's pacing)
   char select_voice[2][64];    // the entry's select_voice cue and cue_ja ("": none; bh_character_api.h char_config):
                                //  played when the seat is confirmed on Character Select (features.h behaviour_select_voice)
+  uint8_t menu_as;             // the entry's menu_column.as_character (0: none; 1-11 a base character's number;
+                               //  bh_character_api.h char_menu_column, features.h behaviour_menu_column)
 };
+static std::atomic<bool> g_menucol_any{false};   // (a host entry ever named menu_column: the column hooks' fast path)
 
 // hod.sound's handles (bh_sound.h, v0.45): the engine handle, the game's cue handle ((gen << 16) | slot) and the stage
 // generation it was played in (g_stage_gen; a handle of another stage is stale)
@@ -166,6 +188,20 @@ struct Mod {
   bool log_capped;
   size_t engine_logged;         // the engine's lines (mod_log)
   bool engine_capped;
+  // (Gunner feedback 2026-12-06) lines dropped past the two caps this start, reported at stage_end ("N log lines
+  // dropped"), and the stop / turned-off lines kept past a full engine cap (mod_log_must: their own 8 KB)
+  uint32_t script_dropped, engine_dropped, dropped_said;
+  size_t must_logged;
+  // the game's sound calls in the running outermost entry (count, wall time): excluded from the CPU time guard
+  // (bh_sound.h SoundExcl) and named in a time stop's line
+  uint32_t entry_snd_n;
+  int64_t entry_snd_qpc;
+  // the game's sound calls' wall time in frame snd_frame (g_budget_frame): cue and music starts past
+  // kSoundFrameMs answer false with no call (bh_sound.h sound_time_ok); and this stage's calls for the stage_end line
+  uint32_t snd_frame;
+  int64_t snd_frame_qpc;
+  uint32_t snd_stage_n, snd_stage_refused;
+  int64_t snd_stage_qpc, snd_stage_max;
   void (*sink)(const char* line);   // the proxy's log (logf); tests print
   uint64_t rng[2];              // hod.rand's state (xorshift128+; per mod, not synchronised between machines)
   DataSet* data;                // hod.data's files (bh_data.h; null without any), freed by the loader
@@ -191,6 +227,8 @@ struct Mod {
   int draw_owner;               // the running outer entry's player (-1 none) and its list's mark (a stop cuts back)
   DrawMark draw_mark;
   int8_t sprites[16];           // hod.sprite ids (1-based) -> the engine's sprite table
+  ModTex tex[kMaxModTextures];  // assets.textures: id -> (sprite id, frame) (bh_texture.h; v0.52)
+  int ntex;
   uint8_t nbanks;               // hod.sound_bank calls (bh_sound.h)
   uint8_t sound_n;              // hod.sound calls in frame sound_frame (16 per frame)
   uint32_t sound_frame;
@@ -209,8 +247,11 @@ struct Mod {
   uint16_t dd_n[kDrawOwners];       //  entries are its own update's: one thread at a time, under the mod's lock)
   int nwatch;                   // hod.debug.watch's names, in the order first watched (their rows)
   char watch[32][24];
+  char stop_note[112];          // debug mode: the last survivable time stop's on-screen line (bh_lua.h lm_call writes it,
+  uint64_t stop_note_until;     //  bh_debugdraw.h dd_stop_note draws it until this now_ms(), once a frame: 0 none;
+  uint32_t stop_note_frame;     //  both under the mod's lock; T-api-stop-overlay)
   DebugStats dstats;            // hod.debug.stats / mark / measure / net (bh_dbgstats.h; follow-up B part 7)
-  int ngrants;                  // hod.grant_item's declared items (the `items` data file; set at each load and reload)
+  int ngrants;                  // hod.modify_item's declared items (the `items` data file; set at each load and reload)
   Grant grants[kMaxGrants];
 };
 
@@ -226,6 +267,13 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.log_capped = false;
   m.engine_logged = 0;
   m.engine_capped = false;
+  m.script_dropped = m.engine_dropped = m.dropped_said = 0;
+  m.must_logged = 0;
+  m.entry_snd_n = 0;
+  m.entry_snd_qpc = 0;
+  m.snd_frame = 0, m.snd_frame_qpc = 0;
+  m.snd_stage_n = m.snd_stage_refused = 0;
+  m.snd_stage_qpc = m.snd_stage_max = 0;
   m.sink = sink;
   m.data = nullptr;
   m.bins = nullptr;
@@ -246,6 +294,7 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.draw_owner = -1;
   m.draw_mark = {0, 0, -1};
   m.nsprites = 0;
+  m.ntex = 0;
   m.store = nullptr;
   m.limits_said.store(0);
   m.dbg_art = 0;
@@ -253,6 +302,9 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   memset(m.dd_n, 0, sizeof m.dd_n);
   m.nwatch = 0;
   memset(m.watch, 0, sizeof m.watch);
+  memset(m.stop_note, 0, sizeof m.stop_note);
+  m.stop_note_until = 0;
+  m.stop_note_frame = 0xFFFFFFFFu;
   dstats_init(m.dstats);
   m.nbanks = 0;
   m.ngrants = 0;
@@ -359,7 +411,12 @@ static void mod_log_v(Mod& m, bool script, const char* fmt, va_list ap) {
   bool& capped = script ? m.log_capped : m.engine_capped;
   size_t& used = script ? m.logged : m.engine_logged;
   size_t cap = script ? (m.debug ? kModDebugLogCap : kModLogCap) : kModEngineLogCap;
-  if (capped || !m.sink) return;
+  uint32_t& dropped = script ? m.script_dropped : m.engine_dropped;
+  if (!m.sink) return;
+  if (capped) {
+    dropped++;
+    return;
+  }
   char line[kLogLineMax];
   int n = snprintf(line, sizeof line, "%s: ", m.id);
   if (n < 0) return;
@@ -367,6 +424,7 @@ static void mod_log_v(Mod& m, bool script, const char* fmt, va_list ap) {
   size_t len = strlen(line);
   if (used + len > cap) {
     capped = true;
+    dropped++;
     snprintf(line, sizeof line, "%s: %s reached: further lines dropped this start", m.id,
              !script ? "engine log cap (16 KB)" : m.debug ? "log cap (1 MB, debug mode)" : "log cap (64 KB)");
     m.sink(line);
@@ -394,10 +452,63 @@ static void mod_log(Mod& m, const char* fmt, ...) {
   va_end(ap);
 }
 
+// A line that must reach the log (Gunner feedback 2026-12-06): time stops, fatal stops, "turned off". Within the
+// engine's 16 KB as mod_log; past it, from a reserve of its own (8 KB a start), so neither a chatty script (its own
+// 64 KB) nor a full engine cap hides why a mod stopped.
+static const size_t kModMustLogCap = 8u << 10;
+static void mod_log_must(Mod& m, const char* fmt, ...) {
+  if (!m.sink) return;
+  va_list ap;
+  va_start(ap, fmt);
+  if (!m.engine_capped) {
+    mod_log_v(m, false, fmt, ap);
+    va_end(ap);
+    if (!m.engine_capped) return;
+    m.engine_dropped--;   // (the cap was reached by this very line: it goes out below instead)
+    va_start(ap, fmt);
+  }
+  char line[kLogLineMax];
+  int n = snprintf(line, sizeof line, "%s: ", m.id);
+  if (n >= 0) vsnprintf(line + n, sizeof line - (size_t)n, fmt, ap);
+  va_end(ap);
+  if (n < 0) return;
+  size_t len = strlen(line);
+  if (m.must_logged + len > kModMustLogCap) {
+    m.engine_dropped++;
+    return;
+  }
+  m.must_logged += len;
+  m.sink(line);
+}
+
+// stage_end: what the game's sound calls cost this stage, measured around each call (Gunner feedback 2026-12-06: the
+// guard no longer counts them, so this line is where their cost shows): "<mod>: sound calls this stage: n, average a
+// ms, longest b ms, r starts refused (past 4 ms a frame)". Engine line; nothing when there were none.
+static void mod_sound_report(Mod& m) {
+  if (m.snd_stage_n || m.snd_stage_refused)
+    mod_log(m, "sound calls this stage: %u, average %.2f ms, longest %.2f ms, %u starts refused (past 4 ms a frame)",
+            (unsigned)m.snd_stage_n, m.snd_stage_n ? qpc_to_ms(m.snd_stage_qpc) / m.snd_stage_n : 0.0,
+            qpc_to_ms(m.snd_stage_max), (unsigned)m.snd_stage_refused);
+  m.snd_stage_n = m.snd_stage_refused = 0;
+  m.snd_stage_qpc = m.snd_stage_max = 0;
+}
+
+// stage_end (and a reload): "<mod>: N log lines dropped this start (script log cap: a, engine log cap: b)" when more
+// were dropped since the last such line. Outside every cap (one line a stage at most).
+static void mod_log_dropped(Mod& m) {
+  uint32_t total = m.script_dropped + m.engine_dropped;
+  if (!m.sink || total == m.dropped_said) return;
+  m.dropped_said = total;
+  char line[256];
+  snprintf(line, sizeof line, "%s: %u log lines dropped this start (script log cap: %u, engine log cap: %u)", m.id,
+           (unsigned)total, (unsigned)m.script_dropped, (unsigned)m.engine_dropped);
+  m.sink(line);
+}
+
 // The soft-limit and memory warnings (v0.20 B; v0.21 J follow-up 3): each logged once per start, in the engine's
 // lines ("<mod>: limit: ..." / "<mod>: memory warning: ..."), so a mod maker sees a call refused by a cap before
 // players hit it. Plain C (any thread; a flag raced by two workers logs at most twice).
-enum ModLimit { LIM_DRAWS = 0, LIM_DRAW_FRAME, LIM_STRIKES, LIM_DEBUG_DRAWS, LIM_WATCH, LIM_TRACE, LIM_MEASURE, LIM_COUNT };
+enum ModLimit { LIM_DRAWS = 0, LIM_DRAW_FRAME, LIM_STRIKES, LIM_DEBUG_DRAWS, LIM_WATCH, LIM_TRACE, LIM_MEASURE, LIM_SOUND_TIME, LIM_COUNT };
 static void mod_limit(Mod& m, ModLimit which, const char* what) {
   uint32_t bit = 1u << which;
   if (m.limits_said.fetch_or(bit, std::memory_order_relaxed) & bit) return;

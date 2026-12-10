@@ -28,8 +28,10 @@
 //     copies too. hod.play_motion(p, name) and a state's `motion` (at its enter) request the id at ctrl+584, as the
 //     module's own code does. speed goes to ctrl+12 with the request (v0.26); loop sets word 1 (true 2: the motion
 //     loops, false 0: it plays once and the game's motion end follows; a remap without it keeps its word 1).
-//   - hod.mute_native_voice(p, on): the seat clone's voice cue word (the template's voice_cue slot) points at the
-//     template's "silent" answer while on (every copy of the character; back to stock once the mod falls).
+//   - hod.mute_native_voice(p, on): player p's switch (each player object its own, B-proxy-mute-voice-per-seat): while
+//     any player of the seat is muted, the seat clone's voice cue word (the template's voice_cue slot) points at the
+//     engine's thunk (charhost.h charhost_thunk_voice), which answers "no cue" for a muted player's ctrl and calls the
+//     stock function for any other; back to stock once none is muted or the mod falls.
 //   - select_voice (the entry's {"bank", "cue", "cue_ja"}, char_select_voice): the cue plays when the seat is confirmed
 //     on Character Select, as the game's own voice for characters 1-9 (features.h behaviour_select_voice, 823DC320).
 //   - hod.facing(p, dir) (owner): ctrl+592 (both templates' ctrl entry 15 writes it); hod.is_replay(): true inside a
@@ -85,10 +87,20 @@ static bool char_select_voice_cue(int seat, int lang, char* out) {
   return true;
 }
 
-// The native_off groups off now (bit per template group; 0 once fallen), the command answer (false: the native one)
-static uint32_t char_off_groups(int seat) {
+// The seat's menu_column.as_character (features.h behaviour_menu_column): the base character's number, 0: no host
+// character's, none named, or its mod is off
+static int char_menu_as(int seat) {
   HostChar* c = char_of_seat(seat);
-  return c && !char_seat_off(seat) ? c->off_now.load(std::memory_order_relaxed) : 0;
+  return c && c->menu_as && !char_seat_off(seat) ? c->menu_as : 0;
+}
+
+// The native_off groups off now (bit per template group; 0 once fallen), the command answer (false: the native one).
+// hod.native_off is this machine's player's switch (HoD makes one local player per machine): a remote copy of the
+// seat gets the load's groups (off_start), never the local player's (two players on one host character)
+static uint32_t char_off_groups(int seat, bool local = true) {
+  HostChar* c = char_of_seat(seat);
+  if (!c || char_seat_off(seat)) return 0;
+  return local ? c->off_now.load(std::memory_order_relaxed) : c->off_start;
 }
 static bool char_command(int seat, int command, int32_t* type, int32_t* art) {
   HostChar* c = char_of_seat(seat);
@@ -108,9 +120,11 @@ static bool char_spawn_move(int seat, float scale[kCharMoveScales]) {
   for (int i = 0; i < kCharMoveScales; i++) scale[i] = c->move[i];
   return true;
 }
-static int char_air_jumps(int seat) {
+// (hod.set's move.air_jumps_max is this machine's player's: a remote copy gets the load's value, as native_off)
+static int char_air_jumps(int seat, bool local = true) {
   HostChar* c = char_of_seat(seat);
-  return c && !char_seat_off(seat) ? c->air_jumps_now.load() : -1;
+  if (!c || char_seat_off(seat)) return -1;
+  return local ? c->air_jumps_now.load() : c->air_jumps;
 }
 static bool char_has_state(int seat, int base) {
   HostChar* c = char_of_seat(seat);
@@ -120,6 +134,11 @@ static bool char_state_air(int seat, int base) {
   HostChar* c = char_of_seat(seat);
   const ScriptStateDecl* d = c ? char_state_of_base(*c, base) : nullptr;
   return d && d->air;
+}
+static bool char_state_mirror(int seat, int base) {   // (v0.59: a `mirror` script state, its mod on)
+  HostChar* c = char_of_seat(seat);
+  const ScriptStateDecl* d = c && !char_seat_off(seat) ? char_state_of_base(*c, base) : nullptr;
+  return d && d->mirror;
 }
 // The named motions' table writes for a host player's own copy (at its set-up; kept after a fall, CH-2: the motions
 // are data, not script): n entries of (id, anim, remap) into out (at most max)
@@ -197,21 +216,19 @@ static float char_motion_speed(int seat, int id) {
     if (c->motions[i].id == id) return c->motions[i].speed;
   return 1.0f;
 }
-// hod.motion_map's entries for the seat: n (id, anim) pairs (0: none, or the mod off / the character fallen)
-static int char_motion_map(int seat, int32_t* id, int32_t* anim, int max) {
+// hod.motion_map's entries for player object guest of the seat: n (id, anim) pairs (0: none, or the mod off / the
+// character fallen). Each player object has its own map (B-proxy-motion-map-per-seat)
+static int char_motion_map(int seat, uint32_t guest, int32_t* id, int32_t* anim, int max) {
   HostChar* c = char_of_seat(seat);
-  if (!c || char_seat_off(seat)) return 0;
-  int n = 0;
-  for (int i = 0; i < kMaxMotionMap && n < max; i++) {
-    uint32_t e = c->mmap[i].load(std::memory_order_relaxed);
-    if (e) id[n] = (int32_t)(e >> 16) - 1, anim[n] = (int32_t)(e & 0xFFFF), n++;
-  }
-  return n;
+  if (!c || !guest || char_seat_off(seat)) return 0;
+  return char_mmap_get(*c, guest, id, anim, max);
 }
-// hod.mute_native_voice's switch for the seat (false once the mod falls)
-static bool char_voice_muted(int seat) {
+// hod.mute_native_voice's switch for player object guest of the seat (false once the mod falls); guest 0: whether any
+// player of the seat is muted (the voice cue word points at the thunk only then)
+static bool char_voice_muted(int seat, uint32_t guest = 0) {
   HostChar* c = char_of_seat(seat);
-  return c && !char_seat_off(seat) && c->mute_voice.load(std::memory_order_relaxed);
+  if (!c || char_seat_off(seat)) return false;
+  return guest ? char_mute_has(*c, guest) : char_mute_any(*c);
 }
 
 // One Lua call of a registry reference with args, under the owner's scope and the mod's lock (busy: not run). With
@@ -309,8 +326,12 @@ static void char_spawn(uint32_t guest, int32_t index, int seat) {
   LoadedMod* m = nullptr;
   HostChar* c = char_of_seat(seat, &m);
   if (!c || !ev_ready() || char_seat_off(seat)) return;
-  c->off_now.store(c->off_start);
-  c->air_jumps_now.store(c->air_jumps);
+  if (char_owner(guest)) {   // (this machine's player's switches: a remote copy's spawn never resets them)
+    c->off_now.store(c->off_start);
+    c->air_jumps_now.store(c->air_jumps);
+  }
+  char_mmap_put(*c, guest, nullptr, 0);   // (a new player object starts with no motion map; its words are new too)
+  char_mute_put(*c, guest, false);        // (and with its native voice: an older object's mute at its address is not its)
   PlayerSlot* ps = ev_player(guest, index);
   if (!ps) return;
   if (char_owner(guest) && index >= 0 && index < 32) m->mod.budget.char_owners.fetch_or(1u << index);
@@ -326,19 +347,22 @@ static void char_spawn(uint32_t guest, int32_t index, int seat) {
 // 2^24 survives the float). Not counted against the mod's `net` rate; at most 8 a second per character (the channel
 // loses whole packets past 31 records). A remote copy takes it only from the same mod with the same layout tag.
 static const int kRecPerSecond = 8;
-static void char_record_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot, int a, int b) {
+static bool char_record_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot, int a, int b) {
   uint64_t now = now_ms();
   int k = 0;
   for (int i = 1; i < kRecPerSecond; i++)
     if (c.rec_times[i] < c.rec_times[k]) k = i;
-  if (c.rec_times[k] && now - c.rec_times[k] < 1000) return;
+  if (c.rec_times[k] && now - c.rec_times[k] < 1000) return false;
   double mo = -1;
   if (!game_host_rd(guest, charhost::FO_CTRL, charhost::kMotionAt, charhost::FT_U32, &mo)) mo = -1;
   uint64_t args[8] = {guest, (uint64_t)(slot & 15) | (uint64_t)c.layout << 4, 11, 1, (uint64_t)(a < 0 ? 0 : a),
                       (uint64_t)(b < 0 ? 0 : b), net_mod_tag(m->mod), 0};
   double f1 = mo >= 0 && mo < 65535 ? mo + 1 : 0;
-  if (game_call(GF_SPAWN_EVENT, args, 8, &f1)) c.rec_times[k] = now ? now : 1;
+  if (!game_call(GF_SPAWN_EVENT, args, 8, &f1)) return false;
+  c.rec_times[k] = now ? now : 1;
+  return true;
 }
+
 struct CharRecord {
   int base;         // the script state's base id
   int motion;       // the motion to request (-1: keep the slot's default)
@@ -496,6 +520,98 @@ static bool char_held_check(int seat, uint32_t r4, uint32_t r10, int* rule) {
   return true;
 }
 
+// --- the mirror stream (v0.68, M3) -------------------------------------------------------------------------------------
+// One record a frame while this machine's host player is in a mirror = "stream" / "buttons" state, sent after the
+// state's update, on the same channel as the state record (kind 11 / sub 1), told apart by r9 = 0, r10 = kStreamTag
+// (not a mod message's or a state record's: their r9 is a mod tag, bit 15 set; not a held record's: its r10 has bit 15;
+// not the enemy record's 0x0E01; not an ASCII pair of the compiled ports): r4 = the word (u16), r7 = a sequence number
+// (u8), r8 = slot | mode << 4 (mode 1 stream, 2 buttons), f1 = the mod tag's low 15 bits | the layout tag's low 9 bits
+// << 15 (an integer below 2^24: it survives the float). Not counted against the mod's `net` rate or the 8 a second
+// record pacing: C-online-remote-mirror-rate measured one record a frame each way on two instances (loss <= 1 %, no
+// reordering, no queue drops). "stream" sends nothing until the state's first hod.stream; then every frame.
+static const uint32_t kStreamTag = 0x0E02;
+static bool char_stream_send(LoadedMod* m, HostChar& c, uint32_t guest, int slot, uint8_t mode) {
+  uint16_t w = 0;
+  if (!char_stream_word(guest, mode, &w)) return false;
+  uint32_t frame = g_frame_no.load(std::memory_order_relaxed);
+  uint8_t seq = 0;
+  if (!char_stream_turn(guest, frame, &seq)) return false;   // (one a frame)
+  uint64_t args[8] = {guest, w, 11, 1, seq, (uint64_t)(slot & 15) | (uint64_t)(mode & 3) << 4, 0, kStreamTag};
+  double f1 = (double)((net_mod_tag(m->mod) & 0x7FFF) | ((uint32_t)c.layout & 0x1FF) << 15);
+  if (!game_call(GF_SPAWN_EVENT, args, 8, &f1)) return false;
+  char_stream_sent(guest, seq, frame);
+  return true;
+}
+// A stream record the spawn-event hook saw on a remote copy of seat's character (r4, r7, r8, f1 as sent): queued for
+// the copy's updates. False: not this seat's mod's (or another layout), or a slot that is not one of its stream states
+// in that mode (payloads are untrusted)
+static bool char_stream_check(int seat, uint32_t guest, uint32_t r4, uint32_t r7, uint32_t r8, double f1) {
+  LoadedMod* m = nullptr;
+  HostChar* c = char_of_seat(seat, &m);
+  if (!c || m->mod.off.load() || char_seat_off(seat) || !(f1 >= 0 && f1 < 16777216.0) || f1 != std::floor(f1))
+    return false;
+  uint32_t tag = (uint32_t)f1;
+  if ((tag & 0x7FFF) != (net_mod_tag(m->mod) & 0x7FFF) || ((tag >> 15) & 0x1FF) != ((uint32_t)c->layout & 0x1FF))
+    return false;
+  int slot = (int)(r8 & 15);
+  uint8_t mode = (uint8_t)((r8 >> 4) & 3);
+  const ScriptStateDecl* d = nullptr;
+  for (int i = 0; i < c->nstates; i++)
+    if (c->states[i].slot == slot) d = &c->states[i];
+  if (!d || !mode || d->stream != mode) return false;
+  char_stream_push(guest, slot, mode, (uint8_t)r7, (uint16_t)r4, now_ms());
+  return true;
+}
+// A remote copy's `input` replay (a "buttons" state, before its update replay): the character's own mod's input
+// handlers (Lua, by their filter; WASM, all of its modules') get (p, held, pressed, released) with hod.is_replay() true
+// and the replay's refusals; their answers are dropped (a copy has no buttons to change). A busy mod lock skips the frame
+static void char_input_replay(LoadedMod* m, uint32_t guest, int32_t index, uint32_t held, uint32_t pressed,
+                              uint32_t released) {
+  bool any = m->lua && (m->lua->event_mask & (1ull << EV_INPUT));
+  for (int w = 0; w < m->nwasm && !any; w++) any = m->wasm[w] && (m->wasm[w]->event_mask & (1ull << EV_INPUT));
+  PlayerSlot* ps = any ? ev_player(guest, index) : nullptr;
+  if (!ps || m->mod.off.load()) return;
+  OwnerScope scope(index, 1, true);
+  if (!ev_lock(m, EV_INPUT, WAIT_OWNER_UPDATE)) return;
+  EmitArg a[4] = {{EmitArg::HANDLE, {}}, {EmitArg::INT, {}}, {EmitArg::INT, {}}, {EmitArg::INT, {}}};
+  a[0].h = ps->h;
+  a[1].i = held, a[2].i = pressed, a[3].i = released;
+  ev_note(EV_INPUT);
+  if (LuaMod* lm = m->lua) {
+    InputState st = {held, pressed, released, held, false, false, ps->h};   // (the filter's player; no answer read)
+    bool prev = lm->replay;
+    lm->replay = true;
+    lm_emit_run(lm, EV_INPUT, a, 4, input_match, nullptr, &st);
+    lm->replay = prev;
+  }
+  for (int w = 0; w < m->nwasm && !m->mod.off.load(); w++) {
+    WasmMod* wm = m->wasm[w];
+    for (int h = 0; wm && h < wm->nhandlers && !m->mod.off.load(); h++) {
+      if (wm->handlers[h].event != EV_INPUT) continue;
+      InputAnswer ans = {};   // (hod.answer calls land here and are dropped)
+      auto prev_fn = wm->ans_fn;
+      void* prev_st = wm->ans_st;
+      bool prev = wm->replay;
+      wm->ans_fn = input_answer, wm->ans_st = &ans, wm->replay = true;
+      ev_wasm_run(m, wm, h, wm->handlers[h].seq, EV_INPUT, a, 4);
+      wm->ans_fn = prev_fn, wm->ans_st = prev_st, wm->replay = prev;
+    }
+  }
+  modlock_release(m->mod.lock);
+}
+// A remote copy's update in a script state (charhost.h, before the update replay): a stream state takes its frame's
+// record; a "buttons" state then runs the input replay with it (no record yet: none)
+static void char_stream_frame(uint32_t guest, int32_t index, int seat, int base) {
+  LoadedMod* m = nullptr;
+  HostChar* c = char_of_seat(seat, &m);
+  if (!c || !ev_ready() || m->mod.off.load() || char_seat_off(seat)) return;
+  const ScriptStateDecl* d = char_state_of_base(*c, base);
+  if (!d || !d->stream) return;
+  uint16_t w = 0, prev = 0;
+  if (!char_stream_pop(guest, d->slot, d->stream, now_ms(), &w, &prev) || d->stream != 2) return;
+  char_input_replay(m, guest, index, w, (uint32_t)(w & ~prev) & 0xFFFF, (uint32_t)(prev & ~w) & 0xFFFF);
+}
+
 // WASM's state numbers: a native number, a script state -(its declaration index + 1), 0 none
 static int32_t char_wasm_state(const HostChar& c, int base) {
   const ScriptStateDecl* d = base > 0 ? char_state_of_base(c, base) : nullptr;
@@ -504,7 +620,9 @@ static int32_t char_wasm_state(const HostChar& c, int base) {
 
 // A script state's handler (phase: 0 enter (other = the previous state), 1 update (dt), 2 exit (other = the next
 // state, 0 unknown), 3 display (a remote copy's enter: other = the record's a | b << 8, -1 none), 4 motion_end (the
-// game's motion-end call on this machine's player; Lua only: a WASM state has no such handler)). CRUN_NONE: no script
+// game's motion-end call on this machine's player; Lua only: a WASM state has no such handler), 5 a remote copy's
+// update and 6 its exit (other = the next state) in a `mirror` state (v0.59): the state's own update / exit run as
+// replays (display's event: hod.is_replay() true, the same refusals)). CRUN_NONE: no script
 // state there, or the mod off (the proxy sends the player to the template's idle state); CRUN_BUSY: the mod's lock was
 // busy (enter: the proxy retries it). An enter on this machine's player sends the state record.
 static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, int base, int other, double dt) {
@@ -517,12 +635,19 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
   if (!ps) return CRUN_NONE;
   int rec[2] = {-1, -1};
   if (phase == 3 && other >= 0) rec[0] = other & 0xFF, rec[1] = (other >> 8) & 0xFF;
+  if ((phase == 5 || phase == 6) && !d->mirror) return CRUN_RAN;   // (not a mirror state: nothing runs on the copy)
+  if (phase == 3) char_mirror_put(guest, rec[0] >= 0, rec[0], rec[1], false);   // (the copy: the record's bytes)
+  bool owner_enter = phase == 0 && char_owner(guest);
+  if (owner_enter) char_mirror_put(guest, false, 0, 0, false);   // (a new state: hod.mirror starts empty)
+  if (owner_enter && d->stream) char_stream_reset(guest);   // (v0.68: and hod.stream)
+  bool replay = phase >= 5;   // (5 / 6: the copy's update / exit)
+  int core = phase == 5 ? 1 : phase == 6 ? 2 : phase;   // (the handler they run)
   CharRun r = CRUN_NONE;
   bool has = false;
   if (d->wmod && phase == 4) {
     r = CRUN_NONE;   // (no WASM motion_end: handled)
   } else if (d->wmod) {   // (WebAssembly: hod_state's callbacks)
-    int k = phase < 0 || phase > 3 ? 3 : phase;
+    int k = core < 0 || core > 3 ? 3 : core;
     static const uint8_t kEv[4] = {EV_STATE_ENTER, EV_AFTER_UPDATE, EV_STATE_EXIT, EV_DISPLAY};
     int32_t iv[3] = {wasm_handle(ps->h), 0, 0}, ret = INT32_MIN;   // (INT32_MIN: no result read)
     double dv = dt;
@@ -532,7 +657,8 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
     else if (k == 1) av[1] = &dv;
     else iv[1] = rec[0], iv[2] = rec[1], n = 3;
     has = d->wfn[k] != nullptr;
-    r = char_call_wasm(m, kEv[k], d->wmod, d->wfn[k], av, n, index, k == 0 && d->wenter_args ? &ret : nullptr);
+    r = char_call_wasm(m, replay ? (uint8_t)EV_DISPLAY : kEv[k], d->wmod, d->wfn[k], av, n, index,
+                       k == 0 && d->wenter_args ? &ret : nullptr);
     if (k == 0 && d->wenter_args && r == CRUN_RAN && ret != INT32_MIN) {
       int a = ret & 0xFFFF;   // (a | b << 8: bits 16 and up ignored)
       rec[0] = a & 0xFF, rec[1] = a >> 8;
@@ -543,7 +669,7 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
     a[0].t = EmitArg::HANDLE, a[0].h = ps->h;
     int n = 2, ref = LUA_NOREF;
     uint8_t ev = EV_STATE_ENTER;
-    switch (phase) {
+    switch (core) {
       case 0: ref = d->enter, char_state_arg(m->lua, *c, other, &a[1], refs); break;
       case 1: ref = d->update, ev = EV_AFTER_UPDATE, a[1].t = EmitArg::NUM, a[1].d = dt; break;
       case 2:
@@ -561,11 +687,25 @@ static CharRun char_state(uint32_t guest, int32_t index, int seat, int phase, in
         break;
     }
     has = ref != LUA_NOREF;
+    if (replay) ev = EV_DISPLAY;
     r = char_call(m, ev, ref, a, n, index, phase == 0 ? rec : nullptr);
   }
   if (r == CRUN_NONE && !has) r = CRUN_RAN;   // (a state without that handler is still handled)
-  if (phase == 0 && r == CRUN_RAN && !m->mod.off.load() && char_owner(guest))
-    char_record_send(m, *c, guest, d->slot, rec[0], rec[1]);
+  if (owner_enter && r == CRUN_RAN && !m->mod.off.load()) {
+    int ma = 0, mb = 0;
+    bool dirty = false;
+    if (char_mirror_get(guest, &ma, &mb, &dirty) && dirty) rec[0] = ma, rec[1] = mb;   // (hod.mirror in enter wins)
+    bool sent = char_record_send(m, *c, guest, d->slot, rec[0], rec[1]);
+    if (rec[0] >= 0 || rec[1] >= 0)   // (paced out in a mirror state: its update sends it when it may)
+      char_mirror_put(guest, true, rec[0] < 0 ? 0 : rec[0], rec[1] < 0 ? 0 : rec[1], !sent && d->mirror);
+  }
+  if (phase == 1 && r == CRUN_RAN && d->mirror && !m->mod.off.load() && char_owner(guest)) {
+    int ma = 0, mb = 0;
+    bool dirty = false;   // (a hod.mirror since the last record: sent when the pacing lets it)
+    if (char_mirror_get(guest, &ma, &mb, &dirty) && dirty && char_record_send(m, *c, guest, d->slot, ma, mb))
+      char_mirror_sent(guest, ma, mb);
+    if (d->stream) char_stream_send(m, *c, guest, d->slot, d->stream);   // (v0.68: the frame's record)
+  }
   if (phase == 3) {   // (the display event (p, state, a, b); WASM: (p, state i32, a, b), -1 for a nil arg)
     EmitArg e[4], we[4];
     e[0].t = EmitArg::HANDLE, e[0].h = ps->h;

@@ -20,7 +20,7 @@
   },
   "hitbox-overlay": {
    "uuid": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84",
-   "version": 1,
+   "version": 3,
    "privileged": []
   },
   "pad-message-box": {

@@ -1,4 +1,4 @@
-"""Shot modules of mods players added (Part B): the HoD proxy's shot pool (hodshotmodules 3, hodshotpool 32).
+"""Shot modules of mods players added (Part B): the HoD proxy's shot pool (hodshotmodules 3, hodshotpool 64; 32 before).
 
   .venv/Scripts/python.exe -I tools/hodlib/test_added_shots.py
 
@@ -117,7 +117,14 @@ def run(tmp):
     check(enemyproxy.pool_size(proxy) == 32, "pool_size reads both marks (32)")
     with open(proxy, "wb") as f:
         f.write(b"MZ" + b"\0" * 8 + b"hodshotmodules 3\0hodshotpool 99\0")
-    check(enemyproxy.pool_size(proxy) == 32, "... never more than 32")
+    check(enemyproxy.pool_size(proxy) == 64, "... never more than the 64 clone slots")
+    with open(proxy, "wb") as f:
+        f.write(b"MZ" + b"\0" * 8 + b"hodshotmodules 3\0hodshotpool 64\0")
+    check(enemyproxy.pool_size(proxy) == 64, "pool_size reads the 64-slot proxy's mark (64)")
+    check(enemyproxy.slot_field_ok(0x86000000, 32) and enemyproxy.slot_field_ok(0x87F00000, 32) and
+          not enemyproxy.slot_field_ok(0x89F00000, 32) and enemyproxy.slot_field_ok(0x89F00000, 64) and
+          enemyproxy.slot_field_ok(0x8BE00000, 64) and not enemyproxy.slot_field_ok(0x86000000, 0),
+          "slot_field_ok: slots 32-63 only with a 64-slot proxy, none without the pool")
     with open(proxy, "wb") as f:
         f.write(b"MZ" + b"\0" * 8 + b"hodshotmodules cotm\0")
     check(enemyproxy.pool_size(proxy) == 0, "an older proxy (the CotM mark only): no pool")

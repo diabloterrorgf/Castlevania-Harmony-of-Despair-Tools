@@ -106,87 +106,22 @@ static sc::Run run_on(Mem& m, bool ext, char* why, size_t n) {
 }
 
 // ---- objects: two rooms, room 0 holds boxes, circles, a quad, a one-way box, a disabled box and an unknown shape
-static void put_box(uint8_t* b, uint32_t shape, int type, float a, float c, float d, float e) {
-  S32(b, shape + 4, (uint32_t)type);
-  SF(b, shape + 8, a);
-  SF(b, shape + 12, c);
-  SF(b, shape + 16, d);
-  SF(b, shape + 20, e);
-}
-
 static void ref_floor(void*, uint8_t*);
 static void ref_ceil(void*, uint8_t*);
 static void ref_wall_l(void*, uint8_t*);
 static void ref_wall_r(void*, uint8_t*);
 // golden: against the six-block ports (ext on, the maps keep their 0x13 cell) instead of the game
+// (the world and sweep are the boot self-check's object pass, sc::objects; here with the whole image loaded)
 static void objects(Mem& m, bool ext, bool golden = false) {
-  uint8_t* b = m.b;
-  const uint32_t W = 20, H = 8, kL = 0x10003000, kL0 = 0x10003100, kL1 = 0x10003200, kArr0 = 0x10003400, kArr1 = 0x10003500;
-  sc::Run k = run_on(m, ext, nullptr, 0);
-  k.keep = golden;
-  sc::map(k, W, H, false);
-  for (uint32_t cy = 0; cy < H; cy++)
-    for (uint32_t cx = 0; cx < W; cx++) {
-      uint32_t code = cy == 7 ? 3 : (cx == 5 && cy == 3) ? 0x23 : (cx == 14 && cy == 2) ? 0x13 : 0;
-      sc::set_cell(k, cx, cy, code | ((cx >= 10 ? 1u : 0u) << 8));
-    }
-  S32(b, sc::kStage + 4, kL);
-  S32(b, sc::kStage + 8, kL + 8);
-  S32(b, kL, kL0);
-  S32(b, kL + 4, kL1);
-  struct O { uint32_t flags; int type; float a, c, d, e; uint32_t align; };
-  const O objs0[] = {
-      {3, 1, 40.5f, 20.25f, 90.75f, 60.0f, 0},     // box
-      {3, 2, 150.0f, 40.0f, 22.5f, 22.5f, 0},      // circle (centre at +8, radius vector at +16)
-      {3, 2, 60.0f, 100.0f, 18.0f, 7.0f, 8},       // circle at 8 mod 16 (the game's lvx reads its +8 vector)
-      {3, 3, 170.0f, 70.0f, 250.0f, 70.0f, 0},     // quad (its other corners below)
-      {1, 1, 100.0f, 80.0f, 140.0f, 95.0f, 0},     // one-way box (floor only, passthrough skips it)
-      {0x80000003u, 1, 0.0f, 0.0f, 300.0f, 120.0f, 0},   // disabled
-      {3, 9, 0.0f, 0.0f, 300.0f, 120.0f, 0},       // unknown shape type
-  };
-  const O objs1[] = {{2, 1, 300.0f, 110.0f, 230.0f, 40.0f, 0}};   // room 1: walls/ceiling only, corners swapped
-  uint32_t shape = 0x10004000, obj = 0x10006000, id = 1;
-  auto add = [&](uint32_t arr, const O* os, int n, uint32_t list) {
-    for (int i = 0; i < n; i++, shape += 0x40, obj += 0x20) {
-      uint32_t s = shape + os[i].align;
-      put_box(b, s, os[i].type, os[i].a, os[i].c, os[i].d, os[i].e);
-      if (os[i].type == 3) {   // quad corners: (170,70) (250,70) (250,20) (170,30)
-        SF(b, s + 8, 170.0f), SF(b, s + 12, 70.0f), SF(b, s + 16, 250.0f), SF(b, s + 20, 70.0f);
-        SF(b, s + 24, 250.0f), SF(b, s + 28, 20.0f), SF(b, s + 32, 170.0f), SF(b, s + 36, 30.0f);
-      }
-      if (os[i].type == 2) SF(b, s + 24, os[i].d), SF(b, s + 28, os[i].d);
-      S32(b, obj, id++);
-      S32(b, obj + 4, os[i].flags);
-      S32(b, obj + 8, s);
-      S32(b, arr + 4 * i, obj);
-    }
-    S32(b, list + 20, arr);
-    S32(b, list + 24, arr + 4 * n);
-  };
-  add(kArr0, objs0, 7, kL0);
-  add(kArr1, objs1, 1, kL1);
   char why[512] = "";
-  k = run_on(m, ext, why, sizeof why);
-  k.W = W, k.H = H;
+  sc::Run k = run_on(m, ext, why, sizeof why);
   k.keep = golden;
   Fn of = golden ? ref_floor : sub_823C2D80, oc = golden ? ref_ceil : sub_823C29C8, ol = golden ? ref_wall_l : sub_823C2468,
      orr = golden ? ref_wall_r : sub_823C2720;
-  bool ok = true;
-  int found = 0, per[8] = {};
-  for (int32_t y = -8; ok && y < 136; y++)
-    for (int32_t x = -8; ok && x < 330; x++) {
-      uint32_t i = (uint32_t)(x * 7 + y * 13);
-      uint64_t out = (i & 1) ? sc::kOut : 0;
-      auto tally = [&](bool r) {
-        uint32_t hit = out && r ? L32(b, sc::kOut) : 0;
-        if (hit) found++, per[((hit - 0x10006000) / 0x20) & 7]++;
-        return r;
-      };
-      ok = tally(sc::cmp(k, of, sc::p_floor, sc::sx(x), sc::sx(y), out, (i >> 1) & 1, "floor (objects)")) &&
-           tally(sc::cmp(k, oc, sc::p_ceil, sc::sx(x), sc::sx(y), out, 0, "ceiling (objects)")) &&
-           tally(sc::cmp(k, ol, sc::p_wall_l, sc::sx(x), sc::sx(y), out, (i >> 2) & 1, "left wall (objects)")) &&
-           tally(sc::cmp(k, orr, sc::p_wall_r, sc::sx(x), sc::sx(y), out, (i >> 3) & 1, "right wall (objects)"));
-    }
+  int per[8] = {};
+  bool ok = sc::objects(k, of, oc, ol, orr, per);
+  int found = 0;
+  for (int i = 0; i < 8; i++) found += per[i];
   char d[640];
   snprintf(d, sizeof d, "%llu comparisons, an object found in %d of them (box %d, circle %d, circle at 8 mod 16 %d, quad %d, "
            "one-way %d, disabled %d, unknown shape %d, room 1 box %d)%s%s", (unsigned long long)k.n, found, per[0], per[1], per[2],
@@ -268,7 +203,7 @@ static void model(Mem& m) {
             bool in = xx >= p.x0 && xx < p.x1 && yy >= p.y0 && yy < p.y1;
             bool col = xx >= p.x0 && xx < p.x1;
             (void)in;
-            note("cell read", code, xx, yy, (int)R(c, 3), !col ? 0 : (p.y1 - p.y0 == 16 || p.y0 == 0) ? 3 : yy >= 8 ? 0x33 : 0);
+            note("cell read", code, xx, yy, (int)R(c, 3), !col ? 0 : p.y1 - p.y0 == 16 ? 3 : p.y0 == 0 ? (yy < 8 ? 3 : 0) : yy >= 8 ? 0x33 : 0);
           }
           sc::prime(k, c, sc::kStage, x, y, 0);
           cell(c, b, false);
@@ -392,8 +327,23 @@ static void model(Mem& m) {
     note("walking into a top quarter on the floor row: the scan's rows meet it (game layout)", code, ex - 48, 41, hits > 0, 1);
     for (int y : {40, 47}) {   // the walk's cell reads at the feet rows (rows 8 and 15 of the quarter's cell)
       sc::prime(k, m.ctx, sc::kStage, sc::sx(ex), sc::sx(y), 0);
+      LR(m.ctx) = kWalkCell, R(m.ctx, 27) = sc::sx(8);   // (the walk check of the body 8..47: Ytop in r27)
       cell(m.ctx, b, true);
       note("walking into a top quarter: the cell read at the feet rows is solid", code, ex - 48, y - 32, (int)R(m.ctx, 3), 3);
+      // (B-editor-floating-quarter) the same rows under the quarter: air to every other caller (enemy edge checks,
+      // items, shots, the water test), and to the walk check of a body whose top is under the quarter's rows 0-7
+      for (uint32_t lr : {0x82244090u, 0x8236E800u, 0x82454B24u, 0x824561D4u, kWalkCell}) {
+        for (int ytop : {39, 40, 44}) {
+          if (lr != kWalkCell && ytop != 39) continue;
+          sc::prime(k, m.ctx, sc::kStage, sc::sx(ex), sc::sx(y), 0);
+          LR(m.ctx) = lr, R(m.ctx, 27) = sc::sx(ytop);
+          cell(m.ctx, b, true);
+          note(lr == kWalkCell ? "under a floating top quarter: the walk check reads the fill only when its body reaches the quarter"
+                               : "under a floating top quarter: other callers read air",
+               code, ex - 48, y - 32, (int)R(m.ctx, 3), lr == kWalkCell && ytop <= 39 && y >= ytop ? 3 : 0);
+          n++;
+        }
+      }
     }
     for (int y : {31, 27, 23}) {   // landing: a body standing on the quarter (feet row 31) gets no sideways push
       for (int side = 0; side < 2; side++) {
@@ -406,6 +356,42 @@ static void model(Mem& m) {
       note("standing on a top quarter: the floor below the feet", code, 2, y + 1, (int)(int32_t)R(m.ctx, 3), y == 31 ? -1 : 0);
     }
     n += 12;
+  }
+  // (B-editor-quarter-head-clearance) a top quarter in the air (cell (3,1): rows 16..23) over the player's push-out
+  // scan: the probe's rows 4 / 8 px above a point count only inside the scan's body (from its top edge row Ytop - 1,
+  // Ytop = floor(f31 + this[0x984] + 1), this in r26 right / r27 left); other callers keep every row
+  for (uint32_t code : {0x13u, 0x14u}) {
+    sc::map(k, W, H, false);
+    for (uint32_t cy = 0; cy < H; cy++)
+      for (uint32_t cx = 0; cx < W; cx++) sc::set_cell(k, cx, cy, cy == 3 ? 3 : 0);
+    S32(b, sc::kStage + 4, 0x10000100);
+    S32(b, sc::kStage + 8, 0x10000100);
+    sc::set_cell(k, 3, 1, code);
+    Part p = part_of(code);
+    int ex = 48 + (p.x0 == 0 ? 0 : 15);
+    bool left = p.x0 != 0;
+    int want_q = left ? p.x1 - (ex - 48) : p.x0 - 1 - (ex - 48);
+    const uint32_t self = 0x10000600;   // (the scan's object: its top offset +0x984 = 0.0, so Ytop = f31 + 1)
+    SF(b, self + 0x984, 0.0f);
+    struct Case { int ytop, y; uint32_t lr; int want; const char* what; } cases[] = {
+        {26, 26, 0, 0, "head 2 px under a top quarter: the scan's top row walks on"},
+        {30, 30, 0, 0, "head 6 px under a top quarter: the scan's top row walks on"},
+        {30, 30, 1, 0, "head 6 px under a top quarter: the scan's re-probe walks on"},
+        {25, 25, 0, 0, "head touching a top quarter's underside: the scan's top row walks on"},
+        {20, 27, 0, 1, "a body reaching into the quarter: the row 4 px above, inside the body, still counts"},
+        {26, 26, 2, 1, "another caller at the same point: rows above still count (as before)"},
+    };
+    for (const Case& cs : cases) {
+      sc::prime(k, m.ctx, sc::sx(ex), sc::sx(cs.y), 0, 0);
+      uint32_t site = cs.lr == 2 ? 0x82244090u : left ? (cs.lr ? kPushLeftAt1 : kPushLeftAt0) : (cs.lr ? kPushRightAt1 : kPushRightAt0);
+      LR(m.ctx) = site;
+      R(m.ctx, left ? 27 : 26) = self;
+      double f31 = (double)(float)(cs.ytop - 1);
+      memcpy(m.ctx + 0x150 + 8 * 31, &f31, 8);
+      wall_probe(m.ctx, b, true, left);
+      note(cs.what, code, ex - 48, cs.y, (int)(int32_t)R(m.ctx, 3), cs.want ? want_q : 0);
+      n++;
+    }
   }
   char d[400];
   snprintf(d, sizeof d, "%d checks%s%s", n, bad ? "; first: " : "", first);
@@ -644,10 +630,10 @@ static int spec_standin(int kind, int body, int xx, int yy) {
   bool full = (m[0] >> (15 - xx) & 1) && (m[15] >> (15 - xx) & 1), top = (m[0] >> (15 - xx) & 1) && !full;
   bool bottom = in_col && !full && !top;
   switch (kind) {
-    case kPlatform: return !in_col ? 0 : full ? 0x01 : top ? 0x21 : (yy >= 8 ? 0x31 : 0);
+    case kPlatform: return !in_col ? 0 : full ? 0x01 : top ? (yy < 8 ? 0x21 : 0) : (yy >= 8 ? 0x31 : 0);
     case kHazard: return !in_col ? 0 : full ? 0x04 : top ? (yy < 8 ? 0x04 : 0) : (yy >= 8 ? 0x04 : 0);
     case kHazardPlatform: return !in_col ? 0 : full ? 0x05 : top ? (yy < 8 ? 0x05 : 0) : -1;
-    default: return !in_col ? 0 : (full || top) ? 0x03 : (bottom && yy >= 8 ? 0x33 : 0);
+    default: return !in_col ? 0 : full ? 0x03 : top ? (yy < 8 ? 0x03 : 0) : (bottom && yy >= 8 ? 0x33 : 0);
   }
 }
 static void kinds_model(Mem& m) {
@@ -1309,11 +1295,13 @@ int main(int argc, char** argv) {
   char why[512];
   uint64_t n = 0;
   auto t0 = std::chrono::steady_clock::now();
-  bool ok = selfcheck(kOrig, why, sizeof why, &n, false);
+  int objs = 0;
+  bool ok = selfcheck(kOrig, why, sizeof why, &n, false, false, &objs);
   double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   char d[700];
-  snprintf(d, sizeof d, "%llu comparisons in %.0f ms%s%s", (unsigned long long)n, ms, ok ? "" : "; ", why);
-  check("boot self-check: every port equals the game's function (stock codes)", ok, d);
+  snprintf(d, sizeof d, "%llu comparisons in %.0f ms, %d of them on collision objects%s%s", (unsigned long long)n, ms, objs,
+           ok ? "" : "; ", why);
+  check("boot self-check: every port equals the game's function (stock codes; the object pass without the image)", ok && objs > 0, d);
   g_table = six_table(legacy);
   ok = selfcheck(kOrig, why, sizeof why, &n, true);
   snprintf(d, sizeof d, "%llu comparisons%s%s", (unsigned long long)n, ok ? "" : "; ", why);
@@ -1339,6 +1327,11 @@ int main(int argc, char** argv) {
   Mem m(argv[1]);
   check("the game's image loads into the scratch memory", m.ok);
   if (m.ok) {
+    int bad = 0, words = 0;
+    for (const sc::ImageWords& iw : sc::kImageWords)
+      for (uint32_t i = 0; i < iw.n; i++, words++) bad += L32(m.b, iw.at + 4 * i) != iw.w[i];
+    snprintf(d, sizeof d, "%d words, %d differ", words, bad);
+    check("the boot object pass's image words equal the game's image", bad == 0, d);
     objects(m, false);
     g_table = six_table(legacy);
     objects(m, true);

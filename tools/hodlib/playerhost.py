@@ -300,6 +300,8 @@ def usable_with(lib, runtime):
     """'' when the library `lib` loads with the game's runtime (every function it imports from rexruntime.dll is
     exported there), else why not."""
     from . import enemyproxy
+    if not enemyproxy.can_read_pe():
+        return ""   # (no pefile in this Python: the library can't be checked, which is no fault of the library)
     imp = enemyproxy._imports(lib)
     if not imp or any(k.lower() != os.path.basename(runtime).lower() for k in imp):
         return "it is damaged or built for another recomp"

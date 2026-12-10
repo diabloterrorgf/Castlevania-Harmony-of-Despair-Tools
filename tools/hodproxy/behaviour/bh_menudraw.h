@@ -1,13 +1,13 @@
 // bh_menudraw.h: the mods' own sprites on the menus (spec §5.9 `menu_draw`, v0.9 B / "Menus fully retained";
-// spec v0.42 `menu_draw`, part 1: Character Select), included by bh_api.h inside namespace bh after bh_menuitems.h.
+// spec v0.42 `menu_draw`, part 1: Character Select; part 2, v0.51: the lobby pages), included by bh_api.h inside namespace bh after bh_menuitems.h.
 // Lua:
 //   hod.menu_draw(sprite, frame, x, y, {screen, name, depth, scale_x, scale_y, angle, opacity, flip, tint, blend,
 //                                       palette, pivot_x, pivot_y}) -> true / false
 //     A retained row keyed by (mod, screen, name): drawn by the proxy each frame of that screen until it is withdrawn,
 //     the mod goes off or its record is freed; a second call with the same key replaces it. Callable at any time
 //     (load, stage_start, any event, the `menu` handler: animate by re-setting the row each `menu` event).
-//     screen (required): a hod.menu_screens name or code. This build draws on "select" (Character Select) only: the
-//     other screens raise ("not in this engine build"; part 2), "select-confirm" raises (an event, not a screen).
+//     screen (required): a hod.menu_screens name or code: Character Select (part 1), the five footer screens and the
+//     Martial Arts page (part 2: features.h behaviour_page_draw); "select-confirm" raises (an event, not a screen).
 //     name: 1-31 bytes 0x21-0x7E, default "1". sprite: a hod.sprite value (hod.body_sprite's raise: no players in
 //     menus). frame 0-65535 within the file's count. x, y: the menu's own pixels (integer, rounded as the game's own
 //     menu draws pass them; origin top left, y down, 1920 x 1080 [unchecked: game check G1]). The options mean what
@@ -45,8 +45,6 @@ static MenuDrawRow g_mdraw[kMenuDrawMax];
 static SRWLOCK g_mdraw_lk = SRWLOCK_INIT;
 static std::atomic<int> g_mdraw_n{0};   // (rows in use: the menu hooks' quick out)
 
-// The screens this build draws on (part 1: Character Select)
-static bool menu_draw_screen_drawn(int s) { return s == MS_SELECT; }
 static bool menu_draw_name_ok(const char* s, size_t n) {
   if (n < 1 || n > (size_t)kMenuDrawNameBytes) return false;
   for (size_t i = 0; i < n; i++)
@@ -177,8 +175,6 @@ static int api_menu_draw(lua_State* L) {
     lua_pop(L, 1);
   }
   int s = lua_menu_draw_screen(L, 5, fn);
-  if (!menu_draw_screen_drawn(s))
-    return luaL_error(L, "%s: screen \"%s\" is not in this engine build (only \"select\")", fn, kMenuScreens[s]);
   lua_menu_draw_name(L, 5, fn, r.name);
   DrawCmd c = draw_cmd(g, (uint32_t)f, x, y);
   lua_draw_opts(L, 5, fn, c, false);   // (hod.draw's options and ranges; list / relative / palette_of raised above)
@@ -254,7 +250,6 @@ m3ApiRawFunction(wapi_menu_draw) {
     m3ApiTrap("hod.menu_draw: a body sprite can't be drawn on a menu");
   int g = sprite_of(*wm->mod, id);
   if (g < 0 || !draw_frame_ok(g, frame)) m3ApiTrap("hod.menu_draw: not one of this mod's sprites and frames");
-  if (!menu_draw_screen_drawn(screen)) m3ApiTrap("hod.menu_draw: that screen is not in this engine build (only select)");
   if (!draw_finite(x, 1e7) || !draw_finite(y, 1e7) || !(sx >= 1.0 / 64 && sx <= 64) || !(sy >= 1.0 / 64 && sy <= 64) ||
       !draw_finite(angle, 1e6) || !(opacity >= 0 && opacity <= 1) || (flags & ~3) || tint < 0 || tint > 0xFFFFFF ||
       !draw_finite(depth, 1e6) || palette < -1 || palette > 255)

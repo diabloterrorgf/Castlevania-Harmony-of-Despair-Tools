@@ -13,6 +13,14 @@ language can't play; nothing in its code gives those speeds or lengths.
 
 The script leaves them out: without the animation frames their timing would be guessed.
 
+Its turn (command 5, sub_823037A0) read 2026-12-08 (T-em-ai-tick-sounds): step 1 hides the model (+0xF4C0 +0x14 = 0),
+shows its second sprite (+260[1]), flips it and plays its animation 24 (one-shot, 126 ticks: p_dula00.opd); step 2
+plays 0xA0 at ticks 20, 70 and 125 of it (0x8230383C, latches +0xF41C / +0xF41D, by its tick counter inner +0x14) and,
+when it ends, shows the model again (model animation 12). Not in the copy: its turn plays animation 6 on its first
+sprite for 0.5 s, so the original's steps have nothing to line up with (playing the turn on the second sprite is
+T-em-ai-body-parts-exe's table, which has no dula00 row); and as dula00 runs only beside its own think, its own turn
+plays these steps itself.
+
 ## Proxy needs
 
 None.

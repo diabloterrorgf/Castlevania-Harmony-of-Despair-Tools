@@ -7,6 +7,7 @@ HOD(cells) int hod_cells(double x0, double y0, double x1, double y1, unsigned ch
 HOD(cell_runs) int hod_cell_runs(double x0, double y0, double x1, double y1, const unsigned char* cls, int* dst, int max);
 HOD(cell_mask) int hod_cell_mask(double x, double y, int* rows);
 HOD(ceiling_push) double hod_ceiling_push(double x, double y);
+HOD(ray_cell) int hod_ray_cell(double x0, double y0, double x1, double y1, const unsigned char* cls, int use, double* out);
 
 static double boxes[20 * 8];
 static unsigned char cells[64];
@@ -14,6 +15,7 @@ static int rect[4];
 static unsigned char cls[256];
 static int runs[4 * 32];
 static int rows[16];
+static double ray[5];
 
 __attribute__((export_name("t_key"))) int t_key(int which) {
   if (which == 0) return hod_key("F5", 2);
@@ -34,6 +36,11 @@ __attribute__((export_name("t_runs"))) int t_runs(double x0, double y0, double x
 __attribute__((export_name("t_run"))) int t_run(int i) { return runs[i]; }
 __attribute__((export_name("t_mask"))) int t_mask(double x, double y) { return hod_cell_mask(x, y, rows); }
 __attribute__((export_name("t_row"))) int t_row(int i) { return rows[i]; }
+__attribute__((export_name("t_ray"))) int t_ray(double x0, double y0, double x1, double y1, int use) {
+  for (int c = 0; c < 256; c++) cls[c] = c == 1;   // (use 1: code 1 stops the ray)
+  return hod_ray_cell(x0, y0, x1, y1, cls, use, ray);
+}
+__attribute__((export_name("t_rayo"))) double t_rayo(int i) { return ray[i]; }
 __attribute__((export_name("t_ceil"))) double t_ceil(double x, double y) { return hod_ceiling_push(x, y); }
 __attribute__((export_name("t_cells_oob"))) int t_cells_oob(void) {   // (dst past the memory's end: traps)
   return hod_cells(0, 0, 63, 47, (unsigned char*)0x7FFFFFF0, 64, rect);

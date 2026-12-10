@@ -72,7 +72,7 @@ game run to settle). Background: `NETPLAY_WREXXIAL_VS_DOJUTSU.md`, `STEAM_TUNNEL
 | Type | What it carries | Sent by / when | Label |
 | --- | --- | --- | --- |
 | 0 / 1 | Player record (1 = compressed with `825F20B8`); parsed by `82440108` into the sender's player. Holds the PA* records: PAMA state, PAAT, PADM damage, PASH spawn events, PAUI, PARC recovery | each player's machine, during play (`82479998`) | CONFIRMED |
-| 2 | 50-byte per-player block (`8245F528` -> `8247D988`) | each player, everyone | layout CONFIRMED; contents RUN |
+| 2 | Equipment and abilities: 15 equipment words (item id in the high half, slot in the low), then a 50-byte block from the status object's ability part (vt+0x150; the 44 ability values as signed bytes). Sender `8245F528(player)`; the handler `8247D988` queues it and the stage task applies it (`82479998` -> `8245F690`: equip setter per slot, then the block, `8245B008`) | each player, everyone: at the start countdown (`8247BE48`) and when the menu book closes (`82417208`); the proxy also after a script's mid-stage grant / item / equip change (B-online-midstage-abilities, 2026-12-08) | layout CONFIRMED (2026-12-08 static) |
 | 3 | Enemy damage: records of 7 bytes (u16 net id, f32 damage, hit-flag byte), up to 36 per message | the **attacker's** machine (`8224DCE8`, the enemy manager's send pass) | CONFIRMED |
 | 9 | Enemy death: records of 10 bytes (net id, two killer handles), up to 25 | the machine where the enemy died (`8224DCE8`) | CONFIRMED |
 | 4 | Stage start: u32 seed, chapter/difficulty byte, 16 bytes to gm+264. Applied once (gm+235 guard) | host: lobby Start (`824077B8`) or the stage task (`82479998`) | CONFIRMED |
@@ -144,8 +144,9 @@ Answers the behaviour spec's E.2 / v0.4 open item. Sources: the generated code a
   DLC enemies: every module's think runs everywhere (`82252E88` → s7). The module is told whether this machine hosts
   (`82254F80` → s86). The stand-in's vt+0x80 `82254720` forwards type 15 to the module's s83, and `82254750` sends
   what the module queues. Which modules use this is per module.
-- **Drift.** The "None" group and Enemy Maker AI copies (they read +96/+100 and seed their random numbers from the
-  handle) stay in step only as far as the frame times, start times and local events agree. No message corrects
+- **Drift.** The "None" group and Enemy Maker AI copies (they read +96/+100; online they seed their random numbers
+  from the handle and the host's type-4 stage seed, or from the handle alone while that seed is not here,
+  `AI_ENGINE_SHARED_RULES.md` §1) stay in step only as far as the frame times, start times and local events agree. No message corrects
   them. A death (type 9) still ends the enemy everywhere. Stock wanderers (halfh, fm68, eye) already drift this way.
 - **Local-only enemy effects:** type 3's receiver (`8224B5F0`) adds the damage to +0x240 and ORs the hit-flag byte
   into +0x244, and nothing else. An enemy's **poison, curse and stone** are applied only on the attacker's machine
@@ -209,7 +210,7 @@ no hook. It touches nothing in the game, so the "never hook base-game AI" rule i
 | Enemy list | enemy manager `[0x8291D8F4]`, handle vector +20..+24; handle table `[0x8291D9F0]+172`, 16-byte entries (handle, object) | CONFIRMED (read by `8224DCE8`, `8224B5F0`) |
 | Per enemy: net id, class, HP, pending damage, alive | object +552 (u16 id), vtable (class), +152 (HP f32), +576 (incoming damage), death state | id, HP, +576 CONFIRMED; the alive/death field RUN |
 | Players | `[0x8291D968]+0x14` -> 6 handles | CONFIRMED (`ONLINE_COOP_LESSONS.md` §2) |
-| Stage | chapter gm+4035, difficulty gm+4036, the type-4 seed | CONFIRMED offsets; where the seed is kept RUN |
+| Stage | chapter gm+4035, difficulty gm+4036, the type-4 seed | CONFIRMED offsets; the seed is kept at lobby +240 (lobby = [gm+19228]; +235 = 1 once applied; 82401E90, static read 2026-12-10) |
 | Gimmicks | gimmick tree `[0x8291D8FC]`, count and a state byte per gimmick | pointer CONFIRMED; the state field RUN |
 
 **What it compares,** sent as a small message on the control channel (1a) every 2 s, with the stage's time.
@@ -276,6 +277,32 @@ death field and the gimmick state). **Risk:** low.
 1. Is flags 3 really reliable? Settled by the detector: if HP never diverges under loss, yes.
 2. Whether the game blocks a mid-stage join, and what happens when the host quits mid-stage.
 3. ~~Stage timer and drops~~: settled by the user, both are per PC.
-4. The enemy death field and the gimmick state field, for the fingerprint (one static pass before building).
-5. Which exe boss class is which type-10 registrar (`8225D180`, `8225F5E0`, `82268368`, `8229D490`, `822AC0B8`,
-   `822B9DC8`).
+4. ~~The enemy death field and the gimmick state field~~: settled by a static pass (2026-12-07, generated code and
+   `work/re/default_image.bin` via `tools/ppc.py`).
+   - **Enemy dead byte = object +0x1D2 (u8; 0 alive, 1 dead)** [seen]. The base death, vt+0x5C `822404D8` (base
+     vtable `821E1500`), runs only while +0x1D2 is 0: it calls vt+0x98, sets +0x1D2 = 1 and HP +0x98 = 0.0. The
+     type-9 receiver `8224B478` (registered with type 3/15/16 in `8224DB18`) finds the enemy by +0x228 (net id) and
+     calls vt+0x5C. The attacker's kill path in `82246DF0` (HP <= 0 and +0x1D2 == 0, store at `82247778`) and the
+     update `82241300` (incoming +0x240 takes HP to <= 0, vt+0x5C at `822413E4`) set it locally too. Both respawns
+     clear it to 0 (`8224AC90` in `82249EF8`, `822C71FC` in `822C6C00`). The manager `8224BB40` and the sender
+     `8224D840` skip enemies with +0x1D2 set. Many class functions also read or write +0x1D2 (vt+0x5C overrides
+     per class not checked), so read the byte, not a class's death routine.
+   - **Gimmicks have no common state byte** [seen]. The type-14 receiver `82377D00` reads the gimmick world
+     `[0x8291D8FC]`, takes the payload's first u32 as an index into its pointer vector +0x14..+0x18 (count =
+     (+0x18 − +0x14) / 4) and tail-calls that gimmick's own **vt+0x74** with the event. State lives in per-class
+     fields (example: vtable `821E7700`'s vt+0x74 `823A9B20` sets its byte +0x16C on event 13). The fingerprint can
+     carry the count and each slot's vtable (class) cheaply; per-gimmick state needs a per-class field table, built
+     only for the gimmicks a desync report names.
+5. ~~Which exe boss class is which type-10 registrar~~: settled [seen]. Each is the constructor its class factory
+   (class table `0x821DDC40`, name/factory pairs) calls after allocating, and each calls `82441618(handler, 10, this)`:
+
+   | Registrar | Class | Factory | Handler | Note |
+   | --- | --- | --- | --- | --- |
+   | `8225D180` | `x1dr00` (Dracula controller) | `8225D2B0` | r7 − 0x2060 (hi not traced) | |
+   | `8225F5E0` | `asyu` (Astarte) | `8225FAB0` | r10 + 0x1A80 (hi not traced) | |
+   | `82268368` | `brau` | `82268C30` | `822707E0` | registers only when `[0x8291D95C]` is set |
+   | `8229D490` | `last` | `8229DD60` | `822AAD78` | registers only when `[0x8291D95C]` is set |
+   | `822AC0B8` | `puppet` (Puppet Master) | `822ACCC0` | `822B8958` | |
+   | `822B9DC8` | `death` (Death) | `822BA248` | `822C5AC8` | |
+
+   The other three type-10 classes (`fafni`, `x1dr01`, `DRA3`) register elsewhere (Gergoth `8228E608`, §1.2).

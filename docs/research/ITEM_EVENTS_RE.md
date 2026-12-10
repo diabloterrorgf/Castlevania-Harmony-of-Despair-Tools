@@ -23,7 +23,7 @@ held items, or items picked up in a stage. Mod items such as "a sweet that gives
 
 1. Returns at once unless `player+2352 == 1` (**local player only**) and the character's vt+168 and vt+156 checks
    are 0 (dead / unable; the same pair every item path tests).
-2. `char vt+1084` returns the input record; bit `0x400` of its word 0 must be set (the item button).
+2. `char vt+1084` returns the input record; bit `0x800` of its word 0 must be set (`rlwinm r11,r11,21,31,31`; the LT-held bit, so LT is the item button; 0x400 here before 2026-12-06 was a misread).
 3. Item = equipment word 14 (`*(player+2504) + 56`, the consumable slot), count = equipment `+76`. It goes on only
    when the item's type is 13 and the count is not 0.
 4. If `player+2852 & 4` → **`8245B100(equipment, item, 1)`** (call at 0x82448FDC, lr 0x82448FE0).
@@ -34,6 +34,32 @@ held items, or items picked up in a stage. Mod items such as "a sweet that gives
 `825A1210` builds a sub-record whose +12 is 261 (recomp.33:65444), so the HUD object most likely posts 261 back
 when its prompt finishes. So the "use" happens a frame or more after the press, while the button is still held.
 **INFERRED** (who posts 261 was not found as a literal; RUN check 2).
+
+**The confirm press (2026-12-06, code + game).** The item HUD is a UI widget (vtable `0x821F40E4`; its record at
+HUD+16, the 261 sub-record at HUD+20). It does not post 261 on a timer: its base update `825A0B90` takes a confirm
+press, and only when all three of these hold:
+- vt+12 (`825A0E48`) is true;
+- vt+16 (`825A00C0`) is true. It is true only when the float at `*(widget+12)+128` equals 0.2 (constant
+  `0x82103D38`): an appear animation of 0.2 s that has to finish [code; "animation" is inferred from the value];
+- vt+20 (`825A00E8`) is false.
+
+The press itself is subject to these:
+- `8245CCE8` and then `8245CD58` return non-null (the second gives the player: its +2380 and +2356 are read next);
+- the player's `+2380 < 1`, pad index `+2356` in 0..3;
+- `8259ECA0(code, pad)`, a press edge; `code` is widget record +96, which `825A0970` sets from an options byte,
+  `*(82223348()) + 4127`, through the table `0x821D4740` and a switch.
+
+The code itself is a setting. Which button it names on the 360 layout was not read: the game evidence below points
+to RT. `player+2852` is cleared every frame (`stw r30,2852(r31)`, recomp.20:28669), and the timer start value at
+`0x821030C4` is 0.0.
+
+Game evidence, Game-sense act runs 2026-12-06:
+- The HUD handle (+2968) appears 31-47 ms after LT alone [game], so LT (bit 0x800) makes the HUD.
+- With RT tapped 200 ms after LT, about 3 of 8 presses used the item. With LT held 1.5 s, the HUD stayed up and no
+  261 came.
+- So RT, pressed after the HUD is ready (about 230-250 ms after LT), is the confirm. It came 30-50 ms early, and
+  only frame jitter let it count. The 11-30 runner 5 U1 (LT 250 ms, then RT) worked.
+- Game-sense now waits for the HUD plus 0.3 s, then taps RT. The live check of this is owed (T-sense-item-use-input).
 
 ### 1.2 The effect: `8245B100(equipment r3, item id r4, from_use r5 byte)` (CONFIRMED)
 
@@ -321,7 +347,7 @@ the native pickup leads to `item_use(…, "pickup")`. (If `hod.buff` has no bool
 3. **Nothing-applied uses.** Use a potion at full HP (row with HP only). Expected: r22 = 0, nothing consumed (§1.2).
    This proves why `"handled"` must consume by itself.
 4. **Stat-boost mapping.** Use each boosting consumable and read the stats before and after, to map 82454070's k
-   (0-4) to STR / CON / INT / MND / LCK, and the duration source (row +22?).
+   (0-4) to STR / INT / CON / MND / LCK (the stat block's order, LUCK.md §2; the k mapping is unchecked), and the duration source (row +22?).
 5. **Field consumable is instant.** `setItem` with a potion (type 13): touching it calls 8245B100 with r5 = 0
    (lr 0x824610B4), the inventory is unchanged, and the pickup sound is 40. A chest with the same potion → inventory
    +1 (82459050), and no 8245B100.

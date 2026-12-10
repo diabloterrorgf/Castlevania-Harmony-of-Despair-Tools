@@ -26,7 +26,9 @@ own; turns through `sub_82242A88` (ENEMY_AI.md 4.5).
 ## Attacks
 
 - **3 kick (0x822D41E8):** animation 1, a point 30 px to the player's side, flies at 100 px/s (vector 0x821F8F10) until
-  5 px or 1.5 s; faces; 0.5 s; animation 5, sound 0x40 (0x822D428C), on at 30 px/s for 0.8 s; state 2.
+  5 px or 1.5 s; faces; 0.5 s; animation 5, sound 0x40 (0x822D428C), on at 30 px/s for 0.8 s; state 2. (Sub-state
+  3: the push runs the whole 0.8 s; sound 0x40 plays once, flag +0xF3DC, when the kick animation's clock, inner +0x14
+  in 1/60 s ticks, is > 25: 0x822D4230.)
 - **4 throw (0x822D3CBC):** animation 3, a 70 px point (5 px or 2 s), 1 s, animation 2, wind-up (+0xF3D4 x 0.9, 0.5 s),
   a spin (+0xF3D0 past 2 pi), +0xF3DE: vt+0x6C sound 0x41 and its load (`sub_82481D60`) at 45 degrees, +0xF3D8
   cleared; 1 s; state 2.

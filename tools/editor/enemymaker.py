@@ -179,8 +179,9 @@ def basegame_bases():
     (one of those waits is on a key or frame of its animation, where another would freeze it: "freezes"), "own_cycle"
     (some states of its own AI move on only at an animation's end, where they are ignored too: OWN_WAITS "cycle"),
     "gravity" (its own gravity scale, which the Enemy Maker's Gravity multiplies: customenemies.BASE_GAME_GRAVITY),
-    "data_only" (a base-game boss, customenemies.BASE_GAME_BOSSES: only its data and boss settings)."""
-    from hodlib import enemyai
+    "data_only" (a base-game boss, customenemies.BASE_GAME_BOSSES: only its data and boss settings), "boss_byte" (its
+    class is on the boss-byte list, hodlib/bossbyte.py: "Counts as the stage's boss" gives it the boss byte)."""
+    from hodlib import bossbyte, enemyai
     out = []
     for b in customenemies.bases(library.CONTENT, basegame=True):
         if not b.get("basegame"):
@@ -194,7 +195,8 @@ def basegame_bases():
                         own_freeze=bool((enemyai.OWN_WAITS.get(n) or {}).get("freezes")),
                         own_cycle=bool((enemyai.OWN_WAITS.get(n) or {}).get("cycle")),
                         gravity=customenemies.BASE_GAME_GRAVITY.get(n, 1.0),
-                        data_only=n in customenemies.BASE_GAME_BOSSES))   # (a boss: no AI, colours or gravity of its own)
+                        data_only=n in customenemies.BASE_GAME_BOSSES,   # (a boss: no AI, colours or gravity of its own)
+                        boss_byte=bossbyte.allowed(n)))
     return out
 
 
@@ -735,6 +737,15 @@ def enemy_anim_lengths(base):
     return {i: sum(max(1, d) for _, d in a.keys) for i, a in enumerate(got[1].anims) if a.keys}
 
 
+def enemy_anim_keys(base):
+    """{animation number: [(frame number, frames shown)]} of the base's own sprite (the preview's anim_frame); {}
+    without a sprite."""
+    got = _enemy_opd(base)
+    if not got:
+        return {}
+    return {i: [(int(f), max(1, int(d))) for f, d in a.keys] for i, a in enumerate(got[1].anims) if a.keys}
+
+
 def preview_box(base, flies):
     """The preview body's box (l, t, r, b from the sprite pivot, y down): a walker clone's WALK_BOX, a flyer's FLY_BOX,
     else from its sprite's first key frame: l, r and t + 1 of its hitbox 0 (else of its picture), the bottom its
@@ -852,7 +863,7 @@ def ai_room_preview(blob, req, base, mode, flies, own_probe, seconds):
                              gravity_k=customenemies.effective_gravity(base, req.get("gravity"), mode),
                              step_cap=base not in customenemies.BASE_GAME_NO_STEP_CAP,
                              anim_lengths=lengths, start_anim=0 if lengths else None, keep_loop=True,
-                             attack_keeps=base not in customenemies.BASE_GAME,
+                             anim_keys=enemy_anim_keys(base), attack_keeps=base not in customenemies.BASE_GAME,
                              attack_own=enemyai.attack_own_preview(base, mode),
                              exe=base in customenemies.BASE_GAME)
     return trace, {"room": room, "character": ch, "box": list(box), "anim_lengths": {str(k): v for k, v in lengths.items()},
@@ -1290,6 +1301,7 @@ def own_room_preview(blob, req, seconds):
                              player_x=float(room["player"]["x"]), box=box, player_box=ch["box"], face=room["face"],
                              flyer=False, half_width=min(25, -((box[0] - box[2]) // 2)), loops=loops,
                              anim_lengths=lengths, start_anim=0 if lengths else None,
+                             anim_keys={n: a["keys"] for n, a in enumerate(own["anims"]) if a["keys"]},
                              start_loop=bool(own["anims"] and own["anims"][0]["loop"]), keep_loop=True, attack_keeps=True)
     return trace, {"room": room, "character": ch, "box": list(box), "anim_lengths": {str(k): v for k, v in lengths.items()},
                    "player_pos": aiscenarios.player_position(ch, room["player"]["floor"])}

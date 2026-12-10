@@ -615,6 +615,7 @@ static int api_modifier(lua_State* L) {
   static const char* const kOk[] = {"player", "stat", "add", "scale", "source", "seconds", "order", "weapon",
                                     "at_least", "at_most", "item", "round", nullptr};
   static const RlGone kGone[] = {{"part", "was removed (v0.3 A): use the modifier's scale"}, {nullptr, nullptr}};
+  // (con, mnd: readable since v0.60 (p.con, p.mnd) but no hook point to change their totals)
   static const char* const kStatsLater[] = {"con", "mnd", "mastery", nullptr};
   static const struct {
     const char* name;

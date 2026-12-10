@@ -85,7 +85,9 @@ two batches (the example's ring has a back half before the body and a front half
 ## Reference (Lua: `local D = require("hoddraw")`)
 
 All colours are `0xAARRGGBB` integers. Angles are radians: 0 points right and angles grow clockwise on screen. Points
-are stage pixels (as `p.x`, `p.y`; y down).
+are stage pixels (as `p.x`, `p.y`; y down). The two helpers drawn with `hod.draw` (`D.text`'s `color`,
+`D.afterimages`' `tint`) pass the red, green and blue as `hod.draw`'s tint and multiply the alpha into the opacity;
+there an alpha of 0 (a plain `0xRRGGBB`) counts as opaque.
 
 ### Numbers, colours, easing, random
 

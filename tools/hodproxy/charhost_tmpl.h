@@ -129,6 +129,13 @@ static inline bool in_list(const int* l, int n, int v) {
     if (l[i] == v) return true;
   return false;
 }
+// The template's X / Y action state: native_off "action_53"'s redirect source (SIMON_TEMPLATE_RE.md: entered on pressed
+// X / Y while ctrl entry 42 agrees, the co-op skeleton form; its state object queues the throw by time in state
+// ctrl+568, ATTACK_SPEED_RE.md §3.2). 53 in every base template; -1: the template has no such group
+static inline int action_state(const Template& t) {
+  int g = group_index(t, "action_53", 9);
+  return g >= 0 && t.off[g].kind == OK_REDIRECT ? t.off[g].from : -1;
+}
 
 }  // namespace charhost
 

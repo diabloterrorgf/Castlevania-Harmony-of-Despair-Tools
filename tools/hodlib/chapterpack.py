@@ -230,6 +230,7 @@ def recipe_format(package_dir):
 def _write_pack(tmp, package_dir, header_path, m):
     # cloned enemies' modules built before paths were mapped away hold the user folder: never shared (before writing)
     from . import enemymodule
+    from . import titlepack   # (here: titlepack imports this module)
     mods = os.path.join(package_dir, customenemies.MODULES_DIR)
     try:
         enemymodule.check_shareable([os.path.join(r, f) for r, _, fs in os.walk(mods) for f in fs
@@ -293,7 +294,11 @@ def _write_pack(tmp, package_dir, header_path, m):
             for f in files:
                 full = os.path.join(root, f)
                 rel = os.path.relpath(full, package_dir).replace("\\", "/")
-                if rel in ("editor_project.json", "mod.json") or rel.endswith(".header"):   # (notes, not game files)
+                if rel in ("editor_project.json", "mod.json", titlepack.SIDECAR) or rel.endswith(".header"):   # (notes,
+                    continue                                                                    # not game files)
+                orig = titlepack.as_installed(package_dir, rel)   # (title ids the Mod Loader moved to its titles
+                if orig is not None:                              # package, packages 64-99: the pack keeps its own)
+                    z.writestr("package/" + rel, orig)
                     continue
                 if own_enemies and customenemies.generated(rel):   # (the player's DLC files: made again on install)
                     continue

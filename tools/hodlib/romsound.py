@@ -40,7 +40,8 @@ faded as cotm_nathan_audio does, then cut, gained and written):
   png-game-ogg (CSPLUS-STEAM, LAMULANA-STEAM)  {"file": an .ogg's path in the game's folder ("data/music/00/00.ogg"),
                      "seconds"}: its music, Ogg Vorbis, the first `seconds` decoded by ffmpeg
                      (cavestory_lamulana.ogg_wav: the player's ffmpeg, none ships) and then read as a .wav
-  pc-wav     (LUNANIGHTS-STEAM, GESTALT-STEAM: an installed Touhou Luna Nights or Gestalt: Steam & Cinder)
+  pc-wav     (LUNANIGHTS-STEAM, GESTALT-STEAM, LAMULANA2-STEAM: an installed Touhou Luna Nights, Gestalt: Steam &
+                     Cinder or La-Mulana 2)
                      {"file": a sound's path into the game's data (hodlib/pcgames.py: "data.win/sounds/s02_shot",
                      "Gestalt_Data/sharedassets2.assets/sounds/Aletheia_Jump") or an .ogg's ("data/bgm00.ogg":
                      ffmpeg decodes it), "seconds"}: the WAVE that path gives (an Ogg file, Luna's music or a
@@ -175,6 +176,8 @@ ROMS = {
                          "capability": "pcgame-convert", "formats": ("pc-wav",), "whole": None},
     "GESTALT-STEAM": {"source": "pc-game", "name": "Gestalt: Steam & Cinder (Steam)",
                       "capability": "pcgame-convert", "formats": ("pc-wav",), "whole": None},
+    "LAMULANA2-STEAM": {"source": "pc-game", "name": "La-Mulana 2 (Steam)",
+                        "capability": "pcgame-convert", "formats": ("pc-wav",), "whole": None},
 }
 # (the three USA Castlevania games on the NES: romart's codes (dumps.NES_GAMES, by the body's SHA-1); the body read
 # whole, the PRG at its start; the sounds come from each game's own driver, hodlib/nes_sound.py)

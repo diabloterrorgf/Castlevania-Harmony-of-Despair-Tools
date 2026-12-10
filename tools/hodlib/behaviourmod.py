@@ -37,7 +37,10 @@ not in those tables (spec v0.9, v0.10, v0.12; the decisions: BEHAVIOUR_API_SPEC.
 "assets" (spec §1): ids for the game paths the scripts load, written as the data file "assets" ({"sprites": {id:
 {"path", "names"}}, "sounds": {id: {"xsb", "xwb"}}}, read with hod.data("assets")): sprites "data/....opd" (at most
 16, the proxy's hod.sprite rules), sound banks "data/sound/<name>.xsb" (+ "wave", default the same name's .xwb; at
-most 4, hod.sound_bank's). "textures" is refused: a texture is a one-frame .opd sprite (spec v0.36).
+most 4, hod.sound_bank's), and the mod's own pictures "textures": [{"id", "png": "files/....png"}] (1-16; spec
+v0.52): the loader makes them one sprite (hodlib/texture_art.py, at the check) and the data file gets "textures":
+{id: {"path", "frame", "w", "h"}}; the proxy registers it at load (one of the mod's 16 sprites) for hod.texture and
+draw_quads' source = {texture = id}.
 
 "characters" (spec §10, CHARACTER_SLOTS_DESIGN.md): {local name: a character reference (charseats.py: the mod's own
 character's uuid, or another mod's with "tested")}, written per start as the data file "characters" ({name: {"uuid",
@@ -53,12 +56,13 @@ sound asset id, "cue": a cue of that bank, optional "cue_ja" for the game's Japa
 is confirmed on Character Select, as the game's own select voices; the bank counts as one of the block's 4),
 "borrow" (spec v0.31: other characters' native states in its last script slots, check_borrow), "menu_palettes"
 ({"<costume 0-7>": a row 0-255 of its body's palette bank}: the row its body sprite uses in the menus, as
-hod.menu_palette) and "hurt" (spec v0.44 hurt_react: the hurt reaction TryHurt picks sent to one of its
-states instead, check_hurt).
+hod.menu_palette), "hurt" (spec v0.44 hurt_react: the hurt reaction TryHurt picks sent to one of its
+states instead, check_hurt) and "menu_column" ({"as_character": a base character's number 1-11}: the equipment
+screens' icon columns draw as that character's; only 1, Soma, changes them: the Enchanted slot shows).
 Its data file entry gets those keys too, and behaviour.txt a character line.
 
 "enemies" (COTM_ENEMIES_BEHAVIOUR_PLAN parts A, C, F, G): the mod's enemies, each a clone of a DLC enemy module at its
-clone slot (the clone's image base: 1 MB aligned, 0x86000000-0x87F00000; a module of the mod's own enemy_kit may say
+clone slot (the clone's image base: 1 MB aligned, 0x86000000-0x87F00000 or 0x89F00000-0x8BE00000; a module of the mod's own enemy_kit may say
 "slot": "auto" with "module": <its name>, which takes the kit's slot for it, A6), whose
 `think` handlers run instead of or beside the template's think; "base" names the template (bat or legion) for the
 options that need it; "options" are the proxy's named options (never raw pokes): poison_touch, floor_walker [sensor
@@ -113,7 +117,7 @@ import struct
 import time
 import uuid
 
-from . import kinds, wasmcheck, wasmpure
+from . import kinds, texture_art, wasmcheck, wasmpure
 
 API = 1                                              # the behaviour API these tools write for (bh_api.h kApiVersion)
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}\Z")   # (script ids, data names, mod ids: the .hodmod id rule)
@@ -159,9 +163,11 @@ BANK_PATH_RE = re.compile(r"^data/sound/([A-Za-z0-9_]{1,40})\.(xsb|xwb)\Z")   # 
 MAX_CHARACTERS = 16                                  # (character references in one block)
 MAX_HOSTS = 4                                        # (host characters in one block: the seats, spec v0.23 B)
 HOST_KEYS = ("host", "scripts", "motions", "commands", "states", "native_off", "move",
-             "voice_bank", "held", "select_voice", "borrow", "menu_palettes", "hurt")   # (a host entry's own keys)
+             "voice_bank", "held", "select_voice", "borrow", "menu_palettes", "hurt",
+             "menu_column")   # (a host entry's own keys)
 MENU_COSTUMES, MENU_ROWS = 8, 256                    # (menu_palettes: bh_menupal.h kMenuPalCostumes, a .col's rows)
-OPTIONAL_HOST_KEYS = ("borrow", "menu_palettes", "hurt")   # (left out of the engine's data when empty: host_keys)
+OPTIONAL_HOST_KEYS = ("borrow", "menu_palettes", "hurt", "menu_column")   # (left out of the engine's data when empty)
+MENU_COLUMN_BASES = range(1, 12)                     # (menu_column.as_character: bh_character_api.h char_menu_column)
 SELECT_VOICE_KEYS = ("bank", "cue", "cue_ja")        # (select_voice: bh_character_api.h char_select_voice)
 CUE_RE = re.compile(r"^[A-Za-z0-9_]{1,63}\Z")        # (a cue name: bh_sound.h sound_name_ok, kCueMax)
 MAX_HELD = 4                                         # (a host entry's held rules: bh_mod.h kMaxCharHeld)
@@ -183,7 +189,7 @@ TEMPLATE_RE = re.compile(r"^[a-z][a-z0-9]{0,15}\Z")  # (character host template 
 SEAT_FIRST, SEAT_LAST = 12, 15                       # (character seats: charseats.SEATS)
 PARK_FIRST, PARK_LAST = 17, 31                       # (bench parking ids: charseats.PARKING, the roster)
 MAX_ENEMIES, MAX_ENEMIES_ALL = 16, 48                # (bh_enemies.h kMaxEnemiesPerMod, kMaxEnemyDecls: shots count too)
-SLOT_FIRST, SLOT_LAST, SLOT_SIZE = 0x86000000, 0x87F00000, 0x100000   # (clone slots: kEnemySlotFirst/Last/Size)
+from .enemyclone import SLOT_SIZE, is_slot as _is_slot, slot_text as _slot_text   # (clone slots: bh_enemies.h kEnemySlotRuns)
 # The enemy and shot module templates and their named fields (spec v0.30 A/B): the HoD proxy's generated catalogue,
 # tools/enemyhost/catalogue.json (proxy df59267; never edited by hand). Template names, "base" and "fields" are checked
 # against it (catalogue()).
@@ -295,8 +301,8 @@ def _slot(v, what):
     """A clone slot ("0x87600000", "87600000" or a number) -> int, as the proxy's enemy_slot_ok takes it."""
     if isinstance(v, str) and re.match(r"^(0[xX])?[0-9A-Fa-f]{1,8}\Z", v.strip()):
         v = int(v.strip(), 16)
-    if isinstance(v, bool) or not isinstance(v, int) or not SLOT_FIRST <= v <= SLOT_LAST or v % SLOT_SIZE:
-        raise BehaviourError("%s: the clone's image base, 0x86000000-0x87F00000 in 1 MB steps (e.g. \"0x87600000\")" % what)
+    if not _is_slot(v):
+        raise BehaviourError("%s: the clone's image base, %s (e.g. \"0x87600000\")" % (what, _slot_text()))
     return v
 
 
@@ -684,7 +690,7 @@ def _enemy_lines(enemies, fields=False):
     lines, ids, slots = [], set(), set()
     for e in enemies:
         shot = bool(e.get("shot"))
-        if not ID_RE.match(e["id"]) or not SLOT_FIRST <= e["slot"] <= SLOT_LAST or e["slot"] % SLOT_SIZE or \
+        if not ID_RE.match(e["id"]) or not _is_slot(e["slot"]) or \
                 e["id"] in ids or e["slot"] in slots:
             raise BehaviourError("bad enemy %r" % (e,))
         ids.add(e["id"])
@@ -1010,22 +1016,19 @@ def merge_rows(listed, derived, what="behaviour.rows"):
     return out
 
 
-def parse_assets(v, what="behaviour.assets"):
-    """The block's "assets" -> {"sprites": [{"id", "path", "names"}], "sounds": [{"id", "xsb", "xwb"}]}, each path
-    as the proxy's hod.sprite / hod.sound_bank take it (a game path; whether the file is there is the proxy's to say at
-    boot: one log line, nothing drawn or played). None for none. Raises BehaviourError."""
+def parse_assets(v, what="behaviour.assets", names=None):
+    """The block's "assets" -> {"sprites": [{"id", "path", "names"}], "sounds": [{"id", "xsb", "xwb"}], "textures":
+    [{"id", "png"}]}, each path as the proxy's hod.sprite / hod.sound_bank take it (a game path; whether the file is
+    there is the proxy's to say at boot: one log line, nothing drawn or played); each png one of the mod's files
+    (names: the mod's file names; None: not checked). None for none. Raises BehaviourError."""
     if v is None:
         return None
     if not isinstance(v, dict):
-        raise BehaviourError("%s: {sprites, sounds}" % what)
-    if "textures" in v:
-        raise BehaviourError("%s.textures: a texture is drawn as a sprite: make it a one-frame .opd (an Enemy Maker or "
-                             "package art recipe) and list it under assets.sprites; draw_quads takes source = "
-                             "{sprite, frame} (spec v0.36)" % what)
-    extra = sorted(set(v) - {"sprites", "sounds"})
+        raise BehaviourError("%s: {sprites, sounds, textures}" % what)
+    extra = sorted(set(v) - {"sprites", "sounds", "textures"})
     if extra:
         raise BehaviourError("%s: unknown key %s" % (what, extra[0]))
-    out, ids = {"sprites": [], "sounds": []}, set()
+    out, ids = {"sprites": [], "sounds": [], "textures": []}, set()
     sp = v.get("sprites", [])
     if not isinstance(sp, list) or len(sp) > MAX_SPRITES:
         raise BehaviourError("%s.sprites: a list of up to %d" % (what, MAX_SPRITES))
@@ -1066,14 +1069,36 @@ def parse_assets(v, what="behaviour.assets"):
         if not wm or wm.group(2) != "xwb":
             raise BehaviourError("%s.wave: the wave bank's game path, \"data/sound/<name>.xwb\"" % w)
         out["sounds"].append({"id": aid, "xsb": a["bank"], "xwb": wave})
+    tx = v.get("textures", [])
+    if not isinstance(tx, list) or len(tx) > texture_art.MAX_TEXTURES:
+        raise BehaviourError("%s.textures: a list of up to %d pictures" % (what, texture_art.MAX_TEXTURES))
+    for i, a in enumerate(tx):
+        w = "%s.textures[%d]" % (what, i)
+        if not isinstance(a, dict) or set(a) != {"id", "png"}:
+            raise BehaviourError("%s: {id, png}" % w)
+        aid, png = a["id"], a["png"]
+        if not isinstance(aid, str) or not ID_RE.match(aid) or ("t", aid) in ids:
+            raise BehaviourError("%s.id: lower-case letters, digits and - (up to 40), each once" % w)
+        ids.add(("t", aid))
+        if not isinstance(png, str) or not png.startswith("files/") or not png.lower().endswith(".png") or                 (names is not None and png not in names):
+            raise BehaviourError("%s.png: one of the mod's own pictures, \"files/....png\"" % w)
+        out["textures"].append({"id": aid, "png": png})
+    if len(out["sprites"]) + (1 if out["textures"] else 0) > MAX_SPRITES:
+        raise BehaviourError("%s: the textures are one more sprite, and a mod has at most %d" % (what, MAX_SPRITES))
     return out
 
 
-def assets_data(assets):
+def assets_data(assets, textures=None):
     """The "assets" data file's value for parse_assets' result: {"sprites": {id: {"path", "names"}}, "sounds": {id:
-    {"xsb", "xwb"}}} (names: null for the proxy's defaults)."""
-    return {"sprites": {a["id"]: {"path": a["path"], "names": a["names"]} for a in assets["sprites"]},
-            "sounds": {a["id"]: {"xsb": a["xsb"], "xwb": a["xwb"]} for a in assets["sounds"]}}
+    {"xsb", "xwb"}}} (names: null for the proxy's defaults), and "textures": textures (texture_art.files' info: {id:
+    {"path", "frame", "w", "h"}}) when the block has textures."""
+    out = {"sprites": {a["id"]: {"path": a["path"], "names": a["names"]} for a in assets["sprites"]},
+           "sounds": {a["id"]: {"xsb": a["xsb"], "xwb": a["xwb"]} for a in assets["sounds"]}}
+    if assets.get("textures"):
+        if textures is None or sorted(textures) != sorted(a["id"] for a in assets["textures"]):
+            raise BehaviourError("the textures' sprite of this start is missing (a check without its files)")
+        out["textures"] = textures
+    return out
 
 
 def charhost_template():
@@ -1187,6 +1212,14 @@ def _host(r, w, scripts, data, sounds):
                 w, MENU_COSTUMES - 1, MENU_ROWS - 1))
         mp = dict(mp) or None
     out["menu_palettes"] = mp
+    mc = r.get("menu_column")
+    if mc is not None:
+        a = mc.get("as_character") if isinstance(mc, dict) and set(mc) == {"as_character"} else None
+        if isinstance(a, bool) or not isinstance(a, int) or a not in MENU_COLUMN_BASES:
+            raise BehaviourError("%s.menu_column: {\"as_character\": a base character's number 1-11 (1 Soma: the "
+                                 "Enchanted slot shows)}" % w)
+        mc = {"as_character": a}
+    out["menu_column"] = mc
     out["hurt"] = check_hurt(r.get("hurt", []), t, out["states"] + [b["name"] for b in out["borrow"]],
                              bool(out["states"]), "%s.hurt" % w)   # (spec v0.44)
     return out
@@ -1404,8 +1437,8 @@ def parse_characters(v, what="behaviour.characters", scripts=(), data=(), sounds
 
 def host_keys(ref):
     """[(key, value)] of a host entry's own keys for the engine's characters data: every HOST_KEYS key (None when the
-    entry lacks it), except "borrow" (spec v0.31), "menu_palettes" and "hurt" (spec v0.44), which are left out
-    unless the entry has them, so a mod without them gives the same data as before."""
+    entry lacks it), except "borrow" (spec v0.31), "menu_palettes", "hurt" (spec v0.44) and "menu_column", which are
+    left out unless the entry has them, so a mod without them gives the same data as before."""
     return [(k, ref.get(k)) for k in HOST_KEYS if k not in OPTIONAL_HOST_KEYS or ref.get(k)]
 
 
@@ -1502,11 +1535,11 @@ def motion_clashes(mods, refused=()):
     return out
 
 
-GRANT_NAME = b"grant_item"   # (hod.grant_item: a Lua name or a WASM import that changes the player's save inventory)
+GRANT_NAME = b"modify_item"   # (hod.modify_item: a Lua name or a WASM import that changes the player's save inventory)
 
 
 def grants_items(block, files):
-    """True when one of a parsed block's scripts names grant_item (a Lua call or a WASM import, a plain byte scan as
+    """True when one of a parsed block's scripts names modify_item (a Lua call or a WASM import, a plain byte scan as
     the proxy's lua_names): the Mod Loader says the mod can add or remove items in the save and backs the saves up."""
     return any(GRANT_NAME in (files.get(s["file"]) or b"") for s in (block or {}).get("scripts") or [])
 
@@ -1592,7 +1625,7 @@ def parse_block(b, names, families, kit_slots=None):
     rows = parse_rows(b.get("rows"))
     store_from = parse_store_from(b.get("store_from"))
     enemies = parse_enemies(b.get("enemies"), shots=b.get("shots"), kit_slots=kit_slots)
-    assets = parse_assets(b.get("assets"))
+    assets = parse_assets(b.get("assets"), names=names)
     out = {"api": api, "scripts": scripts, "data": data, "bins": bins, "rows": rows, "families": sorted(set(fams)),
            "store_from": store_from, "enemies": enemies, "assets": assets,
            "characters": parse_characters(b.get("characters"), scripts=[x["id"] for x in scripts],
@@ -1738,6 +1771,12 @@ def check_files(block, files):
             if raw[:8] != WASM_HEAD:
                 raise BehaviourError("%s: not a WebAssembly module (version 1)" % s["file"])
             _wasm(raw, s["file"])
+    tx = (block.get("assets") or {}).get("textures")
+    if tx:   # (assets.textures: each picture as the check will convert it; the stem does not matter here)
+        try:
+            texture_art.files("check", tx, files.get)
+        except texture_art.TextureError as e:
+            raise BehaviourError("behaviour.assets.%s" % e) from None
     files_of = {s["id"]: s["file"] for s in block["scripts"]}
     for p in block.get("pure") or ():   # (the pure profile: wasmpure, the proxy's own check again at load)
         try:
@@ -1858,7 +1897,7 @@ def loader_data(block):
     if block.get("items_data") is not None:
         out[ITEMS_DATA] = block["items_data"]
     if block.get("assets"):
-        out[ASSETS_DATA] = assets_data(block["assets"])
+        out[ASSETS_DATA] = assets_data(block["assets"], block.get("textures_data"))
     if block.get("characters") is not None:
         if block.get("characters_data") is None:
             raise BehaviourError("the characters' seats of this start are missing (a check without seats)")
@@ -1866,7 +1905,7 @@ def loader_data(block):
         # as a bad name; no borrowed moves: no "borrow", the entry as before spec v0.31; no menu_palettes: none)
         out[CHARACTERS_DATA] = {k: {a: x for a, x in e.items()
                                     if not (a in ("commands", "motions", "select_voice") and x is None)
-                                    and not (a in ("borrow", "menu_palettes") and not x)}
+                                    and not (a in ("borrow", "menu_palettes", "menu_column") and not x)}
                                 if isinstance(e, dict) else e for k, e in block["characters_data"].items()}
     return out
 

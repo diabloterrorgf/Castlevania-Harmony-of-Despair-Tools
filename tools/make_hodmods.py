@@ -2919,19 +2919,22 @@ HITBOX_OVERLAY_DATA = "files/behaviour/overlay.json"
 HITBOX_OVERLAY_TESTED = set()   # (not tried in the game yet)
 HITBOX_KEYS = [("F1", "F1"), ("F5", "F5"), ("F8", "F8"), ("F9", "F9"), ("INSERT", "Insert"), ("HOME", "Home"),
                ("PAGEUP", "Page Up"), ("off", "No key")]
+HITBOX_AI_KEYS = [("END", "End"), ("PAGEDOWN", "Page Down"), ("DELETE", "Delete"), ("HOME", "Home"),
+                  ("PAGEUP", "Page Up"), ("INSERT", "Insert"), ("off", "No key")]   # (the AI view's key: 2026-12-08,
+# AI_VIEW_OVERLAY_DESIGN.md; not F10, the Windows menu key, nor F2-F4, the recomp's)
 
 
 def hitbox_overlay_manifest(overlays):
-    def key(oid, label, default):
+    def key(oid, label, default, keys=HITBOX_KEYS):
         return {"id": oid, "label": label, "default": default,
-                "choices": [{"value": v, "label": t} for v, t in HITBOX_KEYS]}
+                "choices": [{"value": v, "label": t} for v, t in keys]}
     return {
-        "format": "hodmod", "format_version": 1, "id": "hitbox-overlay", "version": 1,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "hitbox-overlay", "version": 3,   # (raise it with any change)
         "title": "Hitbox overlay",
         "summary": "Draws the game's attack hitboxes, hurtboxes and collision (solid ground, one-way floors, walls, "
                    "half blocks, slopes, hazards, water and Level Editor shapes) over the stage in different colours, "
                    "with a legend. Keys turn it on and off while the game window is in front: F8 everything, F5 "
-                   "hitboxes, F9 hurtboxes, F1 collision. The options change the keys, the colours, the box lines and "
+                   "hitboxes, F9 hurtboxes, F1 collision, End how enemy AI reads the room. The options change the keys, the colours, the box lines and "
                    "fill, and whether it shows at a stage's start. For testing levels, enemies and mods. Needs the HoD proxy that comes with these tools.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe",   # (no online rule by mods: user)
         "needs": ["behaviour", "file-overlay", "sprite-edit"],
@@ -2939,6 +2942,9 @@ def hitbox_overlay_manifest(overlays):
                    for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
         "options": [key("key_all", "Key: everything on/off", "F8"), key("key_hit", "Key: hitboxes", "F5"),
                     key("key_hurt", "Key: hurtboxes", "F9"), key("key_cells", "Key: collision", "F1"),
+                    key("key_ai", "Key: AI view (rooms, targets)", "END", HITBOX_AI_KEYS),
+                    {"id": "ai", "label": "AI view at a stage's start", "default": "on",
+                     "choices": [{"value": "on", "label": "On (with the rest)"}, {"value": "off", "label": "Off until its key"}]},
                     {"id": "start", "label": "At a stage's start", "default": "shown",
                      "choices": [{"value": "shown", "label": "Shown"}, {"value": "hidden", "label": "Hidden"},
                                  {"value": "shown_pad", "label": "Shown; holding the left stick click 1 s also turns it on/off"},

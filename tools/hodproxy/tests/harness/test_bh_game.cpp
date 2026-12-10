@@ -98,6 +98,16 @@ static bool mock_call(void* ctx, uint8_t* base, GameFn fn, const uint64_t* args,
     FakeP* p = fake((uint32_t)args[0]);
     if (!p) return false;
     if (f1_out) *f1_out = 40.0 + (double)args[1];
+  } else if (fn == GF_STR_TOTAL || fn == GF_DEF_TOTAL || fn == GF_LCK_TOTAL || fn == GF_CON_TOTAL ||
+             fn == GF_MND_TOTAL) {   // (v0.55: 11, 12, 13 + INT's; v0.60 con, mnd: 14, 15)
+    FakeP* p = fake((uint32_t)args[0]);
+    if (!p) return false;
+    if (f1_out)
+      *f1_out = p->int_total + (fn == GF_STR_TOTAL   ? 11
+                                : fn == GF_DEF_TOTAL ? 12
+                                : fn == GF_LCK_TOTAL ? 13
+                                : fn == GF_CON_TOTAL ? 14
+                                                     : 15);
   } else if (fn == GF_WEAPON_BASE_ATK) {   // (DSS step 4: the ATK alone, 20 below the mock's 824519C8)
     FakeP* p = fake((uint32_t)args[0]);
     if (!p) return false;
@@ -112,7 +122,7 @@ static bool mock_call(void* ctx, uint8_t* base, GameFn fn, const uint64_t* args,
     return skill_status_call(fn, args, r3);
   } else if (fn == GF_EQUIP) {
     return equip_call(args, n, r3);
-  } else if (fn == GF_GRANT_ITEM) {
+  } else if (fn == GF_MODIFY_ITEM) {
     return grant_call(args, n, r3);
   } else if (fn == GF_CEILING_PUSH) {
     if (!g_stage) return false;
@@ -127,6 +137,7 @@ static bool mock_field(uint8_t* base, uint32_t g, int f, double* out) {
     case PF_HP: *out = p->hp; return true;
     case PF_HP_MAX: *out = p->hp_max; return true;
     case PF_MP: *out = p->mp; return true;
+    case PF_MP_MAX: *out = p->mp + 40; return true;   // (v0.58: any value apart from mp)
     case PF_LOCAL: *out = p->local; return true;
     case PF_ALIVE: *out = p->hp > 0; return true;
     case PF_NUMBER: *out = p->index; return true;
@@ -289,7 +300,8 @@ hod.on("cast", function(p, kind, index, level)
   if index == 1 then
     got = {hp = p.hp, hp_max = p.hp_max, mp = p.mp, is_local = p.is_local, alive = p.alive, index = p.index,
            eq3 = hod.get(p, "equip.3"), eq14 = hod.get(p, "equip.14"), bogus = p.bogus, atk = p.atk,
-           atk2 = hod.get(p, "atk"), watk = p.weapon_atk}
+           atk2 = hod.get(p, "atk"), watk = p.weapon_atk,
+           st = {p.str, p.def, hod.get(p, "lck"), p.int, p.con, hod.get(p, "mnd")}, mpmax = p.mp_max}
     e_field = err(function() hod.get(p, "speed") end)
     e_eq = err(function() hod.get(p, "equip.15") end)
     e_spell = err(function() hod.skill_power(p, "spell", 1, 0) end)
@@ -337,6 +349,7 @@ static void test_calls() {
   luaL_dostring(L, "r_hp, r_max, r_mp, r_loc, r_alive, r_idx, r_eq3, r_eq14, r_bogus, r_atk, r_atk2 = got.hp, got.hp_max, "
                    "got.mp, got.is_local, got.alive, got.index, got.eq3, got.eq14, got.bogus, got.atk, got.atk2");
   luaL_dostring(L, "r_watk = got.watk");
+  luaL_dostring(L, "r_stats = string.format('%g %g %g %g %g %g', table.unpack(got.st, 1, 6))");
   auto num = [&](const char* n) {
     lua_getglobal(L, n);
     double v = lua_tonumber(L, -1);
@@ -413,6 +426,22 @@ static void test_calls() {
   frame();
   CHECK(num("frame_power") == -80, "skill_power: in a player's frame handler (its update's scope)");
   CHECK(num("r_watk") == 20 + 0x91, "p.weapon_atk: 8245D178 with equip.0's row");
+  {
+    lua_getglobal(L, "r_stats");
+    std::string st = lua_isstring(L, -1) ? lua_tostring(L, -1) : "?";
+    lua_pop(L, 1);
+    double it = g_p[0].int_total;
+    char want[128];
+    snprintf(want, sizeof want, "%g %g %g %g %g %g", it + 11, it + 12, it + 13, it, it + 14, it + 15);
+    CHECK(st == want, "v0.55 stat getters: p.str, p.def, p.lck (the game's getters); v0.60 p.con, p.mnd (GF_CON_TOTAL, "
+                      "GF_MND_TOTAL)");
+    luaL_dostring(L, "r_mpmax = got.mpmax");
+    lua_getglobal(L, "r_mpmax");
+    double mx = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : -1;
+    lua_pop(L, 1);
+    CHECK(mx == g_p[0].mp + 40, "v0.58 p.mp_max: the player field (stats +20 + +32)");
+    if (g_fail) printf("stats '%s' want '%s'\n", st.c_str(), want);   // (each mock answers its own offset)
+  }
   // drain_hp / clear_enemy_shots (DSS step 4): deferred to the player's drain
   g_calls.clear();
   g_p[0].hp = 100;
@@ -640,6 +669,7 @@ static void test_arma() {
 #include "test_bh_game_menudraw.inc"
 #include "test_bh_game_smallcalls.inc"
 #include "test_bh_game_hurtbox.inc"
+#include "test_bh_game_gunner.inc"   // (Gunner feedback 2026-12-06)
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
@@ -707,6 +737,7 @@ int main() {
   test_hurtbox_touch_wasm();
   test_smallcalls_lua();
   test_smallcalls_wasm();
+  test_gunner_feedback();
   test_menudraw_lua();
   test_menudraw_wasm();
   test_menuvalue_lua();
@@ -715,6 +746,8 @@ int main() {
   test_solid_lua();
   test_solid_wasm();
   test_solid_proof();
+  test_aiview_table();
+  test_feed();
   test_colview_table();
   test_debugview_plain();
   test_debugview_lua();

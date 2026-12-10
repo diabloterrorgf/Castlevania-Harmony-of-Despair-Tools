@@ -1,0 +1,21 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "hodsense-keep-alive",
+ "uuid": "72ab65e1-fefe-4b99-b55b-c1b0850cd241",
+ "version": 1,
+ "title": "Game-sense test: keep the player alive",
+ "summary": "Test-only mod for Game-sense kits (setup \"keep_alive\"); never shipped. A hit on this machine's player that would kill is cut to leave 1 HP (smaller hits land in full, so hit checks still see the HP drop), and every few seconds a hurt player is healed back to max with the game's own heal.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}]
+ }
+}

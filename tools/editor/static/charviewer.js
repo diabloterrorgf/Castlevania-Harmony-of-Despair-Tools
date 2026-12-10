@@ -17,6 +17,12 @@ async function getJSON(u) {
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
   return j;
 }
+// A "Save ..." link: the same-origin API address with a file name, so the browser saves it (null url = hidden).
+function saveLink(id, url, name) {
+  const a = $(id);
+  a.classList.toggle('hidden', !url);
+  if (url) { a.href = url; a.download = String(name).replace(/[^\w.-]+/g, '_'); } else a.removeAttribute('href');
+}
 function msg(t) { $('cv-msg').textContent = t || ''; $('cv-msg').classList.toggle('hidden', !t); }
 
 // ---------------------------------------------------------------- loading
@@ -43,6 +49,7 @@ async function init() {
 async function load(key) {
   msg('');
   CV.key = key; CV.D = null; CV.clip = null;
+  for (const id of ['cv-save-sheet', 'cv-save-data', 'cv-save-wsheet', 'cv-save-wdata']) saveLink(id, null);
   $('cv-list').innerHTML = '<div class="muted small" style="padding:8px">Reading the game\'s files…</div>';
   try {
     const D = await getJSON('/api/charview/data?key=' + encodeURIComponent(key));
@@ -50,6 +57,8 @@ async function load(key) {
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('the sprite sheet did not load')); img.src = '/api/charview/sheet?key=' + encodeURIComponent(key); });
     if (CV.key !== key) return;
     CV.D = D; CV.img = img;
+    saveLink('cv-save-sheet', '/api/charview/sheet?key=' + encodeURIComponent(key), key + '_sheet.png');
+    saveLink('cv-save-data', '/api/charview/data?key=' + encodeURIComponent(key), key + '_frames.json');
     await loadWeapons(key);
     if (CV.key !== key) return;
     renderNotes(); renderBoards(); renderList();
@@ -77,6 +86,7 @@ async function loadWeapons(key) {
 async function pickWeapon() {
   const W = CV.W, i = $('cv-weapon').value, key = CV.key;
   W.cur = i === '' ? null : W.list[+i]; W.D = null; W.img = null;
+  saveLink('cv-save-wsheet', null); saveLink('cv-save-wdata', null);
   const sp = $('cv-wsprite');
   if (!W.cur) { sp.classList.add('hidden'); weaponNote(); renderStateSounds(); renderInfo(); draw(); return; }
   const arts = W.cur.art.map((a, n) => ({a, n})).filter(x => x.a.ok);
@@ -87,6 +97,7 @@ async function pickWeapon() {
 
 async function loadWeaponSprite(key, w, n) {
   const W = CV.W;
+  saveLink('cv-save-wsheet', null); saveLink('cv-save-wdata', null);
   try {
     const q = 'key=' + encodeURIComponent(key) + '&index=' + w.index + '&n=' + n;
     const d = await getJSON('/api/charview/weapon?' + q);
@@ -94,6 +105,9 @@ async function loadWeaponSprite(key, w, n) {
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('the weapon sheet did not load')); img.src = '/api/charview/weaponsheet?' + q; });
     if (CV.key !== key || W.cur !== w) return;
     W.D = d; W.img = img;
+    const base = key + '_weapon' + w.index + '_' + n;
+    saveLink('cv-save-wsheet', '/api/charview/weaponsheet?' + q, base + '_sheet.png');
+    saveLink('cv-save-wdata', '/api/charview/weapon?' + q, base + '_frames.json');
   } catch (e) { if (W.cur === w) msg('Weapon: ' + e.message); }
   weaponNote(); renderStateSounds(); renderInfo(); draw();
 }

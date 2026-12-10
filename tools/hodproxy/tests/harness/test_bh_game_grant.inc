@@ -1,9 +1,9 @@
-// hod.grant_item (bh_game_api.h, GRANT_ITEM_PLAN.md): the declared items (the Mod Loader's `items` data file, read at
+// hod.modify_item (bh_game_api.h, GRANT_ITEM_PLAN.md): the declared items (the Mod Loader's `items` data file, read at
 // load: grants_config), the Lua and WebAssembly calls' checks, the deferred change of this machine's player through the
-// bridge's GF_GRANT_ITEM (the game's give / take in features.h behaviour_grant_item, its own golden test) and the
+// bridge's GF_MODIFY_ITEM (the game's give / take in features.h behaviour_modify_item, its own golden test) and the
 // refusal log. Included by test_bh_game.cpp after test_bh_game_equip.inc.
 static int g_grant_inv[0x208B];   // (the mock's counts: the game's clamps 0..9)
-static bool grant_call(const uint64_t* args, int n, uint64_t* r3) {   // (mock_call's part for GF_GRANT_ITEM)
+static bool grant_call(const uint64_t* args, int n, uint64_t* r3) {   // (mock_call's part for GF_MODIFY_ITEM)
   FakeP* p = n >= 4 ? fake((uint32_t)args[0]) : nullptr;
   if (!p || (int)args[1] != p->character || !args[2] || args[2] > 0x208A) return false;
   int& have = g_grant_inv[args[2]];
@@ -15,7 +15,7 @@ static bool grant_call(const uint64_t* args, int n, uint64_t* r3) {   // (mock_c
 static int grant_calls(uint32_t g, int item = -1, int change = 99) {
   int k = 0;
   for (auto& c : g_calls)
-    if (c.fn == GF_GRANT_ITEM && c.a[0] == g && (item < 0 || (int)c.a[2] == item) &&
+    if (c.fn == GF_MODIFY_ITEM && c.a[0] == g && (item < 0 || (int)c.a[2] == item) &&
         (change == 99 || (int32_t)(uint32_t)c.a[3] == change))
       k++;
   return k;
@@ -35,24 +35,24 @@ hod.on("after_update", function(p)
   if p.index ~= 0 then P1 = p return end
   step = step + 1
   if step == 1 then
-    e_und = err(function() hod.grant_item(p, 999, 1) end)
-    e_und_kind = err(function() hod.grant_item(p, "weapon", 6, 1) end)
-    e_money = err(function() hod.grant_item(p, 1, 1) end)
-    e_hi = err(function() hod.grant_item(p, 56, 10) end)
-    e_lo = err(function() hod.grant_item(p, 56, -10) end)
-    e_frac = err(function() hod.grant_item(p, 56, 1.5) end)
-    e_id = err(function() hod.grant_item(p, 8331, 1) end)
-    e_kind = err(function() hod.grant_item(p, "nope", 1, 1) end)
-    e_p = err(function() hod.grant_item(nil, 56, 1) end)
-    q1 = hod.grant_item(p, 56, 3)
-    q2 = hod.grant_item(p, "weapon", 5, -1)
-    q0 = hod.grant_item(p, 56, 0)
-    q4 = hod.grant_item(p, "consumable", 2, 2)
-    q5 = hod.grant_item(p, 4, 9, -2)
+    e_und = err(function() hod.modify_item(p, 999, 1) end)
+    e_und_kind = err(function() hod.modify_item(p, "weapon", 6, 1) end)
+    e_money = err(function() hod.modify_item(p, 1, 1) end)
+    e_hi = err(function() hod.modify_item(p, 56, 10) end)
+    e_lo = err(function() hod.modify_item(p, 56, -10) end)
+    e_frac = err(function() hod.modify_item(p, 56, 1.5) end)
+    e_id = err(function() hod.modify_item(p, 8331, 1) end)
+    e_kind = err(function() hod.modify_item(p, "nope", 1, 1) end)
+    e_p = err(function() hod.modify_item(nil, 56, 1) end)
+    q1 = hod.modify_item(p, 56, 3)
+    q2 = hod.modify_item(p, "weapon", 5, -1)
+    q0 = hod.modify_item(p, 56, 0)
+    q4 = hod.modify_item(p, "consumable", 2, 2)
+    q5 = hod.modify_item(p, 4, 9, -2)
   elseif step == 2 then
-    qr = hod.grant_item(P1, 56, 1)
+    qr = hod.modify_item(P1, 56, 1)
   elseif step == 4 then
-    qd = hod.grant_item(p, 560, 1)
+    qd = hod.modify_item(p, 560, 1)
   end
 end)
 )";
@@ -103,13 +103,13 @@ static void test_grant_lua() {
   CHECK(grant_calls(0x1000) == 4, "grant: one bridge call each, at the drain");
   bool args_ok = false;
   for (auto& c : g_calls)
-    if (c.fn == GF_GRANT_ITEM && c.a[2] == 56 && (int32_t)(uint32_t)c.a[3] == 3)
+    if (c.fn == GF_MODIFY_ITEM && c.a[2] == 56 && (int32_t)(uint32_t)c.a[3] == 3)
       args_ok = c.n == 4 && c.a[0] == 0x1000 && c.a[1] == 7;
   CHECK(args_ok, "grant: (player object, its character id, item id, change)");
   CHECK(grant_calls(0x1000, 56, -1) == 1 && grant_calls(0x1000, 7762, 2) == 1,
         "grant: the kind form's id from the declared entry; a take is a negative change");
   CHECK(g_grant_inv[56] == 2 && g_grant_inv[7762] == 2, "grant: given then taken in order (3 - 1, 2)");
-  CHECK(has("hod.grant_item: item 560 change -2 not made (none owned to take"), "grant: a take of none is logged");
+  CHECK(has("hod.modify_item: item 560 change -2 not made (none owned to take"), "grant: a take of none is logged");
   CHECK(boolean("qr") == 0 && grant_calls(0x2000) == 0, "grant: false and nothing for a remote copy");
   g_p[0].hp = 0;
   frame();   // (step 4)
@@ -124,11 +124,11 @@ static void test_grant_lua() {
 static void test_grant_loader() {
   players_reset();
   static const char kTry[] = R"(
-local ok, e = pcall(function() hod.grant_item(nil, 56, 1) end)
+local ok, e = pcall(function() hod.modify_item(nil, 56, 1) end)
 hod.on("after_update", function(p)
   if p.index ~= 0 or said then return end
   said = true
-  local ok2, e2 = pcall(function() hod.grant_item(p, 56, 1) end)
+  local ok2, e2 = pcall(function() hod.modify_item(p, 56, 1) end)
   undeclared = e2 and tostring(e2) or "ok"
 end)
 )";

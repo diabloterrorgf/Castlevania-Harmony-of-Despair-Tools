@@ -67,6 +67,8 @@ RETIRED = {
     "the Catacombs kit's mark (hodshotmodules cotm)": [b"hodshotmodules cotm\0"],
     # (not a mod port: the dev hit-flags census build, HOD_HIT_CENSUS, which must never ship)
     "hitcensus (the dev hit-flags census build)": [b"hitcensus\0", b"hitcensus: "],
+    # (not a mod port: the dev net probe build, HOD_NETPROBE, C-online-remote-mirror-rate; must never ship)
+    "netprobe (the dev net probe build)": [b"netprobe\0", b"NETPROBE "],
 }
 
 

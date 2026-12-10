@@ -7,7 +7,8 @@ Used by `tools/hodlib/ai_originals/dlc_DLL_FCredskl.json`. DLL object offsets de
 - +17600 state (0 pile, 1 rise, 2 walk, 3 collapse, 4 dead), +17604 previous state, +17608 walk sub-state (0 stand,
   1 step), +17612 step timer, +17616 side (-1/+1), +17620 "state entered", +17621 done, +17623 hit (OnDamaged
   0x88591DE8), +17624 died (OnDied 0x88591DF8), +17628 not-same-room timer, +17632/+17636/+17640 where it fell.
-- Touch box +17480 (1 = off): 1 in Init (0x88591568) and states 3/4, 0 at the end of state 1.
+- Touch box +17480 (1 = off): 1 in states 3/4 (collapse 0x885918CC turns it off), 0 at the end of state 1. Init
+  (0x88591568) never stores it (code read 2026-12-08, T-em-ai-start-hidden): the bone pile's touch is on.
 
 ## Think 0x885917B0
 - Dead flag -> state 4 (previous kept); hit flag -> +17628 = 0. Switch on +17600.

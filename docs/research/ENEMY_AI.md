@@ -143,8 +143,15 @@ exe services, shots, players, damage). See ENEMY_DLLS.md §6 for clones, the HoD
     - the head (0x82244A94-0x82244BA8): its test point and the cell below it both ceiling (`823C29C8`: code & 2).
     A depth of exactly 16 is caught by the first push, so the two-cell rule is the freeze for full cells.
   - **The engine's box check** (bases without a box of their own, `!base_box()`; not Dracula in mode 1, below):
-    `walls on` does not ask for the box at once. The engine asks the cell code probe (§1.6: +629 on, +620/+624
-    offset, +628 the collision byte, answered before the next think; out of the level = 3), one cell a frame: the head
+    `walls on` does not ask for the box at once. The engine asks the cell code of one point a frame, answered at the
+    start of the next think: through the exe's cell query `823C31D8` itself (position + offset, truncated as the exe
+    does), and only where that can't be asked through the cell code probe (§1.6: +629 on, +620/+624 offset, +628 the
+    collision byte; out of the level = 3). The probe's origin is not the position (B-em-legion-walls-no-box, found
+    2026-12-07): the think wrapper adds the offset to `sub_822400E0(stand-in, 0, 0)`, the world position of the
+    stand-in's sprite part 0 (+88 plus the part's vt+60; `sub_82240C18`: +278 set, +281 clear, part 0 in its list
+    +264), else the constant (0, 0) at `0x82931AC0`. Legion has no parts, so every probe question was asked around
+    the map's origin and came back solid: it never got its box. The probe fallback sends the offset from (0, 0) for a
+    body with no parts. All the wall and floor mailbox probes (+568..+619) have the same origin. One cell a frame: the head
     (T, then T + 16 when T is ceiling) and the centre feet (B, then B − 16 when B is floor), which give the game's
     push; then the other of those two again at the pushed y, the side feet (B − 16 first: free → fine), and every wall
     point on both sides (its cell; a wall → its column from the position: the far one → no box; else the cell beside
@@ -584,6 +591,9 @@ Seen in the think wrapper `sub_82252E88` before think. Each probe is enabled by 
 | +618 | +584/+588 | `823C2468` wall (left) | +608 |
 | +619 | +592/+596 | `823C2720` wall (right) | +612 |
 | +629 | +620/+624 | `823C31D8` CellCodeAt | +628 (u8) |
+
+- "exe pos" is not the object's position: each probe point is the offset plus `sub_822400E0(stand-in, 0, 0)`, the
+  world position of the stand-in's sprite part 0, or (0, 0) when it has none (Legion). See §1 "Box requests".
 
 - Query names come from WATER_ARMC02_LEDGES.md §2.1.
 - The AI engine uses the CellCodeAt probe for its box check before a flyer's box (§1 "Box requests"). Dracula's and
@@ -1552,7 +1562,9 @@ time of its own (obj+0xF3F8). The DLC stand-in's call (`sub_822527B0`, 0x822528D
   clones (2026-11-13, a zombie clone throwing axes). The request is the DLC engine's: from the front edge of the
   clone's box at its middle height (its wall points: the widest one's x ahead, halfway between the highest and the
   lowest one; without wall points (x + 16·dir, y − 26)), the
-  speed and angle as velocity, type and id from `SHOTS`, the direction flag, +36 = the object's +168, +40 =
+  speed and angle as velocity, type and id from `SHOTS`, the direction flag, +32 = the shot's argument as its own
+  base passes it (`hodai_vm.h` shot_arg / `enemyai.SHOT_ARG`: the bone's 1, else 0; 2026-12-07: dllshotFCbone with
+  0 is a spawner that sends its own second bone request ~0.12 s later, B-em-clone-shot-cap-double), +36 = the object's +168, +40 =
   0x4000002A, +44 = +520. The owner is an exe enemy object, as a stand-in is. The VM's caps apply before (3 a frame, 8
   in 60 frames). Every name of `SHOTS` is a DLC shot, so none is refused for base-game enemies; the players need that
   DLC, as for cloned enemies. The request sits in the borrowed frame's data; the call asks for 16 KB of stack below

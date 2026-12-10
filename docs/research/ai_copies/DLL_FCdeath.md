@@ -54,3 +54,9 @@ New shot: type 0, id 78, the Grim Reaper's sickle (DLL_FCdeath, the Origins DLC)
 Constants 0x88381CE4..: -80, 0.5, 1.5 (CEC), 100 (CF0), -200 (CF4), 320 (CF8), 150 (CFC), 1 (D0C), 2.5 (D10),
 128 (D18), 20 (D1C), 64 (D20), 0 (D38), 360 (D3C), -1 (D40), 2 (D44), 16 (D48), 1/360 (D54), 60 (D58), -128 (D5C),
 30 (D60), 156.8 (D64), 70 (D68), -140 (D6C), 105 (D70), -2 (D74). No placement setting read.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Sickles 0x88392C98: at a random spot of its room, or its position + RandFloat(-128, 128) each way: no fixed point, no `from`.

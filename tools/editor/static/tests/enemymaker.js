@@ -32,7 +32,7 @@
     // a clone
     const nc = (await post('/api/enemylib/new', { base: 'DLL_FCbat', kind: 'clone' })).enemy;
     ok('new clone: game name from its id within the base\'s limit, a free guest address', nc.kind === 'clone' && nc.clone.name === 'DLL_' + nc.id.toUpperCase() &&
-       nc.clone.name.length <= st.name_limit.DLL_FCbat && /^0x8[67][0-9A-F]00000$/.test(nc.clone.image_base), nc.clone);
+       nc.clone.name.length <= st.name_limit.DLL_FCbat && /^0x(8[67][0-9A-F]|89F|8A[0-9A-F]|8B[0-9A-E])00000$/.test(nc.clone.image_base), nc.clone);
     const sc = (await post('/api/enemylib/save', { enemy: Object.assign(nc, { name: 'T Clone' }) })).enemy;
     made.push(sc.id);
     ok('another clone gets another address', (await post('/api/enemylib/new', { base: 'DLL_FCbat', kind: 'clone' })).enemy.clone.image_base !== sc.clone.image_base);
@@ -120,7 +120,7 @@
 
     // leftover builds (Clean up builds; nothing real is removed: only names that are not there)
     const lo = await post('/api/enemylib/leftovers', {});
-    ok('leftovers: a list and the addresses in use', Array.isArray(lo.builds) && lo.slots_used >= 1 && lo.slots_used <= 32, lo);
+    ok('leftovers: a list and the addresses in use', Array.isArray(lo.builds) && lo.slots_used >= 1 && lo.slots_used <= 64, lo);
     const rb = await post('/api/enemylib/remove_builds', { names: ['DLL_NOPE1'] });
     ok('remove_builds: a name that is not there is kept, said why', !rb.removed.length && rb.kept.DLL_NOPE1 === 'no such build', rb);
     ok('remove_builds: names must be a list', await fails('/api/enemylib/remove_builds', { names: 'DLL_NOPE1' }, /must be a list/));

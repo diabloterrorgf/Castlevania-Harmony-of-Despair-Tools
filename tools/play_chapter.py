@@ -7,14 +7,16 @@ chapter in the list), otherwise <chapter> - 1 presses of Down are sent.
 Keys go to the game window through SendInput (keyboard/mouse mode is enabled in
 run-game.ps1), so the player's own controller and keyboard keep working: this is what the editor's
 Play uses. --pad instead replaces all input with the runtime's scripted controller (unattended
-tests only: no controller or keyboard reaches the game then). Chapters are unlocked with
-tools/dev_unlock.py once the save loads.
+tests only: no controller or keyboard reaches the game then). --pad-daemon PORT sends the menu presses to a
+running tools/hodsense/paddaemon.py (a ViGEm pad) instead of keys: no window focus, no HoD proxy needed (Game-sense's
+no-proxy launches). Chapters are unlocked with tools/dev_unlock.py once the save loads.
 """
 import argparse
 import ctypes
 import json
 import ctypes.wintypes as wt
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -130,13 +132,43 @@ def send_vk(vk, up):
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
+PAD_PORT = 0        # --pad-daemon: the paddaemon's port (0: keys into the game window)
+PAD_BUTTONS = {"start": "START", "back": "B", "space": "A", "w": "U", "s": "D", "a": "L", "d": "R"}
+PAD_GAP = 1.0       # (the game drops menu presses that come faster than about this)
+PAD_LAST = [0.0]
+
+
+def pad_press(key):
+    """One press on the paddaemon's ViGEm pad, at least PAD_GAP after the one before."""
+    time.sleep(max(0.0, PAD_LAST[0] + PAD_GAP - time.time()))
+    try:
+        with socket.create_connection(("127.0.0.1", PAD_PORT), timeout=5) as s:
+            f = s.makefile("rw")
+            for line, hold in (("set " + PAD_BUTTONS[key], 0.15), ("reset", 0.0)):
+                f.write(line + "\n")
+                f.flush()
+                if f.readline().strip() != "ok":
+                    raise OSError("no answer to %r" % line)
+                time.sleep(hold)
+    except OSError as e:
+        raise SystemExit("the pad daemon on port %d does not answer: %s" % (PAD_PORT, e))
+    PAD_LAST[0] = time.time()
+
+
 def press(hwnd, key, times=1, gap=0.7):
     """Key presses into the game window only: when another window keeps the focus (the player clicked
     elsewhere, or Windows refused the switch), the press is skipped rather than typed into that window.
-    Returns how many were sent."""
+    Returns how many were sent. With --pad-daemon the press goes to that pad: no focus, no keys."""
     sent = 0
     for _ in range(times):
         stopped()
+        if PAD_PORT:
+            if not user32.IsWindow(hwnd) and not find_window():
+                raise SystemExit("the game window closed")
+            pad_press(key)
+            sent += 1
+            time.sleep(gap)
+            continue
         if not user32.IsWindow(hwnd):
             hwnd = find_window()   # (the game may make its window again)
             if not hwnd:
@@ -416,9 +448,16 @@ def set_lobby(a):
     _, chapter = dev_unlock_lib.select_stage(stage=a.stage or None, chapter=a.number)
     if a.unlock_all:
         dev_unlock_lib.unlock(32)
+    elif 32 < chapter <= 99:   # (33-99: the HoD proxy's chapters feature opens it on normal, and on hard once chapter 6
+        # is cleared on normal; the save holds no record of it, so only chapter 6's flags are touched, and put back)
+        if a.difficulty == "hard":
+            flags = dev_unlock_lib.clear_flags(6)
+            if 6 not in SAVED_FLAGS or flags != b"\x01\x01":
+                SAVED_FLAGS[6] = flags
+            dev_unlock_lib.clear_chapter(6)
     else:   # a cleared chapter is open (external/Harmony-of-Despair/src/chapter_unlock_hooks.h)
         if not 1 <= chapter <= 32:
-            raise ValueError("chapter %d of %s is outside 1-32" % (chapter, a.stage))
+            raise ValueError("chapter %d of %s is outside 1-99" % (chapter, a.stage))
         # The editor's own chapter keeps the record (it is only ever the copy Play puts there); any other gets its
         # own record back when Play ends. (Read once the main menu has settled: the save is loaded by then.)
         flags = dev_unlock_lib.clear_flags(chapter)
@@ -580,7 +619,9 @@ def play_fast(a, launch):
     end, sent = time.time() + 90, 0
     while not wait_screen((2, 3), 1.2):   # (a late press may already open Single Player)
         if time.time() > end:
-            raise SystemExit("the main menu did not come up: " + ("the game ignored the keys (is keyboard/mouse mode "
+            raise SystemExit("the main menu did not come up: " + (
+                             "the game ignored the pad (a message box in front?)" if PAD_PORT and sent else
+                             "the game ignored the keys (is keyboard/mouse mode "
                              "off in HarmonyRecomp's settings?)" if sent else "the game window never got the focus from "
                              "%s: close or minimise it and press Play again" % foreground_title()))
         sent += press(hwnd, "start", gap=0.1)
@@ -715,6 +756,21 @@ def start_stage(a, hwnd, step):
         raise SystemExit("the stage did not start: press Play again")
 
 
+def apply_netplay(a):
+    """--netplay: the online switches in the settings file of the copy named by --exe (never the install)."""
+    from hodlib import library, netplay_toml
+    if not a.exe:
+        raise SystemExit("--netplay needs --exe (the game copy's harmonyrecomp.exe)")
+    exe = gamepaths.game_exe(a.exe)
+    toml = gamepaths.game_config_path(exe)
+    try:
+        w = netplay_toml.set_netplay(toml, True, a.netplay_name, a.netplay_server,
+                                     protect=[library.PATHS.get("exe")])
+    except ValueError as e:
+        raise SystemExit("--netplay: %s" % e)
+    print("netplay in %s: %s" % (toml, ", ".join("%s = %s" % kv for kv in w.items())))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("chapter", type=int, nargs="?", default=1)
@@ -743,8 +799,24 @@ def main():
     ap.add_argument("--unlock-all", action="store_true", help="mark every chapter cleared (default: only the one played)")
     ap.add_argument("--pad", action="store_true",
                     help="use the runtime's scripted controller (no window focus needed; implies --number)")
+    ap.add_argument("--netplay", action="store_true",
+                    help="set netplay_enabled = true in the settings file next to --exe before the start (a game COPY "
+                         "only: the player's install is refused); Multiplayer menus need it")
+    ap.add_argument("--netplay-name", default=None, help="netplay_name (at most 15 characters; default: left as it is)")
+    ap.add_argument("--netplay-server", default=None,
+                    help='netplay_server ("" = LAN only; default: left as it is)')
+    ap.add_argument("--pad-daemon", type=int, default=0, metavar="PORT",
+                    help="menu presses go to the paddaemon (tools/hodsense/paddaemon.py) on this port, not to the keyboard: "
+                         "no window focus; with --number or --stage")
     a = ap.parse_args()
 
+    global PAD_PORT
+    if a.pad_daemon:
+        if a.pad or a.slow or not (a.number or a.stage):
+            raise SystemExit("--pad-daemon goes with --number or --stage (not with --pad or --slow)")
+        PAD_PORT = a.pad_daemon
+    if a.netplay:
+        apply_netplay(a)
     if a.pad:
         return play_with_pad(a)
     if (a.stage or a.number) and not a.slow:

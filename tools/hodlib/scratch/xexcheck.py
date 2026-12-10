@@ -198,9 +198,9 @@ def check(xex, functions=None, slot_rules=True):
     for a, b in execs:
         probs += ppcasm.check_subset(img[a - base:b - base], a)
     if slot_rules:
-        from ..enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE, TABLE_OFFSET
-        if not (SLOT_FIRST <= base <= SLOT_LAST and (base - SLOT_FIRST) % SLOT_SIZE == 0):
-            probs.append("image base %08X is not a guest slot (0x%08X-0x%08X, every 0x%X)" % (base, SLOT_FIRST, SLOT_LAST, SLOT_SIZE))
+        from ..enemyclone import SLOT_SIZE, TABLE_OFFSET, is_slot, slot_text
+        if not is_slot(base):
+            probs.append("image base %08X is not a guest slot (%s)" % (base, slot_text()))
         if info["image_size"] > TABLE_OFFSET:
             probs.append("image larger than its slot leaves room for (0x%X)" % TABLE_OFFSET)
         if code and (code + 0x10000) * 2 > SLOT_SIZE - TABLE_OFFSET:

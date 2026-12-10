@@ -4,7 +4,8 @@
 -- proxy's debug view (hod.collision_boxes, hod.cell_runs, hod.cell_mask, hod.key); nothing is re-derived.
 -- Data: "overlay" (overlay.json: the colour sets, your own colours, opacity, legend), "options" (the player's choices
 -- in the Mod Loader: the keys, shown at start and the pad hold, the colour set, the box line width and fill). Art: the debug-font-art recipe's sprite (frame 0 a white block,
--- frames 32-126 a 5x7 font), tinted per vertex.
+-- frames 32-126 a 5x7 font, 128-222 the same font in bold), tinted per vertex, and its second sprite (p_dbg01.opd: a
+-- bold outlined font, frames 32-126) for the legend's text.
 -- Needs a HoD proxy with the debug view (2026-12-03). An older proxy has none of these calls: the script then only
 -- logs once and draws nothing.
 
@@ -24,11 +25,15 @@ local function key_opt(id, default)
   return v
 end
 local KEYS = {all = key_opt("key_all", "F8"), hit = key_opt("key_hit", "F5"), hurt = key_opt("key_hurt", "F9"),
-              cells = key_opt("key_cells", "F1")}
+              cells = key_opt("key_cells", "F1"), ai = key_opt("key_ai", "END")}
 local START = OPT.start or "shown"          -- shown | hidden | shown_pad | hidden_pad (the pad: hold the left stick click 1 s)
 local PAD = START == "shown_pad" or START == "hidden_pad"
 local shown = START ~= "hidden" and START ~= "hidden_pad"
-local layer = {hit = true, hurt = true, cells = true}
+local layer = {hit = true, hurt = true, cells = true, ai = OPT.ai ~= "off"}
+-- (the AI layer needs the proxy's room reads, 2026-12-08; an older proxy: the layer draws nothing)
+local ok_rooms = type(hod.rooms) == "function" and type(hod.room_at) == "function" and type(hod.actors) == "function"
+local ok_view = type(rawget(hod, "ai_view")) == "function"   -- (boss copies' areas: a proxy with hod.ai_view)
+local ok_feed = type(rawget(hod, "debug_feed")) == "function"   -- (Game-sense's nav map: a proxy with hod.debug_feed)
 
 -- Colours: the chosen set of overlay.json's "schemes" (option colors), then overlay.json's "colors" on top of it (a
 -- colour named there wins: for your own colours, edit that file)
@@ -56,6 +61,9 @@ local C = {
   solid = rgb("solid", 0x3070FF), oneway = rgb("oneway", 0x40E0FF), ceiling = rgb("ceiling", 0xA060FF),
   half = rgb("half", 0x80A8FF), slope = rgb("slope", 0x20C0A0), hazard = rgb("hazard", 0xFF30C0),
   water = rgb("water", 0x2040C0), shape = rgb("shape", 0xFFFFFF),
+  room = rgb("room", 0xFFFFFF), enemy_room = rgb("enemy_room", 0xFFA040), ai_target = rgb("ai_target", 0xFF4080),
+  ai_wall = rgb("ai_wall", 0xFFFF40), ai_area = rgb("ai_area", 0x40FF40), ai_shape = rgb("ai_shape", 0xFF60FF),
+  ai_probe = rgb("ai_probe", 0xA0FF00), ai_sight = rgb("ai_sight", 0xE0E0FF), ai_feed = rgb("ai_feed", 0xC0C0FF),
 }
 
 -- ---------------------------------------------------------------------------------------------- cell classes
@@ -244,52 +252,311 @@ local function draw_cells(x0, y0, x1, y1)
   end
 end
 
--- ---------------------------------------------------------------------------------------------- legend
-local TEXT = {}   -- this frame's text (drawn after the quads, so it lies on the legend's backing)
+-- ---------------------------------------------------------------------------------------------- text
+-- The AI view's labels in the world: the overlay's first font, the art's 5x7 font, in bold (frames 128-222 = ASCII
+-- 32-126 + 96, 6x7: hodlib/debug_font_art.py; user 2026-12-08: "go back to the very first one and make it bold"),
+-- about its first size (scale: world units a texel, which the proxy's snap makes a whole number of back buffer pixels:
+-- one at a 1280-wide view), each glyph BOLD5_ADV texels on from the last. (The legend has its own screen-space text:
+-- below.)
+local BOLD5_ADV = 7
+local TEXT = {}   -- this frame's labels (drawn after the quads, so they lie over the boxes)
 local function text(s, x, y, scale, rgbv) TEXT[#TEXT + 1] = {s, x, y, scale, rgbv} end
-local function draw_text()
+
+-- ---------------------------------------------------------------------------------------------- AI (how the AI reads the room)
+-- Rooms as the game's AI reads them (the stage cell's room byte: the game's room of a point, which enemy AI compares
+-- with its targets' rooms): every room border in view, each enemy's room tinted and labelled, the enemy's target
+-- (target_x / target_y: the game's own, the nearest player for most enemies) as a line, and its wall senses
+-- (wall_left / wall_right) as ticks. Design: docs/research/AI_VIEW_OVERLAY_DESIGN.md.
+local AI_QUADS = 140   -- (the AI layer's share of the frame's quads)
+local MAX_ROOM_CELLS = 7000   -- (a view of more cells skips the borders: the handler's instruction budget)
+local function room_grid(x0, y0, x1, y1)   -- (cell -> room over the view, from the proxy's row runs)
+  if ((x1 - x0) // 16 + 2) * ((y1 - y0) // 16 + 2) > MAX_ROOM_CELLS then return nil end
+  local runs = hod.rooms(x0, y0, x1, y1)
+  if not runs or #runs == 0 then return nil end
+  local cx0, cy0, cx1, cy1 = math.huge, math.huge, -math.huge, -math.huge
+  for i = 1, #runs, 4 do
+    local cx, cy, n = runs[i], runs[i + 1], runs[i + 2]
+    if cx < cx0 then cx0 = cx end
+    if cx + n - 1 > cx1 then cx1 = cx + n - 1 end
+    if cy < cy0 then cy0 = cy end
+    if cy > cy1 then cy1 = cy end
+  end
+  -- dense rows cy0 - 1 .. cy1 + 1, each cx0 - 1 .. cx1 + 1, 0 where no room (the border pass then reads no nils)
+  local g = {}
+  for y = cy0 - 1, cy1 + 1 do
+    local row = {}
+    for x = cx0 - 1, cx1 + 1 do row[x] = 0 end
+    g[y] = row
+  end
+  for i = 1, #runs, 4 do
+    local row, r = g[runs[i + 1]], runs[i + 3]
+    for x = runs[i], runs[i] + runs[i + 2] - 1 do row[x] = r end
+  end
+  return g, cx0, cy0, cx1, cy1
+end
+-- Every border between two cells of different rooms (room 0 = none), in one pass over the rows: horizontal borders
+-- merged along x as the row is read, vertical ones merged along y through each column's open start (Lua's per-handler
+-- instruction budget: one pass, no calls per cell).
+local function draw_room_borders(g, cx0, cy0, cx1, cy1, w)
+  local col = argb(LINE_A, C.room)
+  local open = {}   -- column x -> the row its vertical border started at
+  for y = cy0, cy1 + 1 do
+    local ra, rb = g[y], g[y - 1]
+    local start
+    for x = cx0, cx1 + 1 do
+      local a = ra[x]
+      if a ~= rb[x] and x <= cx1 then   -- (horizontal border above cell (x, y))
+        if not start then start = x end
+      elseif start then
+        if not line(start * 16, y * 16, x * 16, y * 16, w, col) then return end
+        start = nil
+      end
+      local ys = open[x]
+      if a ~= ra[x - 1] and y <= cy1 then   -- (vertical border left of cell (x, y))
+        if not ys then open[x] = y end
+      elseif ys then
+        if not line(x * 16, ys * 16, x * 16, y * 16, w, col) then return end
+        open[x] = nil
+      end
+    end
+  end
+end
+-- A rect's outline cut to the view: only the edges inside it, each cut to the view's span
+local function outline_in_view(x0, y0, x1, y1, w, col)
+  local l, t, r, b = math.max(x0, VIEW[1]), math.max(y0, VIEW[2]), math.min(x1, VIEW[3]), math.min(y1, VIEW[4])
+  if l >= r or t >= b then return end
+  if y0 >= VIEW[2] then line(l, y0, r, y0, w, col) end
+  if y1 <= VIEW[4] then line(l, y1, r, y1, w, col) end
+  if x0 >= VIEW[1] then line(x0, t, x0, b, w, col) end
+  if x1 <= VIEW[3] then line(x1, t, x1, b, w, col) end
+end
+local function num(e, f) local ok, v = pcall(hod.get, e, f) return ok and type(v) == "number" and v or nil end
+-- Game-sense's room read (hod.debug_feed "gamesense": hodsense play --overlay-feed writes it): its rooms' extents
+-- (labelled), stand spots and the moves it has worked out, each in the colour the feed gives (else ai_feed). The
+-- shapes are kept between frames and built again only when the feed changed (its stamp); at most FEED_SCAN looked at
+-- a frame (the handler's instruction budget), under the AI layer's quads like the rest
+local FEED_SCAN = 1200
+local feed, feed_stamp
+local function draw_feed(vx0, vy0, vx1, vy1, s, w)
+  local f, st = hod.debug_feed("gamesense", feed_stamp, FEED_SCAN)
+  if f == nil then feed, feed_stamp = nil, nil return end
+  if f then feed, feed_stamp = f, st end   -- (false: unchanged, keep ours)
+  if not feed then return end
+  for i = 1, math.min(#feed, FEED_SCAN) do
+    if nv >= limit then return end
+    local q = feed[i]
+    local c = q.color or C.ai_feed
+    if q.kind == "point" then
+      if q.x0 > vx0 and q.x0 < vx1 and q.y0 > vy0 and q.y0 < vy1 then
+        rect(q.x0 - 1.5 * s, q.y0 - 1.5 * s, q.x0 + 1.5 * s, q.y0 + 1.5 * s, argb(0xC0, c))
+      end
+    elseif q.kind == "line" then
+      if math.max(q.x0, q.x1) > vx0 and math.min(q.x0, q.x1) < vx1 and math.max(q.y0, q.y1) > vy0 and
+         math.min(q.y0, q.y1) < vy1 then
+        line(q.x0, q.y0, q.x1, q.y1, w * .5, argb(0x70, c))
+      end
+    elseif q.kind == "rect" then
+      if q.x1 > vx0 and q.x0 < vx1 and q.y1 > vy0 and q.y0 < vy1 then
+        outline_in_view(q.x0, q.y0, q.x1, q.y1, w, argb(0x90, c))
+        if q.label ~= "" then text(q.label, math.max(q.x0, vx0) + 2 * s, math.min(q.y1, vy1) - 10 * s, s * .6, c) end
+      end
+    end
+  end
+end
+local draw_view
+local function draw_ai(vx0, vy0, vx1, vy1, s, w)
+  local g, cx0, cy0, cx1, cy1 = room_grid(vx0, vy0, vx1, vy1)
+  if g then   -- (the borders take at most 60 % of the AI share: the enemies' rooms, targets and senses come after)
+    local cap = limit
+    limit = math.min(cap, nv + AI_QUADS * 4 * 6 // 10)
+    draw_room_borders(g, cx0, cy0, cx1, cy1, w)
+    limit = cap
+  end
+  local enemies = hod.actors{kind = "enemy", max = 64} or {}
+  local tinted = {}
+  for _, e in ipairs(enemies) do
+    if nv >= limit then return end
+    local x, y = num(e, "x"), num(e, "y")
+    if x and y and x >= vx0 - 512 and x <= vx1 + 512 and y >= vy0 - 512 and y <= vy1 + 512 then
+      local r, rx0, ry0, rx1, ry1 = hod.room_at(x, y)
+      if r and not tinted[r] and rx1 > VIEW[1] and rx0 < VIEW[3] and ry1 > VIEW[2] and ry0 < VIEW[4] then   -- (its room, once per room: tinted, outlined thicker, labelled)
+        tinted[r] = true
+        rect(math.max(rx0, VIEW[1]), math.max(ry0, VIEW[2]), math.min(rx1, VIEW[3]), math.min(ry1, VIEW[4]),
+             argb(0x18, C.enemy_room))
+        outline_in_view(rx0, ry0, rx1, ry1, w * 2, argb(LINE_A, C.enemy_room))
+        text("ROOM " .. r, math.max(rx0, vx0) + 4 * s, math.max(ry0, vy0) + 4 * s, s * .7, C.enemy_room)
+      end
+      rect(x - 2 * s, y - 2 * s, x + 2 * s, y + 2 * s, argb(0xFF, C.enemy_room))   -- (the point the room is read at)
+      local tx, ty = num(e, "target_x"), num(e, "target_y")
+      if tx and ty and (tx ~= 0 or ty ~= 0) then   -- (the game's (0, 0) = no target)
+        line(x, y, tx, ty, w, argb(0xA0, C.ai_target))
+        rect(tx - 3 * s, ty - 3 * s, tx + 3 * s, ty + 3 * s, argb(0xFF, C.ai_target))
+      end
+      local wl, wr = num(e, "wall_left"), num(e, "wall_right")
+      if wl and wl ~= 0 then line(x - 12 * s, y - 8 * s, x - 12 * s, y + 8 * s, w * 2, argb(0xFF, C.ai_wall)) end
+      if wr and wr ~= 0 then line(x + 12 * s, y - 8 * s, x + 12 * s, y + 8 * s, w * 2, argb(0xFF, C.ai_wall)) end
+    end
+  end
+  if ok_view then draw_view(vx0, vy0, vx1, vy1, s, w) end
+  if ok_feed then draw_feed(vx0, vy0, vx1, vy1, s, w) end   -- (last: the enemies' senses and areas first)
+end
+function draw_view(vx0, vy0, vx1, vy1, s, w)
+  -- What the proxy's own enemy code decided this frame (hod.ai_view): a boss copy's mapped area (the room its values
+  -- were moved into, labelled with the stock room they came from) and its table's shapes, labelled; for a base clone
+  -- with an AI (src "engine") what its senses read this think: its target, the sight ray, the wall and ledge probes
+  -- at the points asked and patrol's side, a "NO ..." answer fainter
+  for _, a in ipairs(hod.ai_view() or {}) do
+    if nv >= limit then return end
+    local rm = a.room
+    if rm and rm.x1 > VIEW[1] and rm.x0 < VIEW[3] and rm.y1 > VIEW[2] and rm.y0 < VIEW[4] then
+      outline_in_view(rm.x0, rm.y0, rm.x1, rm.y1, w, argb(LINE_A, C.ai_area))
+      local st = a.stock
+      text(string.upper(a.who or "?") .. (st and string.format(" AREA (STOCK %d-%d)", math.floor(st.x0), math.floor(st.x1)) or " AREA"),
+           math.max(rm.x0, vx0) + 4 * s, math.min(rm.y1, vy1) - 12 * s, s * .7, C.ai_area)
+    end
+    local engine = a.src == "engine"
+    for _, q in ipairs(a.shapes or {}) do
+      if nv >= limit then return end
+      local lab = q.label or ""
+      local c = not engine and C.ai_shape or lab == "TARGET" and C.ai_target or
+                (lab == "SIGHT" or lab == "NO SIGHT") and C.ai_sight or C.ai_probe
+      local col = argb(engine and lab:sub(1, 3) == "NO " and 0x80 or 0xFF, c)
+      if q.kind == "rect" then
+        if q.x1 > VIEW[1] and q.x0 < VIEW[3] and q.y1 > VIEW[2] and q.y0 < VIEW[4] then
+          outline_in_view(q.x0, q.y0, q.x1, q.y1, w, col)
+          text(lab, math.max(q.x0, vx0) + 2 * s, math.max(q.y0, vy0) + 2 * s, s * .6, c)
+        end
+      elseif q.kind == "point" then
+        if q.x0 > VIEW[1] and q.x0 < VIEW[3] and q.y0 > VIEW[2] and q.y0 < VIEW[4] then
+          line(q.x0 - 4 * s, q.y0, q.x0 + 4 * s, q.y0, w, col) line(q.x0, q.y0 - 4 * s, q.x0, q.y0 + 4 * s, w, col)
+          text(lab, q.x0 + 5 * s, q.y0 - 9 * s, s * .6, c)
+        end
+      elseif q.kind == "line" then
+        line(math.max(math.min(q.x0, VIEW[3]), VIEW[1]), math.max(math.min(q.y0, VIEW[4]), VIEW[2]),
+             math.max(math.min(q.x1, VIEW[3]), VIEW[1]), math.max(math.min(q.y1, VIEW[4]), VIEW[2]), w, col)
+        if q.x0 > vx0 and q.x0 < vx1 then text(lab, q.x0 + 3 * s, math.max(q.y0, vy0) + 14 * s, s * .6, c) end
+      end
+    end
+  end
+end
+
+-- ---------------------------------------------------------------------------------------------- legend
+local function draw_text(max_draws)
   local draws = 0
   for _, t in ipairs(TEXT) do
+    -- (snap, spec v0.67: the proxy puts the label's start on a whole back buffer pixel of the camera the game draws
+    -- with and its texels on whole pixels, each glyph BOLD5_ADV texels on through pivot_x, so the letters keep their
+    -- shape and stay on their box while the view scrolls. Rounded here, against hod.camera's view of the update, a
+    -- label stepped a pixel back and forth; left at the world point, its strokes widened and thinned on alternate
+    -- frames; user 2026-12-08: "It's more of a judder than a flicker")
     local s, x, y, scale, rgbv = t[1], t[2], t[3], t[4], t[5]
-    local o = {scale_x = scale, scale_y = scale, tint = rgbv, list = 6, depth = 1e6}
+    local o = {scale_x = scale, scale_y = scale, tint = rgbv, list = 6, depth = 1e6, snap = true, pivot_x = 0}
     for i = 1, #s do
       local b = s:byte(i)
-      if b > 32 and b < 127 and draws < 480 then
-        hod.draw(ART, b, x + (i - 1) * 6 * scale, y, o)
+      if b > 32 and b < 127 and draws < max_draws then
+        o.pivot_x = -(i - 1) * BOLD5_ADV
+        hod.draw(ART, b + 96, x, y, o)
         draws = draws + 1
       end
     end
   end
 end
-local LEGEND_QUADS = 16   -- (the backing and up to 13 swatches: kept free of the cells)
+local LEGEND_QUADS = 24   -- (the backing and up to 22 swatches: kept free of the cells)
 local LEGEND_ROWS = {
-  {"hit", "attack_player", "PLAYER ATTACK"}, {"hit", "attack_enemy", "ENEMY ATTACK"},
-  {"hurt", "hurt", "HURTBOX"}, {"hurt", "guard", "GUARD"}, {"hurt", "body", "OTHER BODY"},
-  {"cells", "solid", "SOLID"}, {"cells", "oneway", "ONE-WAY FLOOR"}, {"cells", "ceiling", "CEILING/WALL"},
-  {"cells", "half", "HALF BLOCK"}, {"cells", "slope", "SLOPE"}, {"cells", "hazard", "HAZARD"},
-  {"cells", "water", "WATER"}, {"cells", "shape", "MOD SHAPE"},
+  {"hit", "attack_player", "Player attack"}, {"hit", "attack_enemy", "Enemy attack"},
+  {"hurt", "hurt", "Hurtbox"}, {"hurt", "guard", "Guard"}, {"hurt", "body", "Other body"},
+  {"cells", "solid", "Solid"}, {"cells", "oneway", "One-way floor"}, {"cells", "ceiling", "Ceiling/wall"},
+  {"cells", "half", "Half block"}, {"cells", "slope", "Slope"}, {"cells", "hazard", "Hazard"},
+  {"cells", "water", "Water"}, {"cells", "shape", "Mod shape"},
+  {"ai", "room", "Room border"}, {"ai", "enemy_room", "Enemy's room"}, {"ai", "ai_target", "AI target"},
+  {"ai", "ai_wall", "AI wall sense"}, {"ai", "ai_area", "Boss copy area"}, {"ai", "ai_shape", "Boss AI shape"},
+  {"ai", "ai_probe", "AI probe"}, {"ai", "ai_sight", "AI sight"}, {"ai", "ai_feed", "Game-sense"},
 }
 local function key_hint()
   local t = {}
-  if KEYS.all then t[#t + 1] = KEYS.all .. " ALL" end
-  if KEYS.hit then t[#t + 1] = KEYS.hit .. " HIT" end
-  if KEYS.hurt then t[#t + 1] = KEYS.hurt .. " HURT" end
-  if KEYS.cells then t[#t + 1] = KEYS.cells .. " CELLS" end
+  if KEYS.all then t[#t + 1] = KEYS.all .. " all" end
+  if KEYS.hit then t[#t + 1] = KEYS.hit .. " hit" end
+  if KEYS.hurt then t[#t + 1] = KEYS.hurt .. " hurt" end
+  if KEYS.cells then t[#t + 1] = KEYS.cells .. " cells" end
+  if KEYS.ai and ok_rooms then t[#t + 1] = KEYS.ai .. " AI" end
   return table.concat(t, "  ")
 end
 local HINT = key_hint()
-local function draw_legend(vx0, vy0, s)
-  local x, y = vx0 + 8 * s, vy0 + 8 * s
-  local rows = {}
-  for _, r in ipairs(LEGEND_ROWS) do if layer[r[1]] then rows[#rows + 1] = r end end
-  local h = (#rows + 1) * 10 * s + 6 * s
-  rect(x - 4 * s, y - 4 * s, x + math.max(130, #HINT * 4.5 + 6) * s, y + h, argb(0x90, 0x000000))
-  for i, r in ipairs(rows) do
-    local yy = y + (i - 1) * 10 * s
-    rect(x, yy, x + 7 * s, yy + 7 * s, argb(LINE_A, C[r[2]]))
-    text(r[3], x + 11 * s, yy, s, 0xFFFFFF)
+-- The legend is drawn in screen space (hod.draw's space "screen", spec v0.66: the proxy places it with the camera the
+-- game draws that frame with, on whole pixels), so it stays still and sharp while the view scrolls (user 2026-12-08:
+-- "the Legend flickers as the screen scrolls and looks awful": made world-space from hod.camera in the update, it lagged
+-- the scroll and landed between pixels). Its text is the second art sprite's bold outlined font (p_dbg01.opd, frames
+-- 32-126 = the ASCII code; hodlib/debug_font_art.py: Aileron 11 px drawn heavier, ringed in black; user: "the font
+-- used is still very bad", then "The in-legend text can now be smaller"), one texel per screen pixel of the 1280x720
+-- screen, on a solid backing. B_ADV: its advances
+-- ("0" + advance), ASCII 32-126 (debug_font_art.bold_advances; test_hitbox_overlay.py checks they match).
+local BOLD = hod.sprite("data/opd/skill/dbg/p_dbg01.opd")
+local B_ADV = "45589:94669945558888888888558898<98:988;:5998<::8:889:9<989656885998:95:95585;999:67598;7885558"
+local B_LINE = 14   -- (screen pixels a line: the glyphs and their ring span 15, rings of two lines may touch)
+local function bold_w(s)   -- (width in screen pixels)
+  local n = 0
+  for i = 1, #s do
+    local b = s:byte(i)
+    if b >= 32 and b < 127 then n = n + B_ADV:byte(b - 31) - 48 end
   end
-  text(HINT, x, y + #rows * 10 * s + 2 * s, s * .75, 0xC0C0C0)
+  return n
+end
+-- Laid out in whole screen pixels of the 1280x720 screen (user 2026-12-08: just left of the stage timer, clear of the
+-- player's HUD; three short columns)
+local LEGEND_RIGHT, LEGEND_TOP, LEGEND_COLS = 1080, 10, 3   -- (its right edge and top)
+local LEGEND_SW, LEGEND_TX, LEGEND_GAP = 8, 12, 10   -- (swatch size, label x after the swatch, between the columns)
+local LV, LPOOL, nlv = {}, {}, 0   -- (the legend's quads: vertex tables reused frame to frame)
+local LTEXT = {}   -- (its text this frame: {s, x, y, rgb})
+local function lvert(x, y, u, v, col)
+  nlv = nlv + 1
+  local t = LPOOL[nlv]
+  if not t then t = {0, 0, 0, 0, 0}; LPOOL[nlv] = t end
+  t[1], t[2], t[3], t[4], t[5] = x, y, u, v, col
+  LV[nlv] = t
+end
+local function lrect(x0, y0, x1, y1, col)   -- (top-left, top-right, bottom-right, bottom-left)
+  lvert(x0, y0, 0, 0, col) lvert(x1, y0, 1, 0, col) lvert(x1, y1, 1, 1, col) lvert(x0, y1, 0, 1, col)
+end
+local function layout_legend()   -- -> the legend's characters to draw (its quads in LV, its text in LTEXT)
+  nlv, LTEXT = 0, {}
+  local rows = {}
+  for _, r in ipairs(LEGEND_ROWS) do
+    if layer[r[1]] and (r[1] ~= "ai" or ok_rooms) then rows[#rows + 1] = r end
+  end
+  local per = math.max(1, math.ceil(#rows / LEGEND_COLS))
+  local colw, colx = {}, {}
+  for i, r in ipairs(rows) do
+    local c = (i - 1) // per + 1
+    colw[c] = math.max(colw[c] or 0, LEGEND_TX + bold_w(r[3]))
+  end
+  local wc = 0
+  for c = 1, #colw do colx[c], wc = wc, wc + colw[c] + (c < #colw and LEGEND_GAP or 0) end
+  local x0, y0 = LEGEND_RIGHT - 6 - math.max(wc, bold_w(HINT)), LEGEND_TOP
+  lrect(x0 - 6, y0 - 4, LEGEND_RIGHT, y0 + (per + 1) * B_LINE + 6, argb(0xE0, 0x000000))
+  local chars = 0
+  for i, r in ipairs(rows) do
+    local xx, yy = x0 + colx[(i - 1) // per + 1], y0 + ((i - 1) % per) * B_LINE
+    lrect(xx, yy + 3, xx + LEGEND_SW, yy + 3 + LEGEND_SW, argb(0xFF, C[r[2]]))
+    LTEXT[#LTEXT + 1] = {r[3], xx + LEGEND_TX, yy, 0xFFFFFF}
+    chars = chars + #r[3]
+  end
+  LTEXT[#LTEXT + 1] = {HINT, x0, y0 + per * B_LINE + 3, 0xC0C0C0}
+  for i = nlv + 1, #LV do LV[i] = nil end
+  return chars + #HINT
+end
+local function draw_legend()   -- (after the world's draws: on top of them)
+  if nlv > 0 then hod.draw_quads{source = {ART, 0}, verts = LV, list = 6, depth = 1e6, space = "screen"} end
+  for _, t in ipairs(LTEXT) do
+    local s, px = t[1], t[2]
+    local o = {tint = t[4], list = 6, depth = 1e6, space = "screen"}
+    for i = 1, #s do
+      local b = s:byte(i)
+      if b >= 32 and b < 127 then
+        if b > 32 then hod.draw(BOLD, b, px, t[3], o) end
+        px = px + B_ADV:byte(b - 31) - 48
+      end
+    end
+  end
 end
 
 -- ---------------------------------------------------------------------------------------------- keys and frame
@@ -331,7 +598,7 @@ local logged = false
 hod.on("after_update", function(p)
   if not ok_api or not p.is_local or not drawer(p) then return end
   if pressed("all", KEYS.all) then shown = not shown end
-  for _, l in ipairs({"hit", "hurt", "cells"}) do
+  for _, l in ipairs({"hit", "hurt", "cells", "ai"}) do
     if pressed(l, KEYS[l]) then
       if shown then layer[l] = not layer[l] else shown, layer[l] = true, true end
     end
@@ -341,8 +608,8 @@ hod.on("after_update", function(p)
     if held_pad == PAD_HOLD then shown = not shown end
   end
   if not shown then return end
-  if not hod.sprite_ready(ART) then
-    if not logged then hod.log("info", "Hitbox overlay: waiting for its art (data/opd/skill/dbg/p_dbg00.opd)") logged = true end
+  if not hod.sprite_ready(ART) or not hod.sprite_ready(BOLD) then
+    if not logged then hod.log("info", "Hitbox overlay: waiting for its art (data/opd/skill/dbg/p_dbg00.opd, p_dbg01.opd)") logged = true end
     return
   end
   local vx0, vy0, vx1, vy1 = hod.camera()
@@ -350,7 +617,9 @@ hod.on("after_update", function(p)
   local s = (vx1 - vx0) / 640             -- (world pixels per screen pixel at a 1280-wide view, x2)
   local w = LINE_PX * s * .5
   VIEW[1], VIEW[2], VIEW[3], VIEW[4] = vx0 - 64 * s, vy0 - 64 * s, vx1 + 64 * s, vy1 + 64 * s
-  nv, limit, TEXT = 0, (MAX_QUADS - (LEGEND and LEGEND_QUADS or 0)) * 4, {}
+  local ai_on = layer.ai and ok_rooms
+  local body = (MAX_QUADS - (LEGEND and LEGEND_QUADS or 0)) * 4   -- (the quads below the legend's)
+  nv, limit, TEXT = 0, body - (ai_on and AI_QUADS * 4 or 0), {}   -- (the AI layer's share kept free of the rest)
   if layer.hit or layer.hurt then
     local boxes = hod.collision_boxes()
     for _, pass in ipairs(PASSES) do   -- (hitboxes first: the hurtboxes draw over their fill and stay readable)
@@ -367,9 +636,13 @@ hod.on("after_update", function(p)
     end
   end
   if layer.cells then draw_cells(vx0, vy0, vx1, vy1) end
-  limit = MAX_QUADS * 4
-  if LEGEND then draw_legend(vx0, vy0, s) end   -- (last: on top of the boxes and cells)
+  if ai_on then   -- (its own share, AI_QUADS, plus what the boxes and cells left)
+    limit = body
+    draw_ai(vx0, vy0, vx1, vy1, s, w)
+  end
+  local lchars = LEGEND and layout_legend() or 0   -- (its quads: LEGEND_QUADS, kept free of the world's above)
   for i = nv + 1, #V do V[i] = nil end
   if nv > 0 then hod.draw_quads{source = {ART, 0}, verts = V, list = 6, depth = 1e6} end
-  draw_text()
+  draw_text(math.max(0, 480 - lchars))   -- (the world's labels: what the legend's text leaves of 480 draws)
+  if LEGEND then draw_legend() end   -- (last: on top of the boxes, cells and labels)
 end)

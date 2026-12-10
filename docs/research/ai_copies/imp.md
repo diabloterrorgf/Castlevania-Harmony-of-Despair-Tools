@@ -25,8 +25,40 @@ entries. Units: px, px/s, s; dt is the think's f1.
 
 - +0xF3D8 = random(30, 70) (sideways gap), +0xF3DC = random(80, 120) (keep distance), +0xF430 = 16 (bob amplitude,
   constructor), +0xF3EC = 160, +0xF3F0 = 2000 (the swoop's numbers).
-- +0xF440 set: body opacity starts 0, the bob phase +0xF42C random. Clear: opacity 1 with a 2 s fade state (+0xF3C8 /
-  +0xF3C4, `sub_8232D750`, opacity = timer * 0.5 clamped 0..1). [the exact show/hide of its two sprites: inferred]
+- Sprites (read again 2026-12-08, `tools/ppc.py dis 8232A210`, T-em-ai-exe-imp-fade): first sprite 0 (+0x108 list)
+  colour 0xFFFFFFFF (vt+0x8C), flip (vt+0x70), then sprites 0 and 1 **both hidden** (vt+0x20(0) at 0x8232A404 /
+  0x8232A438; sprite vt+0x20 0x8225BF70 stores byte +0xC, which the sprite's draw/update methods vt+0x0C..0x1C test
+  first and skip when 0). Then, with r = the sprite's inner object (vt+0x98 0x825DDD20 returns +4):
+  - **+0xF440 set ("Idle" 1):** r(0)+0x4C = 0.0, +0xF435 = 0, +0xF3C9 = 1, **sprite 0 shown** (vt+0x20(1)), fade mode
+    +0xF3C8 = 0, timer +0xF3C4 = 0.0 (the fade at rest: nothing changes). Bob phase +0xF42C random.
+  - **Clear ("Idle" 0 and 2):** r(0)+0x4C = 1.0, +0xF435 = 1, +0xF3C9 = 0, **sprite 0 stays hidden** (vt+0x20(0)),
+    fade mode 1, timer 2.0 (also at rest).
+  - Both: r(1)+0x4C = 0.0 (the catch sprite).
+- The 2026-11-29 note "+0xF440 set: opacity starts 0" was wrong: r+0x4C is not the opacity (see Fade). Constants: 0.0 at
+  0x821030C4, 1.0 at 0x82102FDC, 2.0 at 0x821D8F38 [seen].
+
+## Fade `sub_8232D750(obj, dt)` (called once a frame by the think, 0x8232B4A0)
+
+Only sprite 0. Timer T = +0xF3C4, mode +0xF3C8, done flag +0xF3C9. [seen]
+- Mode 1: while T < 2: T += dt, r+0x4C = clamp(T * 0.5, 0, 1). At T >= 2, once (done == 1): r+0x4C = 1.0, done = 0,
+  **sprite 0 hidden**.
+- Mode 0: while T > 0: T -= dt, r+0x4C = clamp(T * 0.5, 0, 1). At T <= 0: r+0x4C = 0.0 every frame; once (done == 0):
+  done = 1, +0xF435 = 0, **sprite 0 shown**.
+- Only two places start it, both mode 0 with T = 2.0: state 3 (notice, with sound 190) and state 1 with +0xF441
+  ("Idle" 2). Mode 1 is never started by the think (only the activation's rest state uses it).
+- So in the base game: an "Idle" 1 imp is **shown from its activation**; an "Idle" 0 imp is **hidden until 2 s after
+  it notices** a player (in its room and within Sight); an "Idle" 2 imp is hidden until 2 s after its first think.
+- What r+0x4C is: [inferred] an animation time factor of the inner object, not the alpha. If it were the alpha an
+  "Idle" 1 imp could never be seen (the fade at rest writes 0.0 every frame and no path from states 2 / 4 starts the
+  fade). The opacity the death fades is the colour byte (vt+0x8C). Not followed into the frame code; a game look settles it.
+
+## "Only my AI" (mode 2)
+
+The replace start runs this activation but not the think, so the fade never runs (T-em-ai-exe-imp-fade):
+- "Idle" 1 copy: shown at the start, r+0x4C = 0.0. It shows correctly.
+- "Idle" 0 (the default) and 2 copies: sprite 0 stays hidden for good. The imp's `kReplace` row has show_at_start
+  false, so the engine never shows it. Only the AI's own `show` shows it.
+- The catch sprite (1) starts hidden either way, as in the base game.
 
 ## Every frame (think preamble)
 
@@ -42,7 +74,7 @@ entries. Units: px, px/s, s; dt is the think's f1.
   (state 3) when |dx| < +0xF444 and |dy| < +0xF444 and room(target) == +0xF3A4.
 - **2 wait (bobbing):** the same test, then state 4 (no sound); bobs.
 - **3 notice:** faces the target (first sprite flip 2 when the player is to the right, else 0), fade setup (+0xF3C4 =
-  255, +0xF3C8 = 0), **sound 190** at its position, state 4.
+  2.0, +0xF3C8 = 0: shown 2 s later, see Fade), **sound 190** at its position, state 4.
 - **4 hover:** faces the target; bob(dt, |v|); attack timer +0xF41C capped at 7, += dt.
   - dist > keep (+0xF3DC): a = 1.2 * (dx, dy) - v (steers toward 1.2 x the offset).
   - else |dx| < gap (+0xF3D8): ax = 150 away from the player's side; ay = (O.y > P.y - 48) ? ay - 150 (it adds up) : -5 vy.

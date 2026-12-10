@@ -283,4 +283,36 @@ inline bool ledge_ahead(Query& q, double x, double y, int d, const Points& p, bo
   return ledge;
 }
 
+// A fixed stage x word of a boss's stock room [sl, sr) mapped to a clone's room [l, r) (hodai_engine.cpp RoomXScope,
+// docs/research/BOSS_STAGE_DEPENDENCIES.md section 6.3). Shift (a spot): the stock value moved by the rooms' centres' difference.
+// Scale (a band edge or threshold): the same share of the room as in stock, i.e. the centre's offset scaled by the
+// rooms' widths. For a room of the stock width the scale term is exactly 0, so both give the shift (2026-12-09,
+// B-em-ryukotsu-room-x-rain-no-rocks: a shifted-only rain band covered the middle quarter of a 1856 px room).
+inline float room_x_word(float stock, float sl, float sr, float l, float r, bool scale) {
+  const float cs = (sl + sr) * 0.5f, shift = (l + r) * 0.5f - cs;
+  if (!scale) return stock + shift;
+  return stock + shift + (stock - cs) * ((r - l) - (sr - sl)) / (sr - sl);
+}
+// The bosses whose own code reads fixed stage x (HODAI_ROOM_X = the kind): the stock room's x extent at the boss's row,
+// the words (RVA in the clone's image), their stock values and which ones scale (bit i: word i; the rest shift).
+// Kind 0, Ryukotsuki (DLL_Ryukotsu, stage00_11 room 11 x 3664-4288): 0x1CE0 4055 form 3's move pick (x < it: steps),
+// 0x1CE4 / 0x1CE8 3880 / 4170 the steps' band (8BF14800 turns the step back when the next x leaves it), 0x1D0C / 0x1D10
+// 3710 / 4180 the sword rain's band (8BF15210: a sword at the player's x + k x 60, k = -4..4, only inside it): scaled.
+// 0x1CEC 3724 / 0x1CF0 4160 the vanish spots (3724 + n x 62.29, the step 0x1DA8 kept; 4160 unread): shifted (the
+// engine's own_spots works them out the same way).
+struct RoomXKind {
+  float room_l, room_r;
+  uint8_t n;
+  uint16_t rva[8];
+  float stock[8];
+  uint8_t scale;
+};
+constexpr RoomXKind kRoomX[1] = {
+    {3664.0f, 4288.0f, 7, {0x1CE0, 0x1CE4, 0x1CE8, 0x1CEC, 0x1CF0, 0x1D0C, 0x1D10},
+     {4055.0f, 3880.0f, 4170.0f, 3724.0f, 4160.0f, 3710.0f, 4180.0f}, 0x67},
+};
+inline float room_x_kind_word(const RoomXKind& k, int i, float l, float r) {
+  return room_x_word(k.stock[i], k.room_l, k.room_r, l, r, (k.scale >> i) & 1);
+}
+
 }  // namespace hodgame

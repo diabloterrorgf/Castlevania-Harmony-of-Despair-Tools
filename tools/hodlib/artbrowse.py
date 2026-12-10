@@ -764,12 +764,34 @@ def _find_j2me(d, code, files):
     return {"sprites": sprites, "sounds": sounds, "icons": icons}
 
 
+def _find_ds_icons(d, code, files):
+    """Dawn of Sorrow, Portrait of Ruin, Order of Ecclesia: every icon that draws something on the release's item
+    pages, in palette 0 of its item palette list (item_icons.DS_ITEM_ICONS; an item's own palette is in its icon
+    word), when the release is one it has addresses for."""
+    rev = files.read_file(romart.range_key(0, 512))[0x1E]
+    at = item_icons.ds_item_icons(code, rev)
+    if at is None:
+        return {}
+    icons = []
+    for n, path in enumerate(at["pages"]):
+        tex = files.read_file(path)
+        for k in range(item_icons.DS_ICONS_A_PAGE):
+            row, col = k // 8 * 2, k % 8 * 2   # (the icon's four 8x8 tiles, 32 bytes each, 16 tiles a row)
+            if len(tex) != item_icons.DS_PAGE_BYTES or not any(
+                    any(tex[(t * 16 + c) * 32:(t * 16 + c + 1) * 32]) for t in (row, row + 1) for c in (col, col + 1)):
+                continue
+            i = n * item_icons.DS_ICONS_A_PAGE + k
+            icons.append({"label": "item icon %d" % i, "group": path, "from": "found",
+                          "spec": dict(at, icon=i, palette=0)})
+    return {"icons": icons[:MAX_FOUND]}
+
+
 ITEM_ICONS_J2ME = 40     # (Order of Shadows's item icons: 8x8 frames; ROM_ART_RECIPES.md section 22)
-FINDER_LABELS = {"_find_ds_players": "the players", "_find_sdat": "the sound archive", "_find_m4a": "the songs",
-                 "_find_nes": "the presets", "_find_dxlib": "the game's files", "_find_png": "the game's files",
+FINDER_LABELS = {"_find_ds_players": "the players", "_find_ds_icons": "the item icons",
+                 "_find_sdat": "the sound archive", "_find_m4a": "the songs", "_find_nes": "the presets", "_find_dxlib": "the game's files", "_find_png": "the game's files",
                  "_find_pc98": "the disk's files", "_find_j2me": "the .jar's resources"}
 # kind -> finders run over a dump of that kind (each fails alone: its note says why)
-FINDERS = {"nds-rom": (_find_ds_players, _find_sdat), "gba-rom": (_find_m4a,), "nes-rom": (_find_nes,),
+FINDERS = {"nds-rom": (_find_ds_players, _find_sdat, _find_ds_icons), "gba-rom": (_find_m4a,), "nes-rom": (_find_nes,),
            "dxlib-game": (_find_dxlib,), "png-game": (_find_png,), "pc98-hdi": (_find_pc98,),
            "j2me-jar": (_find_j2me,)}
 
@@ -1034,6 +1056,8 @@ def _icon_rows(files, code, ic, d):
         return item_icons.png_game_icon(files.read_file, ic)
     if src == "j2me-jar":
         return item_icons.j2me_icon(files.read_file, ic)
+    if src == "nds-rom":
+        return item_icons.nds_icon(files.read_file, ic)
     return item_icons.pc98_icon(files.read_file, ic)
 
 

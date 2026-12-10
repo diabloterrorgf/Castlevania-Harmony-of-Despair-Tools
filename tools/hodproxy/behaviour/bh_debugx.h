@@ -327,8 +327,9 @@ static int dx_timers_live(const TimerSet& t) {
   for (int i = 0; i < kMaxTimers; i++) n += t.t[i].kind != TK_FREE && !t.t[i].dead;
   return n;
 }
-static const char* const kLimitNames[LIM_COUNT] = {"draws", "draw_frame", "strikes", "debug_draws", "watch", "trace",
-                                                   "measure"};
+static const char* const kLimitNames[] = {"draws", "draw_frame", "strikes", "debug_draws", "watch", "trace",
+                                                   "measure", "sound_time"};
+static_assert(sizeof kLimitNames / sizeof *kLimitNames == LIM_COUNT, "kLimitNames: a name for every ModLimit (a missing one pushes nil / prints (null))");
 static int dx_overruns(Mod& m) { return (int)m.dstats.overruns; }   // (Lua's survivable time stops this start)
 
 // --- Lua ------------------------------------------------------------------------------------------------------------
@@ -512,6 +513,16 @@ static int api_debug_measure(lua_State* L) {
   lua_pushnumber(L, dc);
   return 2;
 }
+// hod.cpu_ms() (spec v0.57): this handler entry's script CPU so far (ms), the clock the 20 ms time guard reads (lock
+// waits and the game's sound calls left out). Debug mode only: nil otherwise, and outside an entry (a script that
+// branched on its own speed would play differently on a slower PC and drift from the other machines online)
+static int api_cpu_ms(lua_State* L) {
+  LuaMod* lm = lm_of(L);
+  lm_charge(L, kGetCost);
+  if (!lm->mod->debug || !lm->active) return lua_pushnil(L), 1;
+  lua_pushnumber(L, guard_cpu_ms(lm->guard));
+  return 1;
+}
 static int api_debug_net(lua_State* L) {
   bool on = lua_isnone(L, 1) || lua_toboolean(L, 1);
   Mod& m = *lm_of(L)->mod;
@@ -685,6 +696,13 @@ m3ApiRawFunction(wapi_debug_measure) {
   double dc = 0;
   if (!ms || !dx_measure(*wm->mod, *ms, at, &di, &dc)) m3ApiReturn(std::nan(""));
   m3ApiReturn((double)di);
+}
+m3ApiRawFunction(wapi_cpu_ms) {   // (v0.57: as hod.cpu_ms; NaN outside debug mode or an entry)
+  m3ApiReturnType(double);
+  WasmMod* wm = dx_wm(runtime);
+  if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+  if (!wm->mod->debug || !wm->active) m3ApiReturn(std::nan(""));
+  m3ApiReturn(guard_cpu_ms(wm->guard));
 }
 m3ApiRawFunction(wapi_debug_net) {
   m3ApiReturnType(int32_t);

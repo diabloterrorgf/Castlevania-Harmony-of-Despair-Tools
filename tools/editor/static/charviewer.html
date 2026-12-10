@@ -12,6 +12,8 @@
   <span class="muted small">A player character's states, animations, boxes and sounds, read from your own game files</span>
   <span class="grow"></span>
   <select id="cv-pick" title="One of the 12 characters of the game, or a custom character from an installed game mod"></select>
+  <a id="cv-save-sheet" class="small hidden" download title="Every frame of this character's body art in one PNG (frames numbered as in the frame data)">Save sprite sheet (PNG)</a>
+  <a id="cv-save-data" class="small hidden" download title="The frame data as JSON text: each frame's place in the sprite sheet, its boxes and pivot; the animations with their key times; the states and sounds">Save frame data (JSON)</a>
   <a href="/charbuild" class="small" title="Make a custom character from parts of the 12: one character's moves with anyone's looks, voice and stats">Build a character</a>
   <a href="/" class="small">Home</a>
 </header>
@@ -55,6 +57,8 @@
         <select id="cv-weapon"></select></label>
       <select id="cv-wsprite" class="hidden" title="The row's sprite slots for this character"></select>
       <span id="cv-wnote" class="muted small"></span>
+      <a id="cv-save-wsheet" class="small hidden" download title="This weapon sprite's frames in one PNG">Save weapon sheet (PNG)</a>
+      <a id="cv-save-wdata" class="small hidden" download title="This weapon sprite's frames, boxes and animations as JSON text">Save weapon data (JSON)</a>
     </div>
     <div class="cv-stage"><canvas id="cv-canvas" width="520" height="380"></canvas></div>
     <div id="cv-keys" class="cv-keys" title="The animation's keys: width = time; grey = never drawn at this frame rate"></div>

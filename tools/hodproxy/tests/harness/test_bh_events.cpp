@@ -1410,6 +1410,7 @@ static int dx_hooks(uint8_t*, int tmpl, int8_t* st, int n) {
 }
 static const char kLuaDx[] = R"(
   hod.debug.net(true)
+  CPU_LOAD = hod.cpu_ms()
   hod.on('input', function(p, held, pressed)
     if pressed == 16 then
       F = hod.debug.fields(p)
@@ -1419,9 +1420,11 @@ static const char kLuaDx[] = R"(
       bad_fields = not pcall(hod.debug.fields, 5)
       bad_mark = not pcall(hod.debug.mark, '')
       M0 = hod.debug.measure('m')
+      C0 = hod.cpu_ms()
       MK = hod.debug.mark('m')
       local s = 0 for i = 1, 500 do s = s + i end
       MI, MC = hod.debug.measure('m')
+      C1 = hod.cpu_ms()
       MAGAIN = hod.debug.measure('m')
       SENT = hod.net.send(p, 'ping', 42)
     elseif pressed == 32 then
@@ -1440,6 +1443,7 @@ static const char kLuaDy[] = R"(
     MS = hod.debug.measure('a')
     F = hod.debug.fields(p)
     S = hod.debug.stats()
+    CN = hod.cpu_ms()
   end)
 )";
 static std::string lua_eval_str(lua_State* L, const char* expr) {
@@ -1502,11 +1506,12 @@ static void test_debugx() {
   upd();
   in(0x1000, 16);
   lua_State* L = dx->lua->L;
-  CHECK(lua_eval_str(L, "#F") == "40", "fields: 25 player fields and equip.0-14");
+  CHECK(lua_eval_str(L, "#F") == "46", "fields: 31 player fields (v0.60 con, mnd last) and equip.0-14");
   CHECK(lua_eval_str(L, "F[1].name .. '=' .. tostring(F[1].value) .. ' ' .. tostring(F[1].writable)") == "hp=100.0 false",
         "fields: hp first, its value, not writable");
   CHECK(lua_eval_str(L, "F[14].name .. '=' .. tostring(F[14].value)") == "int=33.0", "fields: int by the game's getter");
-  CHECK(lua_eval_str(L, "F[26].name .. '=' .. tostring(F[26].value)") == "equip.0=nil", "fields: equip.0, unreadable: nil");
+  CHECK(lua_eval_str(L, "F[30].name .. '=' .. tostring(F[30].value)") == "con=nil", "fields: con, a game call that fails: nil");
+  CHECK(lua_eval_str(L, "F[32].name .. '=' .. tostring(F[32].value)") == "equip.0=nil", "fields: equip.0, unreadable: nil");
   CHECK(lua_eval_str(L, "H.base .. ' ' .. H.module .. ' ' .. #H.entries") == "host:charlotte seat 13 6",
         "hooks: Charlotte's module from its file name, the seat's clone, 6 entries (no slot_accept)");
   CHECK(lua_eval_str(L, "H.entries[1].name .. '=' .. H.entries[1].status .. ' ' .. H.entries[3].name .. '=' .. "
@@ -1553,7 +1558,12 @@ static void test_debugx() {
   // not in debug mode: mark / measure / net no-ops; fields and stats work
   lua_State* L2 = dy->lua->L;
   CHECK(lua_eval_str(L2, "tostring(N) .. tostring(MK) .. tostring(MS)") == "falsefalsenil", "debug off: net, mark, measure no-ops");
-  CHECK(lua_eval_str(L2, "#F .. ' ' .. type(S.handlers)") == "40 table", "debug off: fields and stats work");
+  CHECK(lua_eval_str(L2, "#F .. ' ' .. type(S.handlers)") == "46 table", "debug off: fields and stats work");
+  CHECK(lua_eval_str(L2, "tostring(CN)") == "nil", "v0.57 hod.cpu_ms: nil outside debug mode");
+  CHECK(lua_eval_str(L, "tostring(type(C0) == 'number' and C0 >= 0 and C1 >= C0 and C1 < 1000) .. ' ' .. type(CPU_LOAD)") ==
+            "true number",
+        "v0.57 hod.cpu_ms: debug mode, a number that grows across a loop; the main chunk is an entry too");
+  CHECK(wi(dw, "cpu_ok") == 1, "v0.57 WASM cpu_ms: debug mode, finite and growing");
   // WASM
   int32_t nf = wi(dw, "nfields");
   std::string fj = wasm_str(dw, "fields_ptr", nf);

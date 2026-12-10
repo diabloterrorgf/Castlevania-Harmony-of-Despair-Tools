@@ -22,8 +22,8 @@
 namespace bh {
 
 // The rule and hod.is_replay() read the same field (a display handler, or a state's display function: EV_DISPLAY)
-static inline bool lm_is_replay(lua_State* L) { return lm_of(L)->cur_event == EV_DISPLAY; }
-static inline bool wm_is_replay(const WasmMod* wm) { return wm->cur_event == EV_DISPLAY; }
+static inline bool lm_is_replay(lua_State* L) { return lm_of(L)->cur_event == EV_DISPLAY || lm_of(L)->replay; }
+static inline bool wm_is_replay(const WasmMod* wm) { return wm->cur_event == EV_DISPLAY || wm->replay; }
 
 // --- shared by both front ends ------------------------------------------------------------------------------------------
 

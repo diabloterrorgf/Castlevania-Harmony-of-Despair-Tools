@@ -186,6 +186,11 @@ static uint32_t g_entity_handle, g_entity_obj;   // (menu_value_rows, hod.hurtbo
 static uint32_t entity_of(uint8_t*, uint32_t h) { return h && h == g_entity_handle ? g_entity_obj : 0; }
 constexpr uint32_t kFnLocalPlayer = 0x8245CCE8;
 static const uint32_t kEntityManager = 0x3E0000;   // (v0.45 hod.actors: the manager pointer's word, in g_low here)
+// (behaviour_game_call's address table, gamecore.h / bh_gamefacts.h's values; the stage manager's word, in g_low here)
+constexpr uint32_t kFnSpellPower = 0x82533878, kFnRecover = 0x8244E268, kFnAddMastery = 0x8245D008,
+                   kFnIntTotal = 0x824526D0, kFnHearts = 0x8244E3C8, kFnFloorPush = 0x823C2D80, kFnWallLeft = 0x823C2468,
+                   kFnWallRight = 0x823C2720, kFnSpawnEvent = 0x8244CA98;
+static const uint32_t kStageManager = 0x3E0010;
 static bool local(uint8_t*, uint32_t owner) { return get32(owner + 0x930) == 1; }   // (gamecore.h's)
 // (bh_gamefacts.h's: the game object, here a fixed block or none; its save model and the inventory bytes in it)
 constexpr uint32_t kSaveModel = 0x1018, kSaveInventory = 0x3E8;
@@ -247,15 +252,21 @@ static std::function<void(uint32_t fn)> g_module_fn;   // (hub::call of a module
 static std::function<bool(uint32_t fn, const uint64_t* args, int n, uint64_t* r3)> g_call_hook;
 namespace hub {
 static int g_next_calls;   // (how many times a handler passed the call on to the rest of the chain)
+static std::function<void()> g_next_hook;   // (optional: runs inside each next(), to see the state a handler set up)
 struct Next {
   int hook, pos;
-  void operator()(void*, uint8_t*) const { ++g_next_calls; }
+  void operator()(void*, uint8_t*) const {
+    ++g_next_calls;
+    if (g_next_hook) g_next_hook();
+  }
 };
 constexpr uint32_t kRefused = 0xFFFFFFFFu;
 static double g_call_f1 = -1;   // (the f1 the last hooked call was given; -1 none)
+static std::function<double(uint32_t fn)> g_call_f1_ret;   // (optional: the f1 a hooked call answers, f1_out given)
 static bool call(void*, uint8_t*, uint32_t guest, const uint64_t* args, int n, uint64_t* r3 = nullptr,
-                 const double* f1_in = nullptr, double* = nullptr) {
+                 const double* f1_in = nullptr, double* f1_out = nullptr) {
   g_call_f1 = f1_in ? *f1_in : -1;
+  if (g_call_f1_ret && f1_out) *f1_out = g_call_f1_ret(guest);
   if (g_call_hook) return g_call_hook(guest, args, n, r3);
   bool was = g_rec;
   g_rec = false;
@@ -434,7 +445,7 @@ static bool ev_pure_path(int, double t, double* dx, double* dy) {
 }
 // (hod.menu_draw, bh_menudraw.h / bh_draw_api.h: the rows the menu's draw is given, a copy of bh_menudraw.h's struct)
 static const int kMaxSprites = 32, kMenuDrawMax = 64, kMenuDrawNameBytes = 31;
-enum MenuScreen : uint8_t { MS_SELECT = 0, MS_EQUIP };
+enum MenuScreen : uint8_t { MS_SELECT = 0, MS_EQUIP, MS_823E6340, MS_823F4090, MS_82434480, MS_8243A600, MS_MARTIAL };
 struct Mod;
 struct MenuDrawRow {
   const Mod* mod;
@@ -462,6 +473,10 @@ static int g_ready[kMaxSprites];   // (sprite_set_ready's last answer: 1 ready, 
 static void sprite_set_ready(int i, bool ready) {
   if (i >= 0 && i < kMaxSprites) g_ready[i] = ready ? 1 : 0;
 }
+// (menu_column, bh_character.h char_menu_as: seat 13 as Soma (1), seat 14 as Alucard (2), the others none)
+static const int kFirstHostSeat = 12, kMaxHostChars = 4;
+static std::atomic<bool> g_menucol_any{true};
+static int char_menu_as(int seat) { return seat == 13 ? 1 : seat == 14 ? 2 : 0; }
 }  // namespace bh
 static uint32_t ld32(uint8_t*, uint32_t a) { return get32(a); }
 
@@ -478,6 +493,7 @@ static bool behaviour_cancelled_hit(uint8_t*, uint32_t) { return ++g_cancelled_a
 // (v0.47 option keys: the heal path of the incoming-damage hook; heals pass unchanged, no Nathan collider)
 static bool behaviour_heal_rules(uint32_t, double*) { return true; }
 static bool behaviour_nathan_collider(uint8_t*, uint32_t) { return false; }
+#include "../../../../tools/hodproxy/srwwait.h"   // (the art lock's bounded wait, features.h g_bh_art_wait)
 #include "out/a2_extract.inc"
 
 // --- fixtures -----------------------------------------------------------------------------------------------------------
@@ -849,6 +865,26 @@ static void check(bool ok, const char* what) {
   if (ok) g_ok++;
   else g_fail++, printf("FAIL %s\n", what);
 }
+// s.level (SF_LEVEL): the module's +0x204; while it is 0 (before the shot's first update, B-proxy-shot-level-zero-
+// before-update) the wrapper's +0x9E, where the registry constructor 8248E1C8 keeps the factory's level
+static void shot_level_reads() {
+  reset_state();
+  if (!declare("soul", kShotSlot, true, false, {{"template", "zombie_soul"}}, "zombie_soul", 0x1D90)) return void(g_fail++);
+  shot_objects(kShotSlot + 0x1D90, 0x318, 3);
+  shot_made();
+  auto level = [](double* v) { return behaviour_game_shot_field(B, kWrapper, bh::SF_LEVEL, v); };
+  double v = -1;
+  put8(kShotObj + 0x204, 0), put8(kWrapper + 0x9E, 3);
+  check(level(&v) && v == 3, "level before the first update: the wrapper's +0x9E (3)");
+  put8(kShotObj + 0x204, 3);
+  check(level(&v) && v == 3, "level after the push: the module's +0x204 (3)");
+  put8(kShotObj + 0x204, 2);
+  check(level(&v) && v == 2, "a module value wins over the wrapper's (2)");
+  put8(kShotObj + 0x204, 0), put8(kWrapper + 0x9E, 0);
+  check(level(&v) && v == 0, "level 0 in both: 0");
+  put32(kWrapper + kBhShotModuleAt, 0);
+  check(!level(&v), "no module object: nil");
+}
 static void refuse(const char* tmpl, bool shot, const char* line, const char* want) {
   bh::EnemyDecl d;
   memset(&d, 0, sizeof d);
@@ -1009,6 +1045,99 @@ static void body_frames() {
   check(g_gate_bad == bad, "body frames: every block_ok size is one the game takes (4 or more)");
 }
 
+// B-online-midstage-abilities (features.h behaviour_net_resend_*): a script's change marks this machine's player
+// (one slot per local player); the player's update then sends the game's type-2 block 8245F528(player) once, only in
+// a net game (8243F6D0), at most once a second per player and not in a stage's first 2 s (the last change kept for a
+// later frame), and drops a mark from another stage. Markers: hod.equip and hod.modify_item (give and take)
+static void net_resend() {
+  const uint32_t p = 0x320000, p2 = 0x328000, q = 0x324000, eq = 0x321000;
+  put32(p + 8, 2), put32(p + 0x930, 1), put32(p + 0x9C8, eq), put32(p + 0x938, 0);
+  put32(p2 + 8, 2), put32(p2 + 0x930, 1), put32(p2 + 0x9C8, eq), put32(p2 + 0x938, 1);
+  put32(q + 8, 2), put32(q + 0x930, 0), put32(q + 0x9C8, eq);
+  std::vector<uint32_t> calls, sent;
+  uint64_t online = 1;
+  g_call_hook = [&](uint32_t fn, const uint64_t* args, int n, uint64_t* r3) {
+    calls.push_back(fn);
+    if (fn == 0x8245F528 && n == 1) sent.push_back((uint32_t)args[0]);
+    if (r3) *r3 = fn == 0x8243F6D0 ? online : fn == 0x8245A000 || fn == 0x8245A400 ? 1 : fn == 0x823C9800 ? 9 : 0;
+    return true;
+  };
+  auto marked = [](uint32_t who) {
+    BehaviourNetResend* x = behaviour_net_resend_slot(who, false);
+    return x && x->marked.load();
+  };
+  auto clear = [] {
+    for (auto& x : g_bh_net_resend) x.owner.store(0), x.gen.store(0), x.marked.store(false), x.last.store(0);
+  };
+  auto settle = [] {   // (the stage's first 2 s over)
+    g_bh_net_stage_gen.store(bh::g_stage_gen.load()), g_bh_net_stage_t.store(GetTickCount64() - 5000);
+  };
+  clear();
+  settle();
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(calls.empty(), "resend: nothing marked: no call");
+  behaviour_net_resend_mark(B, q);
+  check(!marked(q), "resend: a remote copy is never marked");
+  uint64_t r3 = 0;
+  check(behaviour_equip(nullptr, B, p, 12, 13, 0x6D9, &r3) && marked(p), "resend: hod.equip marks this machine's player");
+  calls.clear();
+  behaviour_net_resend_flush(nullptr, B, q);
+  check(calls.empty() && marked(p), "resend: another player's update leaves the mark");
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(sent.size() == 1 && sent[0] == p && calls.size() == 2 && calls[0] == 0x8243F6D0 && !marked(p),
+        "resend: online: the net test, then 8245F528(player), mark cleared");
+  behaviour_net_resend_mark(B, p);
+  calls.clear();
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(calls.empty() && sent.size() == 1 && marked(p), "resend: within a second: not yet, the mark kept");
+  behaviour_net_resend_mark(B, p2);   // (a second local player in that second: its own slot and clock)
+  behaviour_net_resend_flush(nullptr, B, p2);
+  check(sent.size() == 2 && sent[1] == p2 && marked(p) && !marked(p2), "resend: two local players: neither mark lost");
+  behaviour_net_resend_slot(p, false)->last.store(GetTickCount64() - 1500);
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(sent.size() == 3 && sent[2] == p && !marked(p), "resend: a second later: the kept change goes");
+  online = 0;
+  behaviour_net_resend_slot(p, false)->last.store(0);
+  behaviour_net_resend_mark(B, p);
+  calls.clear();
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(sent.size() == 3 && calls.size() == 1 && calls[0] == 0x8243F6D0 && !marked(p),
+        "resend: offline: no send, the mark dropped");
+  online = 1;
+  behaviour_net_resend_mark(B, p);
+  bh::g_stage_gen.fetch_add(1);
+  calls.clear();
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(calls.empty() && sent.size() == 3 && !marked(p), "resend: a mark from another stage: dropped, no call");
+  behaviour_net_resend_mark(B, p);   // (this stage's first flush above started its 2 s)
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(sent.size() == 3 && marked(p), "resend: a stage's first 2 s: held, the mark kept");
+  settle();
+  behaviour_net_resend_flush(nullptr, B, p);
+  check(sent.size() == 4 && !marked(p), "resend: after the first 2 s: sent");
+  // hod.modify_item marks on a give and on a take (the save count byte at game +0x1018 +0x3E8 + item, >> 4)
+  clear();
+  settle();
+  const uint32_t item = 0x6D9;
+  uint32_t game = gc::game_object(B);
+  if (game && gp(game + gc::kSaveModel + gc::kSaveInventory + item, 1)) {
+    put32(p + 0x9CC, 0x322000);
+    uint8_t* cnt = gp(game + gc::kSaveModel + gc::kSaveInventory + item, 1);
+    *cnt = 0x10;
+    r3 = 0;
+    check(behaviour_modify_item(nullptr, B, p, 12, item, 1, &r3) && r3 == 1 && marked(p), "resend: modify_item give marks");
+    clear();
+    settle();
+    *cnt = 0x20;
+    r3 = 0;
+    check(behaviour_modify_item(nullptr, B, p, 12, item, -1, &r3) && r3 == 1 && marked(p), "resend: modify_item take marks");
+  } else {
+    check(false, "resend: no fake game object for modify_item");
+  }
+  clear();
+  g_call_hook = nullptr;
+}
+
 // hod.equip's game side (features.h behaviour_equip, DSS G2): the equip menu's commit, call by call: 822248A8 for item
 // 0 (the slot's default), the check 8245A000(character, item, slot), the setter 8245A400(equipment, item, slot)
 static void equip_menu_calls() {
@@ -1056,10 +1185,39 @@ static void equip_menu_calls() {
   check(!behaviour_equip(nullptr, B, p, 12, 13, 0x6D9, &r3) && calls.empty(), "equip: not a player object: no call");
   dflt = 0x208B, put32(p + 8, 2);
   check(!behaviour_equip(nullptr, B, p, 12, 1, 0, &r3) && calls.size() == 1, "equip: a default past 8330: nothing set");
+  // slot 14 (B-proxy-equip-consumable-no-count): the menu's commit writes the save's per-character count byte, the
+  // copies owned, before the setter (which copies it into equipment +76 for a consumable); 0 on a remove
+  const uint32_t save = gc::g_game_obj + gc::kSaveModel, potion = 0x1E52, per_char = save + 12984 + 11;
+  uint8_t seen = 0xEE;
+  g_call_hook = [&](uint32_t fn, const uint64_t* args, int n, uint64_t* r3) {
+    C c = {fn, {}, n};
+    for (int i = 0; i < n && i < 4; i++) c.a[i] = args[i];
+    calls.push_back(c);
+    if (fn == 0x8245A400) seen = g_low[per_char];
+    if (r3) *r3 = fn == 0x822248A8 ? 0 : 1;
+    return true;
+  };
+  dflt = 0, calls.clear(), r3 = 9;
+  g_low[save + gc::kSaveInventory + potion] = 0x23, put8(per_char, 0), put8(per_char - 1, 0x55), put8(per_char + 1, 0x66);
+  ok = behaviour_equip(nullptr, B, p, 12, 14, potion, &r3);
+  check(ok && r3 == 1 && calls.size() == 2 && calls[1].fn == 0x8245A400 && calls[1].a[2] == 14 && seen == 2 &&
+            g_low[per_char] == 2 && g_low[per_char - 1] == 0x55 && g_low[per_char + 1] == 0x66,
+        "equip: slot 14: the character's count byte = the copies owned (2), written before the setter");
+  calls.clear(), seen = 0xEE;
+  ok = behaviour_equip(nullptr, B, p, 12, 14, 0, &r3);
+  check(ok && calls.size() == 2 && calls[1].fn == 0x8245A400 && calls[1].a[1] == 0 && seen == 0 && g_low[per_char] == 0,
+        "equip: slot 14 remove: the count byte 0 before the setter");
+  calls.clear(), put8(per_char, 7);
+  ok = behaviour_equip(nullptr, B, p, 12, 13, potion, &r3);
+  check(ok && g_low[per_char] == 7, "equip: other slots leave the count byte");
+  gc::g_game_obj = 0, calls.clear();
+  check(!behaviour_equip(nullptr, B, p, 12, 14, potion, &r3) && calls.size() == 1 && calls[0].fn == 0x8245A000,
+        "equip: slot 14 without a game object: no setter");
+  gc::g_game_obj = 0x340000, g_low[save + gc::kSaveInventory + potion] = 0;
   g_call_hook = nullptr;
 }
 
-// hod.grant_item's game side (features.h behaviour_grant_item): the maximum 823C9800, the chest's give 82459050 (n
+// hod.modify_item's game side (features.h behaviour_modify_item): the maximum 823C9800, the chest's give 82459050 (n
 // clamped to the room), the consumable's take 82459188 (n at most the copies), the stats refresh 8245ABE8; a take to 0
 // unequips: slot 14 by the consumable's path (+76, the per-character count byte and slot-14 word, 8245A7D0), slots 0-13
 // by the menu's remove (822248A8, 8245A400)
@@ -1101,44 +1259,44 @@ static void grant_calls() {
   };
   uint64_t r3 = 9;
   set_count(0);
-  bool ok = behaviour_grant_item(nullptr, B, p, ch, item, 3, &r3);
+  bool ok = behaviour_modify_item(nullptr, B, p, ch, item, 3, &r3);
   check(ok && r3 == 1 && fns() == "823C9800 82459050 8245ABE8" && calls[0].a[0] == item && calls[1].n == 3 &&
             calls[1].a[0] == inv && calls[1].a[1] == item && calls[1].a[2] == 3 && calls[2].a[0] == eq && count() == 3,
         "grant: give: the maximum, the chest's give (inventory, item, n), the stats refresh");
   calls.clear(), set_count(8);
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, 3, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, 3, &r3);
   check(ok && r3 == 1 && calls.size() == 3 && calls[1].a[2] == 1 && count() == 9, "grant: have 8 + 3 gives 1 (the room)");
   calls.clear(), r3 = 9;
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, 1, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, 1, &r3);
   check(ok && r3 == 0 && fns() == "823C9800", "grant: full: nothing given, r3 0");
   calls.clear(), r3 = 9, max = 0, set_count(0);
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, 2, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, 2, &r3);
   check(ok && r3 == 0 && fns() == "823C9800" && count() == 0, "grant: a maximum of 0: nothing given");
   max = 9;
   calls.clear(), r3 = 9;
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, -1, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, -1, &r3);
   check(ok && r3 == 0 && fns() == "823C9800", "grant: nothing to take: no take, r3 0");
   calls.clear(), set_count(3);
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, -1, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, -1, &r3);
   check(ok && r3 == 1 && fns() == "823C9800 82459188 8245ABE8" && calls[1].a[0] == inv && calls[1].a[1] == item &&
             calls[1].a[2] == 1 && count() == 2,
         "grant: take: the consumable's take (inventory, item, n), the stats refresh; nothing equipped, no remove");
   // a take to 0 with the item in slot 3: the menu's remove
   calls.clear(), set_count(2), put32(eq + 12, item);
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, -9, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, -9, &r3);
   check(ok && r3 == 1 && fns() == "823C9800 82459188 8245ABE8 822248A8 8245A400" && calls[1].a[2] == 2 &&
             calls[3].a[0] == ch && calls[3].a[1] == 3 && calls[4].a[0] == eq && calls[4].a[1] == 0 &&
             calls[4].a[2] == 3 && get32(eq + 12) == 0 && count() == 0,
         "grant: -9 takes every copy; slot 3 holding it: the menu's remove (822248A8(character, 3), 8245A400)");
   // a take to 0 with the item in slot 14: the consumable's own path
   calls.clear(), set_count(2), put32(eq + 56, item), put32(eq + 76, 2), put8(per_char, 2), put32(slot14, item);
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, -2, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, -2, &r3);
   check(ok && r3 == 1 && fns() == "823C9800 82459188 8245ABE8 8245A7D0" && calls[3].a[0] == eq && calls[3].a[1] == 14 &&
             get32(eq + 76) == 0 && g_low[per_char] == 0 && get32(slot14) == 0 && get32(eq + 56) == 0,
         "grant: slot 14 to 0: +76, the character's count byte and slot-14 word cleared, then 8245A7D0(equipment, 14)");
   // a partial take with the item in slot 14: the counts follow the copies left
   calls.clear(), set_count(3), put32(eq + 56, item), put32(eq + 76, 3), put8(per_char, 3), put32(slot14, item);
-  ok = behaviour_grant_item(nullptr, B, p, ch, item, -1, &r3);
+  ok = behaviour_modify_item(nullptr, B, p, ch, item, -1, &r3);
   check(ok && r3 == 1 && fns() == "823C9800 82459188 8245ABE8" && get32(eq + 76) == 2 && g_low[per_char] == 2 &&
             get32(slot14) == item && get32(eq + 56) == item,
         "grant: a partial take in slot 14: +76 and the count byte lowered to the copies left; the slot stays");
@@ -1146,20 +1304,20 @@ static void grant_calls() {
   // refusals: no call
   calls.clear(), r3 = 9;
   put32(p + 0x930, 0);
-  check(!behaviour_grant_item(nullptr, B, p, ch, item, 1, &r3) && r3 == 0 && calls.empty(), "grant: a remote copy: no call");
+  check(!behaviour_modify_item(nullptr, B, p, ch, item, 1, &r3) && r3 == 0 && calls.empty(), "grant: a remote copy: no call");
   put32(p + 0x930, 1);
-  check(!behaviour_grant_item(nullptr, B, p, 0, item, 1, &r3) && !behaviour_grant_item(nullptr, B, p, 16, item, 1, &r3) &&
-            !behaviour_grant_item(nullptr, B, p, ch, 0, 1, &r3) && !behaviour_grant_item(nullptr, B, p, ch, 0x208B, 1, &r3) &&
-            !behaviour_grant_item(nullptr, B, p, ch, item, 0, &r3) &&
-            !behaviour_grant_item(nullptr, B, p, ch, item, 10, &r3) &&
-            !behaviour_grant_item(nullptr, B, p, ch, item, -10, &r3) && calls.empty(),
+  check(!behaviour_modify_item(nullptr, B, p, 0, item, 1, &r3) && !behaviour_modify_item(nullptr, B, p, 16, item, 1, &r3) &&
+            !behaviour_modify_item(nullptr, B, p, ch, 0, 1, &r3) && !behaviour_modify_item(nullptr, B, p, ch, 0x208B, 1, &r3) &&
+            !behaviour_modify_item(nullptr, B, p, ch, item, 0, &r3) &&
+            !behaviour_modify_item(nullptr, B, p, ch, item, 10, &r3) &&
+            !behaviour_modify_item(nullptr, B, p, ch, item, -10, &r3) && calls.empty(),
         "grant: character 1-15, item 1-8330, change -9..9 not 0");
   put32(p + 0x9CC, 0);
-  check(!behaviour_grant_item(nullptr, B, p, ch, item, 1, &r3) && calls.empty(), "grant: no inventory object: no call");
+  check(!behaviour_modify_item(nullptr, B, p, ch, item, 1, &r3) && calls.empty(), "grant: no inventory object: no call");
   put32(p + 0x9CC, inv), gc::g_game_obj = 0;
-  check(!behaviour_grant_item(nullptr, B, p, ch, item, 1, &r3) && calls.empty(), "grant: no game object: no call");
+  check(!behaviour_modify_item(nullptr, B, p, ch, item, 1, &r3) && calls.empty(), "grant: no game object: no call");
   gc::g_game_obj = 0x340000, put32(p + 8, 0);
-  check(!behaviour_grant_item(nullptr, B, p, ch, item, 1, &r3) && calls.empty(), "grant: not a player object: no call");
+  check(!behaviour_modify_item(nullptr, B, p, ch, item, 1, &r3) && calls.empty(), "grant: not a player object: no call");
   g_call_hook = nullptr;
 }
 
@@ -1546,6 +1704,57 @@ static void martial_bridge() {
   g_call_hook = nullptr;
 }
 
+// (v0.60) p.con / p.mnd's bridge (features.h behaviour_game_call GF_CON_TOTAL / GF_MND_TOTAL): no exe getter; the
+// player component's (+0x924) vt+788 + vt+716 (CON) or vt+792 + vt+720 (MND), each called with r3 = the component,
+// their f1 answers summed. A method outside 0x82000000..0x90000000, no component, not a player object or a failed call:
+// false
+static void con_mnd_bridge() {
+  const uint32_t p = 0x3B0000, comp = 0x3B2000, vt = 0x3B2800;
+  for (uint32_t o = 0; o < 0x1000; o += 4) put32(comp + o, 0);
+  put32(p + 8, 2), put32(p + 0x924, comp), put32(comp, vt);
+  put32(vt + 788, 0x82110000u), put32(vt + 716, 0x82120000u), put32(vt + 792, 0x82130000u), put32(vt + 720, 0x82140000u);
+  std::vector<std::pair<uint32_t, uint64_t>> seen;   // (fn, r3 argument)
+  bool fail_next = false;
+  g_call_hook = [&](uint32_t fn, const uint64_t* a, int n, uint64_t*) {
+    seen.push_back({fn, n == 1 ? a[0] : 0xBAD});
+    return !fail_next;
+  };
+  hub::g_call_f1_ret = [](uint32_t fn) {
+    return fn == 0x82110000u ? 12.0 : fn == 0x82120000u ? 3.5 : fn == 0x82130000u ? 20.0 : fn == 0x82140000u ? -2.0 : 0.0;
+  };
+  Ctx c = {};
+  auto get = [&](bh::GameFn fn, uint32_t player, double* v) {
+    uint64_t a[1] = {player};
+    *v = -1;
+    return behaviour_game_call(&c, B, fn, a, 1, nullptr, nullptr, v);
+  };
+  double v;
+  check(get(bh::GF_CON_TOTAL, p, &v) && v == 15.5 && seen.size() == 2 && seen[0].first == 0x82110000u &&
+            seen[1].first == 0x82120000u && seen[0].second == comp && seen[1].second == comp,
+        "con: component vt+788 then vt+716, each (component) -> f1, summed");
+  seen.clear();
+  check(get(bh::GF_MND_TOTAL, p, &v) && v == 18 && seen.size() == 2 && seen[0].first == 0x82130000u &&
+            seen[1].first == 0x82140000u,
+        "mnd: component vt+792 then vt+720, summed");
+  seen.clear();
+  put32(vt + 716, 0x7FFF0000u);
+  check(!get(bh::GF_CON_TOTAL, p, &v) && seen.size() == 1, "con: a second method outside the code range: false");
+  put32(vt + 716, 0x82120000u), seen.clear();
+  put32(vt + 792, 0);
+  check(!get(bh::GF_MND_TOTAL, p, &v) && seen.empty(), "mnd: no method: false, no call");
+  put32(vt + 792, 0x82130000u);
+  fail_next = true;
+  check(!get(bh::GF_CON_TOTAL, p, &v), "con: a call that can't run: false");
+  fail_next = false, seen.clear();
+  put32(p + 0x924, 0);
+  check(!get(bh::GF_CON_TOTAL, p, &v) && seen.empty(), "con: no component: false, no call");
+  put32(p + 0x924, comp), put32(p + 8, 0);
+  check(!get(bh::GF_MND_TOTAL, p, &v) && seen.empty(), "mnd: not a player object: false, no call");
+  put32(p + 8, 2);
+  check(!get(bh::GF_CON_TOTAL, 0, &v) && seen.empty(), "con: no player: false");
+  g_call_hook = nullptr, hub::g_call_f1_ret = nullptr;
+}
+
 // hod.menu_draw's game side (features.h behaviour_select_template, behaviour_menu_draw; spec v0.42 part 1): Character
 // Select's template is the instance at menu +212 while the menu's byte +334 is set; each row of the screen's snapshot
 // is drawn after the sprites with a row there were kept and looked up on the template; a row's depth moves the
@@ -1623,6 +1832,129 @@ static void menu_draw_rows() {
   behaviour_menu_draw(&g_ctx, B, bh::MS_SELECT, tmpl);
   check(gc::g_art_log.empty(), "menu_draw: no rows: nothing");
   bh::g_md_rows.clear();
+  g_bh_art_on = false;
+  g_bh_nart = 0;
+}
+
+// menu_column {as_character} (features.h behaviour_menu_column): the screen's "Soma" byte is (base == 1) for the
+// column's call only, then put back; base characters and seats without the key: untouched
+static void menu_column_rows() {
+  Ctx c = {};
+  const uint32_t screen = 0x376000;
+  int seen = -1;
+  hub::g_next_hook = [&] { seen = hubcore::rd8(B, screen + 216); };
+  auto draw = [&](int id, uint8_t before) {
+    put8(gc::g_game_obj + 0xFC1, (uint8_t)id), put8(screen + 216, before);
+    seen = -1, hub::g_next_calls = 0, c.r[3] = screen;
+    behaviour_menu_column_216(hub::Next{}, &c, B);
+    return hub::g_next_calls == 1 && hubcore::rd8(B, screen + 216) == before;
+  };
+  check(draw(13, 0) && seen == 1, "menu_column: a seat as Soma: the Enchanted byte set for the draw, then put back");
+  check(draw(14, 1) && seen == 0, "menu_column: a seat as another base: the byte clear for the draw, then put back");
+  check(draw(15, 0) && seen == 0 && draw(15, 1) && seen == 1, "menu_column: a seat without the key: the game's byte");
+  check(draw(1, 1) && seen == 1 && draw(2, 0) && seen == 0, "menu_column: base characters: the game's byte");
+  bh::g_menucol_any = false;
+  check(draw(13, 0) && seen == 0, "menu_column: no host entry names it: the game's byte");
+  bh::g_menucol_any = true;
+  put8(gc::g_game_obj + 0xFC1, 13), put8(screen + 456, 0), seen = -1, c.r[3] = screen;
+  hub::g_next_hook = [&] { seen = hubcore::rd8(B, screen + 456); };
+  behaviour_menu_column_456(hub::Next{}, &c, B);
+  check(seen == 1 && hubcore::rd8(B, screen + 456) == 0, "menu_column: the +456 column (823EA810)");
+  put8(screen + 224, 0), seen = -1;
+  hub::g_next_hook = [&] { seen = hubcore::rd8(B, screen + 224); };
+  behaviour_menu_column_224(hub::Next{}, &c, B);
+  check(seen == 1 && hubcore::rd8(B, screen + 224) == 0, "menu_column: the +224 columns (823F46A8, 823F47C8)");
+  hub::g_next_calls = 0, c.r[3] = 0;
+  behaviour_menu_column_216(hub::Next{}, &c, B);
+  check(hub::g_next_calls == 1, "menu_column: no screen: the game's call only");
+  const uint32_t keep = gc::g_game_obj;
+  gc::g_game_obj = 0, put8(screen + 216, 0), seen = -1, c.r[3] = screen;
+  hub::g_next_hook = [&] { seen = hubcore::rd8(B, screen + 216); };
+  behaviour_menu_column_216(hub::Next{}, &c, B);
+  check(seen == 0, "menu_column: no game object: the game's byte");
+  gc::g_game_obj = keep;
+  put8(gc::g_game_obj + 0xFC1, 0);
+  hub::g_next_hook = nullptr;
+}
+
+// hod.menu_draw part 2 (features.h behaviour_lobby_template, behaviour_page_menu_draw): the lobby pages' template is
+// the UI object's instance *(*(0x8291D950)) +56 while its render list is 10; a page's rows are drawn only while its
+// data's shown byte (page +156, the byte its draw tests) is set, on the template; a screen with no page gate (select)
+// gets none here
+static void menu_draw_pages() {
+  const uint32_t ui = 0x320000, obj = 0x321000, tmpl = 0x322000, page = 0x323000, data = 0x324000;
+  memset(gp(obj, 0x100), 0, 0x100);
+  memset(gp(tmpl, 192), 0, 192);
+  memset(gp(page, 0x100), 0, 0x100);
+  memset(gp(data, 0x200), 0, 0x200);
+  put32(0x8291D950, ui);
+  put32(ui, obj);
+  put32(obj + 56, tmpl);
+  put32(tmpl + 0x78, 10);
+  putf(tmpl + 0x60, 1.5f);
+  put32(page + 156, data);
+  check(behaviour_lobby_template(B) == tmpl, "menu_draw pages: the template is the UI object's instance at +56");
+  put32(tmpl + 0x78, 3);
+  check(behaviour_lobby_template(B) == 0, "menu_draw pages: no template once its list isn't the UI list");
+  put32(tmpl + 0x78, 10);
+  put32(obj + 56, 0);
+  check(behaviour_lobby_template(B) == 0, "menu_draw pages: no instance: no template");
+  put32(obj + 56, tmpl);
+  put32(0x8291D950, 0);
+  check(behaviour_lobby_template(B) == 0, "menu_draw pages: no UI object: no template");
+  put32(0x8291D950, ui);
+  check(behaviour_page_gate(bh::MS_EQUIP) == 437 && behaviour_page_gate(bh::MS_823E6340) == 197 &&
+            behaviour_page_gate(bh::MS_823F4090) == 205 && behaviour_page_gate(bh::MS_82434480) == 429 &&
+            behaviour_page_gate(bh::MS_8243A600) == 429 && behaviour_page_gate(bh::MS_MARTIAL) == 189 &&
+            behaviour_page_gate(bh::MS_SELECT) == 0,
+        "menu_draw pages: each draw's shown byte");
+  gc::g_art_base = (uintptr_t)g_bh_art;
+  g_bh_art[0].on = true, g_bh_art[0].frames = 8, g_bh_art[0].found_for = 0;
+  g_bh_nart = 1;
+  g_bh_art_on = true;
+  put32(gc::kResourceManager, 0x7000);
+  put32(gc::kResourceRegistry, 0x7100);
+  bh::MenuDrawRow r = {};
+  r.screen = bh::MS_EQUIP, r.sprite = 0, r.frame = 3, r.x = 40, r.y = 50, r.scale_x = 1, r.scale_y = 1, r.opacity = 1;
+  r.tint = 0xFFFFFF, r.palette = -1;
+  bh::g_md_rows.clear();
+  bh::g_md_rows.push_back(r);
+  r.screen = bh::MS_MARTIAL, r.x = 60;
+  bh::g_md_rows.push_back(r);
+  bh::g_mdraw_n = 2;
+  gc::g_art_log.clear();
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_EQUIP);
+  check(count_of(gc::g_art_log, "draw ") == 0, "menu_draw pages: the page's shown byte clear: nothing drawn");
+  put8(data + 437, 1);
+  gc::g_art_log.clear();
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_EQUIP);
+  check(count_of(gc::g_art_log, "keep body 322000") == 1 && count_of(gc::g_art_log, "draw ") == 1 &&
+            has_line(gc::g_art_log, "(depth 1.5, list 10) res 500000 frame 3 at 40 50 "),
+        "menu_draw pages: shown: the equipment row drawn on a copy of the lobby template, its list kept");
+  gc::g_art_log.clear();
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_MARTIAL);
+  check(count_of(gc::g_art_log, "draw ") == 0, "menu_draw pages: the Martial Arts page's own byte (+189) clear");
+  put8(data + 189, 1);
+  gc::g_art_log.clear();
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_MARTIAL);
+  check(count_of(gc::g_art_log, "draw ") == 1 && has_line(gc::g_art_log, "frame 3 at 60 50 "),
+        "menu_draw pages: the Martial Arts row on its page");
+  gc::g_art_log.clear();
+  put8(data + 197, 1);
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_823E6340);
+  check(count_of(gc::g_art_log, "draw ") == 0, "menu_draw pages: a screen with no rows: nothing");
+  put32(tmpl + 0x78, 2);
+  gc::g_art_log.clear();
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_EQUIP);
+  check(count_of(gc::g_art_log, "draw ") == 0, "menu_draw pages: a template off the UI list: nothing");
+  put32(tmpl + 0x78, 10);
+  put32(page + 156, 0);
+  gc::g_art_log.clear();
+  behaviour_page_menu_draw(&g_ctx, B, page, bh::MS_EQUIP);
+  check(count_of(gc::g_art_log, "draw ") == 0, "menu_draw pages: no page data: nothing");
+  bh::g_mdraw_n = 0;
+  bh::g_md_rows.clear();
+  put32(0x8291D950, 0);
   g_bh_art_on = false;
   g_bh_nart = 0;
 }
@@ -2007,9 +2339,11 @@ int main(int argc, char** argv) {
   if (!g_record) {   // (spec v0.30 F's one difference, written by hand; and the refusals)
     fixture_bat_instead("a2_9_bat_mismatch.txt", true, true);
     refusals();
+    shot_level_reads();
     vt_copies();
     body_frames();
     equip_menu_calls();
+    net_resend();
     martial_rows();
     weapon_clip_and_anchor();
     menu_items_rows();
@@ -2017,9 +2351,12 @@ int main(int argc, char** argv) {
     subweapon_cost_site();
     menu_value_rows();
     martial_bridge();
+    con_mnd_bridge();
     grant_calls();
     menu_draw_rows();
+    menu_draw_pages();
     menu_palette_rows();
+    menu_column_rows();
     small_calls_game();
     hurt_self_rows();
     self_hp_rows();

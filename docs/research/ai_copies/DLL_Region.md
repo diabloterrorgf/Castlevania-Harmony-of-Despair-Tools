@@ -35,3 +35,12 @@ stream (4) alternating; whole -> bodies (5); all gone -> 0x8BF12F98: below 50 % 
 ## New shots
 
 None: "legion body" (11, 101), "legion fire" (11, 100) and "legion laser" (0, 6) are in the shot list.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Laser 0x8BF146F0: at its position: `from 0, 0`.
+- Fire 0x8BF147F8 (stream and spin): its position + the piece's offset (part r4, +0xC1C) + 10 px along the
+  angle (0x8BF01DA8 = 10): the piece varies, so no `from`.
+- Bodies 0x8BF14968: its position + a random point of its ring (r4): no `from`.

@@ -50,7 +50,7 @@ static const char* trace_add(char (*f)[kTraceNameMax], int* nf, const char* s, s
   if (!trace_name_ok(s, n)) return "a field name is 1-23 of a-z 0-9 _ .";
   uint8_t ty = 0;
   int pf = player_field_of(s, n, true, &ty);
-  if (pf >= 0 && field_is_call(pf)) return "int, atk and weapon_atk are game calls, not reads: not traced";
+  if (pf >= 0 && field_is_call(pf)) return "int, atk, weapon_atk, str, def, lck, con and mnd are game calls, not reads: not traced";
   for (int i = 0; i < *nf; i++)
     if (strlen(f[i]) == n && !memcmp(f[i], s, n)) return "";
   if (*nf >= kTraceFields) return "at most 16 fields";

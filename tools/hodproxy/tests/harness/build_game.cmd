@@ -44,8 +44,7 @@ set /p W3FLAGS=<"%ROOT%tools\hodproxy\behaviour\vendor\flags.txt"
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\menuvalue.c" -o "%~dp0out\menuvalue.wasm" || exit /b 1
 "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--allow-undefined ^
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\solid.c" -o "%~dp0out\solid.wasm" || exit /b 1
-rem [api-textures] texture.wasm for test_bh_game_draw.inc's test_texture: wasm_test\texture.c arrives with branch
-rem api-textures (round-2 merge: this guarded line is already here, keep it). Skipped while the file is missing.
+rem texture.wasm for test_bh_game_draw.inc's test_texture (spec v0.52 assets.textures). Skipped while the file is missing.
 if exist "%~dp0wasm_test\texture.c" (
   "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--allow-undefined -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\texture.c" -o "%~dp0out\texture.wasm" || exit /b 1
 )

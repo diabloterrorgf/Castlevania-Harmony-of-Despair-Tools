@@ -49,6 +49,14 @@ hod.on("frame", function(p, dt)
     okl1 = hod.draw(S1, 0, 0, 0, {layer = "far"})
     okl2 = hod.draw_quads{source = {S1, 4}, verts = {{0, 0, 0, 0}, {1, 0, 1, 0}, {1, 1, 1, 1}, {0, 1, 0, 1}}, layer = "front_pers"}
     okl3 = hod.draw(S1, 0, 0, 0, {list = 2})
+  elseif mode == "screen" then
+    oks1 = hod.draw(S1, 0, 10, 20, {space = "screen"})
+    oks2 = hod.draw_quads{source = {S1, 4}, verts = {{0, 0, 0, 0}, {30, 0, 1, 0}, {30, 5, 1, 1}, {0, 5, 0, 1}}, space = "screen"}
+    oks3 = hod.draw(S1, 0, 10, 20, {space = "world"})
+    e_space = err(function() hod.draw(S1, 0, 0, 0, {space = "hud"}) end)
+    oks4 = hod.draw(S1, 0, 10, 20, {snap = true, pivot_x = -14})
+    e_snap = err(function() hod.draw(S1, 0, 0, 0, {snap = 1}) end)
+    e_snapq = err(function() hod.draw_quads{source = {S1, 4}, verts = {{0, 0, 0, 0}, {1, 0, 1, 0}, {1, 1, 1, 1}, {0, 1, 0, 1}}, snap = true} end)
   elseif mode == "full" then
     n = 0
     while hod.draw(S1, 0, 0, 0) do n = n + 1 end
@@ -72,6 +80,88 @@ hod.on("frame", function(p, dt)
   if mode == "global" then e_global = err(function() hod.draw(S1, 0, 0, 0) end) end
 end)
 )";
+
+// assets.textures (spec v0.52, bh_texture.h): the Mod Loader's `assets` data file's textures join the mod's
+// sprites at load; hod.texture and draw_quads' source = {texture = id}; WASM texture (out/texture.wasm)
+static const char kTexAssets[] =
+    R"({"sprites": {}, "sounds": {}, "textures": {"stripe": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 0, "w": 64, "h": 32},
+                                                  "dot": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 1, "w": 16, "h": 16}}})";
+static const char kTexLua[] = R"(
+local function err(f) local ok, e = pcall(f) return ok and "" or tostring(e) end
+S1 = hod.sprite("data/opd/skill/rfx/p_rfx00.opd")
+ts, tf = hod.texture("stripe")
+ds, df = hod.texture("dot")
+e_tex = err(function() hod.texture("nope") end)
+e_tex2 = err(function() hod.texture(5) end)
+hod.on("frame", function(p, dt)
+  if p.index ~= 0 then return end
+  okt = hod.draw_quads{source = {texture = "dot"}, verts = {{0, 0, 0, 0}, {8, 0, 1, 0}, {8, 8, 1, 1}, {0, 8, 0, 1}}, layer = "front"}
+  okd = hod.draw(ds, df, 1, 2)
+  e_src = err(function() hod.draw_quads{source = {texture = "nope"}, verts = {{0, 0, 0, 0}, {8, 0, 1, 0}, {8, 8, 1, 1}, {0, 8, 0, 1}}} end)
+  e_mix = err(function() hod.draw_quads{source = {S1, 0, texture = "dot"}, verts = {{0, 0, 0, 0}, {8, 0, 1, 0}, {8, 8, 1, 1}, {0, 8, 0, 1}}} end)
+end, {filter = {player = true}})
+)";
+static void test_texture() {
+  players_reset();
+  std::string d = mod_dir("gtex");
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\ndata assets\n");
+  write_text(d + "\\assets.json", kTexAssets);
+  write_text(d + "\\main.lua", kTexLua);
+  CHECK(run("gtex") == 1, "texture: the mod loads");
+  LoadedMod* m = find("gtex");
+  if (!m || !m->lua || m->mod.off.load()) return (void)printf("%s", g_log.c_str());
+  lua_State* L = m->lua->L;
+  auto num = [&](const char* n) {
+    lua_getglobal(L, n);
+    double v = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return v;
+  };
+  CHECK(g_nsprites == 2 && !strcmp(g_sprites[0].path, "data/opd/skill/p_txab12cd.opd") && m->mod.ntex == 2 &&
+            !strcmp(g_sprites[0].names[3], "txab12cd"),
+        "texture: the textures' sprite joins the mod's sprites at load (one file, default names), before the scripts");
+  CHECK(num("ts") == 1 && num("tf") == 0 && num("ds") == 1 && num("df") == 1 && num("S1") == 2,
+        "texture: hod.texture gives the sprite and the frame");
+  CHECK(gstr(m, "e_tex").find("not one of this mod's textures") != std::string::npos &&
+            gstr(m, "e_tex2").find("not one of this mod's textures") != std::string::npos,
+        "texture: an unknown id raises");
+  sprite_set_state(0, true, 2);
+  ev_stage_start();
+  frame();
+  collect(0);
+  bool q = g_drawn.size() == 2 && g_drawn[0].c.kind == 1 && g_drawn[0].c.sprite == 0 && g_drawn[0].c.frame == 1 &&
+           g_drawn[0].c.list == 5 && g_drawn[0].c.layer_abs == 1 && g_drawn[0].v.size() == 4 && g_drawn[1].c.kind == 0 &&
+           g_drawn[1].c.sprite == 0 && g_drawn[1].c.frame == 1;
+  CHECK(q, "texture: draw_quads source = {texture} and hod.draw of hod.texture's pair reach the draw");
+  CHECK(gstr(m, "e_src").find("not one of this mod's textures") != std::string::npos &&
+            gstr(m, "e_mix").find("not both") != std::string::npos,
+        "texture: a bad source.texture, or one mixed with a sprite, raises");
+  ev_stage_end();
+  // a shape the Mod Loader never writes: refused at load
+  write_text(d + "\\assets.json", R"({"textures": {"dot": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 300}}})");
+  CHECK(run("gtex") == 0 && has("assets.textures: an entry the Mod Loader never writes"), "texture: a bad entry refuses the load");
+  write_text(d + "\\assets.json", R"({"textures": {"Dot": {"path": "data/opd/skill/p_txab12cd.opd", "frame": 0}}})");
+  CHECK(run("gtex") == 0, "texture: a bad id refuses the load");
+  // WebAssembly
+  std::string wd = mod_dir("gtexw");
+  write_text(wd + "\\behaviour.txt", "api 1\nwasm main\ndata assets\n");
+  write_text(wd + "\\assets.json", kTexAssets);
+  std::string wasm = read_text("out/texture.wasm");
+  CHECK(wasm.size() > 8, "texture wasm: the module was built");
+  write_text(wd + "\\main.wasm", wasm);
+  CHECK(run("gtexw") == 1, "texture wasm: the mod loads");
+  LoadedMod* w = find("gtexw");
+  if (!w || w->mod.off.load() || !w->nwasm) return (void)printf("%s", g_log.c_str());
+  sprite_set_state(0, true, 2);
+  ev_stage_start();
+  frame();
+  CHECK(has("texture: s1 f1 q1"), "texture wasm: texture gives the sprite and frame; draw_quads draws it");
+  collect(0);
+  CHECK(g_drawn.size() == 1 && g_drawn[0].c.kind == 1 && g_drawn[0].c.sprite == 0 && g_drawn[0].c.frame == 1,
+        "texture wasm: the quads reach the draw");
+  ev_stage_end();
+  if (g_fail) printf("%s", g_log.c_str());
+}
 
 static void test_draw() {
   players_reset();
@@ -165,6 +255,22 @@ static void test_draw() {
             g_drawn[0].c.list == 0 && g_drawn[0].c.layer_abs == 1 && g_drawn[1].c.kind == 1 && g_drawn[1].c.list == 6 &&
             g_drawn[1].c.layer_abs == 1 && g_drawn[2].c.list == 2 && g_drawn[2].c.layer_abs == 0;
   CHECK(ly, "draw: layer names a list and draws exactly there; list alone does not");
+  // space (v0.66): "screen" marks the draw (the owner draw places it with the camera then); "world" and none do not
+  mode("screen");
+  frame();
+  collect(0);
+  bool sc = boolean("oks1") == 1 && boolean("oks2") == 1 && boolean("oks3") == 1 && g_drawn.size() == 4 &&
+            g_drawn[0].c.screen == 1 && g_drawn[0].c.x == 10 && g_drawn[0].c.y == 20 && g_drawn[1].c.kind == 1 &&
+            g_drawn[1].c.screen == 1 && g_drawn[1].v.size() == 4 && g_drawn[1].v[2].x == 30 && g_drawn[2].c.screen == 0 &&
+            g_drawn[0].c.snap == 0 && g_drawn[2].c.snap == 0;
+  // snap (v0.67): hod.draw marks a world draw (the owner draw puts it on whole back buffer pixels); a non-boolean raises;
+  // draw_quads takes no snap
+  bool sn = boolean("oks4") == 1 && g_drawn[3].c.snap == 1 && g_drawn[3].c.screen == 0 && g_drawn[3].c.pivot_x == -14 &&
+            gstr(m, "e_snap").find("snap is true or false") != std::string::npos &&
+            gstr(m, "e_snapq").find("snap") != std::string::npos;
+  CHECK(sn, "draw: snap = true marks a world hod.draw, keeps its pivot; a non-boolean raises; draw_quads refuses it");
+  CHECK(sc && gstr(m, "e_space").find("space is \"world\" or \"screen\"") != std::string::npos,
+        "draw: space \"screen\" marks draw and draw_quads; \"world\" does not; another value raises");
   // the cap
   mode("full");
   frame();
@@ -234,6 +340,7 @@ static void test_draw() {
   collect(0);
   CHECK(g_drawn.empty() && m->mod.off.load(), "draw: a stopped entry's draws are cut");
   ev_stage_end();
+  test_texture();
 }
 
 // The proof mods' art against the mock: a cast with the sprites there and loaded draws rings, plume and flecks

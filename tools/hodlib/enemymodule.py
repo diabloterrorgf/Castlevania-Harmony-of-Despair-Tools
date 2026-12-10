@@ -379,6 +379,8 @@ def own_function_defines(base, base_image, image_base, gen, sources, has=None):
             out += " -DHODAI_TURN_S178=1"
         if base in enemyclone.TURN_FLIP0:
             out += " -DHODAI_TURN_FLIP0_LO=%d -DHODAI_TURN_FLIP0_HI=%d" % enemyclone.TURN_FLIP0[base]
+        if base in enemyclone.EFFECT_PARTS:   # (body parts a reveal leaves as they are: B-em-ai-show-hidden-parts)
+            out += " -DHODAI_EFFECT_PARTS=%du" % enemyclone.EFFECT_PARTS[base]
     p = enemyclone.PUSH_EFFECT.get(base)
     if p and generated(p[0] - base_image + image_base):
         out += " -DHODAI_PUSH_FX=0x%08Xu -DHODAI_PUSH_FX_N=%d -DHODAI_PUSH_FX_SIG=0x%016Xull" % (
@@ -552,6 +554,16 @@ def build(profile, xex_path, name, image_base, out_dir, base=None, base_image=No
         # the Fuma trio: the engine finds their partners where their own setup can't (enemyclone.FUMA_TRIO)
         if base in enemyclone.FUMA_TRIO:
             engine_defs += " -DHODAI_FUMA=%d" % enemyclone.FUMA_TRIO[base]
+        # fixed stage x in its own AI, mapped to the clone's room for each think (enemyclone.ROOM_X: Ryukotsuki)
+        if base in enemyclone.ROOM_X:
+            engine_defs += " -DHODAI_ROOM_X=%d -DHODAI_ROOM_X_IMAGE=0x%08Xu" % (enemyclone.ROOM_X[base], image_base)
+        # its own code keeps it hidden until the fight starts (enemyclone.START_HIDDEN): so does "Only my AI"
+        if base in enemyclone.START_HIDDEN:
+            engine_defs += " -DHODAI_START_HIDDEN=1"
+        # the AI can start its own states (enemyclone.OWN_STATE: `own state N`, the engine's kind for this base)
+        if base in enemyclone.OWN_STATE:
+            engine_defs += " -DHODAI_OWN_STATE=%d" % enemyclone.OWN_STATE[base]
+        engine_defs += hit_record_defines(base)
         engine_defs += own_function_defines(base, base_image, image_base, gen, sources)
         # a clone made a boss (its getter answers 1, enemyclone.clone_fixes): the engine sends the boss events its own
         # code never does (HODAI_MADE_BOSS: boss start, and defeat, which clears the stage)
@@ -889,10 +901,21 @@ def _pe(path):
     return pefile.PE(path, fast_load=True)
 
 
+def hit_record_defines(base):
+    """The engine's defines for the attack-rectangle record of `hitbox` on base `base` (enemyclone.HIT_RECORD): its
+    flags (HODAI_HIT_FLAGS; left out: the engine copies +476) and its point (HODAI_HIT_PT; left out: -1)."""
+    rec = enemyclone.HIT_RECORD.get(base)
+    if not rec:
+        return ""
+    flags, pt = rec
+    out = " -DHODAI_HIT_FLAGS=0x%08Xu" % flags if flags is not None else ""
+    return out + " -DHODAI_HIT_PT=%d" % pt
+
+
 def engine_version():
     """A short hash of the AI engine's sources (hodai_engine.cpp, hodai_game.h, hodai_vm.h, hodai_sound.h), the tables built into
     it (enemyclone.COLLISION, COLLISION_IN_THINK, FLY_BOX, WALK_BOX, TURN, TURN_PROBE, TURN_S178, TURN_FLIP0,
-    PUSH_EFFECT, FLIP, NO_FLIP, THINK, PART_BREAK, FUMA_TRIO) and the code
+    PUSH_EFFECT, FLIP, NO_FLIP, THINK, PART_BREAK, FUMA_TRIO, ROOM_X, START_HIDDEN, OWN_STATE, HIT_RECORD) and the code
     that turns TURN / PUSH_EFFECT into its defines (own_function_defines): recorded in each module's JSON. Modules built from
     another engine are flagged by the Enemy Maker for a rebuild (enemylib: modules_old_engine), and by Install, Play
     and the Mod Loader (enemyproxy.plan) and the chapter and share pack exports (old_engine_notes).
@@ -912,6 +935,11 @@ def engine_version():
     h.update(repr((sorted(enemyclone.NO_FLIP), sorted(enemyclone.THINK.items()))).encode())
     h.update(repr(sorted(enemyclone.PART_BREAK.items())).encode())   # (Legion's part break, called in "only my AI")
     h.update(repr(sorted(enemyclone.FUMA_TRIO.items())).encode())   # (the Fuma trio's partner link)
+    h.update(repr(sorted(enemyclone.ROOM_X.items())).encode())   # (Ryukotsuki's stage x, mapped to its room)
+    h.update(repr(sorted(enemyclone.START_HIDDEN)).encode())   # (bases kept hidden until the fight: HODAI_START_HIDDEN)
+    h.update(repr(sorted(enemyclone.OWN_STATE.items())).encode())   # (`own state N`: HODAI_OWN_STATE)
+    h.update(repr(sorted(enemyclone.EFFECT_PARTS.items())).encode())   # (parts a reveal leaves: HODAI_EFFECT_PARTS)
+    h.update("".join(hit_record_defines(b) for b in sorted(enemyclone.HIT_RECORD)).encode())   # (`hitbox` records)
     # (the defines' logic: what it passes for every base, as if the clone's code had each function: a change in it
     # changes the modules as much as a table does. Its output, not its source: a compiled build has no source)
     h.update("".join(own_function_defines(b, 0, 0, None, None, has=lambda a: True) for b in sorted(enemyclone.THINK))

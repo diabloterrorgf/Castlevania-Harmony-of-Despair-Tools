@@ -30,3 +30,9 @@ No sound pushes in its AI (only its death pushes one inline, 0x8BF13BE0 area).
 ## New shots
 
 None: its flies are "fly swarm" (11, 5), already in the shot list.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Fly 0x8BF142B0: at its position (+0xA4 copied as is): `from 0, 0`.

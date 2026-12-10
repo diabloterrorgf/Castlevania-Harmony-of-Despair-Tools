@@ -29,3 +29,9 @@ animations.
 
 - Fish Head spit: shot type 11, id 1 (DLC "Fish Head" pack, `DLL_PSfishh`): its spit projectile. In the script as
   `# shoot "fish head spit"`.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Spit (0x88691E68): (x + side * 24, y + 2) (0x88681D48 = 24, 0x88681D0C = 2): `from 24, 2`.

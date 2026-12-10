@@ -1240,13 +1240,13 @@ class Online:
         self._share_events_run()
         if owner != me:
             self.offered = {}
+            self.share_on = False   # (not the host now: a switch set as host does not come back if it is again)
             self._check_round()
             now = time.monotonic()
             if self.host_list is None and share.progress(roomshare.LIST) is None and now - self._list_asked_at > 15.0:
                 self._list_asked_at = now   # (no list yet: an offer may have come before we knew the host; ask)
                 share.ask(owner, roomshare.LIST)
             return
-        self.share_on = self.steam.get_lobby_data(self.lobby, "share") == "1"
         if self.my_list and os.path.isfile(self.my_list[1]):
             for m in members:
                 if m != me and self.offered.get(m) != self.my_list[0] and \
@@ -1258,8 +1258,12 @@ class Online:
         with self.lock:
             if self.lobby is None or self.steam is None or self.steam.owner(self.lobby) != self.steam.my_id():
                 raise RuntimeError("only the room's host can allow downloads")
+            self.share_on = bool(on)   # (this Mod Loader's own choice: the only thing _asked trusts)
+            if on:
+                self.steam.set_lobby_data(self.lobby, "share_by", str(self.steam.my_id()))
+            else:
+                self.steam.delete_lobby_data(self.lobby, "share_by")
             self.steam.set_lobby_data(self.lobby, "share", "1" if on else "0")
-            self.share_on = bool(on)
 
     def fetch(self):
         """A player asks the host for the list with its files (only when the host allows it)."""
@@ -1269,7 +1273,7 @@ class Online:
             owner = self.steam.owner(self.lobby)
             if owner == self.steam.my_id():
                 raise RuntimeError("you are the host")
-            if self.steam.get_lobby_data(self.lobby, "share") != "1":
+            if not self._share_allowed():
                 raise RuntimeError("the host hasn't allowed downloads")
             if self.phase not in ("hosting", "joined"):
                 raise RuntimeError("get the files in the room, before the game starts")
@@ -1285,7 +1289,7 @@ class Online:
         share = self.share
         rep = (self.host_list or {}).get("report")
         prog = share.progress(roomshare.BUNDLE) if share else None
-        return {"host": owner == me, "share_on": self.steam.get_lobby_data(self.lobby, "share") == "1",
+        return {"host": owner == me, "share_on": self.share_on if owner == me else self._share_allowed(),
                 "asked": bool(share and share.expecting(roomshare.BUNDLE)),
                 "list": None if not self.host_list else {"token": self.host_list["token"], "report": rep},
                 "files": self.host_files, "progress": list(prog) if prog else None, "msg": self.share_msg}
@@ -1464,6 +1468,26 @@ class Online:
         self.steam.set_member_data(self.lobby, TUN_KEY, TUN_VERSION)
         self.steam.set_member_data(self.lobby, COPIES_KEY, ",".join(str(n) for n in sorted(self.copies)))
 
+    def _own_room_keys(self, data, me):
+        """On the owner, each tick: the room keys that speak for the owner say what THIS owner chose. Steam keeps lobby
+        data when an owner leaves, so a new owner would otherwise inherit the old one's download consent (`share`) and
+        game version (`ver`). The switch is this Mod Loader's own (self.share_on, off until set_share here)."""
+        want = {"share": "1" if self.share_on else "0", "share_by": str(me) if self.share_on else None,
+                "ver": game_version(self.game["exe"]()) or None}
+        for key, val in want.items():
+            if val is None:
+                if key in data:
+                    self.steam.delete_lobby_data(self.lobby, key)
+            elif data.get(key) != val:
+                self.steam.set_lobby_data(self.lobby, key, val)
+
+    def _share_allowed(self):
+        """Downloads are allowed only when `share` is on AND it was set by the current owner (`share_by`): a switch
+        left behind by an owner who has gone counts as off, even before the new owner's next tick rewrites it."""
+        owner = self.steam.owner(self.lobby)
+        return self.steam.get_lobby_data(self.lobby, "share") == "1" and \
+            self.steam.get_lobby_data(self.lobby, "share_by") == str(owner)
+
     def _refresh(self):
         members = self.steam.members(self.lobby)
         me = self.steam.my_id()
@@ -1494,6 +1518,7 @@ class Online:
                         gone = False
                     if gone:
                         self.steam.delete_lobby_data(self.lobby, key)
+            self._own_room_keys(data, me)
             self.table = want
         else:
             self.table = read_table(data, members)
@@ -1636,10 +1661,27 @@ class Online:
                 self.guest_gone(n)
 
     # -- the page's actions
+    def _leave_stale(self, keep=None):
+        """Before a new host or join: a room left over from an earlier session (e.g. a launch that was refused, then
+        its host left and Steam made this player the owner of an empty room) is left first, while no game of this
+        room runs. keep: the lobby asked for: already in it, nothing changes (True). A starting or running game
+        still refuses: its settings point at the current room."""
+        if self.phase == "idle":
+            return False
+        if keep is not None and self.phase == "joined" and self.lobby == keep:
+            return True
+        if self.phase in ("launching", "playing") or self.bridge is not None:
+            raise RuntimeError("leave the current room first: its game is starting or running")
+        old = self.phase
+        self.leave()
+        self.log("left the earlier room (%s) for a new %s" % (old, "join" if keep is not None else "room"))
+        return False
+
     def host(self):
         with self.lock:
-            if self.phase != "idle":
-                raise RuntimeError("leave the current room first")
+            if self.phase == "hosting" and self.lobby is not None and self.bridge is None:
+                return   # (already hosting a room: the same room, no new code)
+            self._leave_stale()
             st = self._ensure_steam()
             st.create_lobby(MAX_PLAYERS)
             self.phase, self.msg = "creating", "making the room..."
@@ -1649,8 +1691,8 @@ class Online:
         if not is_lobby_id(lobby):
             raise ValueError("that is not a room code (check the letters)")
         with self.lock:
-            if self.phase != "idle":
-                raise RuntimeError("leave the current room first")
+            if self._leave_stale(keep=lobby):
+                return   # (already in that room)
             st = self._ensure_steam()
             self.joining = lobby
             st.join_lobby(lobby)
@@ -1679,7 +1721,9 @@ class Online:
             with self._ev_lock:
                 self._share_events = []
 
-    def launch(self):
+    def launch(self, anyway=False):
+        """anyway: start even when an installed chapter needs a game mod that is off here (the Mod Loader's own
+        refusal, on purpose: a test of a mixed room, or a player who accepts what may go wrong)."""
         with self.lock:
             if self.lobby is None or self.phase not in ("hosting", "joined"):
                 raise RuntimeError("host or join a room first")
@@ -1717,7 +1761,10 @@ class Online:
             before, self.phase, self.msg = self.phase, "launching", "starting the game..."
         # (the start can wait for a build: Steam's callbacks, the player list and the page go on meanwhile)
         try:
-            self.game["launch"]()
+            if anyway:
+                self.game["launch"](anyway=True)
+            else:
+                self.game["launch"]()
         except BaseException:
             with self.lock:
                 if self.bridge is bridge:

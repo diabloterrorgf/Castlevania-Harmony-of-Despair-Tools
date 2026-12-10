@@ -62,6 +62,149 @@ struct Rate {
 };
 constexpr double kDeg = 3.14159265358979323846 / 180.0;
 
+// Random seeds (docs/research/AI_ENGINE_SHARED_RULES.md §1): each copy's seed is mixed from its handle and a number
+// that differs per play (the game's own random number for it where an engine can ask, and a per-process nonce from the
+// CPU's time-stamp counter); with the environment variable HOD_AI_SEED=<n> (test kits) from its handle and n alone, so
+// every play replays the same draws. Online (every machine runs every copy's think and nothing sends its draws) the
+// seed is the handle mixed with the host's stage seed (the type-4 message's u32, kept at the lobby's +240 on every
+// machine), so all machines draw alike and each stage still differs; before that seed is here, the handle alone (as up
+// to 0.8.1). Both engines read the variable once (each with its own OS call) and use these.
+inline uint32_t mix32(uint32_t h) {   // (a 32-bit finaliser: nearby inputs give unrelated outputs)
+  h ^= h >> 16;
+  h *= 0x7FEB352Du;
+  h ^= h >> 15;
+  h *= 0x846CA68Bu;
+  h ^= h >> 16;
+  return h;
+}
+// HOD_AI_SEED's text -> true and n (a whole number, an optional leading '-'); false: empty or not a number
+inline bool seed_text(const char* s, uint32_t& n) {
+  if (!s) return false;
+  bool neg = *s == '-';
+  if (neg) s++;
+  if (*s < '0' || *s > '9') return false;
+  uint32_t v = 0;
+  while (*s >= '0' && *s <= '9') v = v * 10u + uint32_t(*s++ - '0');
+  if (*s) return false;
+  n = neg ? 0u - v : v;
+  return true;
+}
+// The host's stage seed (ONLINE_SYNC_AND_DESYNC.md §1.2 type 4): the game state (82223348's function-static, a plain
+// read) +19228 holds the lobby object; the host's lobby Start (824077B8) or stage task (82479998) and a guest's type-4
+// receiver (8247CA48) all store the seed through 82401E90 at lobby +240, and set lobby +235 to 1 ("applied"); the
+// lobbies' set-ups (824057E0, 824077B8) and 8247C4E0 clear +235 again
+constexpr uint32_t kGameState = 0x82933588, kGameLobby = 19228, kLobbySeed = 240, kLobbySeeded = 235;
+enum SeedNet { SEED_OFFLINE = 0, SEED_ONLINE_WAIT = 1, SEED_ONLINE = 2 };
+struct SeedSwitch {
+  int state = -1;      // -1 not read yet; 0 a seed per play; 1 fixed (HOD_AI_SEED)
+  uint32_t n = 0;      // the fixed number, or this process's nonce
+  // text: the variable's value (null: not set); read once
+  void set(const char* text) {
+    if (state >= 0) return;
+    if (seed_text(text, n)) {
+      state = 1;
+    } else {
+      state = 0;
+      const uint64_t t = __builtin_readcyclecounter();
+      n = mix32(uint32_t(t) ^ mix32(uint32_t(t >> 32)));
+    }
+  }
+  bool fixed() const { return state == 1; }
+  // the seed for an enemy with this handle; game: the game's random number for it (0: none, or fixed); net: SEED_OFFLINE
+  // (this process's numbers), SEED_ONLINE (the same on every machine: the handle and stage, the host's stage seed) or
+  // SEED_ONLINE_WAIT (online, the host's seed not here, or the engine could not tell: the handle's alone, 0.8.1's).
+  // HOD_AI_SEED wins either way ((handle, n) on every machine that sets it)
+  uint32_t seed(uint32_t handle, uint32_t game = 0, int net = SEED_OFFLINE, uint32_t stage = 0) const {
+    if (!fixed() && net == SEED_ONLINE) {
+      const uint32_t h = mix32(handle * 2654435761u + mix32(stage ^ 0x9E3779B9u));
+      return h ? h : 1u;
+    }
+    if (!fixed() && net != SEED_OFFLINE) {
+      const uint32_t h = handle * 2654435761u + 1u;
+      return h ? h : 1u;
+    }
+    uint32_t s = mix32(handle * 2654435761u + n);
+    if (!fixed() && game) s = mix32(s ^ game);
+    return s ? s : 1u;
+  }
+};
+
+// `shoot NAME from X, Y`: the shot key "type:id:name" then "@X,Y" (enemyai.shot_key: plain decimals, an optional
+// minus, within enemyai.SHOT_FROM_MAX px). -> true and X px ahead, Y px down of the enemy's position; false (ox, oy
+// untouched) when the key has no such suffix or it does not read as two numbers in range. (A key never has '@'
+// otherwise: shot names are letters, digits, spaces, '_', '.', '-'.) Both engines' shoot use it.
+inline bool shot_from_num(const char*& s, double& v) {
+  bool neg = *s == '-';
+  if (neg) s++;
+  if (*s < '0' || *s > '9') return false;
+  double r = 0, f = 0.1;
+  while (*s >= '0' && *s <= '9') r = r * 10 + (*s++ - '0');
+  if (*s == '.') {
+    s++;
+    while (*s >= '0' && *s <= '9') { r += (*s++ - '0') * f; f *= 0.1; }
+  }
+  v = neg ? -r : r;
+  return v >= -512 && v <= 512;   // (enemyai.SHOT_FROM_MAX)
+}
+inline bool shot_from(const char* key, double& ox, double& oy) {
+  const char* s = key ? strchr(key, '@') : nullptr;
+  double x = 0, y = 0;
+  if (!s || !shot_from_num(++s, x) || *s++ != ',' || !shot_from_num(s, y) || *s) return false;
+  ox = x; oy = y;
+  return true;
+}
+// The request's +32 (the shot module's SetArg, s88: ShotReq+32), as the shot's own base passes it. The bone (8, 24,
+// dllshotFCbone) reads it as its mode: 1 is the thrown bone, falling as it flies (the Skeleton's own throw passes 1);
+// 0 is a bone spawner, which itself sends a second request (8, 24, arg 1) about 0.12 s later through its sub-shot
+// queue, so each `shoot "bone"` made two objects (B-em-clone-shot-cap-double). The Decapiclops shot (0, 86,
+// dllshotSoulFumaDokugan) reads +32 & 15 as its mode: 1 the eye shot, flying at 170 px/s along the request's velocity
+// (its own eye shot passes 1/17/33), 4 the sweep's falling shot (its sweep passes 4), 0 a player-soul helper that fires
+// two extra unaimed shots; so "dokugan bomb" (the shot key's name, "type:id:name[@X,Y]") gets 4, any other (0, 86)
+// request 1, also one without a key (the Behaviour API's). Every other shot: 0, as before.
+// Ryukotsuki's fire (11, 4, dllshotFumaRyukotsushot, its setup 0x85411AC8 [code, 2026-12-09]) reads +32 as four bytes:
+// the low one its mode (0 his form-1 breath: straight ahead at 150 px/s along the request's facing +24, whatever its
+// velocity; 3 / 4 his form-3 fan: at 150 px/s along the angle in the next byte, 2-degree steps from straight right,
+// clockwise (y down), bouncing off walls and floors as often as the third byte says; 4 the big one), the top one a sound
+// at the shot. His fan (0x8BF14D08) fires three, aimed at his pick (0x8BF14AE8: atan2 from 50 px left of him and 130 px
+// up to the player, plus 0..29 degrees more than -50, -15 and +20): the first big with the sound, 0x01020004, the other
+// two 0x00020003; on Hard all big with three bounces, 0x01030004 / 0x00030004. "ryukotsuki fan lead" / "ryukotsuki fan"
+// send those, with `deg` the request's direction (shot_deg) and `hard` the game's difficulty; "ryukotsuki fire" keeps 0.
+// The Oxocutioner's shot (0, 88) as Ryukotsuki drops it, his slam's on Hard (0x8BF14858) and his rain's (0x8BF15210),
+// gets 2, its falling blade: "ryukotsuki rock" (0 is its mode for a player's soul: in the 2026-12-09 form-3 run its
+// attack box sat at the map's top-left corner, far from everyone). The Oxocutioner's own pillar (0x89212B88 [code,
+// 2026-12-09]) passes the same 2: "oxocutioner pillar" (his hovering souls pass 1 with their slot in +28, which his own
+// slot table moves and throws: no rule for "oxocutioner soul", 0). Both engines' shoot and the HoD proxy's Behaviour
+// API use it (enemyai.SHOT_ARG / SHOT_ARG_NAMED / SHOT_AIMED: the same tables).
+inline bool shot_named(const char* key, const char* name) {   // the key's name (after "type:id:", before "@X,Y")
+  const char* s = key ? strchr(key, ':') : nullptr;
+  s = s ? strchr(s + 1, ':') : nullptr;
+  const size_t n = strlen(name);
+  return s && strncmp(s + 1, name, n) == 0 && (s[1 + n] == 0 || s[1 + n] == '@');
+}
+// The direction of `shoot ... angle A` (degrees up from where it faces, dir its facing) as the shots' own code counts
+// angles: degrees from straight right, clockwise (y down), 0 up to 360
+inline double shot_deg(int dir, double angle) {
+  double d = std::fmod(dir < 0 ? 180.0 + angle : -angle, 360.0);
+  return d < 0 ? d + 360.0 : d;
+}
+inline uint32_t shot_arg(int type, int id, const char* key = nullptr, double deg = 0.0, bool hard = false) {
+  if (type == 8 && id == 24) return 1u;
+  if (type == 0 && id == 86) return shot_named(key, "dokugan bomb") ? 4u : 1u;
+  if (type == 0 && id == 88 && (shot_named(key, "ryukotsuki rock") || shot_named(key, "oxocutioner pillar"))) return 2u;
+  if (type == 11 && id == 4) {
+    const bool lead = shot_named(key, "ryukotsuki fan lead");
+    if (!lead && !shot_named(key, "ryukotsuki fan")) return 0u;
+    // (whole degrees, then halved, as 0x8BF14AE8 makes his byte: at most 360 -> 180)
+    const uint32_t a = std::isfinite(deg) && deg > 0 ? uint32_t(deg < 360.0 ? int(deg) : 360) >> 1 : 0u;
+    return (lead ? 0x01000000u : 0u) | (hard ? 0x30000u : 0x20000u) | a << 8 | (lead || hard ? 4u : 3u);
+  }
+  return 0u;
+}
+// `shoot "ryukotsuki rock" from X, Y`: Ryukotsuki drops it over the player, not from himself (his slam's at the player's
+// x, his rain's at the player's x + k x 60, both 160 px above his feet), so for it X is px from its target player's x
+// (not turned with its facing; left out 0) and Y px down of its own position. Both engines' shoot
+inline bool shot_at_target(const char* key) { return shot_named(key, "ryukotsuki rock"); }
+
 // The enemy in the game, as the AI sees it. The engine implements it with the enemy object and the game's services.
 struct Host {
   virtual double sensor(int id) = 0;                 // ids: hodlib/enemyai.SENSOR_IDS order

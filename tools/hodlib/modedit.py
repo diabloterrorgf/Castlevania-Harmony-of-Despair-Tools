@@ -362,6 +362,8 @@ def save(did, path):
     if not res["ok"]:
         raise EditError("Not saved: the Mod Loader would refuse this mod. %s" % res["error"])
     path = target_path(path, res["id"])
+    if "\0" in path:   # (refused before any folder is made: a bad name must leave nothing behind)
+        raise EditError("Not saved: the file name holds a character Windows can't use")
     for folder, why in ((modview.MODS_DIR, "the mods that come with the tools"),
                         (modview.USER_DIR, "the mods added in the Mod Loader"),
                         (os.path.dirname(modview.USER_DIR), "the Mod Loader's data")):

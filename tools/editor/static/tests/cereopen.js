@@ -38,7 +38,7 @@
     ok('(the index lists the base-game bases)', bases.some((b) => b.name === 'zombi' && b.basegame));
     // a new level (not suite_ch1 renamed: openProject without a file) with the three kinds, placed
     const json = JSON.parse(JSON.stringify(serializeProject()));
-    json.name = NAME; delete json.id; delete json.former_names;
+    json.name = NAME; delete json.id; delete json.uuid; delete json.former_names;   // (its own identity: a shared uuid makes later suites' pages ask "Is this a copy?")
     json.custom_enemies = [bg, cl, va].map((c) => JSON.parse(JSON.stringify(c)));
     json.normal.enemies = json.normal.enemies.concat(['@bgz', '@cl1', '@va1'].map((n, i) => ({ name: n, x: 600 + 60 * i, y: 700, flags: 0, params: '0000000000000000' })));
     json.hard = JSON.parse(JSON.stringify(json.normal));

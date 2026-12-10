@@ -108,7 +108,8 @@ _POOL = {"key": None, "val": 0}
 
 def pool_size(proxy=None):
     """How many shot modules the tools' HoD proxy's pool holds: 0 without both marks (an older proxy: only the CotM
-    kit's fixed seven), else the mark's size (at most 32)."""
+    kit's fixed seven), else the mark's size (at most the clone slot count, 64; a proxy whose mark says 32 knows only
+    slots 0-31: slot_field_ok)."""
     proxy = proxy or PROXY
     try:
         st = os.stat(proxy)
@@ -117,10 +118,22 @@ def pool_size(proxy=None):
             with open(proxy, "rb") as f:
                 b = f.read()
             m = POOL_SIZE_RE.search(b)
-            _POOL.update(key=key, val=min(int(m.group(1)), 32) if POOL_MARK in b and m else 0)
+            from .enemyclone import SLOT_COUNT
+            _POOL.update(key=key, val=min(int(m.group(1)), SLOT_COUNT) if POOL_MARK in b and m else 0)
         return _POOL["val"]
     except OSError:
         return 0
+
+
+def slot_field_ok(image_base, pool=None):
+    """Whether modules.txt may carry this clone's slot field: the proxy has the pool's marks, and a slot 32-63 also
+    needs a proxy that knows the 64 slots (pool mark 64; a 32 one refuses such a field, and the line with it). Without
+    the field the module still registers at its address: only the proxy's slot-clash check is skipped (the tools
+    check clashes themselves)."""
+    from .enemyclone import slot_index
+    pool = pool_size() if pool is None else pool
+    i = slot_index(image_base)
+    return pool > 0 and (i is None or i < pool)
 
 
 class SyncError(OSError):
@@ -173,6 +186,16 @@ def _exports(path):
 
 
 _IMPORTS = {}
+
+
+def can_read_pe():
+    """False in a Python without pefile (the packaged tools have it): then a library's import table can't be checked,
+    which says nothing about the library (it is never called damaged for that)."""
+    try:
+        import pefile  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 def _imports(path):
@@ -245,7 +268,7 @@ def modules_line(info, slot=False):
 
 def _clean_info(info, name_hint, profile):
     """A module's description from a package, checked (None when it can't be used)."""
-    from .enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE
+    from .enemyclone import is_slot
     if not isinstance(info, dict):
         return None
     name = str(info.get("name", ""))
@@ -256,7 +279,7 @@ def _clean_info(info, name_hint, profile):
         ib = int(str(info.get("image_base", "")), 16)
     except ValueError:
         return None
-    if not (SLOT_FIRST <= ib <= SLOT_LAST and (ib - SLOT_FIRST) % SLOT_SIZE == 0):
+    if not is_slot(ib):
         return None
     from .enemyclone import LAYOUT
     if info.get("layout") != LAYOUT:   # (built for another clone layout: it would not fit the clone in the package)
@@ -675,6 +698,16 @@ def _sound_line(gn, o, market, d, notes):
     return []
 
 
+# Base-game classes whose copy gets a clone line even with no setting of its own (base_clone_settings): a Dracula copy
+# for its forms' block of net ids; a Gergoth, Menace or Brauner copy so that hodmods/baseclones.txt exists at the game's
+# start: the proxy's bcx_boot runs nothing without the file, and only then does its factory run the copy's RoomScope
+# (its own room for the stock room words, hodproxy.cpp g_rt_fafni / g_rt_last / g_rt_brau; a proxy since ecff4314
+# gives these three our factory without a line and drops the bare line itself, bcxkeep.h). The pre-filter and the line
+# test read this one set (B-tools-baseclones-filter: the pre-filter named Dracula alone, so with a plain Gergoth,
+# Menace or Brauner copy as the only base copy no file was written and the copy fought in the stock room)
+ALWAYS_LINE_BASES = ("x1dr00", "fafni", "last", "brau")
+
+
 def base_clone_settings(market):
     """(the text of hodmods/baseclones.txt, or None when no installed base clone has an AI or sprites of its own;
     [notes]). One line per such clone: "clone <game name> <mode 0|1|2> <sprites 0|1> <hex of its compiled AI | ->",
@@ -683,15 +716,16 @@ def base_clone_settings(market):
     clone still runs, with the class's gravity), and "opd <game name> <file>" when its sprite folder has names of its
     own (customenemies.rename_copy_sprites: the game keys sprites by bare file name; a proxy from before it refuses that
     line alone), and "poke <game name> <hex offset> <hex byte>" lines for its boss settings (customenemies.
-    BASE_GAME_BOSSES: "boss" -> +0xEC = 0/1, Gergoth's "floor_break" False -> +0xF3C1 = 1, written into the copy at
-    the proxy's factory, before the spawn reads its boss byte; a proxy from before them refuses those lines alone, so
+    BASE_GAME_BOSSES: "boss" -> +0xEC = 0/1, 1 only for a class on bossbyte.ALLOW; Gergoth's "floor_break" False ->
+    +0xF3C1 = 1; written into the copy at the proxy's factory, before the spawn reads its boss byte; a proxy from before them refuses those lines alone, so
     the copy runs as its base). Every copy of Dracula (x1dr00) gets a clone line, even with nothing else: the proxy gives it
     the block of three net ids for its forms at its factory (a proxy from before it runs the copy without them, solo
-    play is the same). The AI is compiled again from the package's recipe (as checked when it was installed); sprites only
+    play is the same); so does every copy of Gergoth, Menace and Brauner, so the file exists and the proxy's factory runs
+    their RoomScope (ALWAYS_LINE_BASES). The AI is compiled again from the package's recipe (as checked when it was installed); sprites only
     when the package holds the folder its install made (one installed before the renaming: the stock names, and a note
     to install it again). At most MAX_BASE_CLONES clones
     (the proxy's limit): those past it are named in a note."""
-    from . import enemyai
+    from . import bossbyte, enemyai
     from .customenemies import (BASE_GAME_BOSS_BYTE, BASE_GAME_FALL_DONE, BASE_GAME_NO_COLLISION, BASE_GAME_SPRITES, RECIPE, CustomEnemyError, basegame_folder, basegame_has_main_opd,
                                 basegame_main_opd, basegame_modes, basegame_parts, check_project, copy_main_opd, sprite_code)
     lines, notes, seen = [], [], set()
@@ -706,7 +740,7 @@ def base_clone_settings(market):
             continue
         wanted = [o for o in inst if isinstance(o, dict) and o.get("basegame")
                   and (o.get("ai") or o.get("sprites") or o.get("gravity") or "boss" in o or "floor_break" in o
-                       or (basegame_parts(o.get("game_name")) or ("",))[0] == "x1dr00" or o.get("sounds"))
+                       or (basegame_parts(o.get("game_name")) or ("",))[0] in ALWAYS_LINE_BASES or o.get("sounds"))
                   and isinstance(o.get("game_name"), str) and basegame_parts(o["game_name"])] if isinstance(inst, list) else []
         if not wanted:
             continue
@@ -749,14 +783,15 @@ def base_clone_settings(market):
                     notes.append("%s (%s): its own sprites are missing (%s): it is drawn in the stock colours; install "
                                  "its level again" % (gn, d, want if o.get("opd") is not None else basegame_main_opd(base)))
             grav = e.get("gravity") if o.get("gravity") and base not in BASE_GAME_NO_COLLISION else None
-            pokes = []   # (its boss settings, as check_project kept them: only when unlike its base)
-            if isinstance(e.get("boss"), bool):
+            pokes = []   # (its boss settings, as check_project kept them: only when unlike its base. "boss": true only
+            # for a class on the boss-byte list, hodlib/bossbyte.py: any other class as a boss would never lose HP)
+            if isinstance(e.get("boss"), bool) and (not e["boss"] or bossbyte.allowed(base)):
                 pokes.append("poke %s %X %02X" % (gn, BASE_GAME_BOSS_BYTE, int(e["boss"])))
             if base == "fafni" and e.get("floor_break") is False:
                 pokes.append("poke %s %X 01" % (gn, BASE_GAME_FALL_DONE))
             snd = _sound_line(gn, o, market, d, notes)   # (its own sounds' line, when its bank is there)
-            if mode or spr or grav or pokes or snd or base == "x1dr00":   # (its gravity, opd and poke lines right after its
-                # clone line: they go or stay together; a Dracula copy always has one, for its forms' net ids)
+            if mode or spr or grav or pokes or snd or base in ALWAYS_LINE_BASES:   # (its gravity, opd and poke lines right after its
+                # clone line: they go or stay together; a Dracula copy always has one, for its forms' net ids; so has a Gergoth, Menace or Brauner copy, so the proxy runs its RoomScope)
                 lines.append(["clone %s %d %d %s" % (gn, mode, spr, code)] +
                              (["gravity %s %.2f" % (gn, grav)] if grav else []) +
                              (["opd %s %s" % (gn, opd)] if opd else []) + pokes + snd)
@@ -874,8 +909,8 @@ def plan(exe, market):
 
     def unusable_why(who, lib):
         """Why the module file `lib` can't be registered (None when it can)."""
-        if "have" not in cache:
-            cache["have"], cache["ok"] = _exports(os.path.join(os.path.dirname(exe), rt)), approved()
+        if "ok" not in cache:
+            cache["ok"] = approved()
         if _sha(lib) not in cache["ok"]:
             if _approved_damaged():   # (a list that can't be read lets nothing in)
                 why = "projects/enemymods/approved.json can't be read: fix or remove it, then install its level again"
@@ -883,6 +918,10 @@ def plan(exe, market):
                 why = "install its level again with one of them"
             return ("%s was not installed through the editor or the Mod Loader, so it is not used (it is native code) "
                     "and its stage would stop the game: %s" % (who, why))
+        if not can_read_pe():
+            return None
+        if "have" not in cache:
+            cache["have"] = _exports(os.path.join(os.path.dirname(exe), rt))
         imp = _imports(lib)
         if not imp or any(k.lower() != rt.lower() for k in imp):
             return "%s is damaged or built for another recomp, so its stage would stop the game: its author must build it again" % who
@@ -1455,9 +1494,9 @@ def _sync(exe, market, dry=False):
             ts, size = stamp(os.path.join(folder, p["runtime"]))
             lines = ["# Written by the HoD editor / mod loader: enemy modules of the installed packages.",
                      "runtime %s %08X %08X" % (p["runtime"], ts, size)]
-            slot_field = pool_size() > 0   # (the pool's slot field: only with its marks, an older proxy refuses it)
+            pool = pool_size()   # (the pool's slot field: only with its marks, an older proxy refuses it: slot_field_ok)
             for _, info, _ in p["modules"]:
-                lines.append(modules_line(info, slot_field))
+                lines.append(modules_line(info, slot_field_ok(info.get("image_base"), pool)))
             for _, info, _ in p.get("player_modules") or []:   # (exactly its seat's line the proxy accepts: player_line)
                 lines.append(player_line(info))
             text = "\n".join(lines) + "\n"

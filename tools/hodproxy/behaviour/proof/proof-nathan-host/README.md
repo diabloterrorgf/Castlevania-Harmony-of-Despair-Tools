@@ -95,7 +95,7 @@ sub-weapon rows also get the seat's bit (chained after the compiled Nathan's own
   writes ctrl+584 as the module's own motion request does (Dana also set player bytes +7/+8).]
 - **Q8 Handler arguments.** [`enter(p, from)`, `update(p, dt)`, `exit(p, to)`, `display(p, args)`; WASM the same order.]
 - **Q9 The Tackle item.** Dana grants the Tackle (save byte 0x3E8 + 0x8B8 |= 3, then 82459868 into the actor's lists)
-  so the Martial Arts page lists it. [The def-clone's start items for the first copy, and `hod.grant_item{kind =
+  so the Martial Arts page lists it. [The def-clone's start items for the first copy, and `hod.modify_item{kind =
   "martial"}` for the actor lists; R-check whether the command matcher needs it owned.]
 - **Q10 Swing start (for the DSS).** Dana hooks Simon's swing start (rva 0x1BEF8 on Simon) to pay a swing's MP and spawn
   Diana's shot. The proof detects a whip motion change in `after_update` (one frame late). [A `swing` event from a

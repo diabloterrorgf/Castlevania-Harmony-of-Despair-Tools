@@ -16,7 +16,8 @@ Image base 0x88500000, vtable 0x88501DD0. [seen] unless marked. Used by
   (+17616); ledge (+600 clear): +17648 -> reverse; else start direction +17620 x +17616 > 0 -> 4, else stop.
 - **3 throw** 0x88512068: RandInt(1, 3) bones; `vt+0x40` (s16, Hard) RandInt(2, 5); one every 0.2 s.
 - **4 jump** 0x885121C0: vx side * 70, vy -220; at a wall vx 16; ceiling +604 stops the rise; lands -> 1.
-- Bone 0x885122A0: from y - 16; height RandFloat(64, 96), gravity 1280, distance RandFloat(48, 80); ShotReq type 8
+- Bone 0x885122A0: from y - 16; height h = RandFloat(64, 96), vy = -sqrt(1280 h), flight time 2 vy / 640, so
+  gravity 640 (not 1280: B-em-oa-skl-bone-gravity), distance RandFloat(48, 80); ShotReq type 8
   id 24 ("bone"), flags 0x4000004A.
 
 ## Sounds

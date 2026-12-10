@@ -18,8 +18,11 @@
 // then the fallback lock), so no cycle through it can hang the game. The state locks taken inside it are plain SRW
 // acquires, safe only because each is a leaf (memory only, no game call, no other lock: work/collision_lock_1206/
 // FINDINGS.md 2026-12-06). A lock taken inside it must stay a leaf, or be a try or bounded wait (lock_for is here for
-// one that isn't).
+// one that isn't). The four SRW locks held across game calls (art, voice language, roster, mcost) are bounded waits
+// since 2026-12-06 (srwwait.h), except the roster's table build and save sites, which run with no game section held.
 #pragma once
+
+#include "srwwait.h"   // (bounded waits on the SRW locks held across game calls: art, voice language, roster, mcost)
 
 namespace hubcore {
 

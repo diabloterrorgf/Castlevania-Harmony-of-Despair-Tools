@@ -118,6 +118,15 @@ VALUE_DOC = {
                              "player."),
     "has_path": ("1 / 0", "1 when the level links a patrol path to this placement (the Level Editor's Paths layer): "
                           "`move path` follows it. 0 in the preview, which has no level."),
+    "anim_frame": ("number", "The frame number its animation shows now (the sprite's own frame number, the one the "
+                             "original enemies' code compares: R. The Count casts on frame 4). Wait for a frame with "
+                             "`when anim_frame == K`, not with a guessed `wait`. The preview counts the sprite's frames "
+                             "when it has them, else 0."),
+    "room_left": ("px", "Its room's left edge minus its x (negative: the edge is to its left), along the room cells "
+                        "at its feet; 0 outside a room. In the preview: its one room."),
+    "room_right": ("px", "Its room's right edge minus its x (positive: to its right); 0 outside a room."),
+    "own_running": ("0 / 1", "1 while an `own state N` it started is still running (R. The Count, Chimyriad, R. Queen Medusa, Ryukotsuki). `own state` "
+                             "already waits for it, so a script rarely needs it. 0 in the preview."),
     "room": ("number", "`room`: the number of the room it is in; `room(player)`: the player's room; `room(home)`: the "
                        "room it started in (0: outside any room). `room(player) == room(home)` is \"the player is in "
                        "its room\"."),
@@ -184,12 +193,14 @@ ACTION_DOC = {
                "DLC clones: `attack N` plays N and turns its touch box on for 0.6 s. Base-game enemies: N plays as a "
                "one-shot, always from its start, and the frames' own hit boxes hurt. `attack own` works on base-game "
                "enemies only, and only on the ones listed below; it is refused on the others."),
-    "shoot": (['shoot "NAME"', 'shoot "NAME" speed SPEED', 'shoot "NAME" angle DEGREES'],
-              "Fires a projectile from the front of its body toward the side it faces. SPEED in px a frame (1 = 60 "
-              "px/s; 0 when left out, so give one); DEGREES above (positive) or below (negative) straight ahead. Give both "
-              "with `speed 3 angle 20`. "
-              "NAME from the projectile list below.",
-              "Both kinds. The players need the DLC the projectile comes from; without it nothing is fired. At most "
+    "shoot": (['shoot "NAME"', 'shoot "NAME" speed SPEED', 'shoot "NAME" angle DEGREES', 'shoot "NAME" from X, Y'],
+              "Fires a projectile from the front of its body, at its middle height, toward the side it faces. SPEED in "
+              "px a frame (1 = 60 px/s; 0 when left out, so give one); DEGREES above (positive) or below (negative) "
+              "straight ahead. Give both with `speed 3 angle 20`. `from X, Y` starts it X px ahead of the enemy's "
+              "position and Y px below it (negative: above), plain numbers within %d px: `from 6, -24` is the Fish "
+              "Man's mouth. NAME from the projectile list below." % A.SHOT_FROM_MAX,
+              "Both kinds (`from`: not on enemies made from scratch). The players need the DLC the projectile comes "
+              "from; without it nothing is fired. At most "
               "%d shots a frame and %d a second per enemy: a shoot over a cap is dropped and the AI goes on."
               % (A.SHOTS_PER_FRAME, A.SHOTS_PER_SECOND)),
     "spawn": (['spawn "NAME" [at DX, DY]'],
@@ -204,7 +215,8 @@ ACTION_DOC = {
                  "still pulls it."),
     "offset": (["offset DX, DY"],
                "Draws its picture DX, DY px from its body (its body and hit box stay where they are): bobs and wiggles.",
-               "Both kinds: its first picture (DLC clones: its first part)."),
+               "Both kinds: base-game enemies, their first picture; DLC clones, every part of their body (the parts "
+               "their own turn flips: R. The Count's cape and head in his first form)."),
     "opacity": (["opacity PERCENT"],
                 "Its picture's opacity: 100 solid, 0 invisible (it still hurts and can be hit: `harmless on` too).",
                 "Both kinds, as offset."),
@@ -214,7 +226,9 @@ ACTION_DOC = {
     "scale": (["scale SIZE"],
               "Its picture's size: 1 normal, 2 twice as big.",
               "Both kinds, as offset."),
-    "show": (["show"], "Shows its picture again after `hide`.", "Both kinds, as offset."),
+    "show": (["show"], "Shows its picture again after `hide`.",
+             "Both kinds, as offset. DLC clones: shows the parts the last `hide` hid (every body part when there was "
+             "none), so a part its own code keeps hidden stays hidden."),
     "hide": (["hide"], "Hides its picture (it still hurts and can be hit).", "Both kinds, as offset."),
     "sound": (["sound N", 'sound "NAME"'],
               "Plays the game's sound N at its position. The AI page's **Sounds…** button lists the game's sound "
@@ -223,6 +237,15 @@ ACTION_DOC = {
               "list (audio files you import: up to 16, 10 s each).",
               "Both kinds. Numbers the game doesn't have play nothing. Own sounds: clones of DLC enemies and copies "
               "of base-game enemies (not bosses); a name not in its list is an error."),
+    "voice": (['voice "VX_NAME"'],
+              "Says one of the game's voice lines by its name, at its position, in the voice language the player set "
+              "(English or Japanese: the game swaps `VX_` and `VXJ_` itself). Write the English name, for example "
+              "`voice \"VX_PROS_ATK\"` (Persephone's attack voice); her preset says it with her sound 74.",
+              "Both kinds. Only `VX_` names the game's sound table has: other names are an error (`VXJ_` names are "
+              "not taken, and for other game sounds write `sound N`). 45 enemy voices (Persephone, the Succubus, "
+              "Frankenstein, Aliorumnas, the witches, the Zombie...) are in the always-loaded preset sounds and "
+              "play anywhere; a boss's voice (for example `VX_ASH_*`) plays only where its boss sounds are loaded. "
+              "The preview logs it as an event."),
     "effect": (["effect N", "effect N at DX, DY"],
                "Shows the game's small particle N (the dust, sparkles and puffs enemies make; 2 is the Axe Knight's "
                "dust) at its position, or DX px ahead of it and DY px below.",
@@ -230,6 +253,48 @@ ACTION_DOC = {
     "teleport": (["teleport DX, DY", "teleport home"],
                  "Moves it at once, DX px right and DY px down (or back to where it started).",
                  "Both kinds. Into a wall, the game's collision pushes a body with collision back out."),
+    "form": (["form N"],
+             "R. The Count only: switches him to form N (0 or 1: his first form, the cape and head; 2: his true form). "
+             "The game then shows that form's body, plays `anim` on it and takes hits on it (his head in the first "
+             "form).",
+             "Only on enemies made from R. The Count (`DLL_FcDracula`) with \"only my AI\"; refused on others. His "
+             "preset switches at 60% HP, as his own transform."),
+    "hitbox": (["hitbox L, T, R, B", "hitbox frame N"],
+               "Adds an attack box that hurts players for this frame only: from L to R px ahead of it and from T to B "
+               "px below its position (negative: above), or `hitbox frame N`: box N (0 the first) of the frame its "
+               "animation shows now, turned with its picture. Write it every frame it should hurt, for example "
+               "`if anim_frame == 4:` then `hitbox 8, -22, 48, -16` (Hellmont's whip).",
+               "Only on clones of DLC enemies (refused on base-game enemies, which hurt through their own frames' "
+               "boxes). The box hurts as the enemy's own attacks do; its body's touch is unchanged (`harmless`). "
+               "A frame with no box N adds nothing. The preview shows no boxes."),
+    "own": (["own state N", "own state N, COLUMN"],
+            "R. The Count, Chimyriad, R. Queen Medusa and Ryukotsuki only (below): its own code runs its state N, as the original does, and the AI waits until it ends "
+            "(then the next line runs). His states: 1 his rise (ends in his first form), 2 his teleport (COLUMN: "
+            "which column of his room, 16 px each from its left edge; left out: his own random pick), 3 his backdash "
+            "to an end of his room, 4 his hellfire, 5 his transform into his true form, 6 his hops (COLUMN: his hop "
+            "pattern 0..4; left out: his own pick), 7 his leap, 8 his flame waves, 9 his charge, 10 his far spell "
+            "(6-10: true form). State 0, his room measure, runs once by itself at his start.",
+            "Only on enemies made from those bases with \"only my AI\"; refused on others. R. The Count "
+            "(`DLL_FcDracula`): his hops, leap and charge (6 / 7 / 9) jump with the game's gravity (turned on while they run): they start only "
+            "while he stands on his room's floor with collision on (not after `walls off`). When his code can't run "
+            "the state now (his room measure missing, a state of the other form, not standing on the floor), nothing "
+            "happens and the AI goes on at once: test "
+            "`time_in_state` before and after to fall back to script lines, as his preset does. Shown and hittable "
+            "follow his own code while it runs; afterwards `harmless` decides again. The preview can't run his code: "
+            "there the state is over at once. "
+            "Chimyriad (`DLL_FuRyukibi`): 2 his rise to his hover height, 4 his glide (COLUMN: spot 0..15 across his "
+            "room), 5 his flip (vanishes, turns upside down or back), 6 his charge and 7 his stream of 13 shots "
+            "(COLUMN: 1 the left wall first, 0 the right; left out: the nearer); his room measure runs once by itself "
+            "at his start; 4-7 start only at his hover height (after 2). R. Queen Medusa (`DLL_FCmedusa`): 1 one round "
+            "of her own attack loop, 2 her wind-up, snakes and flight (COLUMN: the direction in degrees, 0 right, 90 "
+            "down), 4 her pause with her wake look (body shown, waiting picture hidden; COLUMN: 1 her next flight goes "
+            "home). Their states need no gravity: it is off while they run. "
+            "Ryukotsuki (`DLL_Ryukotsu`): his form 1 moves 21 walk, 22 hop, 23 vanish (COLUMN: spot 0..7 across his "
+            "room; left out: a random spot inside it; refused in a room too narrow for the spot), 24 fire breath; his "
+            "form 2 moves 61 walk, 62 high and 63 low fire breath; 3 his first burst (into form 2: needs him standing "
+            "at the height he was placed at, collision on) and 7 his second (into form 3, reforming where he was "
+            "placed). His hop turns the game's gravity on while it runs. His copies' HP gates are off, so his HP "
+            "falls past 80 % and 60 % and he can die; his bursts come only from the AI."),
     "harmless": (["harmless on", "harmless off"],
                  "On: touching it does not hurt players (it can still be hit). Off: it hurts again.",
                  "Both kinds."),
@@ -510,6 +575,10 @@ def build():
     table(["Operator", "Meaning"], [["`%s`" % o, d] for o, d in reversed(OPERATORS)])
     p("Functions:")
     table(["Function", "Gives"], [["`%s`" % FUNC_DOC[n][0], FUNC_DOC[n][1]] for n in A.FUNCTIONS], nowrap=[0])
+    p("`chance`, `random` and `randint` give each enemy its own numbers, different in every play (in the game: from "
+      "the enemy's handle, the game's own random number for it and a number that changes each play). For tests that "
+      "need the same choices every play, set the environment variable `HOD_AI_SEED` to a whole number for the game "
+      "(a Game-sense kit: `\"setup\": {\"env\": {\"HOD_AI_SEED\": \"1\"}}`).")
 
     # ---- sensors
     h3("A.4 Sensors (what an enemy can sense)")
@@ -563,6 +632,13 @@ def build():
     p("The names `shoot` takes. Each comes from a DLC's shot code, so **the players need that DLC installed**; "
       "without it nothing is fired. They work on DLC clones and on base-game enemies alike.")
     table(["Name", "Needs the DLC"], [['`"%s"`' % n, v[2]] for n, v in A.SHOTS.items()])
+    p("Some are sent as their own enemy sends them. `\"ryukotsuki fan\"` and `\"ryukotsuki fan lead\"` (Ryukotsuki's "
+      "fan: the lead one is big and makes its sound) fly at 150 px/s along the `angle` you give, whatever their speed, "
+      "and bounce off walls and floors twice (three times on Hard); `\"ryukotsuki fire\"` is his breath, straight "
+      "ahead. `\"ryukotsuki rock\"` is a blade dropped over the player: its `from X, Y` counts X from the player's x "
+      "(not turned with the enemy's facing) and Y down from the enemy's own position. `\"oxocutioner pillar\"` is the "
+      "Oxocutioner's pillar as he sends it (the same blade); `\"oxocutioner soul\"` is only his souls' object: "
+      "without his own code it is not thrown.")
 
     # ---- modes
     h3("A.8 AI modes")
@@ -748,15 +824,15 @@ def to_md(D):
 
 
 SAMPLE_ARGS = {"SPEED": "1", "HEIGHT": "48", "RANGE": "200", "N": "2", "DEGREES": "20", '"NAME"': '"axe"',
-               '"TEXT"': '"hi"'}
+               '"TEXT"': '"hi"', '"VX_NAME"': '"VX_PROS_ATK"'}
 
 
 def check_syntax():
     """Compile every syntax line the annex shows (placeholders filled in); `spawn` must be refused. Raise on a problem."""
     lines = [s for n, d in ACTION_DOC.items() for s in d[0]] + [d[0] for d in MOVE_DOC.values()]
     for s in lines:
-        src = re.sub(r"SPEED|HEIGHT|RANGE|DEGREES|\bN\b|\"NAME\"|\"TEXT\"", lambda m: SAMPLE_ARGS[m.group(0)],
-                     s.replace(" [at DX, DY]", ""))
+        src = re.sub(r"SPEED|HEIGHT|RANGE|DEGREES|\bN\b|\"VX_NAME\"|\"NAME\"|\"TEXT\"", lambda m: SAMPLE_ARGS[m.group(0)],
+                     s.replace(" [at DX, DY]", "").replace(" from X, Y", " from 6, -24"))   # (from: numbers only)
         try:
             A.compile_script("state a:\n    %s\n" % src, sounds=["axe"])   # (sound "NAME": one of its own)
             ok = True

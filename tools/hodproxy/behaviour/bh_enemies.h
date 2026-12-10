@@ -1,6 +1,6 @@
 // bh_enemies.h: the enemies the behaviour mods declare (spec §9; plan docs/research/behaviour_api/
 // COTM_ENEMIES_BEHAVIOUR_PLAN.md part A). A mod's enemy is a clone of a DLC enemy module at a clone slot (1 MB at
-// 0x86000000..0x87F00000); its manifest line `enemy <id> <slot hex> beside|instead` ties the slot to the mod. The
+// 0x86000000..0x87F00000 or 0x89F00000..0x8BE00000: modlines.h clone_slot_ok); its manifest line `enemy <id> <slot hex> beside|instead` ties the slot to the mod. The
 // proxy's stand-in hook (features.h, 82250B78) gives each new module object of a declared slot a vtable copy whose
 // think slot runs the declaring mod's `think` handlers (bh_events.h ev_enemy_think).
 // Parts B + F: `option <enemy id> <name> [value]` lines name the template and the generic options (EnemyOptions;
@@ -21,7 +21,7 @@ namespace bh {
 
 static const int kMaxEnemiesPerMod = 16;
 static const int kMaxEnemyDecls = 48;   // (the proxy keeps one vtable copy each: enemies 1236 bytes in one 64 KB block, shots up to 1536 in two)
-static const uint32_t kEnemySlotFirst = 0x86000000u, kEnemySlotLast = 0x87F00000u, kEnemySlotSize = 0x100000u;
+static const uint32_t kEnemySlotSize = 0x100000u;   // (the 64 slots: enemy_slot_ok, the same rule as modlines.h's)
 static const int kMaxDeathTicks = 1800;   // (a death sequence: 30 s at 60 fps; Cerberus's is 450)
 
 // Templates (spec v0.30 A): the DLC module classes a clone may be made from are the generated table
@@ -157,8 +157,10 @@ static inline bool enemy_field_add(EnemyDecl* d, const char* tail, char* why, si
 static EnemyDecl g_enemy_decls[kMaxEnemyDecls];
 static int g_nenemy_decls;
 
+// One of the 64 clone slots (hodlib/enemyclone.SLOTS): 0-31 at 0x86000000..0x87F00000, 32-63 at 0x89F00000..0x8BE00000
 static inline bool enemy_slot_ok(uint32_t slot) {
-  return slot >= kEnemySlotFirst && slot <= kEnemySlotLast && !(slot & (kEnemySlotSize - 1));
+  if (slot & (kEnemySlotSize - 1)) return false;
+  return (slot >= 0x86000000u && slot <= 0x87F00000u) || (slot >= 0x89F00000u && slot <= 0x8BE00000u);
 }
 // One preload line's values into d (an enemy line's declaration). why: the refusal.
 static inline bool enemy_preload_parse(EnemyDecl* d, const char* category, const char* id, char* why, size_t whyn) {

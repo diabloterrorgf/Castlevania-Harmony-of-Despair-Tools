@@ -1,4 +1,4 @@
-// hod.menu_draw / hod.menu_draw_clear (bh_menudraw.h, spec v0.42 part 1): the retained menu rows. The game side
+// hod.menu_draw / hod.menu_draw_clear (bh_menudraw.h, spec v0.42 part 1 and part 2): the retained menu rows. The game side
 // (features.h behaviour_menu_draw / behaviour_select_template) has its own golden test. Included by test_bh_game.cpp.
 static const char kMenuDrawA[] = R"(
 local function err(f) local ok, e = pcall(f) return ok and "ok" or tostring(e) end
@@ -11,7 +11,9 @@ d3 = hod.menu_draw(S, 1, 0, 0, {screen = "select", name = "gone"})
 w3 = hod.menu_draw(nil, {screen = "select", name = "gone"})
 w4 = hod.menu_draw(nil, {screen = "select", name = "never"})
 e_confirm = err(function() hod.menu_draw(S, 0, 0, 0, {screen = "select-confirm"}) end)
-e_equip = err(function() hod.menu_draw(S, 0, 0, 0, {screen = "equip"}) end)
+d_equip = hod.menu_draw(S, 0, 1, 2, {screen = "equip", name = "eq"})   -- (part 2: the lobby pages)
+d_mart = hod.menu_draw(S, 0, 3, 4, {screen = hod.menu_screens.martial})
+d_page = hod.menu_draw(S, 0, 5, 6, {screen = "menu-8243A600"})
 e_noscreen = err(function() hod.menu_draw(S, 0, 0, 0, {}) end)
 e_notable = err(function() hod.menu_draw(S, 0, 0, 0) end)
 e_badscreen = err(function() hod.menu_draw(S, 0, 0, 0, {screen = "nope"}) end)
@@ -65,10 +67,22 @@ static void test_menudraw_lua() {
   auto has_err = [&](const char* n, const char* text) { return gstr(ma, n).find(text) != std::string::npos; };
   CHECK(boolean("d1") == 1 && boolean("d2") == 1 && boolean("d3") == 1 && boolean("w3") == 1 && boolean("w4") == 1,
         "menu_draw: set and withdrawn at load");
-  CHECK(has_err("e_confirm", "is an event, not a screen") && has_err("e_equip", "not in this engine build") &&
+  CHECK(has_err("e_confirm", "is an event, not a screen") &&
             has_err("e_noscreen", "screen is required") && has_err("e_notable", "table expected") &&
             has_err("e_badscreen", "hod.menu_screens name or code"),
-        "menu_draw: screen required; select-confirm, unknown and not-yet-drawn screens raise");
+        "menu_draw: screen required; select-confirm and unknown screens raise");
+  {
+    MenuDrawRow p[kMenuDrawMax];
+    CHECK(boolean("d_equip") == 1 && boolean("d_mart") == 1 && boolean("d_page") == 1 &&
+              menu_draw_snapshot(MS_EQUIP, p, kMenuDrawMax) == 1 && !strcmp(p[0].name, "eq") && p[0].x == 1 &&
+              menu_draw_snapshot(MS_MARTIAL, p, kMenuDrawMax) == 1 && p[0].x == 3 &&
+              menu_draw_snapshot(MS_8243A600, p, kMenuDrawMax) == 1 && p[0].x == 5 &&
+              menu_draw_snapshot(MS_823E6340, p, kMenuDrawMax) == 0,
+          "menu_draw: part 2: rows on the footer screens and the Martial Arts page, each on its own screen");
+    CHECK(menu_draw_clear(&ma->mod, MS_EQUIP) == 1 && menu_draw_clear(&ma->mod, MS_MARTIAL) == 1 &&
+              menu_draw_clear(&ma->mod, MS_8243A600) == 1,
+          "menu_draw: part 2: those rows cleared per screen");
+  }
   CHECK(has_err("e_body", "body sprite can't be drawn on a menu") && has_err("e_sprite", "not one of this mod's sprites"),
         "menu_draw: body sprites and other ids raise");
   CHECK(has_err("e_list", "'list' is not for menus") && has_err("e_rel", "'relative' is not for menus") &&
@@ -140,7 +154,10 @@ static void test_menudraw_wasm() {
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
   MenuDrawRow r[kMenuDrawMax];
   int n = menu_draw_snapshot(MS_SELECT, r, kMenuDrawMax);
-  CHECK(has("mdraw: 1 1 1 1 2") && n == 2, "menu_draw wasm: set, named, withdrawn; clear counts");
+  CHECK(has("mdraw: 1 1 1 1 2 1") && n == 2, "menu_draw wasm: set, named, withdrawn; clear counts");
+  CHECK(menu_draw_snapshot(MS_EQUIP, r, kMenuDrawMax) == 1 && !strcmp(r[0].name, "e") && r[0].x == 7,
+        "menu_draw wasm: part 2: a row on the equipment screen");
+  n = menu_draw_snapshot(MS_SELECT, r, kMenuDrawMax);
   const MenuDrawRow* one = nullptr; const MenuDrawRow* gem = nullptr;
   for (int i = 0; i < n; i++) {
     if (!strcmp(r[i].name, "1")) one = &r[i];

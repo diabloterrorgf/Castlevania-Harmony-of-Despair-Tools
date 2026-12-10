@@ -19,5 +19,5 @@ dt is the think's f1. Common: its room +545, its target's room +544, its home ro
 
 ## Copy
 
-All but the swing's one-frame hit box (the copy's attack: touch box for 0.6 s, the swing still ends with its
-animation).
+All of it. The swing plays `anim 1` and, while `anim_frame == 4`, `hitbox 8, -22, 48, -16` (its whip's box, as
+0x88F11D74 pushes it; since 2026-12-08, AI_ENGINE_SHARED_RULES.md §7). Live check owed (C-em-ai-hitbox-dlc).

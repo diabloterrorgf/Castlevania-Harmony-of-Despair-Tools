@@ -30,6 +30,13 @@ set O=%~2
 set KEEP=1
 if "%O%"=="" set KEEP=
 if "%O%"=="" set O=%TEMP%\hodproxy_build
+rem Guard (2026-12-07): both folders must be inside the project or %TEMP%. An unquoted path with a space ("C:\Program
+rem Files\...") is cut at the space, and the build then made C:\Program and kept its objects there; the rmdir below
+rem would also delete whatever folder such a cut path names.
+for %%i in ("%ROOT%.") do set "ROOTF=%%~fi"
+for %%i in ("%TEMP%\.") do set "TEMPF=%%~fi"
+call :inside "%D%" || exit /b 1
+call :inside "%O%" || exit /b 1
 if exist "%O%" rmdir /s /q "%O%"
 mkdir "%O%\lua" "%O%\wasm3" || exit /b 1
 for %%f in ("%BH%\lua\*.c") do (
@@ -49,3 +56,21 @@ del "%D%\dxgi.lib" "%D%\dxgi.exp" 2>nul
 if not defined KEEP rmdir /s /q "%O%" 2>nul
 rem (the objects' cleanup can't fail a build that linked: a file still held by a scanner only stays behind in %TEMP%)
 endlocal & exit /b 0
+
+:inside
+rem :inside FOLDER -> exit 0 when FOLDER is the project (ROOTF), %TEMP% (TEMPF) or a folder below one of them.
+call :under "%~f1" "%ROOTF%" && exit /b 0
+call :under "%~f1" "%TEMPF%" && exit /b 0
+echo hodproxy build: refused folder "%~f1": it must be inside the project (%ROOTF%) or %%TEMP%% (%TEMPF%); quote paths with spaces. 1>&2
+exit /b 1
+
+:under
+rem :under PATH BASE -> exit 0 when PATH is BASE or below it (case-insensitive prefix BASE\ of PATH\).
+setlocal EnableDelayedExpansion
+set "P=%~1\"
+set "B=%~2\"
+set "S=!B!#"
+set N=0
+for %%k in (4096 2048 1024 512 256 128 64 32 16 8 4 2 1) do if "!S:~%%k,1!" NEQ "" (set /a N+=%%k & set "S=!S:~%%k!")
+for %%n in (!N!) do if /i "!P:~0,%%n!"=="!B!" (endlocal & exit /b 0)
+endlocal & exit /b 1

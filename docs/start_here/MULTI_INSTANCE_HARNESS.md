@@ -1,9 +1,15 @@
 # Multi-instance game-test harness: start here (2026-12-05)
 
+**2026-12-07: the owed cases now run through Game-sense.** Kit `work/hodsense_1206/kits/multi_instance.json` (launches
+M1-M5, `make_multi_instance.py`), steps `inst_hs` / `inst_pad` / `windows` / `with_inst_hs` (`tools/hodsense/hs_mi.py`,
+design `docs/research/MULTI_INSTANCE_GAMESENSE.md`). This harness is now the library those launches use: don't
+hand-run cases with it. Every launch installs the custom test level `zz_mi_flat` into game_mi (all instances share it)
+and takes it out at the end; the lobby's chapter row is not learned yet (MI-CHAPTER), so MI-LEVEL fails by name off it.
+
 Status: built, tested offline (16 tests) and game-tested 2026-12-05: boot check PASS, `run 3 --case room` PASS (3 instances,
 one room, joins one at a time, same stage ~60 FPS, logs + peak meter collected, closed by PID; results folder
-`work/multi_instance/results/20261205-153011`). Menu steps are calibrated in `work/multi_instance/nav.json`. Not yet run in
-the game: `c1`, `c2`, `net_handler`, `c3` (need their mods / roster package), 4-6 instances through the harness. History: `docs/research/LOCAL_COOP.md` section 5, `game-test-results.md` "Multi-instance Play G1-G4".
+`work/multi_instance/results/20261205-153011`). Menu steps are calibrated in `work/multi_instance/nav.json`. The cases not
+yet run in the game (`c1`, `c2`, `net_handler`, `c3`, 4-6 instances) and the no-focus check: `C-online-multi-instance-harness` in `docs/research/TEST_STATUS_INDEX.md`. History: `docs/research/LOCAL_COOP.md` section 5, `game-test-results.md` "Multi-instance Play G1-G4".
 **No focus stealing (2026-12-05, Opus; owed: a game check):** the harness never brings a window to the front or sends
 keys, so the user can type meanwhile. Games start without the focus (`HOD_START_NOACTIVATE`), tiles sit behind the
 user's windows, shots are per-window PrintWindow grabs, and pad 4's sharers (instances 4-6) follow padd.py's owner
@@ -93,7 +99,7 @@ keys (`test_mih.py` NoFocus checks the sources). How each part works unfocused:
   window has no picture.
 - **Fails loudly:** a pad 4 sharer without the owner line in its proxy log stops the run with a FAIL step; a window
   PrintWindow can't read is a grey cell listed as "blank".
-- **Owed game check:** windows start without the focus; pads 1-3 drive covered windows; owner mode on instances 4-6
+- **Game check** (`C-online-multi-instance-harness`): windows start without the focus; pads 1-3 drive covered windows; owner mode on instances 4-6
   (`run 4`); shots of covered windows are not black; FPS while covered (a flip-model window behind others may be
   throttled by Windows: if so, note it, don't front it).
 

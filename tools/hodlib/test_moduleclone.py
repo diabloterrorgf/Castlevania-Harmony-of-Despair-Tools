@@ -75,8 +75,7 @@ def table():
     names = list(mc.MODULES)
     check(len(names) == 10 and len(mc.ENEMIES) == 3 and len(mc.KIT) == 7, "ten modules: 3 enemies, 7 kit modules")
     check(len(set(mc.RESERVED_SLOTS)) == 10 and all(
-        enemyclone.SLOT_FIRST <= s <= enemyclone.SLOT_LAST and (s - enemyclone.SLOT_FIRST) % enemyclone.SLOT_SIZE == 0
-        for s in mc.RESERVED_SLOTS), "ten different clone slots in the clone range (%s)"
+        enemyclone.is_slot(s) and enemyclone.slot_index(s) < 32 for s in mc.RESERVED_SLOTS), "ten different clone slots in the clone range (%s)"
         % ", ".join("0x%08X" % s for s in mc.RESERVED_SLOTS))
     check(all(ce.clone_letters_ok(n) for n in mc.ENEMIES), "the enemies' names pass the Enemy Maker's clone rule")
     check(all(enemymodule.SHOT_NAME_RE.match(n) for n in mc.KIT), "the kit modules' names have the dll/shot shape")
@@ -411,9 +410,10 @@ def generic_checks():
             (dict(base, name="dllshotX"), "DLL_ + 5", "a shot name for an enemy template"),
             (dict(base, template="dllshotRegionHuman"), "dllshot", "an enemy name for a shot template"),
             (dict(base, name="DLL_FCBAT"), "own name", "the template's own name"),
-            (dict(base, slot=0x86080000), "1 MB aligned", "an unaligned slot"),
-            (dict(base, slot=0x88000000), "1 MB aligned", "a slot past the clone slots"),
-            (dict(base, slot="0x8600000"), "1 MB aligned", "a slot as text that isn't 0x + 8 hex digits"),
+            (dict(base, slot=0x86080000), "1 MB steps", "an unaligned slot"),
+            (dict(base, slot=0x88000000), "1 MB steps", "a slot past the clone slots"),
+            (dict(base, slot=0x8BF00000), "1 MB steps", "a slot past the second run (the DLC bosses' base)"),
+            (dict(base, slot="0x8600000"), "1 MB steps", "a slot as text that isn't 0x + 8 hex digits"),
             (dict(base, slot=0x87600000), "CotM enemies' module DLL_PWorm", "the compiled port's slot"),
             (dict(base, name="DLL_pworm", slot=0x86100000), "the name DLL_pworm", "the compiled port's name"),
             (dict(params_of("dllshotCerbs"), slot=0x87700000), "dllshotCerbs", "a port module at another's slot"),
@@ -443,7 +443,7 @@ def generic_checks():
     raises(lambda: rr.output("module-clone", q, "other.dll"), "it makes no other file", "does not make",
            kind=rr.RecipeError)
     raises(lambda: rr.parse("module-clone", dict(shot, slot="0x8700")), "a slot that isn't 0x + 8 digits is refused",
-           "1 MB aligned", kind=rr.RecipeError)
+           "1 MB steps", kind=rr.RecipeError)
     # art "template": the template's sheets copied into the clone's kit sprite folder (runner 26, 2026-12-03)
     art = dict(base, art="template", strings={"sprite": "data/enemy/{name}/p_FCbat.opd"})
     check(mc.clone_spec(art)["art"] == "template" and mc.clone_spec(base)["art"] is None and

@@ -151,7 +151,7 @@ def main():
             f.write(b"c")
         order = []
 
-        def setup(cfg_, check_needs=True, saved=None):
+        def setup(cfg_, check_needs=True, saved=None, allow_unmet=False):
             order.append(("setup", len(sb.automatic(data))))
             return {"act": [], "env": {}, "feats": {}, "off": [], "also": [], "save_notes": ["remap note"]}
         ml.config = lambda: cfg
@@ -174,7 +174,7 @@ def main():
                 ml._WATCHER.join(5)
         autos = sb.automatic(data)
         # a refused Start pressed again and again (saves unchanged): no new backup, nothing pushed out
-        def refuse(cfg_, check_needs=True, saved=None):
+        def refuse(cfg_, check_needs=True, saved=None, allow_unmet=False):
             raise ml.chapterpack.PackError("the game was not started: refused")
         ml.start_setup = refuse
         for _i in range(4):

@@ -21,10 +21,26 @@ only for "Only my AI".
 
 ## New shots
 - Eye shot 0x89193788 and sweep shot 0x89193938: ShotReq type 0, id 86 (Fugu DLC's Decapiclops eye shot), aimed at
-  the target / straight down. Script lines kept as comments: `# shoot "dokugan eye"`.
+  the target / straight down. The shot module (dllshotSoulFumaDokugan, setup 0x85211AF8) reads its mode from request
+  argument +32 & 15 (2026-12-08): 1 (the eye shot's 1 / 17 / 33) flies at 170 px/s along the request velocity's
+  direction (its facing side if zero); 4 (the sweep's) starts with the request velocity (the original's (0, 40 px/s
+  down)) and falls with gravity; 0 is a player-soul helper that fires two extra unaimed shots. Since 2026-12-08 the
+  engines send 1 for `"dokugan eye"` and 4 for `"dokugan bomb"` (`hodai_vm.h` shot_arg, by the shot key's name; a
+  request with no name, the Behaviour API's, gets 1). The copy aims the eye shot at its target player
+  (`speed 1 angle atan2(16 - dy(player), dx(player) * side - 10)`) and drops `"dokugan bomb"` at 40 px/s down in its
+  sweep. Since 2026-12-08 it fires on the look frame as the original: `anim 3` on entering fly, armed on frame 4, the
+  shot 0.7 s into frame 5. Left: the nearest player, not a random one; no eye turn every 0.3 s; no head power 17 / 33;
+  the flags differ. Flight, timing and damage in the game: not checked (C-em-ai-hitbox-dlc).
 
 ## Online
 The host picks targets and moves and sends them as messages.
 
 ## Sounds
 None of its own.
+
+## Shot start point (2026-12-07, Reserve 156)
+
+Read in the retail module (`hodxex.exe` flat image, capstone); "X ahead, Y down" as the Enemy Maker's `shoot ... from X, Y` (side = its facing, +1 right). The copy preset uses it.
+
+- Eye shot 0x89193788 and sweep shot 0x89193938: from (x + side * 10, y + 16) (0x89181D18 = 10,
+  0x89181CE4 = 16), aimed from there: `from 10, 16`.

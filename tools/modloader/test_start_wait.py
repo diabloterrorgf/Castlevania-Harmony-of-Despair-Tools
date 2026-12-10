@@ -46,8 +46,11 @@ def main():
     calls = []
     hit = threading.Event()
 
-    def fake_launch(pressed=None):
+    anyways = []
+
+    def fake_launch(pressed=None, anyway=False):
         calls.append(pressed)
+        anyways.append(anyway)
         hit.set()
         return {}
 
@@ -103,6 +106,17 @@ def main():
         check(calls == [press], "a build that ends starts the waiting game once, with the press's own time")
         check(not waiting(), "the wait is cleared")
         check(not note(), "the started wait's note is removed")
+        check(anyways == [False], "a plain Start's wait: the start after it is plain too")
+        # (B-loader-online-launch-elef-refusal: the online launch's "anyway" is kept for the start after the build)
+        ml.launch_game = real_launch
+        real_launch(anyway=True)
+        ml.launch_game = fake_launch
+        hit.clear()
+        ml._start_after_build("done", "")
+        hit.wait(5)
+        time.sleep(0.2)
+        check(anyways == [False, True] and len(calls) == 2, "an 'anyway' start that waits for a build keeps 'anyway'")
+        del calls[1:], anyways[1:]
 
         # 4. a failed build ends the wait with its reason
         ml.launch_game = real_launch
@@ -182,7 +196,7 @@ def main():
         check(len(calls) == n and not waiting(), "a refused press: the build that ended during it starts nothing")
 
         # 9. the start after the build tells its own refusal
-        def bad_launch(pressed=None):
+        def bad_launch(pressed=None, anyway=False):
             hit.set()
             raise chapterpack.PackError("the game was not started: something else")
         hit.clear()

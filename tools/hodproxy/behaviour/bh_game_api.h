@@ -47,7 +47,12 @@ static const int kFieldAtk = 251;   // "atk": the game's attack value of the wea
                                     //  with that slot empty; H5 Q3)
 static const int kFieldWeaponAtk = 252;   // "weapon_atk" (DSS step 4): the same weapon's ATK alone, 8245D178 (the
                                           //  row's collection-scaled ATK, no STR share): magic power's P
-static inline bool field_is_call(int field) { return field == kFieldInt || field == kFieldAtk || field == kFieldWeaponAtk; }
+// (v0.55) str, def, lck: the game's getters (GF_STR_TOTAL ...); (v0.58) mp_max a plain read (PF_MP_MAX); (v0.60) con
+// and mnd: the player component's two virtual parts summed (GF_CON_TOTAL, GF_MND_TOTAL; no exe getter)
+static const int kFieldStr = 245, kFieldDef = 246, kFieldLck = 247, kFieldCon = 248, kFieldMnd = 249;
+static inline bool field_is_call(int field) {
+  return field == kFieldInt || field == kFieldAtk || field == kFieldWeaponAtk || (field >= kFieldStr && field <= kFieldMnd);
+}
 
 struct PlayerFieldName {
   const char* name;
@@ -59,11 +64,14 @@ static const PlayerFieldName kPlayerFields[] = {{"hp", PF_HP, 0},       {"hp_max
                                                 {"scale_x", PF_SCALE_X, 0}, {"scale_y", PF_SCALE_Y, 0},
                                                 {"guard", PF_GUARD, 2},  {"held", PF_HELD, 2},     {"int", kFieldInt, 0},
                                                 {"atk", kFieldAtk, 0},   {"weapon_atk", kFieldWeaponAtk, 0},
+                                                {"str", kFieldStr, 0},   {"def", kFieldDef, 0},    {"lck", kFieldLck, 0},
                                                 {"character", PF_CHARACTER, 2},
                                                 {"body.frame", PF_BODY_FRAME, 2}, {"playtime", PF_PLAYTIME, 2},
                                                 {"feet_x", PF_FEET_X, 0}, {"feet_y", PF_FEET_Y, 0},
                                                 {"box_left", PF_BOX_LEFT, 0}, {"box_top", PF_BOX_TOP, 0},
-                                                {"box_right", PF_BOX_RIGHT, 0}, {"box_bottom", PF_BOX_BOTTOM, 0}};
+                                                {"box_right", PF_BOX_RIGHT, 0}, {"box_bottom", PF_BOX_BOTTOM, 0},
+                                                {"mp_max", PF_MP_MAX, 0}, {"con", kFieldCon, 0},
+                                                {"mnd", kFieldMnd, 0}};
 
 // The field id of name (n bytes), or -1. equip: "equip.<0-14>" accepted
 static int player_field_of(const char* name, size_t n, bool equip, uint8_t* type) {
@@ -96,9 +104,15 @@ static uint32_t player_guest(uint64_t h, int32_t* owner = nullptr) {
 // A player's field, or the INT total by the game's getter (outside the engine section: no engine lock across a call)
 static bool player_field_read(uint32_t g, int field, double* v) {
   if (!field_is_call(field)) return game_field(g, field, v);
-  if (field == kFieldInt) {
+  if (field == kFieldInt || (field >= kFieldStr && field <= kFieldMnd)) {
     uint64_t args[1] = {g};
-    return game_call(GF_INT_TOTAL, args, 1, nullptr, nullptr, v) && std::isfinite(*v);
+    GameFn fn = field == kFieldInt   ? GF_INT_TOTAL
+                : field == kFieldStr ? GF_STR_TOTAL
+                : field == kFieldDef ? GF_DEF_TOTAL
+                : field == kFieldLck ? GF_LCK_TOTAL
+                : field == kFieldCon ? GF_CON_TOTAL
+                                     : GF_MND_TOTAL;
+    return game_call(fn, args, 1, nullptr, nullptr, v) && std::isfinite(*v);
   }
   double id = 0;
   uint64_t a[2] = {0, 0}, row = 0;
@@ -974,7 +988,7 @@ static int handle_field_get(lua_State* L, uint64_t h, const char* key, size_t n,
 // (CO_CURE: Familiars G6, index the status; CO_EQUIP: DSS G2, index the slot, points the item id)
 // (CO_DRAIN: hod.drain_hp, amount the HP; CO_CLEAR: hod.clear_enemy_shots, amount the radius, index / points dx / dy)
 // (CO_STATUS: hod.add_status, index the status, amount the seconds (0: the game's own time))
-// (CO_GRANT: hod.grant_item, index the item id, points the change -9..9)
+// (CO_GRANT: hod.modify_item, index the item id, points the change -9..9)
 // (CO_HURT: hod.hurt_self, amount the damage, index the opts (kHurtReaction ...), points the element bits)
 enum CharOp : uint8_t { CO_HEAL = 0, CO_MASTERY, CO_MP, CO_CURE, CO_EQUIP, CO_DRAIN, CO_CLEAR, CO_STATUS, CO_GRANT, CO_HURT };
 // hod.add_status: 8244DCA0's add path (flag 1) is the one the game's incoming damage (8244BF10) calls for a hit's status
@@ -1072,13 +1086,13 @@ static void char_action_run(Mod& m, int owner, void* payload, bool run) {
     bool asked = game_field(g, PF_CHARACTER, &id) && id >= 1 && id <= 15;
     if (asked) {
       uint64_t args[4] = {g, (uint64_t)id, (uint64_t)(uint32_t)a.index, (uint64_t)(uint32_t)a.points};
-      asked = game_call(GF_GRANT_ITEM, args, 4, nullptr, &r3);
+      asked = game_call(GF_MODIFY_ITEM, args, 4, nullptr, &r3);
     }
     if (!asked || !(r3 & 0xFF)) {
       static std::atomic<uint32_t> refused{0};
       uint32_t k = refused.fetch_add(1, std::memory_order_relaxed) + 1;
       if (!(k & (k - 1)))   // (the first time, then at each power of two)
-        mod_log(m, "hod.grant_item: item %d change %+d not made (%s; %u time(s) this run)", (int)a.index, (int)a.points,
+        mod_log(m, "hod.modify_item: item %d change %+d not made (%s; %u time(s) this run)", (int)a.index, (int)a.points,
                 asked ? (a.points > 0 ? "already full, or the game holds none of it (its maximum is 0)" :
                                         "none owned to take") :
                         "no game call here, or no character id 1-15", (unsigned)k);
@@ -1248,7 +1262,7 @@ static int api_hurt_self(lua_State* L) {
   lm_charge(L, kGameCallCost);
   LuaMod* lm = lm_of(L);
   bool ok = false;
-  if (lm->cur_event != EV_DISPLAY) {   // (a replay: a remote copy's state, never this machine's player)
+  if (!lm_is_replay(L)) {   // (a replay: a remote copy's state or input, never this machine's player)
     bh_engine_enter(L);
     ok = hurt_self_put(*lm->mod, a, true);
     bh_engine_leave(L);
@@ -1301,12 +1315,12 @@ static int api_equip(lua_State* L) {
   return 1;
 }
 
-// --- hod.grant_item (spec v0.41): gives or takes a mod's declared items through the game's own inventory calls -------
+// --- hod.modify_item (spec v0.41): gives or takes a mod's declared items through the game's own inventory calls -------
 // The declared items are the Mod Loader's `items` data file ({local name: {kind, type, index, id, cast, uuid}}, the
 // block's behaviour.items with this start's numbers; a mod's own data can't use the name). Read at each load and
 // reload, after the data is parsed (bh_loader.h load_runtimes). Never refuses the mod: `items` is also read by scripts
 // (hod.data), and a file of an older Mod Loader or a test may lack `type` / `index`; an entry of another shape is simply
-// not grantable (grant_item then raises "not one of this mod's behaviour.items"). Past kMaxGrants entries: the first ones.
+// not grantable (modify_item then raises "not one of this mod's behaviour.items"). Past kMaxGrants entries: the first ones.
 static bool grants_config(Mod& m, char* why, size_t whyn) {
   (void)why, (void)whyn;
   m.ngrants = 0;
@@ -1351,11 +1365,11 @@ static const Grant* grant_check(const Mod& m, int type, int index, const char** 
   else if (gr->type == 1 || gr->type == 2) *err = kGrantNotHeld, gr = nullptr;
   return gr;
 }
-//   hod.grant_item(p, item, change) / hod.grant_item(p, kind, index, change) -> bool: change -9..9 (above 0 gives, below
+//   hod.modify_item(p, item, change) / hod.modify_item(p, kind, index, change) -> bool: change -9..9 (above 0 gives, below
 //   0 takes, clamped by the game to 0..its maximum; 0 does nothing: false); queued for p's drain (this machine's live
 //   player: true), as hod.equip
-static int api_grant_item(lua_State* L) {
-  const char* fn = "hod.grant_item";
+static int api_modify_item(lua_State* L) {
+  const char* fn = "hod.modify_item";
   CharAction a = {};
   a.op = CO_GRANT;
   if (!(a.player = lm_to_handle(L, 1, K_PLAYER))) return luaL_error(L, "%s: the first argument must be a player", fn);
@@ -1812,7 +1826,7 @@ m3ApiRawFunction(wapi_hurt_self) {
   a.index = opts, a.points = elements;
   if (!(a.player = wg_player(wh))) m3ApiReturn(0);   // (stale)
   if (!wm_pay(runtime, kGameCallCost)) m3ApiTrap(wm_pay_trap(runtime));
-  if (wm->cur_event == EV_DISPLAY) m3ApiReturn(0);   // (a replay)
+  if (wm_is_replay(wm)) m3ApiReturn(0);   // (a replay)
   m3ApiReturn(hurt_self_put(*wm->mod, a, false) ? 1 : 0);
 }
 m3ApiRawFunction(wapi_clear_enemy_shots) {
@@ -1873,9 +1887,9 @@ m3ApiRawFunction(wapi_equip) {
   m3ApiReturn(char_action_put(*wm->mod, a, false) ? 1 : 0);
 }
 
-// grant_item(p, kind, index, change) -> i32: kind 1-15 and its index, or kind -1 and the item id; change -9..9.
+// modify_item(p, kind, index, change) -> i32: kind 1-15 and its index, or kind -1 and the item id; change -9..9.
 // 1 queued (deferred to p's drain, as Lua's), 0 not (a change of 0, stale, a remote copy, dead); traps where Lua raises
-m3ApiRawFunction(wapi_grant_item) {
+m3ApiRawFunction(wapi_modify_item) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
   m3ApiGetArg(int32_t, kind);
@@ -1883,14 +1897,14 @@ m3ApiRawFunction(wapi_grant_item) {
   m3ApiGetArg(int32_t, change);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   if (kind == -1 ? !(index >= 1 && index <= kMaxItemId) : !(kind >= 1 && kind <= kItemKindMax && index >= 0 && index <= 0xFFFF))
-    m3ApiTrap("hod.grant_item: bad kind or index");
-  if (change < -9 || change > 9) m3ApiTrap("hod.grant_item: change -9..9");
+    m3ApiTrap("hod.modify_item: bad kind or index");
+  if (change < -9 || change > 9) m3ApiTrap("hod.modify_item: change -9..9");
   const char* err = nullptr;
   const Grant* gr = grant_check(*wm->mod, kind == -1 ? -1 : kind, index, &err);
   if (!gr)
-    m3ApiTrap(err == kGrantUndeclared ? "hod.grant_item: the item is not one of this mod's behaviour.items"
-                                      : "hod.grant_item: money and hearts (kinds 1 and 2) are not inventory items");
-  if (!wh) m3ApiTrap("hod.grant_item: the first argument must be a player");
+    m3ApiTrap(err == kGrantUndeclared ? "hod.modify_item: the item is not one of this mod's behaviour.items"
+                                      : "hod.modify_item: money and hearts (kinds 1 and 2) are not inventory items");
+  if (!wh) m3ApiTrap("hod.modify_item: the first argument must be a player");
   CharAction a = {};
   a.op = CO_GRANT;
   a.index = gr->id;

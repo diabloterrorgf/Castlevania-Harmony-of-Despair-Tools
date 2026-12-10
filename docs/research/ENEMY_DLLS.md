@@ -287,6 +287,28 @@ original R. Zombie in one stage, drew from its own (recoloured) sprite folder, w
 - Image slots of 1 MB from 0x86000000 (free in both recomps: the last shot DLL ends at 0x85700000, the first DLC
   enemy starts at 0x88080000). Each slot holds the image (up to 0x80000), the AI area (+0x80000, 64 KB; layout 2)
   and then its indirect-call table at +0xA0000, of size (code size + 0x10000) × 2.
+- **64 slots since 2026-12-08** (user: "make 64 but keep the original slot addresses for the first 32";
+  T-em-clone-slots-64). Slots 0-31 stay at 0x86000000-0x87F00000, so every clone, library entry and mod that names
+  one keeps working. Slots 32-63 are **0x89F00000-0x8BE00000**, same 1 MB layout. Single source:
+  `hodlib/enemyclone.py` `SLOTS` / `is_slot()` / `slot_index()`; the proxy's `modlines.h clone_slot_ok` and
+  `bh_enemies.h enemy_slot_ok`, and the engine's `hodai_engine.cpp clone_slot`, repeat the same two runs.
+  - **Why there** (checked, not guessed). The Wrexxial v0.6.0 build (all 117 `generated/*/harmonyrecomp_init.h`,
+    `REX_FUNC_TABLE_BASE` from `build.ninja`) leaves these gaps in the 0x80000000 heap:
+    - 0x85700000-0x86000000 is the player-module pool (seats 13-15) plus 3 MB;
+    - 0x89380000-0x8BF00000 holds no image, code range or table: 43.5 MB, the only run of 32 MB or more;
+    - every table is at 0x8C000000-0x8F4C0000 plus its size.
+  - **Nothing else allocates there.** In rexglue (`xmemory.cpp`), the 0x80000000 heap is `kGuestXex`. Only fixed
+    images and function tables (`AllocFixed`) go in it, plus a 0x40000 block at its very start. Allocations without
+    a base go to the 0x00000000 / 0x40000000 heaps (`LookupHeapByType`), never to this one.
+  - **Why the top of the gap.** Dana's CVHDmods count their own enemy modules up from 0x89380000 in 512 KB steps
+    (0x89380000, 0x89400000, next 0x89480000: `docs/LOADER_INTEGRATION.md` of his repo). Slots 32-63 end exactly at
+    the DLC bosses' 0x8BF00000, which leaves him 0x89380000-0x89F00000 (11.5 MB).
+  - Slot 63's image is 0x8BE00000-0x8BE80000 and its table at most 0x8BEA0000-0x8BF00000. Its code range (image +
+    0x10000) ends before 0x8BF00000, so the runtime's three overlap checks pass against the bosses' module.
+  - **Older proxies.** A proxy before this change knows only slots 0-31 (pool mark `hodshotpool 32`; now
+    `hodshotpool 64`). The tools write a modules.txt slot field for slots 32-63 only when the proxy's mark says 64
+    (`enemyproxy.slot_field_ok`). Without the field the module still registers; only the proxy's own clash check is
+    skipped. `enemylib.free_slot` picks among slots 0-31 while one is free, then among 32-63.
 - Official tables: Dojutsu packs them from 0x8C000000 (to 0x8F29xxxx); Wrexxial packs them from 0x8D000000. Both
   must stay below 0x90000000, the end of the guest heap.
 - Dojutsu's codegen places tables itself from `function_table_region_base`, so the builder rewrites

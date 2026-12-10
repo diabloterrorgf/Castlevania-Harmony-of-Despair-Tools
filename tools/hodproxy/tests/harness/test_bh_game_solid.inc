@@ -1,7 +1,7 @@
 // Solid cells (bh_solid.h: hod.solid_box, hod.solid_clear, hod.cell): a mock stage map of 32 x 16 cells with the
 // grid's low bytes and the overlay byte layer (features.h behaviour_game_cell's rules). Included by test_bh_game.cpp.
 static const int kSW = 32, kSH = 16;
-static uint8_t g_grid[kSH][kSW], g_ovl[kSH][kSW];
+static uint8_t g_grid[kSH][kSW], g_ovl[kSH][kSW], g_room[kSH][kSW];   // (g_room: the grid words' high bytes)
 static uint32_t g_ovl_at = 0x40000000;   // (the overlay's guest address; 0: none)
 static bool g_map = true;
 static int mock_cell(uint8_t* base, int op, int32_t cx, int32_t cy, uint32_t* stamp) {
@@ -12,6 +12,7 @@ static int mock_cell(uint8_t* base, int op, int32_t cx, int32_t cy, uint32_t* st
   bool on = cx >= 0 && cy >= 0 && cx < kSW && cy < kSH;
   uint32_t main = on ? g_grid[cy][cx] : 3, ov = on && g_ovl_at ? g_ovl[cy][cx] : 0;
   if (op == SOLID_READ) return ov ? (int)ov : (int)main;
+  if (op == SOLID_ROOM) return on ? (int)g_room[cy][cx] : 0;
   if (!g_ovl_at) return -1;
   if (op == SOLID_FILL) {
     if (!on || main || ov) return 0;
@@ -35,6 +36,8 @@ static void solid_map_reset() {
   g_grid[6][5] = 1;   // (a ledge)
   g_ovl[7][5] = 3;    // (a native object's overlay cell)
   g_ovl_at = 0x40000000, g_map = true;
+  for (int y = 0; y < kSH; y++)   // (rooms: x 0-15 room 1, x 16-31 room 2; the bottom row no room)
+    for (int x = 0; x < kSW; x++) g_room[y][x] = y == kSH - 1 ? 0 : x < 16 ? 1 : 2;
 }
 
 static const char kSolidLua[] = R"(

@@ -27,7 +27,7 @@ code does something else; **open** = not settled from the code.
 | guillotine w0 | no effect | 0 = the pivot snaps up to a ceiling within 64 px (shipped ones already touch one) |
 | warpFrame | (linked to a switch) | usable only once its light has placed it (message 518 from the light at set-up sets the y the use check needs, 823AD9F0); a light tells its second frame only with Warp frames = 1 |
 | attackSwitch / menuSwitch | no effect / breaks it | w0 (and menuSwitch w1) are the size of the zone players must touch; tiny values make it unreachable. attackSwitch w1 is never read |
-| candleDlc w1, w5, w9 | unknown | w1 picture file (p_dest&lt;DLC&gt;_&lt;w1&gt;.opd), w5 glow size, w9 flags (1 mirror, 2 hit-box flag, 4/8/16 drop flags) |
+| candleDlc w1, w5, w9 | unknown | w1 picture file (p_dest&lt;DLC&gt;_&lt;w1&gt;.opd), w5 glow size, w9 flags (1 mirror, 2 the picture's first box is also hittable (see below), 4/8/16 drop flags) |
 | treasureBox w1 | unknown | mirrored |
 | attackBreakWall w7, w8 | Chapter 10, unknown | draw layer (0 far, fixed to the screen; 1 background, 2+ front; missing = front) and depth (default 20000) |
 | opdObject w4, w6–w8 | unknown | depth, flip (1 upside down, 2 left-right, 3 both), scale, rotation (radians) |
@@ -48,8 +48,19 @@ mirrors), hammer (0 = 1; 127/255 are Chapter 3's values), magnetHook, moveFloor/
 (0 = 0.15 s), viscera (all ten; colours are R,G,B,A, see below), warpFrame w2–w4, warpMirror. Hard-wired places:
 drawBridge, sluice, sluiceWater (Chapter 1), piano (Chapter 2), elevator (two shafts). clockHand follows the real clock.
 
-## Still open
-The setItem pickup flag; candleDlc flag 2.
+## Formerly open (settled from the code, 2026-12-07)
+- **setItem pickup flag** **[seen]**: setItem has no flag word. Its set-up (823A4F88) reads records of 3 words (x, y,
+  item word: table `0x821D4878[w >> 16] + (w & 0xFFFF)`) and, when the item manager `[0x8292D8FC]` exists, spawns each
+  with 82377E78(x, y, item, **1**). The 1 is a fixed spawn flag, stored at item +48. In the item's waiting state (4,
+  82374440 and 82374718) bit 1 skips the age timer (+56 against the lifetime +60) that would move it to state 5 (fade
+  out). So setItem pickups never time out, unlike enemy drops. Bit 0x10 is clear, so the spawn snaps to the floor as
+  drops do (82377E78); bits 2/4/8 (fade handling, lifetime choice) are unset.
+- **candleDlc w9 value 2** **[seen]**: set-up 82383328 turns w9 & 1 into candle byte +280 |= 2 (mirror, passed to the
+  sprite) and w9 & 2 into +280 |= 1. The box builder 82382268 reads +280 & 1 only when the picture's frame has
+  2+ boxes: box 0 normally gives only the centre point (+324/+328, where the drop spawns, 823814D8) and boxes 1+ go into
+  the hit list (+308, tested against attacks in the update 82381638); with the bit set, box 0 also joins the hit list.
+  With 0 or 1 box the bit does nothing. All 206 shipped candleDlc placements use w9 = 2. Which DLC pictures have 2+
+  boxes was not checked (needs the `p_dest*.opd` files).
 
 ## viscera's colours
 Words 6 and 7 are R,G,B,A from the high byte down (alpha in the low byte). viscera draws through the engine's 2D

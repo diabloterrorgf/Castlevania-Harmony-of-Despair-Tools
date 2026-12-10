@@ -30,5 +30,6 @@ dt is the think's f1. Common: its room +545, its target's room +544, its home ro
 
 ## Copy
 
-Hidden = `hide` + `harmless on`; burning = `show` + `harmless off` (its 4 px body touch: the flame's shape can't be
-made), `anim` without its 0.45 speed.
+Hidden = `hide` + `harmless on`; burning = `show` + `hitbox frame 0` every frame (the flame's first frame box, turned
+with its rotation as 0x89311A98 turns it; since 2026-12-08, AI_ENGINE_SHARED_RULES.md §7), its body touch stays off
+(`harmless on` throughout, as its start sets it), `anim` without its 0.45 speed. Live check owed (C-em-ai-hitbox-dlc).

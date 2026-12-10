@@ -121,5 +121,74 @@ for old in ("time-limit", "music-zones"):
     check(not need and wanted == {"collision-shapes"}, "an installed chapter that needs %s: met by the mod on" % old)
     need, _w = modloader.chapter_needs(pk, {}, set(), {"collision-shapes": "Enhanced Level Editor Features"})
     check(list(need) == ["collision-shapes"], "... and asked for by its id when off (%s)" % old)
+
+# 4. a list saved with its files by 0.8.1 (it put the built-ins that were on in it): Import with add skips the folded
+# ones (Add refuses them) and still adds the others; the report says Enhanced Level Editor Features (review F1)
+import json  # noqa: E402
+import zipfile  # noqa: E402
+from modloader import modlist  # noqa: E402
+tmp = tempfile.mkdtemp()
+saved = {k: getattr(modloader, k) for k in ("_need_configured", "state", "packages", "HODMODS", "current_setup",
+                                            "_game_id", "_load")}
+try:
+    b, d = os.path.join(tmp, "b"), os.path.join(tmp, "d")
+    os.makedirs(b)
+    M = hodmods.Mods(b, d, lambda n, x: x, lambda n, v: None, lambda c: None, None, lambda c: [])
+    elef_file = os.path.join(tmp, "collision-shapes.hodmod")
+    open(elef_file, "wb").write(own("collision-shapes", levelrefs.ELEF_UUID))
+
+    class Opts:
+        def option_values(self, given):
+            return dict(given or {})
+    elef = {"id": "collision-shapes", "title": "Enhanced Level Editor Features", "version": 11, "builtin": True,
+            "enabled": False, "status": "compatible", "reason": "", "file": elef_file, "patch": Opts(), "chosen": {},
+            "uuid": levelrefs.ELEF_UUID, "resources": None}
+
+    class Stand:   # (the player's game mods: Enhanced Level Editor Features only; Add is the real one)
+        tried = []
+
+        def list(self, cfg):
+            return [elef]
+
+        def add(self, data, name=""):
+            self.tried.append(name)
+            return M.add(data, name)
+    tl, mz, ex = old_time_limit(1), old_time_limit(2), own("extra", identity.mint())   # (mz: any bytes, by its id)
+    ents = [("time-limit", tl, stagetime.LEGACY_UUID), ("music-zones", mz, None), ("extra", ex, None)]
+    gl = []
+    for i, data, u in ents:
+        h = modlist.hodmod_hash(data)
+        gl.append(dict({"id": i, "title": i.title(), "version": 1, "sha256": h, "options": {},
+                        "file": "files/%s.hodmod" % h}, **({"uuid": u} if u else {})))
+    path = os.path.join(tmp, "old.hodlist")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("hodlist.json", json.dumps({"format": "hodlist", "format_version": 1, "tools": "0.8.1",
+                                               "game_mods": gl}))
+        for g, (_i, data, _u) in zip(gl, ents):
+            z.writestr(g["file"], data)
+    modloader._need_configured = lambda: {"exe": "", "content_root": ""}
+    modloader.state = lambda: {"mods": []}
+    modloader.packages = lambda cfg: []
+    modloader.HODMODS = Stand()
+    modloader.current_setup = lambda cfg: ([], [], [], [])
+    modloader._game_id = lambda cfg: {"family": None, "build": None}
+    modloader._load = lambda n, default=None: default
+    try:
+        r = modloader.check_list(path, add=True)
+    except hodmod.PatchError as e:
+        r = None
+        check(False, "an older list with its files that holds the folded mods: Import adds without an error (%s)" % e)
+    if r:
+        by = {g["id"]: g for g in r["game_mods"]}
+        check(Stand.tried == ["extra" + hodmod.EXT] and r["added"] == ["Extra"],
+              "an older list with its files that holds the folded mods: only the other mod is added (%s)" % Stand.tried)
+        check(all(by[i]["status"] == "have" and by[i]["local"] == "collision-shapes" for i in ("time-limit", "music-zones"))
+              and r["plan"]["hm"]["on"]["collision-shapes"], "... its folded mods: Enhanced Level Editor Features on")
+        check(r["folded"] == ["Time-Limit", "Music-Zones"],
+              "... and the report names them, as its set code can't be reached here (%s)" % r["folded"])
+finally:
+    for k, v in saved.items():
+        setattr(modloader, k, v)
+    shutil.rmtree(tmp, ignore_errors=True)
 print("%d failed" % len(fails))
 sys.exit(1 if fails else 0)

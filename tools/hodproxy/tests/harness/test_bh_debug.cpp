@@ -274,6 +274,56 @@ static void test_wasm_loader() {
   reset();
 }
 
+// T-api-stop-overlay: a survivable time stop leaves the mod's on-screen line (debug mode), which dd_stop_note draws
+// into a player's list (screen space, bottom-left) once a frame for 5 s
+static bool mock_camera(uint8_t*, double* r) {
+  r[0] = 1000, r[1] = 500, r[2] = 2280, r[3] = 1220;   // (a 1280x720 view: k = 1)
+  return true;
+}
+static void test_stop_note() {
+  T* t = mk("function slow() local x = 0 for i = 1, 1e12 do x = x + 1 end end\nhod.on('frame', slow)", true);
+  CHECK(t->ok, "stop note: loads");
+  lua_pushcfunction(t->lm->L, lm_tramp_handler);
+  t->lm->call_handler = 0;
+  t->lm->emit_ctx = nullptr;
+  t->lm->cur_event = EV_FRAME;
+  EntryResult r = lm_call(t->lm, 0, 1, 1ll << 40, 1.0);   // (a 1 ms CPU guard: a time stop)
+  uint64_t now = now_ms();
+  CHECK(r == ENTRY_STOP_TIME && !t->mod.off.load(), "stop note: a survivable time stop (setup)");
+  CHECK(std::string(t->mod.stop_note).find("t: stopped by the CPU time guard (1 of 3): ") == 0 &&
+            t->mod.stop_note_until >= now + 4900 && t->mod.stop_note_until <= now + 5000,
+        "stop note: the line and its 5 s");
+  DrawList& d = t->mod.draws[0];
+  CHECK(!dd_stop_note(t->mod, d, 7, now), "stop note: no font art: nothing drawn");
+  int id = sprite_add(t->mod, kDebugArtPath, strlen(kDebugArtPath), nullptr, 0);
+  int g = sprite_of(t->mod, id);
+  sprite_set_state(g, true, 128);
+  sprite_set_ready(g, true);
+  t->mod.dbg_art = (int8_t)id;
+  static uint8_t fake_base[16];
+  g_game_base.store(fake_base);
+  g_game.camera = &mock_camera;
+  g_frame_no.store(7);
+  CHECK(dd_stop_note(t->mod, d, 7, now) && d.writing >= 0, "stop note: drawn");
+  const DrawBuf* b = d.writing >= 0 ? d.buf[d.writing] : nullptr;
+  size_t letters = 0;
+  for (const char* p = t->mod.stop_note; *p; p++) letters += *p != ' ';
+  CHECK(b && b->ncmd == letters && b->cmd[0].frame == 'T' && b->cmd[0].x == 1008 && b->cmd[0].y == 500 + 704 &&
+            b->cmd[0].tint == 0xFFFFD040u && b->cmd[0].list == kMaxDrawList,
+        "stop note: one letter a draw, screen bottom-left, yellow, over the game");
+  CHECK(!dd_stop_note(t->mod, d, 7, now), "stop note: once a frame (a second player's list that frame: none)");
+  g_frame_no.store(8);
+  CHECK(dd_stop_note(t->mod, d, 8, now + 1000), "stop note: the next frame again");
+  g_frame_no.store(9);
+  t->mod.debug = false;
+  CHECK(!dd_stop_note(t->mod, d, 9, now + 1000), "stop note: debug mode off: none");
+  t->mod.debug = true;
+  CHECK(!dd_stop_note(t->mod, d, 9, now + 5001) && t->mod.stop_note_until == 0, "stop note: past 5 s: none, and cleared");
+  g_game.camera = nullptr;
+  g_game_base.store(nullptr);
+  rm(t);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   thread_init();
@@ -282,6 +332,7 @@ int main() {
   test_dump();
   test_traceback();
   test_wasm_loader();
+  test_stop_note();
   printf("%d ok, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;
 }

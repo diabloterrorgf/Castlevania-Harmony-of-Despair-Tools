@@ -5,6 +5,7 @@ setlocal
 set ROOT=%~dp0..\..\..\..\
 call "%ROOT%tools\vsenv.cmd" || exit /b 1
 if not exist "%~dp0out" mkdir "%~dp0out"
+py -3 -I "%~dp0extract_features.py" "%~dp0charhost_names.txt" "%~dp0out\charhost_extract.inc" || exit /b 1
 set LLVM=%ROOT%toolchain\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin
 set /p W3FLAGS=<"%ROOT%tools\hodproxy\behaviour\vendor\flags.txt"
 "%LLVM%\clang++.exe" -O1 -std=c++20 -fuse-ld=lld -Wall -Wno-unused-function %W3FLAGS% -D_CRT_SECURE_NO_WARNINGS ^

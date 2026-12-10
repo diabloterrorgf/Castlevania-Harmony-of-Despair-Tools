@@ -29,6 +29,10 @@ struct DrawCmd {
                             //  1 before_body, 2 after_body
   uint8_t blend, flip, kind;   // kind: 0 sprite, 1 quads
   uint8_t layer_abs;        // list is a layer (hod.draw's layer, v0.47): exactly that list, depth as given
+  uint8_t screen;           // space "screen" (v0.66): x / y, the quads' x / y and the scale are 1280x720 screen pixels,
+                            //  made world ones in the owner draw with the camera then (features.h behaviour_art_one)
+  uint8_t snap;             // hod.draw's snap (v0.67): a world draw put on whole back buffer pixels there, its scale on
+                            //  whole back buffer pixels a texel
   uint32_t quad_first, quad_count;  // into the buffer's vertices (kind 1)
 };
 struct QuadVert {

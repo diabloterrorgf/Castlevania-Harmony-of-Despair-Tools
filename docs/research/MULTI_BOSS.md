@@ -1,6 +1,8 @@
 # Several bosses in one level: decoy Target tags and several real final bosses (2026-12-03)
 
-**Status 2026-12-03: built as §5 says, not tried in the game** (checklist §6, runner 24). Code: `tools/hodproxy/bossrules.h`
+**Status 2026-12-06: built as §5 says and game-tested 2026-12-03** (runners 25-26: MB-0 to MB-8 and MB-CH, in
+`docs/start_here/enemy_maker_scripts/game-test-results.md`). Owed: `C-online-multi-boss`;
+secret-boss hold (fixed limit `B-proxy-puppet-master-not-secret`) owed as `C-proxy-secret-boss-wake`. Code: `tools/hodproxy/bossrules.h`
 (+3 rows in `features.h`), `tools/hodlib/bossrules.py`, `build_package.py` (rows, the need, `more_boss_rooms`),
 `chapterpack.py` (manifest `boss_rules`), `modloader.py` `_kinds_tables` (writes `boss_rules.txt`, names `boss-rules`),
 editor `index.html` / `editor.js` (the two checkboxes, More boss rooms, the level check). Tests:
@@ -87,6 +89,13 @@ their placement (name, x px, y px), as the stage placer passes them to the spawn
   a placement flagged in one layer only, or placed differently in the other, gets a one-difficulty row. The proxy reads
   the difficulty byte at GameData `0x82933588` +4036 (0 Normal, 1 Hard; `ONLINE_SYNC_AND_DESYNC.md`).
 - name `*`: any name at that position. Used for an enemy made from scratch, whose record name is only given at install.
+- `boss <stage> <x> <y> <name>` (`boss:n` / `boss:h`; a file with one starts "kinds 3", which needs a proxy with the
+  mark `hodboss 1`; the Mod Loader writes a `tag` and a `need` row instead for an older proxy): the editor's "Stage
+  boss" box (2026-12-06, `ANY_ENEMY_BOSS.md` §5). A tag row and a need row at once, plus: the boss byte `+236` before
+  the spawn's HP setter (boss scaling, the slot if first; not the stand-in or Bone Pillar), the boss music
+  `sub_82599F08(0)` once when a player enters its map area (not for a class with its own music), the fade (music
+  manager `+36 = 1`) when every boss row is beaten, and a boss row that goes stale without dying is not beaten.
+  boss_rules does nothing in Survival (`0x82933588 +0xFB8 == 2`). [code; game checks AB-2..AB-6 owed]
 
 **The hooks** (hub feature `boss-rules`, all wrappers around the game's own functions; data writes only):
 1. **Spawn `0x8224C478`:** after the game's spawn returns the handle, a placement matching a row of the running stage
@@ -108,6 +117,11 @@ their placement (name, x px, y px), as the stage placer passes them to the spawn
    even with `+652` kept 0 all run (a6d15db, reverted). It is the Puppet Master's own stage-start entrance, base-game AI
    the proxy must not touch: a stock Puppet Master can't be a fully secret boss. Bosses without such an entrance stay
    secret (no Target, no pan to them). The clear, the fight on entering the room and the slot rules passed in game.
+   **Fixed in code 2026-12-08 (Reserve 185; live check owed `C-proxy-secret-boss-wake`):** he wakes himself in his
+   vt+28 `822AE278` once the camera zoom is 1.0 (no player or room test) and his state 4 `822AFF70` moves him into
+   the camera's view. `bossrules.h` "secret" now holds the shared base frozen byte `+544` on a need-without-tag row's
+   object that has the boss byte (not the stand-in) from its spawn until a player first stands in its map area; the
+   base think `822417E0` and update `82241300` skip it meanwhile, so his entrance plays when a player reaches him.
 
 **Level Editor:** each enemy placement gets two checkboxes, "Target tag at the start" and "Must be beaten to clear the
 stage" (any placement: a stock boss, a copy, a clone, an enemy made from scratch, even a normal enemy). Level settings
@@ -125,5 +139,6 @@ with r16, §6).
 - The spawn's x/y as recorded (r4 = record x >> 1, r5 = y's low 14 bits; bit 0x2000 sign-extends).
 - That +466 is set on a dying DLC stand-in: **PASS** (MB-4, runner 26, 0b75d24). A Ryukotsuki stand-in set +466 on the
   killing hit, and the clear followed ~18 ms later. +467 blinked to 1 only once, 1.5 s after.
-- State 8 run again: whether it restarts the stage music.
+- State 8 run again: whether it restarts the stage music. **No** [game, 2026-12-08: the captured audio matches BGM_1_1 at
+  one constant position through all three pans; the cue handle changes, nothing is heard].
 - Online: each machine runs its own intro and clear check.

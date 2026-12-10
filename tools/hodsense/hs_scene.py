@@ -1,0 +1,248 @@
+"""hodsense part 6: loading and scene state, and wait_until. Reads only.
+
+  hodsense.py scene [--watch S]                  one line: title/menu/loading/stage, stage manager state, timer,
+                                                 room, frozen (paused/cutscene), result
+  hodsense.py wait COND [--timeout S]            PASS when COND holds (exit 0), FAIL on timeout. COND is one of:
+      stage (in a stage, players present, clock running) | loading | title | menu | page:N | presence:N |
+      room-settled (the player's room changed and nothing moved for 0.5 s) | running (clock advancing) |
+      frozen (clock stopped in a stage: paused, cutscene or a menu) | result | msgbox | no-msgbox |
+      expr:PYTHON (a Python expression over the state dict s, e.g. "expr:s['elapsed'] > 5")
+  hodsense.py scene tree                         the scene task tree under the root [guess root]
+  hodsense.py scene --selftest
+
+Facts:
+- presence u8 GameData+0x1013: 0 title, 2 main menu, 3 single player, 4 entering a stage, 5 in-stage places,
+  6 chapter select, 7 lobby [code FAST_PLAY 2.2; data desync.py]
+- stage manager *(0x8291D9C8): +0x04 state (0 about to start, 1 just started, 3 running, others between stages),
+  +0x0C stage index, +0x4C result (-1 while the time-up HUD shows 0:00, before the result page: `wait result` does not count -1; the result page is kind result), +0x50 elapsed s, +0x60 penalty shown, +0x64 limit [game TIME_LIMIT §3]
+- book page 34/35 = the loading page; 37 = the page after a stage [code FAST_PLAY 2.4-2.5]
+- message box: *(0x8291D8EC)+40 == -2 [code+proxy]
+- frozen: elapsed not advancing for 0.25 s while the manager runs [guess: pause, cutscene and menus all stop it?]
+- room: the grid cell's room byte under the player's feet [code: cells high byte]
+- scene tree: node +4 parent, +8 next sibling, +12 first child [code sub_825FC388]; root = *(GameData+52) [guess]
+"""
+import time
+
+import hodsense as hs
+import hs_menu
+
+STAGE_MGR = 0x8291D9C8
+MGR_STATES = {0: "about to start", 1: "just started", 3: "running"}
+SCENE_VT = {0x821E9EF4: "boot sequencer", 0x821E9E88: "logos", 0x821E9FE4: "title", 0x821E9EAC: "main menu scene",
+            0x821E9F18: "single player sequence", 0x821E9ED0: "online sequence", 0x821E9E34: "stage task",
+            0x821E05A4: "root"}   # [code FAST_PLAY 2.1]
+
+
+def state(sn, grid=None):
+    mem = sn.mem
+    scr = hs_menu.screen(mem)
+    s = dict(t=time.time(), presence=scr["presence"], where=scr["presence_name"], book=scr["book"], page=scr["type"],
+             msgbox=scr["msgbox"], mgr_state=None, stage_index=None, elapsed=None, limit=None, result=None,
+             players=0, room=None, px=None, py=None)
+    mg = mem.u32(STAGE_MGR)
+    if hs.is_ptr(mg):
+        s.update(mgr_state=mem.u32(mg + 4), stage_index=mem.u32(mg + 0x0C), result=mem.s32(mg + 0x4C),
+                 elapsed=mem.f32(mg + 0x50), penalty=mem.f32(mg + 0x60), limit=mem.f32(mg + 0x64))
+    pl = hs.cm.players(sn.m)
+    s["players"] = len(pl)
+    if pl:
+        e = pl[min(pl)][0]
+        x, y = mem.f32(e + 0x8D4), mem.f32(e + 0x8D8)
+        if hs.fin(x, y):
+            s["px"], s["py"] = x, y
+            if grid:
+                s["room"] = grid.room(hs.cell(x), hs.cell(y - 1))
+    in_stage = s["presence"] in (4, 5) and s["players"] > 0
+    page_up = s["book"] not in (None, "closed")       # (a closed book's slot can still hold the last page)
+    loading = (page_up and s["page"] in (34, 35)) or (s["presence"] == 4 and not s["players"]) or \
+        (in_stage and s["mgr_state"] not in (None, 3))
+    s["kind"] = ("unreadable" if scr.get("unreadable") else "loading" if loading else "stage" if in_stage else
+                 "title" if s["presence"] == 0 else "result" if page_up and s["page"] == 37 else "menu")
+    return s
+
+
+class Watcher:
+    """Samples state(); adds 'running' (elapsed advanced since the last sample within 0.25 s) and 'frozen'."""
+
+    def __init__(self, sn, grid=None, sleep=time.sleep, now=time.monotonic):
+        self.sn, self.grid, self.sleep, self.now = sn, grid, sleep, now
+        self.last_el, self.last_move, self.room0, self.pos, self.first = None, None, None, None, None
+        self.room_changed_at = None
+
+    def sample(self):
+        s = state(self.sn, self.grid)
+        t = self.now()
+        el = s["elapsed"]
+        if el is not None and hs.fin(el):
+            if self.last_el is None:            # (first sample: only remember it; running needs a change)
+                self.last_el, self.first = el, t
+            elif el != self.last_el:
+                self.last_move, self.last_el = t, el
+        s["running"] = s["kind"] == "stage" and self.last_move is not None and t - self.last_move < 0.25
+        since = self.last_move if self.last_move is not None else self.first
+        s["frozen"] = s["kind"] == "stage" and not s["running"] and since is not None and t - since >= 0.25
+        if self.room0 is None:
+            self.room0 = s["room"]
+        if s["room"] is not None and s["room"] != self.room0 and self.room_changed_at is None:
+            self.room_changed_at = t
+        p = (round(s["px"] or 0, 1), round(s["py"] or 0, 1))
+        if p != self.pos:
+            self.pos, self.pos_since = p, t
+        s["room_settled"] = self.room_changed_at is not None and t - self.pos_since >= 0.5 and t - \
+            self.room_changed_at >= 0.5
+        return s
+
+
+CONDS = ("stage", "loading", "title", "menu", "room-settled", "running", "frozen", "result", "msgbox", "no-msgbox")
+
+
+def check(cond, s):
+    c = cond.lower()
+    if c.startswith("expr:"):
+        try:
+            return bool(eval(cond[5:], {"__builtins__": {}}, {"s": s}))   # (a local test tool: the caller's text)
+        except Exception:  # noqa: BLE001
+            return False                                                  # (e.g. elapsed None at the title)
+    if s["kind"] == "unreadable":
+        return False
+    if c.startswith("page:"):
+        return s["page"] == int(c[5:])
+    if c.startswith("presence:"):
+        return s["presence"] == int(c[9:])
+    return {"stage": s["kind"] == "stage" and s.get("running"), "loading": s["kind"] == "loading",
+            "title": s["kind"] == "title", "menu": s["kind"] == "menu" and s["book"] == "open",
+            "room-settled": s.get("room_settled"), "running": s.get("running"), "frozen": s.get("frozen"),
+            "result": s["kind"] == "result" or (s["result"] not in (None, 0, -1)), "msgbox": s["msgbox"],
+            "no-msgbox": not s["msgbox"]}[c]
+
+
+def wait_until(sn, cond, timeout=30.0, grid=None, hz=20, sleep=time.sleep, now=time.monotonic, on_change=None):
+    """(True, state) when cond holds, (False, last state) at the timeout."""
+    c = cond.lower()
+    if not (c.startswith(("expr:", "page:", "presence:")) or c in CONDS):
+        raise SystemExit("wait: unknown condition %r (known: %s, page:N, presence:N, expr:...)" % (
+            cond, ", ".join(CONDS)))
+    w = Watcher(sn, grid, sleep, now)
+    end, last = now() + timeout, None
+    while True:
+        s = w.sample()
+        if on_change and (s["kind"], s["page"], s["presence"], s.get("frozen")) != last:
+            last = (s["kind"], s["page"], s["presence"], s.get("frozen"))
+            on_change(s)
+        if check(cond, s):
+            return True, s
+        if now() >= end:
+            return False, s
+        sleep(1.0 / hz)
+
+
+def fmt(s):
+    out = "%s presence=%d(%s) book=%s page=%s" % (s["kind"], s["presence"], s["where"], s["book"], s["page"])
+    if s["mgr_state"] is not None:
+        out += " mgr=%s stage#%s" % (MGR_STATES.get(s["mgr_state"], s["mgr_state"]), s["stage_index"])
+    if s["elapsed"] is not None and hs.fin(s["elapsed"]):
+        out += " clock %.2f/%.0f s" % (s["elapsed"], s["limit"] if hs.fin(s["limit"]) else -1)
+    if s.get("frozen"):
+        out += " FROZEN"
+    if s["result"]:
+        out += " result=%d" % s["result"]
+    if s["room"] is not None:
+        out += " room %d" % s["room"]
+    if s["msgbox"]:
+        out += " MSGBOX"
+    return out
+
+
+def tree(mem, root=None, depth=0, out=None, limit=200):
+    out = [] if out is None else out
+    if root is None:
+        root = mem.u32(hs.GAME_STATE + 52)
+    node = root
+    while hs.is_ptr(node) and len(out) < limit:
+        vt = mem.u32(node)
+        out.append("%s%08X %s" % ("  " * depth, node, SCENE_VT.get(vt, "vt %08X" % vt)))
+        ch = mem.u32(node + 12)
+        if hs.is_ptr(ch) and depth < 8:
+            tree(mem, ch, depth + 1, out, limit)
+        node = mem.u32(node + 8)
+        if depth == 0:
+            break
+    return out
+
+
+def cmd(args, sn):
+    grid = None
+    try:
+        grid = hs.get_grid(args, sn)
+    except Exception:  # noqa: BLE001  (no stage: no rooms)
+        pass
+    if args.cmd == "wait":
+        ok, s = wait_until(sn, args.cond, args.timeout, grid, on_change=lambda s: print("  " + fmt(s), flush=True))
+        print("%s wait %s: %s" % ("PASS" if ok else "FAIL", args.cond, fmt(s)))
+        return 0 if ok else 1
+    if args.what == "tree":
+        print("\n".join(tree(sn.mem)) or "no scene tree at *(GameData+52) [guess root]")
+        return 0
+    w = Watcher(sn, grid)
+    end, last = time.monotonic() + args.watch, None
+    while True:
+        s = w.sample()
+        line = fmt(s)
+        if line != last:
+            print(line, flush=True)
+            last = line
+        if time.monotonic() >= end:
+            return 0
+        time.sleep(0.05)
+
+
+def selftest():
+    m, a = hs.synth()
+    m.blocks[hs.GAME_STATE] = bytes(0x2000)
+    sim = hs_menu.SimMenu(m)
+    sn = hs.Sense(m)
+    s = state(sn)
+    assert s["kind"] == "title", s
+    sim.open(39)
+    assert state(sn)["kind"] == "menu"
+    mg = 0x52000000
+    m.blocks[mg] = bytes(0x110)
+    m.put(STAGE_MGR, ">I", mg)
+    m.put(hs.GAME_STATE + 0x1013, ">B", 4)
+    m.put(sim.ui + 916, ">B", 3)
+    m.put(mg + 4, ">I", 1)
+    assert state(sn)["kind"] == "loading"
+    m.put(mg + 4, ">I", 3)
+    m.put(mg + 0x64, ">f", 1800.0)
+    t = [0.0]
+
+    def sleep(d):     # the clock runs 1.0 s, stops (pause) from 1.0 to 2.0 s, then runs again
+        t[0] += d
+        if t[0] < 1.0 or t[0] > 2.0:
+            m.put(mg + 0x50, ">f", t[0])
+    ok, st = wait_until(sn, "stage", 5, sleep=sleep, now=lambda: t[0])
+    assert ok and st["running"], st
+    ok, st = wait_until(sn, "frozen", 5, sleep=sleep, now=lambda: t[0])
+    assert ok and 1.2 <= t[0] <= 2.0, (t[0], st)
+    ok, st = wait_until(sn, "expr:s['elapsed'] > 2.5", 5, sleep=sleep, now=lambda: t[0])
+    assert ok, st
+    ok, st = wait_until(sn, "title", 0.5, sleep=sleep, now=lambda: t[0])
+    assert not ok
+    # room change: walk the synthetic player from room 1 (x < 512) into room 2 and stop
+    g = hs.Grid.from_memory(sn.mem)
+    w = Watcher(sn, g, sleep, lambda: t[0])
+    w.sample()
+    m.put(a["P"] + 0x8D4, ">f", 600.0)
+    for _ in range(12):
+        sleep(0.05)
+        s = w.sample()
+    assert s["room"] == 2 and s["room_settled"], s
+    root = 0x53000000
+    m.blocks[root] = bytes(0x100)
+    m.put(hs.GAME_STATE + 52, ">I", root)
+    m.put(root, ">I", 0x821E05A4)
+    m.put(root + 12, ">I", root + 0x40)
+    m.put(root + 0x40, ">I", 0x821E9EF4)
+    assert tree(sn.mem) == ["53000000 root", "  53000040 boot sequencer"], tree(sn.mem)
+    print("scene: ok (title, menu, loading, stage running, frozen, expr, room-settled, tree)")
+    return 0

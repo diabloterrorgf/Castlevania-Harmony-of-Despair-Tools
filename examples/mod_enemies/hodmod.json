@@ -1,0 +1,46 @@
+{
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "example-mod-enemies",
+ "uuid": "7c1e4f2a-9b3d-4e5f-8a6b-2c4d6e8f0a1b",
+ "version": 1,
+ "title": "Example: a mod's own enemy (Mist Bat)",
+ "summary": "Example for mod makers: one new enemy, the Mist Bat, that the Level Editor lists under the mod's enemies and levels can place. It is a clone of the Bat made on your PC from your own DLC, with its own name, stats and Compendium picture, and a small Lua script beside the Bat's own code. Not a finished mod.",
+ "author": "HoD Map Editor",
+ "online": "safe",
+ "needs": ["packages", "behaviour"],
+ "touches": [],
+ "groups": [],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "packages": [
+  {"id": "kit", "title": "Example mod enemies", "built_package": 10, "max_package": 63,
+   "uuid": "c673eda4-58ab-5f84-8863-af6f5a558f08", "make": {}}
+ ],
+ "enemy_kit": {
+  "package": "kit",
+  "recipes": [
+   {"kind": "module-clone", "params": {
+    "template": "DLL_FCbat", "name": "DLL_ExBat", "slot": "0x87400000", "what": "Mist Bat", "art": "template",
+    "strings": {"sprite": "data/enemy/{name}/p_FCbat.opd", "common_sprite": "data/enemy/{name}/p_ExBatc.opd",
+                "module_name": "{name}"}}}
+  ],
+  "enemies": {
+   "DLL_ExBat": {"title": "Mist Bat", "desc": "A bat that lives in the castle's\nlower mists.", "boss": false,
+                 "template": "DLL_FCbat", "slot": "0x87400000", "voice": null,
+                 "stats": {"hp": 24, "attack": 6, "defense": 0, "points": 12}, "kit_shots": []}
+  },
+  "shots": {},
+  "items": [],
+  "templates": [4],
+  "files": {"DLL_ExBat/portrait.png": "files/kit/portrait.png"}
+ },
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+  "enemies": [{"id": "mistbat", "slot": "auto", "module": "DLL_ExBat", "think": "beside", "base": "bat"}]
+ }
+}

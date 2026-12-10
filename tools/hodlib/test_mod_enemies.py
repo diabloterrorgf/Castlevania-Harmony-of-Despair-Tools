@@ -586,10 +586,18 @@ def slots():
         enemylib.used_slots = lambda market=None: set()
         picks = {enemylib.free_slot() for _ in range(400)}
         check(picks and not picks & set(moduleclone.RESERVED_SLOTS), "free_slot never picks a reserved CotM slot")
-        allslots = set(range(enemyclone.SLOT_FIRST, enemyclone.SLOT_LAST + 1, enemyclone.SLOT_SIZE))
+        check(picks <= set(enemyclone.SLOTS[:32]), "free_slot picks slots 0-31 while one is free")
+        allslots = set(enemyclone.SLOTS)
+        check(len(allslots) == 64 and enemyclone.SLOTS[:32] == tuple(0x86000000 + i * 0x100000 for i in range(32)) and
+              enemyclone.SLOTS[32:] == tuple(0x89F00000 + i * 0x100000 for i in range(32)),
+              "64 slots: 0-31 where they always were, 32-63 at 0x89F00000-0x8BE00000")
+        low = set(enemyclone.SLOTS[:32])
+        enemylib.used_slots = lambda market=None: low - set(moduleclone.RESERVED_SLOTS)
+        picks = {enemylib.free_slot() for _ in range(200)}
+        check(picks and picks <= set(enemyclone.SLOTS[32:]), "slots 0-31 full: free_slot picks among 32-63")
         enemylib.used_slots = lambda market=None: allslots - set(moduleclone.RESERVED_SLOTS)
         raises(lambda: enemylib.free_slot(), enemylib.EnemyLibError, "with only reserved slots left, none is free",
-               "in use")
+               "in use (64)")
     finally:
         enemylib.used_slots = real
 

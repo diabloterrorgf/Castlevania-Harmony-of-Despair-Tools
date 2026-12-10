@@ -120,6 +120,8 @@
         <span class="cnt" id="cnt-enemies"></span>
         <label class="tog" title="Lock"><input type="checkbox" class="lock" data-lock="enemies"><svg class="ic"><use href="#i-lock"/></svg></label>
         <label class="tog" title="Show"><input type="checkbox" id="show-enemies" checked><svg class="ic"><use href="#i-eye"/></svg></label></li>
+      <li data-layer="enemies" class="sub" title="Boss AI areas: for Menace, Gergoth, Brauner and Dracula (stock ones and Enemy Maker copies), the spots and areas their AI decides with (ledge, floor, walk clamp, aim points, attack window, intro area...), where the HoD proxy puts them in the room the boss is placed in; drawn as the Hitbox overlay's AI view shows them in game"><span class="nm">Boss AI areas</span>
+        <label class="tog" title="Show the bosses' AI areas"><input type="checkbox" id="show-bossai" checked><svg class="ic"><use href="#i-eye"/></svg></label></li>
       <li data-layer="gimmicks"><svg class="ic" style="color:var(--l-gimmick)"><use href="#i-gimmick"/></svg><span class="nm">Gimmicks</span>
         <span class="cnt" id="cnt-gimmicks"></span>
         <label class="tog" title="Lock"><input type="checkbox" class="lock" data-lock="gimmicks"><svg class="ic"><use href="#i-lock"/></svg></label>
@@ -382,6 +384,8 @@
       </div>
       <div id="p-room" class="muted small"></div>
       <div id="p-bossrules" class="fields hidden" title="Boss rules (need Enhanced Level Editor Features): the stage-start camera visits every enemy with a Target tag, in list order; the stage clears only once every enemy marked Must be beaten is beaten, in any order. A tag without Must be beaten is a decoy.">
+        <label class="fl" title="The stage's boss, whatever enemy it is (Enhanced Level Editor Features): a Target tag at the stage start, it must be beaten to clear the stage, it gets the boss HP and attack scaling (only Dullahan, the base-game bosses and copies of them: other enemies keep normal HP), and the stage's boss music starts when a player reaches its room and fades when every stage boss is beaten. An enemy with boss music of its own keeps its own">Stage boss</label><label class="chk"><input type="checkbox" id="br-boss"> tag, must be beaten, boss music</label>
+        <p id="br-boss-note" class="muted small hidden" style="grid-column:1/-1;margin:0"></p>
         <label class="fl">Target tag</label><label class="chk"><input type="checkbox" id="br-tag"> shown at the stage start</label>
         <label class="fl">Must be beaten</label><label class="chk"><input type="checkbox" id="br-need"> to clear the stage</label>
         <label class="fl" title="Enemy switch groups (Enhanced Level Editor Features): an enemySwitch whose Waits for is group N fires once every enemy in group N is beaten, in any order; link a door or a switched mirror under that switch. One or more numbers, 1-255, e.g. 1, 3">Opens switch groups</label><input type="text" id="br-gates" placeholder="e.g. 1" title="Group numbers 1-255, separated by commas">
@@ -800,5 +804,6 @@
 
 <script src="/static/shapes.js"></script>
 <script src="/static/editor.js"></script>
+<script src="/static/bossareas.js"></script>
 </body>
 </html>

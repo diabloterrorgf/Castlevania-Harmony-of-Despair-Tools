@@ -2,7 +2,7 @@
 
 Status (2026-12-05): the sound-heap game mod ("Bigger sound and object memory", 32-192 MiB) and the Mod Loader's sound
 memory estimate are done and shipped. Tested in game on both v0.6.0 builds (source build and the release-tagged one),
-mod version 4 in `SOUND_HEAP_TESTED`. Not tried: online voices, a track over 32 MiB, boss fights at 160/192 MiB (section 5).
+mod version 4 in `SOUND_HEAP_TESTED`. Not tried in the game: `C-soundmem-not-tried` in `docs/research/TEST_STATUS_INDEX.md` (section 5).
 History: SOUND_MEMORY_HISTORY.md (state of 2026-11-22/29, pending items).
 
 Handover for the "Music memory limit .hodmod" session (2026-11-22). Everything below points at files in this repo.
@@ -76,9 +76,9 @@ Other sessions share most of these files (music packs, DLC names, collision): ed
 
 ## 5. Open items and the user's decisions
 
-- Not tried in the game: online play (several players' voices), stage + boss music together, a track needing more
-  than 32 MiB, boss fights at 160/192 MiB, v0.5.1. Whether players can pick `BGM_007` as stage music (if so, the
-  music reference could be 6.6 MB).
+- Open: checks `C-soundmem-not-tried` in `docs/research/TEST_STATUS_INDEX.md` (online voices, stage + boss music
+  together, a track over 32 MiB, boss fights at 160/192 MiB, v0.5.1); ideas in `docs/start_here/TASKS.md` ## soundmem
+  (`T-soundmem-bgm007-stage-music`). To-do migration 2026-12-06.
 - Decisions: one mod with sizes up to the tested limit (user: "more/larger options to the theoretical max"); a ⚙ gear
   for game mod settings; Dojutsu no longer supported, tests on Wrexxial; estimate covers DLC levels, DLC characters,
   music packs and chapters; 48 kHz PCM preset belongs to the music tools (music pack session).
@@ -86,10 +86,8 @@ Other sessions share most of these files (music packs, DLC names, collision): ed
 ## 6. Standing rules
 
 - No exe or runtime rebuilds; game mods only patch memory through the Mod Loader's guarded writes.
-- Ask the user before committing (except windows the user opens for it). Commit through a private index:
-  `GIT_INDEX_FILE=<temp>`, `git read-tree HEAD`, stage only your files or sections, check `git diff --cached --stat`
-  (and with `--ignore-cr-at-eol`), plain `git commit`, unset it, then `git restore --staged -- <those paths>`. Never
-  stage into or reset the shared index; never push, tag or amend.
+- Ask the user before committing (except windows the user opens for it). Commits:
+  `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4); never push, tag or amend.
 - Reviews: three reviewers (medium, high, max effort, ~5 min) per major change; a round with only minor findings is
   clean; two clean rounds in a row ends the loop.
 - `CHANGELOG.md` is CRLF, everything else LF: patch scripts keep each file's endings; new files LF.

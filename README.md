@@ -46,6 +46,9 @@ How the tools find the game, and what Wrexxial's builds do to DLC packages:
 * **Online**: lobbies only note a level's extra package names ("DLC you don't have"). There is no set-code or
   online restriction for mods. Both players need the HoD proxy for levels with clones.
 * **Behaviour mods**: Lua and WebAssembly mods that change how enemies act. See `docs/HODMOD_REFERENCE_FOR_AI.md`.
+* **Game-sense actions** (`hodsense.py act`, not yet tried in the game): open chests, use and pick healing items,
+  list the attacks, spells and Dual Crush usable now, cast them, and strike where an enemy will be. See
+  `docs/HODSENSE_FOR_MOD_CREATORS.md`.
 
 ## Mods that come with the Mod Loader
 
@@ -54,9 +57,7 @@ from the Mod Loader (**▶ Start the game**) so they take effect. Most need the 
 
 | Mod | What it does |
 | --- | --- |
-| **Enhanced Level Editor Features** | What the editor's extras need: half and quarter collision blocks, warp mirror tags, and the Jump Boots and Speed Boots pickups (jump height or speed ×2 for 10 s). Turn it on for levels that use them. |
-| **Music zones** | A level made with the editor can switch its music when a player walks into a zone. |
-| **Custom time limit** | A level can set its own stage time limit, from 3 to 99 minutes, instead of 30:00. |
+| **Enhanced Level Editor Features** | What the editor's extras need: half and quarter collision blocks, warp mirror tags, the Jump Boots and Speed Boots pickups (jump height or speed ×2 for 10 s), a level's own stage time limit (3 to 99 minutes instead of 30:00) and music zones (a level can switch its music when a player walks into a zone). Turn it on for levels that use any of them. |
 | **Survival arena** | Survival plays a Survival arena made with the editor instead of the game's own stage. |
 | **Bigger sound and object memory** | Raises the sound memory (32 to 192 MiB, for longer music) and the object memory (32, 48 or 64 MiB, for busier stages). Experimental above 32 MiB of sound. |
 | **Hitbox overlay** | Draws attack boxes, hurtboxes and collision over the stage. F8 all, F5 hitboxes, F9 hurtboxes, F1 collision. For testing. |

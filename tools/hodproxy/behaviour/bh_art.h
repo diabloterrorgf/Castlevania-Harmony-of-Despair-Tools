@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 
 #include "../gamecore.h"
 
@@ -205,6 +206,68 @@ static void art_keep(Art& a, void* ctx, uint8_t* b, uint32_t body, float /*dt*/,
 // instance's too, and depth as given (NaN: the instance's own); palette_row (-1: row 0) is the instance's palette row
 // byte +0x55 (the compiled Nathan's layer_sprite). The game's draw skips a frame past the resource's count (823D1660).
 // Returns the draw's packet (its 4 vertices at +424), or 0
+// Draws at one depth in one render list keep their call order (T-api-draw-tiebreak, docs/research/DRAW_TIEBREAK_RE.md):
+// the game sorts each list by the float depth at packet +0x19C alone (MSVC introsort: stable only up to 32 entries), so
+// the Nth draw of one (list, depth) within a burst is raised by N float steps. A burst ends when the same pair has not
+// been drawn for kTieGapUs (a frame is 16 ms apart; one pass's draws follow within a few ms).
+static const uint64_t kTieGapUs = 8000;   // (the fine clock: GetTickCount64 steps by ~15.6 ms, which would cut a burst in two)
+static const int kTieSlots = 64;
+struct TieSlot {
+  uint32_t list, bits, count;
+  uint64_t last;
+};
+#ifndef HOD_TIE_NOW_US
+static uint64_t tie_now_us() {
+  static LARGE_INTEGER f = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return q; }();
+  LARGE_INTEGER c;
+  QueryPerformanceCounter(&c);
+  return (uint64_t)((double)c.QuadPart * 1e6 / (double)f.QuadPart);
+}
+#define HOD_TIE_NOW_US() tie_now_us()
+#endif
+static TieSlot g_tie[kTieSlots];
+static SRWLOCK g_tie_lock = SRWLOCK_INIT;
+// depth raised by k representable steps (positive: toward larger values, through zero)
+static float depth_steps(float d, uint32_t k) {
+  if (!k || !std::isfinite(d)) return d;
+  uint32_t u;
+  memcpy(&u, &d, 4);
+  if (u >> 31) {                         // negative: fewer magnitude steps, then past zero
+    uint32_t mag = u & 0x7FFFFFFFu;
+    if (k <= mag) u = 0x80000000u | (mag - k);
+    else u = k - mag;                    // (just above +0)
+  } else {
+    u += k;
+    if (u >= 0x7F800000u) u = 0x7F7FFFFFu;   // (never into infinity)
+  }
+  float r;
+  memcpy(&r, &u, 4);
+  return r;
+}
+// the depth of the next draw at (list, d): d itself for the first of a burst, then one more step each
+static float draw_tiebreak(uint32_t list, float d) {
+  if (!std::isfinite(d)) return d;
+  uint32_t bits;
+  memcpy(&bits, &d, 4);
+  AcquireSRWLockExclusive(&g_tie_lock);
+  uint64_t now = HOD_TIE_NOW_US();   // (read under the lock: another thread's later reading never comes before an earlier slot time)
+  TieSlot* s = nullptr;
+  TieSlot* free_slot = nullptr;
+  for (TieSlot& t : g_tie) {
+    if (t.count && now - t.last >= kTieGapUs) t.count = 0;
+    if (t.count && t.list == list && t.bits == bits) s = &t;
+    else if (!t.count && !free_slot) free_slot = &t;
+  }
+  uint32_t k = 0;
+  if (s) {
+    k = s->count++;
+    s->last = now;
+  } else if (free_slot) {
+    *free_slot = {list, bits, 1, now};
+  }   // (all slots busy: this draw goes without a step)
+  ReleaseSRWLockExclusive(&g_tie_lock);
+  return depth_steps(d, k);
+}
 static const uint32_t kListAbsolute = 0x100;
 static uint32_t copy_draw(void* ctx, uint8_t* b, uint32_t scr, uint32_t body, uint32_t res, uint32_t frame, float x,
                           float y, float sx, float sy, float opacity, bool additive, float rotation = 0, bool flip = false,
@@ -240,6 +303,7 @@ static uint32_t copy_draw(void* ctx, uint8_t* b, uint32_t scr, uint32_t body, ui
     if (std::isfinite(depth) && depth > rdf(b, spr + 0x60)) wrf(b, spr + 0x60, depth);   // (the draw's depth, f32)
     if (list != 0xFF && rd(b, spr + 0x78) < list) wr(b, spr + 0x78, list);   // (its render list, familiars.h's rule)
   }
+  wrf(b, spr + 0x60, draw_tiebreak(rd(b, spr + 0x78), rdf(b, spr + 0x60)));   // (the game's sort ties at equal depth)
   // (823D2648 copies r8 to each vertex, RRGGBBAA: the blend shader takes its opacity from the low byte; r7 2 = mirrored)
   uint32_t alpha = (uint32_t)std::lround(255 * std::clamp(opacity, 0.0f, 1.0f));
   uint64_t args[7] = {spr, frame, (uint32_t)(int32_t)rx, (uint32_t)(int32_t)ry, flip ? 2u : 0u, (rgb & 0xFFFFFF) << 8 | alpha, 0},

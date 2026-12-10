@@ -42,8 +42,8 @@ first.
 The user (2026-11-25): mods bring their own behaviour without a rebuild, as markup, not native code; "Let's support
 both LUA and WebAssembly"; "Nothing that is specific to that attack, character or spell should be hard-wired in our
 engine." Icon sheets: "make sure the new LUA/WebAssembly version can and does it."
-- **Spec:** `docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`, the v0.2 body then amendments v0.3-v0.23 (later
-  override earlier). All settled; v0.23's section and STATUS are at the end. `V021_HANDOVER.md` there maps each of
+- **Spec:** `docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md`, the v0.2 body then amendments v0.3-v0.52 (later
+  override earlier). All settled; the newest amendment and its "Next" section are at the end. `V021_HANDOVER.md` there maps each of
   Dana's and Charlotte's mods onto the API (§5) and the order of work (§7).
 - **Evidence** (same folder): the three `INVENTORY_*.md`, `FIELD_CATALOGUE.md`, `RESEARCH_WASM_RUNTIME.md`,
   `BEHAVIOUR_API_DRAFT.md`, `NATIVE_MODS_PLAN.md`; Charlotte drafts in `CHARLOTTE_MODS_LUA_DRAFT.md` (update its §1 to
@@ -52,9 +52,9 @@ engine." Icon sheets: "make sure the new LUA/WebAssembly version can and does it
   `behaviour` block (scripts, data, checks, state rules, motions, icons, claims), its parser and checks in
   `tools/hodlib/hodmod.py`, the loader's start-build parts (rows, the icon and frame merge of v0.21 G into the
   loader-owned `hod-icons` package, `behaviour/icons.json`), build-time checks, `hodmod test`, the author docs.
-- **Open:** the measurements once listed here (budgets with large scripts and 6 players, engine-wide caps, stack
-  headroom, the hazard kill-byte lock, enemy AI online, call overlap) are carried in
-  `docs/research/proxy_notes/KNOWN_BUGS.md` "Not re-checked" (2026-12-06). The old step plan is in the history file.
+- Open: `docs/start_here/TASKS.md` ## api and ## dana; checks: `C-api-*` in `docs/research/TEST_STATUS_INDEX.md`
+  (the old plan's measurements are `C-api-script-budgets`); bugs: `B-api-*` in `docs/research/proxy_notes/KNOWN_BUGS.md`.
+  The old step plan is in the history file.
 
 ## Notes and side files
 - CVHDmods working notes, copied from the side-notes folder: `docs/research/cvhdmods_notes/`. That covers:

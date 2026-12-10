@@ -2,7 +2,7 @@
 
 **Status (HEAD 388752f9, 2026-12-06):** DLC names/codes (DLC-0..10), the launch check and the page layout are done and in game-tested releases (0.4.0-ALPHA on); the loader's later work (Instances, Steam Online, behaviour mods, ROM-art sources, Art & Sounds page) is logged in CHANGELOG.md.
 Per-feature detail and owed game checks: the history file (sections 8-10); each check's result is a row in game-test-results.md.
-Steam Online: one-PC game test PASS 2026-12-05 (`work/steam_sandbox/README.md`); the two-PC test is still owed.
+Steam Online: one-PC game test PASS 2026-12-05 (`work/steam_sandbox/README.md`); the two-PC test is `C-online-steam-two-pc`. Open: `docs/start_here/TASKS.md` ## loader; checks: `C-loader-*`; bugs: `B-loader-*`.
 
 History: MODLOADER_DLC_HISTORY.md (old status blocks, current-state 2026-11-22, sections 8-10).
 
@@ -75,7 +75,10 @@ Parts of shared files:
 
 ## 5. Open items / suggestions
 
-- Content folder box (Settings dialog, `tools/modloader/static/index.html`, `#su-root` placeholder "content folder
+- Open: `docs/start_here/TASKS.md` ## loader; checks: `C-loader-*` in `docs/research/TEST_STATUS_INDEX.md`; bugs:
+  `B-loader-*` in `docs/research/proxy_notes/KNOWN_BUGS.md` (to-do migration 2026-12-06). The items below are done
+  or decided; they stay for their explanations.
+- Content folder box (done 2026-11-30; kept for the ID explanation) (Settings dialog, `tools/modloader/static/index.html`, `#su-root` placeholder "content folder
   (holds 0000000000000000\58410A7A)"): the user asked what `0000000000000000` is. It is the Xbox 360 content layout's
   "all profiles" owner ID (16 zeros = no profile XUID): DLC and other shared content live under
   `0000000000000000\58410A7A\00000002` (58410A7A = the game's title ID, 00000002 = marketplace content), while
@@ -93,10 +96,8 @@ Parts of shared files:
 - The loader never writes a game file in place (user rule 2026-12-01): `hodmods.restore_files` replaced `sync_files`/`plain_of`/`disk_stack`; changed files are served through proxy redirects. The Steam room protocol (names only, never why) is in `MODLOADER_DLC_HISTORY.md` section 8.1.
 
 - No exe/runtime rebuilds or patches (proxy DLLs only by the Enemy Maker session).
-- Ask the user before committing. Commit through a PRIVATE index (`GIT_INDEX_FILE=<temp>`, `git read-tree HEAD`,
-  stage only your files/hunks, `git apply --cached` for mixed files, plain `git commit`), then
-  `git restore --staged -- <committed paths>` so the shared index can't revert it. Check `--stat` equals
-  `--stat --ignore-cr-at-eol`. Never push, amend or reset the shared index.
+- Ask the user before committing. Commits: `tools/safe_commit.py`
+  (`docs/research/TODO_TRACKING.md` §4). Never push or amend.
 - Reviews: 3 reviewers (medium/high/max, ~5 min each) per major change until two clean rounds in a row; only
   MAJOR/CRITICAL count, minor-only rounds are clean.
 - CHANGELOG.md is CRLF; everything else LF. New changes go under "## Unreleased" (released version: 0.4.0-ALPHA).

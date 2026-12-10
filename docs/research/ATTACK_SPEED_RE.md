@@ -111,7 +111,8 @@ the sprite object at entity+44; **weapon object** = the exe object of an equippe
 The engine keeps one effective k per entity (the modifier chain, `scale` only; `add` is refused for this stat). k
 applies while the player is **attacking**: ctrl+608 ≠ 6 or ctrl+597 set (entry 244 / 250) or the state is one of
 the template's attack states (23-25, 22, 53, script attack states flagged `attack = true`). Never in hurt/death
-states (26-32) or menus. Native pieces, all in the proxy (exe hooks, so base characters, DLC characters and hosts are
+states (26-32) or menus. (As built: ctrl+608 0-5, ctrl+597, or the template's action state 53 (`charhost::action_state`,
+B-proxy-attack-speed-state53, 2026-12-08); 22-25 are not listed, 24 being a crouch state.) Native pieces, all in the proxy (exe hooks, so base characters, DLC characters and hosts are
 covered by the same three):
 
 1. **Body (A1):** override **`82449C30`**: call the original, then if k ≠ 1 and the player is attacking and the

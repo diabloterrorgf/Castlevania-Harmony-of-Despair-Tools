@@ -337,6 +337,38 @@ def seat_bits(s, seats, chars_of):
         s.bits[key] = bits
 
 
+# ------------------------------------------------------------------ official items (behaviour.items, spec v0.41)
+OFFICIAL_KEYS = {"official", "kind", "name"}
+# (each kind's base-game indexes are 0 to this - 1; from here to KINDS[kind].official - 1 an official DLC adds them,
+# so they exist only when that DLC is installed; read from the official packages' table headers)
+BASE_COUNT = {"weapon": 135, "armor": 231, "subweapon": 12, "soul": 53, "darkmagic": 5, "spell": 23, "glyph": 5,
+              "spirit": 3, "beast": 5, "martial": 11, "consumable": 62, "special": 9}
+
+
+def is_official(v):
+    """A behaviour.items entry that names one of the game's own items: {"official": index, "kind": name}."""
+    return isinstance(v, dict) and "official" in v and "item" not in v
+
+
+def official_info(ref, what):
+    """{"kind", "type", "index", "id", "cast", "uuid": None} of an official entry. Its number never moves, so it has no
+    identity and no part in the registry or the save remap. Raises ItemError."""
+    if not set(ref) <= OFFICIAL_KEYS:
+        raise ItemError("%s: an official item takes only \"official\", \"kind\" and \"name\"" % what)
+    kind, i = ref.get("kind"), ref.get("official")
+    if kind in ("money", "hearts"):
+        raise ItemError("%s: money and hearts (kinds 1 and 2) are not inventory items" % what)
+    if not isinstance(kind, str) or kind not in KINDS:
+        raise ItemError("%s: \"kind\" is one of %s" % (what, ", ".join(KINDS)))
+    k = KINDS[kind]
+    if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < k.official:
+        raise ItemError("%s: \"official\" is a base-game or official DLC %s index 0-%d (higher numbers are mods' "
+                        "items: name those with \"item\")" % (what, kind, k.official - 1))
+    if "name" in ref and not (isinstance(ref["name"], str) and len(ref["name"]) <= 80):
+        raise ItemError("%s: \"name\" is text of up to 80 characters" % what)
+    return {"kind": kind, "type": k.type, "index": i, "id": k.base + i, "cast": k.cast, "uuid": None}
+
+
 # ------------------------------------------------------------------ references
 def is_ref(v):
     return isinstance(v, dict) and "item" in v and set(v) <= REF_KEYS
@@ -1080,6 +1112,9 @@ def behaviour_data(s, mod_id, mapping, items, what="behaviour.items"):
     block's {local name: reference}. Raises ItemError."""
     out = {}
     for name, ref in (mapping or {}).items():
+        if is_official(ref):
+            out[name] = official_info(ref, "%s.%s" % (what, name))
+            continue
         key, kind = ref_kinds(ref, mod_id, items, "%s.%s" % (what, name))[0]
         u = s.uuid_of(key)
         if u not in s.at:

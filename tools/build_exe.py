@@ -28,9 +28,16 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 
 # Modules the program reaches by name (each command's script), beyond what Nuitka follows by itself.
+# Game-sense (tools/hodsense, command "hodsense"): plain top-level modules that import each other by name. They are found
+# through PYTHONPATH below; their data folder ships as files (DATA) and vgamepad (the pad daemon's ViGEm client) with its
+# ViGEmClient.dll. hodsense.local.json (this PC's settings), shots/, runs/ and the item-name cache never ship.
+HODSENSE_MODULES = ["hodsense", "ctrlmem", "winshot", "paddaemon", "hs_act", "hs_hits", "hs_menu", "hs_multi", "hs_nav", "hs_run",
+                    "hs_save", "hs_scene", "hs_setup", "hs_sound", "hs_status", "hs_stage", "hs_play", "hs_audio", "hs_ride", "hs_shots", "hs_pixels"]
+HODSENSE_LOCAL = ("hodsense.local.json", "item_names.json", "selftest_overlay.png", ".last_menu_press")   # (+ shots/, runs/)
 MODULES = ["start", "play_chapter", "extract_library", "extract_portraits", "extract_sprites", "extract_gimmick_sprites",
            "use_game", "import_music", "dev_unlock_lib", "dump_guest",
-           "ds_sprite_info", "make_hodmods"]   # (the last two: the Mod Loader's Character from a ROM, charhost/romchar.py)
+           "ds_sprite_info", "make_hodmods"] + HODSENSE_MODULES   # (ds_sprite_info, make_hodmods: the Mod Loader's Character
+#                                                                   from a ROM, charhost/romchar.py)
 PACKAGES = ["hodlib", "editor", "modloader", "charhost"]   # (charhost: character host templates and the host build,
 #            imported by playerhost by name; its templates/ ship as files, below)
 # Dana's ported mods' compiled module code (tools/nathanmodule, tools/cotmmodule: proxyrelease.DANA_PACKAGES) is never
@@ -48,14 +55,18 @@ DATA = [("editor/static", "editor/static"), ("modloader/static", "modloader/stat
         ("charhost/moves", "charhost/moves"),   # (Build a character's scripted move library, charhost/movelib.py; its
         #                                        offline/ test bench is left out below)
         ("hodlib/rom_enemies", "hodlib/rom_enemies"),   # (the Enemy Maker's "From a ROM..." enemy tables, enemymaker.py)
+        ("hodsense/data", "hodsense/data"),   # (Game-sense's learned menus and reach: tracked files only, NO_DATA)
         ("enemyhost", "enemyhost")]   # (the enemy module template catalogue, read by hodlib/behaviourmod.py: spec v0.30)
 DATA_FILES = [("hodlib/game_sound_ids.txt", "hodlib/game_sound_ids.txt"),   # (single data files: gamesounds.IDS_FILE,
               ("hodlib/charviewer_states.json", "hodlib/charviewer_states.json"),   # charviewer.STATES_FILE,
               ("charhost/romchar_roles.json", "charhost/romchar_roles.json"),   # romchar.ROLES_FILE,
               ("hodlib/hod_names.json", "hodlib/hod_names.json"),   # luanames.NAMES_FILE (the hod.* typo check),
-              ("hodlib/fsb5/vorbis_headers.bin", "hodlib/fsb5/vorbis_headers.bin")]   # fsb5vorbis.TABLE_FILE: a
+              ("hodlib/fsb5/vorbis_headers.bin", "hodlib/fsb5/vorbis_headers.bin"),
+              ("hodsense/README.md", "hodsense/README.md"), ("hodsense/KITS.md", "hodsense/KITS.md")]   # fsb5vorbis.TABLE_FILE: a
 #   .bin, which Nuitka's --include-data-dir leaves out by itself, so it is named here)
-NO_DATA = ["editor/static/tests/*", "hodlib/rom_art/*.png", "charhost/moves/offline/*"]   # (data files of DATA folders that don't ship)
+NO_DATA = ["editor/static/tests/*", "hodlib/rom_art/*.png", "charhost/moves/offline/*"] + [
+    "hodsense/data/" + f for f in ("item_names.json", "selftest_overlay.png", ".last_menu_press")] + [
+    "hodsense/data/shots/*"]   # (this PC's own files in a DATA folder; data files of DATA folders that don't ship)
 STAMP = "built_from.json"   # (next to hodtools.exe: the version and sources it was built from, checked by make_package.py)
 
 
@@ -71,8 +82,13 @@ def sources_hash():
         for d, dirs, fs in os.walk(r):
             dirs[:] = [x for x in dirs if x not in ("__pycache__", "tests", "test", "loader_data")]
             if r == TOOLS and d == TOOLS:
-                dirs[:] = [x for x in dirs if x in PACKAGES]
+                dirs[:] = [x for x in dirs if x in PACKAGES or x == "hodsense"]
+            if r == TOOLS and os.path.basename(d) == "hodsense":
+                dirs[:] = [x for x in dirs if x not in ("shots", "runs")]
             for f in fs:
+                if os.path.basename(d) == "hodsense" or d.endswith(os.path.join("hodsense", "data")):
+                    if f in HODSENSE_LOCAL:
+                        continue
                 if r != TOOLS or f.endswith(".py") or d != TOOLS:
                     files.add(os.path.join(d, f))
     for p in sorted(files):
@@ -231,6 +247,11 @@ def build_wamr_tools(wamrc=None):
 REPORT = "compilation-report.xml"   # (Nuitka's report of the build: its module list goes into STAMP)
 
 
+def vgamepad_version():
+    from importlib import metadata
+    return metadata.version("vgamepad")
+
+
 def compiled_modules(report):
     """The names of the Python modules Nuitka put into the program, from its --report XML."""
     import xml.etree.ElementTree as ET
@@ -276,6 +297,13 @@ def main():
     # capstone (and its capstone.dll in capstone/lib): enemies made from scratch check their compiled code with it
     # (hodlib/scratch/ppcasm.check_subset imports it inside a function, which Nuitka does not follow by itself)
     cmd.append("--include-package=capstone")
+    import vgamepad   # (Game-sense's pad daemon: the ViGEm client and its x64 library, which Nuitka leaves behind)
+    vg_dir = os.path.dirname(vgamepad.__file__)
+    # (never the ViGEmBus driver installers in vgamepad/win/vigem/install: players install the driver themselves)
+    cmd += ["--include-package=vgamepad", "--noinclude-data-files=vgamepad/win/vigem/install/*", "--include-data-files=%s=vgamepad/win/vigem/client/x64/ViGEmClient.dll" %
+            os.path.join(vg_dir, "win", "vigem", "client", "x64", "ViGEmClient.dll"),
+            "--include-data-files=%s=hodsense/vgamepad-LICENSE.txt" % os.path.join(
+                os.path.dirname(vg_dir), "vgamepad-%s.dist-info" % vgamepad_version(), "licenses", "LICENSE")]
     import capstone   # (its native library, which Nuitka leaves behind: put where capstone looks, capstone/lib)
     cmd.append("--include-data-files=%s=capstone/lib/capstone.dll" % os.path.join(os.path.dirname(capstone.__file__), "lib", "capstone.dll"))
     for m in MODULES:
@@ -292,7 +320,9 @@ def main():
     code_hash = resrecipes.source_code_hash()[0]   # (the converters' cache key: the compiled program has no .py)
     t0 = time.time()
     # (no "yes" to download prompts: stdin is closed, so a download Nuitka would want stops the build instead)
-    r = subprocess.call(cmd, cwd=TOOLS, stdin=subprocess.DEVNULL)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        [os.path.join(TOOLS, "hodsense")] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
+    r = subprocess.call(cmd, cwd=TOOLS, stdin=subprocess.DEVNULL, env=env)   # (PYTHONPATH: Game-sense's modules)
     if r:
         raise SystemExit("Nuitka failed (exit %d)" % r)
     stamp["modules"] = compiled_modules(os.path.join(build, REPORT))
@@ -302,6 +332,9 @@ def main():
         raise SystemExit("the program has Dana's ported module code compiled in (%s): it must be left out (LEFT_OUT)"
                          % ", ".join(bad))
     dist = os.path.join(build, "hodtools.dist")
+    drivers = [os.path.join(d, f) for d, _, fs in os.walk(dist) for f in fs if f.lower().endswith(".msi")]
+    if drivers:   # (the package never carries or runs the ViGEmBus driver installer: user, 2026-12-06)
+        raise SystemExit("the program carries a driver installer: %s" % ", ".join(drivers))
     out = os.path.join(a.out, "tools")
     if os.path.isdir(out):
         shutil.rmtree(out)

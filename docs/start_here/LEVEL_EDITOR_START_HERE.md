@@ -2,7 +2,7 @@
 
 **Status (HEAD 388752f9, 2026-12-06):** the editor, Extended collision, Hard-mode strength, survival layer, music zones, boss rules and ROM tiles are built and offline-tested; game-test rows are in `enemy_maker_scripts/game-test-results.md`.
 Last release: 0.8.1-SUPERALPHA (2026-12-06); work since is under `## Unreleased` in CHANGELOG.md (Behaviour API only, nothing editor-side).
-Open: two-player online for Extended collision, the survival-layer game check. Music zones (version 3, whole-body trigger) game-checked 2026-12-05; see `MUSIC_SWITCH.md`.
+Open: `docs/start_here/TASKS.md` ## editor; checks: `C-editor-*` in `docs/research/TEST_STATUS_INDEX.md`; bugs and limits: `B-editor-*`. Two-player online for Extended collision and the survival layer passed 2026-12-05 (game-test-results.md). Music zones (version 3, whole-body trigger) game-checked 2026-12-05; see `MUSIC_SWITCH.md`.
 ROM tiles (shipped in 0.8.0): tilesets and a far background from the player's own DoS/AoS ROMs, recipe-only in levels, packs and chapters; see `docs/research/ROM_TILES.md`.
 
 History: LEVEL_EDITOR_HISTORY.md (old status, dated notes, per-commit narratives).
@@ -42,6 +42,10 @@ Files this work owns (others edit some of them too: stage only your sections whe
   the cell read and the four probes (Wrexxial v0.6.0 only) after a boot self-check against the game's functions.
 - **Enemy strength**: six big-endian floats after the player starts in `_set.dat` / `_set_hard.dat` (HP, attack,
   defence of enemies, then bosses), multiplied in `sub_82240538`; Hard default = Chapter 1's 4/4/1/2.75/4/2.
+- **Official-AI Dracula preset** (clone of `DLL_FcDracula`, "OA Dracula", C-em-2) wanders far from the player
+  (user, 2026-12-06). A level that uses it must keep him in a small room. That is a room layout matter, not an AI
+  fail. The level check now warns when his copy's room is wider than 640 px
+  (`DRACULA_ROOM_MAX`, suite `tests/draculaarea.js`).
 - **Formats**: `version.py` notes for level formats 1-8 and share pack versions 1-6; `chapterpack.FORMATS`.
 
 ## 4. Build, test, run
@@ -68,12 +72,12 @@ Files this work owns (others edit some of them too: stage only your sections whe
 ## 5. Open items and the user's decisions
 
 - Extended collision: done. User: "Tests are fine, stop re-doing the collision test" — the setup build
-  (`wrexxial-v0.6.0`) stays marked untested; don't retest. Not tried: two players online.
-- Known limits (accepted): Play's own copy (HoDEditor_31) isn't checked at Mod Loader Start;
-  a floating top quarter reads solid underneath to cell-read callers.
+  (`wrexxial-v0.6.0`) stays marked untested; don't retest. ~~Not tried: two players online~~ (230 PASS online 2026-12-05).
+- Limits: `B-editor-*` in `docs/research/proxy_notes/KNOWN_BUGS.md` (Play's copy is checked at Mod Loader Start
+  since 2026-12-08, a note only; `B-editor-floating-quarter` fixed 2026-12-08: the space under it reads empty).
 - Hard strength: done (×4 confirmed in game). The game's own Hard swaps only 3 enemy kinds in a few places; the user
   chose per-enemy swaps (On Hard row) over an automatic swap.
-- Ideas not started: none pending from the user for this area.
+- Tasks and ideas: `docs/start_here/TASKS.md` ## editor.
 
 ## 6. Standing rules
 
@@ -81,9 +85,7 @@ Files this work owns (others edit some of them too: stage only your sections whe
 - Ask the user before committing (night windows may allow commits: follow the main session's rules then).
 - Reviews: three reviewers (medium/high/max) per major change, until two rounds in a row have no major (minor-only
   rounds are clean); reviewers get ~5 minutes.
-- Commits in the shared checkout: a PRIVATE index (`GIT_INDEX_FILE`, `git read-tree HEAD`, stage only your files /
-  sections, plain `git commit`, unset, then `git restore --staged -- <those paths>`). Never `git commit -- paths`,
-  `-a`, or staging into the shared index. Never push.
+- Commits: `tools/safe_commit.py` (`docs/research/TODO_TRACKING.md` §4). Never push.
 - Line endings: CHANGELOG.md CRLF, everything else LF; scripts keep each file's endings. Every change goes in
   CHANGELOG.md (newest section; a new "## Unreleased" after a release).
 - Wrexxial only (Dojutsu dropped). Close the game after tests; kill only your own PIDs (never by image name).

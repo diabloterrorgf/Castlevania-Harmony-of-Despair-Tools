@@ -195,6 +195,38 @@ int main() {
   CHECK(rows, "cell_mask: the 16 rows, top first");
   CHECK(ci(m, "t_mask", {D(0), D(0)}) == 0, "cell_mask (0, 0): 0 (a stock cell)");
 
+  // ray_cell (v0.56): the cells along the segment, in order; the default stops at the wall bit (code 2 here)
+  {
+    auto ro = [&](int i) { return cd(m, "t_rayo", {I(i)}); };
+    CHECK(ci(m, "t_ray", {D(8), D(8), D(60), D(8), I(0)}) == 1 && ro(0) == 2 && ro(1) == 0 && ro(2) == 2 && ro(3) == 32 &&
+              ro(4) == 8,
+          "ray_cell: (8, 8) -> (60, 8) passes codes 0 and 1, stops at cell (2, 0) code 2, entering at x 32");
+    CHECK(ci(m, "t_ray", {D(8), D(8), D(60), D(8), I(1)}) == 1 && ro(0) == 1 && ro(3) == 16,
+          "ray_cell: a class table (code 1 stops) stops at (1, 0), x 16");
+    CHECK(ci(m, "t_ray", {D(8), D(8), D(24), D(24), I(0)}) == 1 && ro(0) == 1 && ro(1) == 1 && ro(3) == 16 && ro(4) == 16,
+          "ray_cell: through the corner (16, 16): the x neighbour (1, 0) first, then (1, 1) code 2 at (16, 16)");
+    CHECK(ci(m, "t_ray", {D(2), D(2), D(10), D(10), I(0)}) == 0, "ray_cell: inside one empty cell -> 0 (false)");
+    CHECK(ci(m, "t_ray", {D(-40), D(8), D(8), D(8), I(0)}) == -1, "ray_cell: a failed read (the mock's off-map) -> -1");
+    int32_t c3[3];
+    double p2[2];
+    auto rd = [](int32_t x, int32_t y) { return mock_cell(nullptr, 0, x, y, nullptr); };
+    CHECK(dv_ray(56, 8, 0, 8, nullptr, rd, c3, p2) == 1 && c3[0] == 2 && c3[1] == 0 && p2[0] == 48,
+          "ray_cell: leftwards from (56, 8): (3, 0) code 0, then (2, 0), entering at x 48");
+    CHECK(dv_ray(8, 40, 8, 0, nullptr, rd, c3, p2) == 1 && c3[0] == 0 && c3[1] == 2 && p2[1] == 40,
+          "ray_cell: the start's own cell (0, 2) code 2 stops at the start");
+    {   // (an end on a corner, moving left and down: the end's cell (2, 2) is reached, nothing past it)
+      int32_t seen[8][2], ns = 0;
+      auto rec = [&](int32_t x, int32_t y) { if (ns < 8) seen[ns][0] = x, seen[ns][1] = y, ns++; return 0; };
+      CHECK(dv_ray(40, 8, 32, 32, nullptr, rec, c3, p2) == 0 && ns == 3 && seen[1][0] == 2 && seen[1][1] == 1 && seen[2][0] == 2 &&
+                seen[2][1] == 2,
+            "ray_cell: (40, 8) -> (32, 32) on a corner: (2, 0), (2, 1), then the end's own cell (2, 2), nothing past it");
+    }
+    int32_t walked = 0;
+    CHECK(dv_ray(2, 2, 2, 2, nullptr, rd, c3, p2, &walked) == 0 && walked == 1, "ray_cell: a zero-length segment reads one cell");
+    CHECK(dv_ray(0, 8, 1e6, 8, nullptr, [](int32_t, int32_t) { return 0; }, c3, p2, &walked) == 0 &&
+              walked == kMaxRayCells,
+          "ray_cell: an open line stops after 4096 cells (false)");
+  }
   // ceiling_push: the game call's value; NaN with no game scope
   CHECK(cd(m, "t_ceil", {D(10), D(30)}) == 35, "ceiling_push (10, 30) -> 35");
   ts()->game_ctx = nullptr;

@@ -120,5 +120,21 @@ rva 0x18898D8, inside the function).
 ## 5. Not done / open
 
 - Online play with the mod on one machine only (section 4).
-- Survival keeps its 180 s (the mod never writes there).
-- The penalty (+0x58 x 180 s): what adds it was not looked into; the mod leaves it alone.
+- Survival keeps its 180 s (the mod never writes there). From the code **[seen]**: 180.0 is the only Survival value
+  (stage start, 82592F70); all three writers of `+0x54` below skip game mode 2, so deaths in Survival cost no time,
+  and at time-up the mode-2 branch of `sub_825950B0` (after 82595370) asks "is host" (`82441B00`) to pick a winner.
+- **What adds a penalty** **[seen]**, settled 2026-12-07: a **player death**, 180 s each, outside Survival. The only
+  writers of `+0x54` besides the resets (82592B18 state 0, constructor) are three `+0x54 += 1` sites, each behind
+  "manager exists and game mode != 2", each followed by `82454070(player, 5)`:
+  - `8244BF10` (the local player's hurt), just before 8244C5FC: after the damage is applied through `8244E268`
+    (amount negated), when the player's ctrl (`player+2340`) virtual +168 was true before the hit and virtual +156
+    is true after it.
+  - `824626F0` (a remote player's `PAMA` record): the same test after its `8244E268` call (just before 82462AE0), and a
+    second site (82462CD0..82462D0C) when the record's flags word (+24) has both bits 0x80000000 and 0x40000000 set.
+  So each machine counts deaths of its own player and of the remote players it hears about; the frame code moves
+  `+0x54` into `+0x58` and sets `+0x5C = +0x58 * 180`. Reading virtual +156 as "dead" and +168 as "alive" is
+  **[inferred]** (they live in the character module; not traced), as is the meaning of the two PAMA flag bits.
+  Whether a death online is counted once per machine (both the hurt and the PAMA path) was not tested.
+- Also in `sub_825950B0` **[seen]**: outside Survival, when the manager's `+0xD8 == 3` and game state byte `+0xFC6` is
+  set and `+0xFC8` clear, it sets the penalty and the shown penalty to the limit (an immediate time-up). What those
+  bytes mean was not traced.

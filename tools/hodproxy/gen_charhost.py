@@ -86,6 +86,12 @@ ACCESS = {"read": 0, "owner_write": 1}
 # plain image (and the TU2 recompiles: the same code); the call returns to TryHurt + TRYHURT_RET (charhost.h kTryHurtRet)
 TRYHURT_CALL_WORDS = {0x4C: 0x816B0158, 0x50: 0x7D6903A6, 0x54: 0x4E800421}
 TRYHURT_RET = 0x58
+# hod.reset_attack (spec v0.61): ctrl vtable entry 122, the module's attack reset, is in every template's plain image
+# `li r11,6; li r10,3; stw r11,attack_kind(r3); stw r10,attack_phase(r3); stw r11,attack_request(r3); blr` (Simon
+# 0x14750; the state objects' reset vt[4], Simon 0x1CB18, stores the same through obj+4). The engine copies those three
+# stores, so the field offsets are checked against the code here.
+RESET_ATTACK_ENTRY = 122
+RESET_ATTACK = (("attack_kind", 6), ("attack_phase", 3), ("attack_request", 6))   # (the store order)
 
 
 def num(v):
@@ -216,6 +222,16 @@ def one(name):
     th = sigs["tryhurt"][0]
     if [u32(image, th + o) for o in TRYHURT_CALL_WORDS] != list(TRYHURT_CALL_WORDS.values()):
         raise SystemExit("%s: TryHurt's setState call is not `lwz r11,344(r11); mtctr r11; bctrl` at +0x4C" % name)
+    ra = u32(image, num(m["vtable_rva"]) + 4 * RESET_ATTACK_ENTRY) - num(m["image_base"])
+    fa = [t["fields"].get(k, {}) for k, _ in RESET_ATTACK]
+    if any(f.get("object") != "ctrl" or f.get("type") != "i32" for f in fa):
+        raise SystemExit("%s: attack_kind / attack_phase / attack_request are not ctrl i32 fields" % name)
+    reg = {6: 11, 3: 10}   # (li r11,6; li r10,3)
+    want = [0x39600006, 0x39400003] + [0x90030000 | reg[v] << 21 | num(f["offset"]) for f, (_, v) in
+                                       zip(fa, RESET_ATTACK)] + [0x4E800020]
+    if not 0 <= ra < len(image) - 4 * len(want) or [u32(image, ra + 4 * k) for k in range(len(want))] != want:
+        raise SystemExit("%s: ctrl vtable entry %d is not the attack reset over its attack fields" % (
+            name, RESET_ATTACK_ENTRY))
     rows.append("   0x%08X}, // recomp_base: the module's image base (TryHurt's setState call returns to %s+0x%X)" % (
         num(m["image_base"]), "TryHurt", TRYHURT_RET))
     return name, fields, offs, rows, free

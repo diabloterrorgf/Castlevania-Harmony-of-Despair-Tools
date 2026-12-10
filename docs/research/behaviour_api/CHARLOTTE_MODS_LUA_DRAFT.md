@@ -1,5 +1,9 @@
 # Charlotte's mods on the behaviour API (drafts, plan session, 2026-11-25)
 
+> **HISTORY (retired 2026-12-07, T-charmods-lua-draft-retire).** This is the 2026-11-25 plan draft (spec v0.18). Superseded by the shipped
+> Charlotte scripts (commit 41a2727f) and the v0.21 script-free form; sections 1 and 3 no longer match them. Read the shipped scripts and
+> CVHDMODS_START_HERE.md instead. Sections 5.x stay as the record of the jump-kick investigation.
+
 Spec: BEHAVIOUR_API_SPEC.md v0.18. These replace tools/modloader/mods/charlotte-triple-jump.hodmod (x86 code rewrites)
 and charlotte-jump-kick.hodmod (guest table writes) once the engine exists; until then the current mods ship as they
 are. Facts: docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md, CHARLOTTE_DIVE_KICK.md (repo).

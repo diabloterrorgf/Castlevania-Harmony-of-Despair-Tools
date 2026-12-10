@@ -23,7 +23,8 @@ Its placement (start part, sight) is not a level-editor setting (no FLAG_FIELDS 
 ## Parts
 
 - **0 (part 1, 0x822E2C30; start 0x822E3210 faces the target):** animation 0 for 2.333 s (its gun at frame 6 of each
-  loop), animation 2 for 0.5 s, animation 3 for 2.0 s with vx = +0x78 x 24.0 x -1.0 (its placed facing, which its
+  loop: its first sprite's frame, inner +0x58, == 4 clears +0xF3BC, == 6 with it clear sets the request +0xF3BD,
+  0x822E2D98..0x822E2DD8), animation 2 for 0.5 s, animation 3 for 2.0 s with vx = +0x78 x 24.0 x -1.0 (its placed facing, which its
   turns don't change), animation 4 for 0.5 s; then part 2, or wait 2 (state 4) without a player in its room.
 - **1 (part 2, 0x822E2E30; start 0x822E3370):** animation 1 for 3.667 s: at 0.567 s (0x821DFB68) sound 0x6E, at
   1.667 s (0x821DF980) sound 0x6F (each once, flags 1 / 2 in the sub-state word), via `sub_82599310(id, pos, 0)`;

@@ -107,6 +107,18 @@ def test_block():
                       ({"0": True}, "menu_palettes: a bool row"), ({"00": 1}, "menu_palettes: a key that isn't 0-7"),
                       ([1], "menu_palettes: not an object")):
         raises(lambda: parse({"ninja": host(menu_palettes=bad)}), what, "menu_palettes")
+    mc = parse({"ninja": host(menu_column={"as_character": 1})})["characters"]["ninja"]
+    check(mc["menu_column"] == {"as_character": 1} and d["menu_column"] is None, "menu_column parses; defaults to None")
+    check(dict(behaviourmod.host_keys(mc))["menu_column"] == {"as_character": 1} and
+          "menu_column" not in dict(behaviourmod.host_keys(d)), "host_keys: menu_column only when the entry has it")
+    check(parse({"ninja": host(menu_column={"as_character": 11})})["characters"]["ninja"]["menu_column"] ==
+          {"as_character": 11}, "menu_column: base 11")
+    for bad, what in (({"as_character": 0}, "menu_column: 0"), ({"as_character": 12}, "menu_column: a host seat"),
+                      ({"as_character": 1.5}, "menu_column: a fraction"),
+                      ({"as_character": True}, "menu_column: a bool"),
+                      ({"as_character": "soma"}, "menu_column: a name"), ({}, "menu_column: no as_character"),
+                      ({"as_character": 1, "x": 1}, "menu_column: an unknown key"), (1, "menu_column: not an object")):
+        raises(lambda: parse({"ninja": host(menu_column=bad)}), what, "menu_column")
     raises(lambda: parse({"ninja": host(states=["s%d" % i for i in range(17)])}), "more states than the slots",
            "up to 16")
     raises(lambda: parse({"ninja": host(states=["Dash"])}), "a bad state id", "states")

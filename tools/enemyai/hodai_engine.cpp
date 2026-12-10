@@ -58,6 +58,11 @@ struct HodaiMbi {
   unsigned long State, Protect, Type;
 };
 extern "C" __declspec(dllimport) unsigned long long __stdcall VirtualQuery(const void*, HodaiMbi*, unsigned long long);
+// (HOD_AI_SEED, the fixed-seed switch for tests: the module links without the CRT, so no getenv)
+extern "C" __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char*, char*, unsigned long);
+#ifdef HODAI_ROOM_X   // (RoomXScope: its own image's word pages made writable)
+extern "C" __declspec(dllimport) int __stdcall VirtualProtect(void*, unsigned long long, unsigned long, unsigned long*);
+#endif
 #endif
 
 // How the base asks the game for collision (enemyclone.COLLISION): 688 a box from its rectangle (+668), 687 a box from
@@ -97,6 +102,9 @@ constexpr int kMaxLifts = 4;                    // 8 px moves a "walls on" may m
 constexpr int kRetryFrames = 8;                 // frames between two checks while the box cannot come yet
 constexpr int kJumpKeepFrames = 30;             // a jump kept while the box check runs is dropped when older (0.5 s)
 constexpr uint32_t kMaxQueuedShots = 16;        // shot requests the vector at +456 may hold (the exe empties it each think)
+constexpr uint32_t kMaxQueuedRects = 32;        // attack rectangles the vector at +396 may hold (the exe empties it each
+                                                // frame after it registered them: s107)
+constexpr int kRectsPerFrame = 8;               // `hitbox` rectangles one think may push
 enum { MODE_NONE = 0, MODE_EXTEND = 1, MODE_REPLACE = 2 };
 
 struct Program {
@@ -114,6 +122,8 @@ struct Enemy {
   double vel_x = 0, vel_y = 0, hp_last = -1, dt = 1.0 / 60;
   bool hit = false;
   hodai::Rate snd, fx;   // (sound / effect caps: hodai::Rate)
+  uint32_t rects_frame = 0xFFFFFFFFu;   // (the think whose `hitbox` rectangles rects_n counts)
+  int rects_n = 0;
   int harmless_box = -1;   // (harmless on: +17480 as it was before; -1 off)
   double home_x = 0, home_y = 0, leash = 0, time_in_state = 0;
   int move = -1;                 // enemyai.MOVES; -1: the AI never moved it (its own AI keeps moving it)
@@ -152,6 +162,11 @@ struct Enemy {
   uint8_t own_628 = 0, own_629 = 0;
   uint32_t own_620 = 0, own_624 = 0;
   int cell = -1;
+  // the box check's question asked through the exe's cell query itself (GameHost::ask): its offset from the position,
+  // answered at the start of the next think (as the probe would be); cell_mailbox: the direct query failed last time,
+  // the next question goes through the probe (B-em-legion-walls-no-box: the probe's origin is not the position)
+  bool cell_direct = false, cell_mailbox = false;
+  float cell_dx = 0, cell_dy = 0;
   // the side the AI chose last (+1 right, -1 left; 0 none yet: set at its start from its body). The facing where a
   // turn shows nothing (turn_shows: a base whose own code never turns its body, or one with no parts such as Legion):
   // patrol, forward, shots and the probes go by it, so patrol does not turn back and forth at a wall it cannot turn at
@@ -159,8 +174,53 @@ struct Enemy {
   bool side_kept = false;        // the engine stored the turn function's side float itself (the fallback turn)
   uint32_t rng = 1;
   bool started = false;
+  // its home room in mode 2: its own room +545 at its first think in a room (B-em-oa-room-home-unset: +543 is the base's own
+  // state 0's store, which a copy that replaces its AI never runs; a live copy's +543 never matched its room)
+  int home_room = 0;
+  // `hide` (show 0): the body parts it hid (they were shown), shown again by the next `show`; hid: a hide since the
+  // last show (AI_ENGINE_SHARED_RULES.md §3)
+  uint32_t hid_mask = 0;
+  bool hid = false;
+  // a base kept hidden until the fight starts (HODAI_START_HIDDEN, AI_ENGINE_SHARED_RULES.md §4): hidden_start while
+  // the engine still holds it back; look_owned: the AI has used show / hide / opacity (it shows itself, its intro)
+  bool hidden_start = false, look_owned = false;
+  // `own state N` (HODAI_OWN_STATE, AI_ENGINE_SHARED_RULES.md §8): own_n the base's own state its own think runs now
+  // (-1 none); own_auto: the engine started it (his room measure at the replace start: the AI waits meanwhile);
+  // own_frames: thinks it has run; own_box: the touch box +17480 before it; own_look: parts 0..2 shown before (bit i);
+  // own_grav: the game's gravity +553 before a state that needs it on (his hops, leap, charge; -1 none)
+  // own_seen: R. Queen Medusa's loop (state 1) has reached her flight (2); own_cap: Chimyriad's frame cap for this
+  // state, from his measured room (0: the kind's own_cap)
+  int own_n = -1, own_frames = 0, own_box = -1, own_grav = -1, own_cap = 0;
+  bool own_auto = false, own_seen = false;
+  uint32_t own_look = 0;
 };
 std::unordered_map<uint32_t, Enemy> g_enemies;
+// The seeds (hodai::SeedSwitch, AI_ENGINE_SHARED_RULES.md §1): HOD_AI_SEED read once per module
+hodai::SeedSwitch g_seed;
+const hodai::SeedSwitch& seed_switch() {
+  if (g_seed.state < 0) {
+    char v[24] = {};
+    unsigned long n = GetEnvironmentVariableA("HOD_AI_SEED", v, sizeof v);
+    g_seed.set(n > 0 && n < sizeof v ? v : nullptr);
+  }
+  return g_seed;
+}
+// The game's own random number for this enemy, as its own code asks it (R. The Count, 0x8BF14E60: rand(key) through
+// +17392 with the key +17404, r3 back): only when +17392 holds the exe's function the stand-in passes in (0x825C0818,
+// ENEMY_AI.md "The services the stand-in passes in") and the key is set; 0 otherwise. sp: a frame on the guest stack
+// (the caller checked its room); r1 is put back, the rest of the context by the caller's restore
+constexpr uint32_t kDllRand = 17392, kDllKey = 17404, kExeRand = 0x825C0818;
+uint32_t game_rand(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t sp) {
+  const uint32_t key = REX_LOAD_U32(obj + kDllKey);
+  if (REX_LOAD_U32(obj + kDllRand) != kExeRand || key == 0xFFFFFFFFu) return 0;
+  auto r1 = ctx.r1;
+  ctx.r1.u64 = sp;
+  ctx.r3.u64 = key;
+  REX_CALL_INDIRECT_FUNC(kExeRand);
+  const uint32_t r = ctx.r3.u32;
+  ctx.r1 = r1;
+  return r;
+}
 // The enemy's own gravity (apply_gravity, at the end of this namespace), per DLL object: its exe stand-in, found through
 // the game's own handle lookup, and that stand-in's gravity scale +232 as found and as written
 struct Grav {
@@ -263,6 +323,29 @@ int exe_queries(uint8_t* base) {
                code_is(kExeSlopeB, 0x546B063Eu) && code_is(kExeSlopeB + 4, 0x2B0B0043u);
   g_exe_queries = cells ? 2 : probes ? 1 : 0;
   return g_exe_queries;
+}
+
+// The x extent [*l, *r) of the room of the cell at (x, y) along its row (the stage's cell word: room in the high
+// byte, as the HoD proxy's stage_room_row reads it); false: no stage, outside the map, or no room there. Used by
+// RoomXScope (Ryukotsuki clones) and by format 2's room_left / room_right (AI_ENGINE_SHARED_RULES.md §5)
+bool roomx_row(uint8_t* base, float x, float y, float* l, float* r) {
+  const uint32_t st = readable(base, kExeStageVar, 4) ? REX_LOAD_U32(kExeStageVar) : 0;
+  if (!st || !readable(base, st + 0x10, 8)) return false;
+  const uint32_t hdr = REX_LOAD_U32(st + 0x10), cells = REX_LOAD_U32(st + 0x14);
+  if (!hdr || !cells || !readable(base, hdr + 4, 4)) return false;
+  const int w = REX_LOAD_U8(hdr + 4) << 8 | REX_LOAD_U8(hdr + 5), h = REX_LOAD_U8(hdr + 6) << 8 | REX_LOAD_U8(hdr + 7);
+  if (!(x >= 0.0f && y >= 0.0f && x < 1048576.0f && y < 1048576.0f)) return false;
+  const int cx = int(x / 16.0f), cy = int(y / 16.0f);
+  if (w <= 0 || h <= 0 || cx >= w || cy >= h || !readable(base, cells + uint32_t(cy * w) * 2, uint32_t(w) * 2)) return false;
+  const uint32_t row = cells + uint32_t(cy * w) * 2;
+  const uint8_t rm = REX_LOAD_U8(row + uint32_t(cx) * 2);
+  if (!rm) return false;
+  int a = cx, b = cx;
+  while (a > 0 && REX_LOAD_U8(row + uint32_t(a - 1) * 2) == rm) a--;
+  while (b < w - 1 && REX_LOAD_U8(row + uint32_t(b + 1) * 2) == rm) b++;
+  *l = a * 16.0f;
+  *r = (b + 1) * 16.0f;
+  return true;
 }
 
 // Format 2's exe calls (GameHost::ext), each checked once by its words, fail closed (the same words the HoD proxy checks
@@ -412,6 +495,16 @@ bool area_sounds(uint8_t* base) {   // (the record read again: count and tag; a 
   }
   return n && g_snd.code == 1;
 }
+// `voice "VX_NAME"` (EXT 49): the game's play by name (hodsnd::kPlay) and its sound table's address words as read,
+// checked once on their own (a clone with no Sounds list of its own never checks g_snd.code)
+int g_voice_code = -1;   // (-1 not checked yet, 0 not as read: no voices, 1 as read)
+bool voice_code(uint8_t* base) {
+  if (g_voice_code < 0) {
+    auto code_is = [&](uint32_t pc, uint32_t w) { return readable(base, pc, 4) && REX_LOAD_U32(pc) == w; };
+    g_voice_code = hodsnd::code_ok(code_is) && hodsnd::table_ok(code_is) ? 1 : 0;
+  }
+  return g_voice_code == 1;
+}
 auto snd_game(uint8_t* base) {
   auto ok = [base](uint32_t a, uint32_t n) { return readable(base, a, n); };
   return hodsnd::Game<decltype(ok)>{base, ok};
@@ -505,8 +598,13 @@ int part_count(uint8_t* base, uint32_t obj) {
   return (b && e > b) ? int((e - b) / 132) : 0;
 }
 
-// The cell code probe for the engine: offset from the position (+620/+624), on (+629); the exe answers the collision
-// byte of that cell at +628 before the next think (out of the level: 3). The enemy's own probe state is kept the first
+// The cell code probe for the engine: offset (+620/+624), on (+629); the exe answers the collision byte of that cell at
+// +628 before the next think (out of the level: 3). The offset is NOT from the position: the think wrapper
+// (sub_82252E88, 0x82253080-0x822531A4) adds it to sub_822400E0(stand-in, part 0, list 0): the world position of the
+// stand-in's sprite part 0 (+88 plus that part's vt+60) when the stand-in has one (sub_82240C18: +278 set, +281 clear,
+// part 0 in its list +264), else the constant (0, 0) at 0x82931AC0. Legion has no parts, so every question was asked
+// around the map's origin and answered solid (B-em-legion-walls-no-box). So the engine asks the exe's cell query itself
+// where it can (GameHost::ask) and uses this probe only as the fallback. The enemy's own probe state is kept the first
 // time and put back by give_back_cell (before its own think next frame, or when the question is dropped).
 void ask_cell(uint8_t* base, uint32_t obj, Enemy& e, float dx, float dy) {
   if (!e.cell_asked) {
@@ -689,6 +787,62 @@ bool turn_parts_ok(uint8_t* base, uint32_t obj) {
   return part_count(base, obj) >= need && list2_count(base, obj) >= uint32_t(HODAI_TURN_PARTS2);
 }
 #endif
+#ifdef HODAI_TURN
+// R. The Count in "Only my AI" (turn kind 2; AI_ENGINE_SHARED_RULES.md §6), what his skipped think does each frame:
+// - his body box: descriptor +17452's part +17456 (Init stores 3, no part: no box, so he could not be hit) is part 2,
+//   his head, in forms 0 / 1 and part 0 in form 2 (the tail of 0x8BF12380 and his think 0x8BF12800 pick it while that
+//   part's fader says hittable; a hidden part's box does not count, ENEMY_AI.md "The body box", and `harmless` turns
+//   the box off: the script's hide / harmless are his faders' shown / hittable);
+// - his head's drawn offset: part 2 +64 / +68 = +17684 / +17688, which his rise moves from 0 to the word 0x8BF01D38
+//   (-44.0, read in the module 2026-12-08) and which stays there for the fight: drawn 44 px up in forms 0 / 1.
+constexpr uint32_t kDraculaBoxPart = 17456;
+constexpr float kDraculaHeadY = -44.0f;
+void dracula_frame(uint8_t* base, uint32_t obj) {
+  if (HODAI_TURN_KIND != 2) return;
+  const uint32_t f = REX_LOAD_U32(obj + kDraculaForm);
+  if (f == 0 || f == 1) REX_STORE_U32(obj + kDraculaBoxPart, part_addr(base, obj, 2) ? 2u : 3u);
+  else if (f == 2) REX_STORE_U32(obj + kDraculaBoxPart, part_addr(base, obj, 0) ? 0u : 3u);
+}
+#endif
+// The part its own code plays its body's animations on (`anim`, an attack's animation, anim_done, anim_frame;
+// AI_ENGINE_SHARED_RULES.md §3): part 0, except R. The Count (turn kind 2): part 1 in his forms 0 and 1 (his teleport's
+// anim 2 and hellfire's anim 3 are SetAnim stores on part 1: 0x8BF12F50, 0x8BF13348), part 0 in his true form
+int anim_part(uint8_t* base, uint32_t obj) {
+#ifdef HODAI_TURN
+  if (HODAI_TURN_KIND == 2) {
+    const uint32_t f = REX_LOAD_U32(obj + kDraculaForm);
+    if (f == 0 || f == 1) return 1;
+  }
+#endif
+  (void)base;
+  (void)obj;
+  return 0;
+}
+// Its body parts (bit i: part i), which the picture actions act on (AI_ENGINE_SHARED_RULES.md §3): the parts its own
+// turn function flips (enemyclone.TURN: the first HODAI_TURN_PARTS of the first list; R. The Count by his form,
+// dracula_parts), only those it has; part 0 for a base without one (or no part at all: 0)
+uint32_t body_parts(uint8_t* base, uint32_t obj) {
+  uint32_t m = 1;
+#ifdef HODAI_TURN
+  if (HODAI_TURN_KIND == 2) {
+    if (uint32_t d = dracula_parts(base, obj)) m = d;
+  } else {
+    m = HODAI_TURN_PARTS >= 1 && HODAI_TURN_PARTS <= 8 ? (1u << HODAI_TURN_PARTS) - 1u : 1u;
+  }
+#endif
+  const int n = part_count(base, obj);
+  return n >= 32 ? m : m & ((1u << n) - 1u);
+}
+// The body parts a reveal shows (a `show` with no hide before it, a start-hidden copy's first `opacity`, an own state's
+// end): its body parts without the ones its own code shows only at one moment (enemyclone.EFFECT_PARTS: R. Red
+// Skeleton's death animation, the trio's partner heads; B-em-ai-show-hidden-parts). Never none while it has a body part
+#ifndef HODAI_EFFECT_PARTS
+#define HODAI_EFFECT_PARTS 0u
+#endif
+uint32_t look_parts(uint8_t* base, uint32_t obj) {
+  const uint32_t m = body_parts(base, obj), l = m & ~uint32_t(HODAI_EFFECT_PARTS);
+  return l ? l : m;
+}
 // whether turning it shows: a base whose own code turns its body, with parts. Else (enemyclone.NO_FLIP: the Phantom
 // Bat, Queen Medusa, the Fire Pillar, Peepilliary, Beelzebub and Legion store no flip and call no s186 anywhere in
 // their own code; Legion has no parts in its first list at all) the engine flips nothing (the art keeps the way its
@@ -958,6 +1112,739 @@ void turn_to(Lib& lib, Enemy& e, int dir) {
 
 void end_attack(uint8_t* base, uint32_t obj, Enemy& e);
 
+// ---- `own state N` (EXT 48, "Only my AI"): the base's own state N, run by its own think (AI_ENGINE_SHARED_RULES.md
+// §8; the read: docs/research/ai_copies/DLL_FcDracula_OWN_STATE.md). Per base (enemyclone.OWN_STATE ->
+// HODAI_OWN_STATE, the kind): 1 R. The Count. The action starts state N as his own set-state 0x8BF14EF0(N, send 0)
+// does (with send 0 it only stores the state +17604, its step +17608 = 0 and the run flag +17617 = 1: .1 6340), and
+// writes that state's inputs as his deciders do (0x8BF149B8 form 1, 0x8BF14C58 form 2); then, each think while it
+// runs, the engine calls his whole own think (HODAI_THINK_IMP) with his decider's gate +17616 blanked for the call
+// (so a finished state never chains into one he picks) instead of the AI's moves, dracula_frame, the probes (state 0
+// owns +620..+629) and the start-hidden show; the AI waits in the action (the compiler's loop on own_running). It
+// stops when the run flag drops or the state leaves N (his death's 11, an online message), for state 5 once his head
+// flight is over too, or after kOwnMaxFrames (kOwnJumpFrames for his hops, leap and charge); then his speed is
+// (0, vy) ((0, 0) when stopped), the AI's side his own (+17704), the look as his faders left it (a later `show` shows
+// what they hid), his touch box +17480 the AI's, and for a jumping state the game's gravity as it was before.
+// Kinds 2 (Chimyriad) and 3 (R. Queen Medusa): below kind 1's block. Each kind gives own_allowed / own_start /
+// own_end and the think loop's own_stopped / own_limit / own_gate_begin / own_gate_end / own_replace_start.
+#ifndef HODAI_OWN_STATE
+#define HODAI_OWN_STATE 0
+#endif
+#ifdef HODAI_ROOM_X   // (kind 4's vanish spots follow RoomXScope's words, below)
+bool roomx_ok(uint8_t* base);
+inline bool own_roomx_on(uint8_t* base) { return roomx_ok(base); }
+#else
+inline bool own_roomx_on(uint8_t*) { return false; }
+#endif
+#if HODAI_OWN_STATE == 1
+constexpr uint32_t kOwnState = 17604, kOwnStep = 17608, kOwnRun = 17617, kOwnGate = 17616, kOwnPick = 17600,
+                   kOwnForm = 17624, kOwnCol = 17636, kOwnFace = 17640, kOwnShots = 17648, kOwnHeadY = 17688,
+                   kOwnFlight = 17700, kOwnSide = 17704, kOwnL = 17740, kOwnR = 17744, kOwnCols = 17748,
+                   kOwnBox = 17480;
+// his faders (part 0, 1, 2): +0 mode (0: leave as it is), +12 shown (his think copies it to the part's +41 each frame),
+// +13 hittable (his box part +17456 counts only while set)
+constexpr uint32_t kOwnFader[3] = {17784, 17768, 17752};
+constexpr float kOwnHeadUp = -44.0f;      // (part 2's offset in forms 1 / 2 after his rise: the word 0x8BF01D38)
+constexpr int kOwnAutoFrames = 600;       // his room measure at the start: given up after 10 s (it waits for +600;
+                                          // its probes go one 16 px cell a frame: a 2816 px room took 200+ frames,
+                                          // B-em-ai-own-state-measure-cut)
+constexpr int kOwnMaxFrames = 1800;       // a state still running after 30 s is stopped
+// his hops (6), leap (7) and charge (9) jump: they take off with an upward vy, wait for the game's gravity to turn it
+// (vy >= 0), then for the floor answer +600, and snap his y to his measured floor +17736 (OWN_STATE.md §5, read
+// R-own-1). "Only my AI" turns his gravity +553 off, so the engine turns it on for their call (own_grav) and stops them
+// sooner when they never land (a pit, collision lost)
+constexpr uint32_t kOwnFloorY = 17736, kOwnHop = 17676, kOwnStand = 600;
+constexpr int kOwnJumpFrames = 600;       // a jumping state still running after 10 s is stopped
+constexpr double kOwnFloorTol = 8.0;      // px: he stands on his measured floor (a guess: half a cell)
+inline bool own_jumps(int n) { return n == 6 || n == 7 || n == 9; }
+// whether state n may start now (the read's safety table, §3): his room measure (state 0) gives the columns +17748
+// that 2 / 3 / 5 / 9 need; 1 ends in form 1 and 0 / 4 belong to his first form; 5 needs form 1 and the six parts of
+// his second list (his head flight's); 6 / 7 / 8 / 9 / 10 are his true form's (form 2). The jumping ones (6 / 7 / 9)
+// also need the game's collision (no gravity and no floor answer without it: not after "walls off", not with all
+// collision off +689) and him standing on the floor his room measure found (the landing snaps him onto that floor)
+bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
+  const uint32_t f = REX_LOAD_U32(obj + kOwnForm);
+  const bool measured = int32_t(REX_LOAD_U32(obj + kOwnCols)) > 0;
+  if (own_jumps(n)) {
+    if (f != 2 || !measured || !has_collision() || e.walls == 0 || REX_LOAD_U8(obj + 689)) return false;
+    const double y = ld_f32(base, obj + 168), floor_y = double(int32_t(REX_LOAD_U32(obj + kOwnFloorY)));
+    return REX_LOAD_U32(obj + kOwnStand) != 0 && std::isfinite(y) && std::fabs(y - floor_y) <= kOwnFloorTol;
+  }
+  switch (n) {
+    case 0: case 1: case 4: return f <= 1;
+    case 2: case 3: return f <= 1 && measured;
+    case 5: return f == 1 && measured && list2_count(base, obj) >= 6;
+    case 8: case 10: return f == 2;
+    default: return false;
+  }
+}
+// The start (the caller checked he is not dying, nothing runs and the mode). arg: the AI's COLUMN (< 0: none); r01 a
+// random number in [0, 1) for his own column pick. False: not started (not allowed now)
+bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
+  if (!automatic && !own_allowed(base, obj, e, n)) return false;
+  const int cols = int32_t(REX_LOAD_U32(obj + kOwnCols)), left = int32_t(REX_LOAD_U32(obj + kOwnL)),
+            right = int32_t(REX_LOAD_U32(obj + kOwnR));
+  const double px = ld_f32(base, obj + 156), x = ld_f32(base, obj + 164);
+  const bool given = std::isfinite(arg) && arg >= 0;
+  auto clamp_col = [&](double c) { return c < 0 ? 0 : c > cols - 1 ? cols - 1 : int(c); };
+  switch (n) {
+    case 2: {   // his teleport (0x8BF149B8): column c = RandInt(-2, N + 2) clamped to 0..N-1, facing right near the left
+                // end (c < 4), left near the right end (c >= N - 4), else toward the player from that column's x
+      const int c = clamp_col(given ? std::floor(arg) : std::floor(-2 + (cols + 4) * r01));
+      int turn = 1;
+      if (c >= 4) {
+        if (c >= cols - 4) {
+          turn = 0;
+        } else {
+          int cx = left + 16 * c;
+          if (cx < left + 16) cx = left + 16;
+          if (cx > right - 16) cx = right - 16;
+          turn = double(cx) > px ? 0 : 1;
+        }
+      }
+      REX_STORE_U32(obj + kOwnCol, uint32_t(c));
+      REX_STORE_U8(obj + kOwnFace, uint8_t(turn));
+      break;
+    }
+    case 3: {   // his dash (0x8BF149B8): column 0 while his side float +17704 > 0, else N - 1; the AI's column goes to
+                // the nearer end
+      int c = ld_f32(base, obj + kOwnSide) > 0.0 ? 0 : cols - 1;
+      if (given) c = 2 * clamp_col(std::floor(arg)) < cols - 1 ? 0 : cols - 1;
+      REX_STORE_U32(obj + kOwnCol, uint32_t(c));
+      break;
+    }
+    case 4: {   // his hellfire (0x8BF149B8): its count +17648 = 17 when his vt+64 (Hard) answers, else 1; that method
+                // called as he calls it (r3 only), else the Hard byte +560 the engine's hard_mode reads
+      bool hard = REX_LOAD_U8(obj + 560) != 0;
+      const uint32_t vt = REX_LOAD_U32(obj);
+      if (lib.room() && in_image(vt, 68) && readable(base, vt + 64, 4)) {
+        const uint32_t fn = REX_LOAD_U32(vt + 64);
+        if ((fn & 3) == 0 && in_code(fn, 4) && readable(base, fn, 4)) {
+          lib.call(fn, 0);
+          hard = (lib.ctx.r3.u32 & 0xFF) != 0;
+        }
+      }
+      REX_STORE_U32(obj + kOwnShots, hard ? 17u : 1u);
+      break;
+    }
+    case 6:   // his hops (0x8BF14C58): the pattern +17676 = RandInt % 5 (0..4, his byte table 0x8BF01D2C of hop pairs),
+              // or the AI's COLUMN argument as the pattern
+      REX_STORE_U8(obj + kOwnHop, uint8_t(given ? (arg > 4 ? 4 : int(arg)) : int(std::floor(5 * r01)) % 5));
+      [[fallthrough]];
+    case 7: case 8: case 9: case 10:   // his true form's (0x8BF14C58): facing the player (+17640 1: right)
+      REX_STORE_U8(obj + kOwnFace, uint8_t(px - x > 0 ? 1 : 0));
+      break;
+    default: break;
+  }
+  REX_STORE_U32(obj + kOwnState, uint32_t(n));   // (0x8BF14EF0(n, 0))
+  REX_STORE_U32(obj + kOwnStep, 0);
+  REX_STORE_U8(obj + kOwnRun, 1);
+  REX_STORE_U32(obj + kOwnPick, 0);              // (his decider's own step back to idle)
+  e.own_look = 0;
+  for (int i = 0; i < 3; i++) {   // his faders follow the parts as they are now (else his think would show his Init's)
+    const uint32_t p = part_addr(base, obj, i), fd = obj + kOwnFader[i];
+    if (!p) continue;
+    const uint8_t shown = REX_LOAD_U8(p + 41) ? 1 : 0;
+    e.own_look |= uint32_t(shown) << i;
+    REX_STORE_U32(fd, 0);
+    REX_STORE_U8(fd + 12, shown);
+    REX_STORE_U8(fd + 13, e.harmless_box < 0 ? 1 : 0);
+  }
+  // (his head in its fight pose: his think copies +17688 to part 2 each frame, and the replace start wrote the part,
+  // not the field; in form 0 it stays 0: his rise moves it up from there)
+  const float hy = ld_f32(base, obj + kOwnHeadY);
+  if (REX_LOAD_U32(obj + kOwnForm) >= 1 && hy == 0.0f) st_f32(base, obj + kOwnHeadY, kOwnHeadUp);
+  e.own_box = REX_LOAD_U8(obj + kOwnBox);
+  REX_STORE_U8(obj + kOwnBox, 0);
+  // a jumping state: the game's gravity on before his think's first call (his takeoff happens in it, and the exe's
+  // step after the think pulls him down), as it was given back in own_end
+  e.own_grav = -1;
+  if (own_jumps(n)) {
+    e.own_grav = REX_LOAD_U8(obj + 553);
+    lib.gravity(1);
+  }
+  e.own_n = n;
+  e.own_auto = automatic;
+  e.own_frames = 0;
+  if (!automatic) {   // (his own state shows him as it does: the AI's intro)
+    e.look_owned = true;
+    e.hidden_start = false;
+  }
+  return true;
+}
+// After his room measure (state 0): its left / right +17740 / +17744 are the nearest walls its probes found, so in a
+// level with no wall between two rooms they lie in the next room and his teleport, dash, head flight and charge run
+// into it (B-em-oa-dracula-leaves-room). They are cut to his room's cells along his row (as room_left / room_right
+// read them) and N +17748 = (R - L + 15) / 16 + 1 made again; a walled room (the game's) stays as it measured
+void own_room_cut(uint8_t* base, uint32_t obj) {
+  if (int32_t(REX_LOAD_U32(obj + kOwnCols)) <= 0 || !readable(base, obj + 164, 8)) return;
+  const float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
+  float l = 0, r = 0;
+  if (!roomx_row(base, x, y - 8.0f, &l, &r) && !roomx_row(base, x, y - 32.0f, &l, &r) && !roomx_row(base, x, y, &l, &r))
+    return;
+  const int left = int32_t(REX_LOAD_U32(obj + kOwnL)), right = int32_t(REX_LOAD_U32(obj + kOwnR));
+  const int nl = std::max(left, int(l)), nr = std::min(right, int(r));
+  if ((nl == left && nr == right) || nr - nl < 64) return;   // (unchanged, or under 4 columns left: his own kept)
+  REX_STORE_U32(obj + kOwnL, uint32_t(nl));
+  REX_STORE_U32(obj + kOwnR, uint32_t(nr));
+  REX_STORE_U32(obj + kOwnCols, uint32_t((nr - nl + 15) / 16 + 1));
+}
+// After it stopped (or was stopped): see above. Forced (its time ran out): the run flag and his head flight cleared,
+// and his form's body shown (a glide may have left it hidden). The engine's own room measure gives the parts back as
+// they were (it shows his head at its end)
+void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
+  if (forced) {
+    REX_STORE_U8(obj + kOwnRun, 0);
+    REX_STORE_U8(obj + kOwnFlight, 0);
+  }
+  if (e.own_auto) {
+    for (int i = 0; i < 3; i++)
+      if (part_addr(base, obj, i)) lib.visible(i, (e.own_look >> i & 1) != 0);
+  } else {
+    if (forced) {
+      const uint32_t m = look_parts(base, obj);   // (its look: effect parts, B-em-ai-show-hidden-parts, not)
+      for (int i = 0; i < 3; i++)
+        if ((m >> i & 1) && part_addr(base, obj, i)) lib.visible(i, true);
+    }
+    // (forced, or a jump ended early by his death's 11 or an online message: no speed at all; with the gravity given
+    // back off below, an airborne vy would carry him on. A jump that landed has vy 0 already)
+    lib.velocity(0.0, forced || own_jumps(e.own_n) ? 0.0 : ld_f32(base, obj + 176));
+    e.move = -1;
+    const double s = ld_f32(base, obj + kOwnSide);
+    if (s > 0) e.side = 1;
+    else if (s < 0) e.side = -1;
+    uint32_t hidden = 0;   // (the body parts his faders left hidden: a later `show` shows them; effect parts not)
+    const uint32_t m = look_parts(base, obj);
+    for (int i = 0; i < 3; i++)
+      if (m >> i & 1)
+        if (uint32_t p = part_addr(base, obj, i))
+          if (!REX_LOAD_U8(p + 41)) hidden |= 1u << i;
+    e.hid = hidden != 0;
+    e.hid_mask = hidden;
+  }
+  REX_STORE_U8(obj + kOwnBox, e.harmless_box >= 0 ? 1 : uint8_t(e.own_box));
+  // the game's gravity as it was before a jumping state (his charge turns it off and on itself and ends with it on)
+  if (e.own_grav >= 0) lib.gravity(uint8_t(e.own_grav));
+  if (e.own_n == 0) own_room_cut(base, obj);
+  e.own_grav = -1;
+  e.own_n = -1;
+  e.own_auto = false;
+  e.own_frames = 0;
+}
+// the think loop's per-kind parts: it stopped when the run flag drops or the state leaves N (state 5's head flight
+// goes on in his think after the state: until it lands or part 2 is hidden)
+bool own_stopped(uint8_t* base, uint32_t obj, const Enemy& e) {
+  if (REX_LOAD_U8(obj + kOwnRun) && int32_t(REX_LOAD_U32(obj + kOwnState)) == e.own_n) return false;
+  return !(e.own_n == 5 && REX_LOAD_U8(obj + kOwnFlight) && REX_LOAD_U8(obj + kOwnFader[2] + 12));
+}
+inline int own_limit(const Enemy& e) {
+  return e.own_auto ? kOwnAutoFrames : own_jumps(e.own_n) ? kOwnJumpFrames : kOwnMaxFrames;
+}
+inline int own_gate_begin(uint8_t* base, uint32_t obj) {   // (his decider picks nothing during the call)
+  const uint8_t g = REX_LOAD_U8(obj + kOwnGate);
+  REX_STORE_U8(obj + kOwnGate, 0);
+  return g;
+}
+inline void own_gate_end(uint8_t* base, uint32_t obj, int g) { REX_STORE_U8(obj + kOwnGate, uint8_t(g)); }
+// at the replace start: his room measure (state 0, which his activation queued and his skipped think never ran), run
+// by the engine with the AI waiting, so his room columns are there for his teleport, dash, transform and charge.
+// Given up after kOwnAutoFrames (it waits for his floor answer +600)
+void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
+  if (REX_LOAD_U32(obj + kOwnForm) <= 1 && int32_t(REX_LOAD_U32(obj + kOwnCols)) <= 0)
+    own_start(lib, base, obj, e, 0, -1.0, 0.0, true);
+}
+
+#elif HODAI_OWN_STATE == 2
+// ---- Chimyriad (DLL_FuRyukibi; the read: docs/research/ai_copies/DLL_FuRyukibi_OWN_STATE.md). +17600 is the state
+// itself, +17604 its step, +17616 the "entered" flag (0: the state's entry block runs on the next call; never blanked,
+// or no state would end). +17617 is not a run flag but the freeze his death's end sets (it must be 0), +17619 a death
+// request. No set-state function: a start is +17600 = N, +17616 = 0. His states 2 / 4 / 5 / 6 / 7 end by writing
+// +17600 = 3 (his choose) themselves, which first runs on the next call: so it stopped when +17600 != N, and since
+// "only my AI" never calls his think otherwise, no park state is needed. None needs the game's gravity (they write y
+// or vx themselves): it is off for the call. The engine runs his room measure (0) at the replace start and stops it
+// at step 2, before his partner search (which waits forever without partners)
+constexpr uint32_t kOwnState = 17600, kOwnStep = 17604, kOwnEntered = 17616, kOwnFreeze = 17617, kOwnDeath = 17619,
+                   kOwnHover = 17636, kOwnSpot = 17640, kOwnWallL = 17656, kOwnWallR = 17660, kOwnFirst = 17664,
+                   kOwnShots = 17668, kOwnGlideL = 17744, kOwnGlideR = 17748, kOwnSide = 17612;
+// his measure grows its probes 8 px a frame until all four answered: a wide room needs a while (2400 px from his
+// spot: 300 frames); his own code has no limit
+constexpr int kOwnAutoFrames = 480;
+constexpr double kOwnHoverTol = 8.0;      // px: at his hover height (glide / flip / charge / stream snap y to it)
+inline int own_cap(int n) { return n == 2 ? 120 : n == 5 ? 240 : 900; }
+// 4 glide, 6 charge, 7 stream fly across his measured room at 100 px/s (150 on Hard) before their dip / shots / run
+// (GTC 4 2026-12-09: a 13-shot stream in a 2655-px room ran past 900 frames, and the forced stop left him 24 px under
+// his hover height, so own_allowed refused every later 4-7): the room's width at 100 px/s, 1.5 times over, plus 10 s
+// for the stream's 13 shots (4.55 s), the charge's crossing and waits, the dips; at least own_cap, at most 90 s
+int own_cap_for(uint8_t* base, uint32_t obj, int n) {
+  const int c = own_cap(n);
+  if (n != 4 && n != 6 && n != 7) return c;
+  const double w = ld_f32(base, obj + kOwnGlideR) - ld_f32(base, obj + kOwnGlideL);
+  if (!std::isfinite(w) || w <= 0) return c;
+  const double f = 60.0 * (1.5 * (w < 20000 ? w : 20000) / 100.0 + 10.0);
+  return f <= c ? c : f >= 5400 ? 5400 : int(f);
+}
+inline bool own_measured(uint8_t* base, uint32_t obj) {
+  const double l = ld_f32(base, obj + kOwnGlideL), r = ld_f32(base, obj + kOwnGlideR), h = ld_f32(base, obj + kOwnHover);
+  return std::isfinite(l) && std::isfinite(r) && std::isfinite(h) && r > l && h != 0.0;
+}
+// 2 rise: measured, in the measured room (his measure wrote +543); 4 glide, 5 flip, 6 charge, 7 stream: also at his
+// hover height (their dips snap y to it); 5 writes into his second list's first part unchecked
+bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
+  if (n != 2 && n != 4 && n != 5 && n != 6 && n != 7) return false;
+  if (REX_LOAD_U8(obj + kOwnFreeze) || REX_LOAD_U8(obj + kOwnDeath)) return false;
+  if (!own_measured(base, obj) || REX_LOAD_U8(obj + 545) != REX_LOAD_U8(obj + 543)) return false;
+  if (n == 2) return true;
+  if (n == 5 && list2_count(base, obj) < 1) return false;
+  const double y = ld_f32(base, obj + 168);
+  return std::isfinite(y) && std::fabs(y - ld_f32(base, obj + kOwnHover)) <= kOwnHoverTol;
+}
+bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
+  if (!automatic && !own_allowed(base, obj, e, n)) return false;
+  const bool given = std::isfinite(arg) && arg >= 0;
+  const double x = ld_f32(base, obj + 164);
+  if (n == 4) {   // his glide's spot 0..15 (his choose: RandInt(0, 150000) / 10000, one up when >= the spot he is at)
+    int s;
+    if (given) {
+      s = arg > 15 ? 15 : int(arg);
+    } else {
+      s = int(std::floor(15 * r01));
+      if (s > 14) s = 14;
+      if (s >= int32_t(REX_LOAD_U32(obj + kOwnSpot))) s++;
+    }
+    REX_STORE_U32(obj + kOwnSpot, uint32_t(s));
+  } else if (n == 6 || n == 7) {   // the wall spot he flies to first: 1 the left one (his rule: the nearer)
+    const bool left = given ? arg != 0
+                            : std::fabs(ld_f32(base, obj + kOwnWallL) - x) < std::fabs(ld_f32(base, obj + kOwnWallR) - x);
+    REX_STORE_U8(obj + kOwnFirst, left ? 1 : 0);
+    if (n == 7) REX_STORE_U32(obj + kOwnShots, 0);
+  }
+  REX_STORE_U32(obj + kOwnState, uint32_t(n));
+  REX_STORE_U8(obj + kOwnEntered, 0);
+  lib.velocity(0.0, 0.0);   // (his rise never writes a speed)
+  e.own_grav = REX_LOAD_U8(obj + 553);   // (the game's gravity off for the call: it would sink him)
+  lib.gravity(0);
+  e.own_n = n;
+  e.own_auto = automatic;
+  e.own_frames = 0;
+  e.own_cap = own_cap_for(base, obj, n);
+  e.own_seen = false;
+  if (!automatic) {
+    e.look_owned = true;
+    e.hidden_start = false;
+  }
+  return true;
+}
+void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
+  const uint32_t p0 = part_addr(base, obj, 0);
+  // (a forced stop of 2 / 4-7: as their own end, +17600 = 3, his choose, which runs only on a later own state's call;
+  // and y back at his hover height, which their dips / sinks / shots had left (56 / 48 / 24 px under it): else every
+  // later 4-7 is refused (own_allowed: |y - hover| > 8) and he stays in his script copies for good)
+  if (forced && e.own_n != 0 && !e.own_auto) {
+    REX_STORE_U32(obj + kOwnState, 3u);
+    const double h = ld_f32(base, obj + kOwnHover), x = ld_f32(base, obj + 164);
+    if (own_measured(base, obj) && std::isfinite(h) && std::isfinite(x)) lib.position(float(x), float(h));
+  }
+  if (forced) {
+    if (e.own_n == 0)   // (his measure's four probes off)
+      for (int i = 0; i < 4; i++) REX_STORE_U8(obj + 616 + i, 0);
+    if (e.own_n == 5) {   // (his flip's end: body shown, the second-list part hidden)
+      if (p0) {
+        REX_STORE_U32(p0 + 12, 0xFFFFFFFFu);
+        st_f32(base, p0 + 60, 0.0f);
+      }
+      if (p0) lib.visible(0, true);
+      if (list2_count(base, obj) >= 1) {
+        const uint32_t q = REX_LOAD_U32(obj + 712);
+        REX_STORE_U8(q + 41, 0);
+        REX_STORE_U8(q + 31, 0);
+      }
+    }
+    if (e.own_n == 7) REX_STORE_U32(obj + kOwnShots, 0);
+  }
+  if (!e.own_auto) {
+    lib.velocity(0.0, 0.0);   // (he has no gravity: a flight's speed would carry him on)
+    e.move = -1;
+    const double s = ld_f32(base, obj + kOwnSide);   // (his turn writes +-1.0)
+    if (s > 0) e.side = 1;
+    else if (s < 0) e.side = -1;
+    if (p0 && !forced) {   // (his choose's look without its drops: animation 5)
+      REX_STORE_U32(p0 + 0, 5);
+      st_f32(base, p0 + 84, 0.0f);
+      REX_STORE_U8(p0 + 43, 1);
+      REX_STORE_U8(p0 + 40, 0);
+      REX_STORE_U8(p0 + 28, 1);
+    }
+    e.hid = p0 && !REX_LOAD_U8(p0 + 41);
+    e.hid_mask = e.hid ? 1u : 0u;
+  }
+  // (his gravity back only where the game's gravity acts on him: a box the AI gave him ("walls on"); else 0. He has no
+  // collision of his own and never needs it, and +553 can read 1 from before his first own state: GTC 4 saw it 1 after
+  // every stop. Without a box it is inert, but it read as "gravity on" and stayed for a later box)
+  if (e.own_grav >= 0) lib.gravity(e.box && e.own_grav ? 1 : 0);
+  e.own_grav = -1;
+  e.own_n = -1;
+  e.own_auto = false;
+  e.own_frames = 0;
+  e.own_cap = 0;
+}
+bool own_stopped(uint8_t* base, uint32_t obj, const Enemy& e) {
+  const int32_t s = int32_t(REX_LOAD_U32(obj + kOwnState));
+  if (e.own_n == 0) return s != 0 || int32_t(REX_LOAD_U32(obj + kOwnStep)) >= 2;   // (before his partner search)
+  return s != e.own_n || REX_LOAD_U8(obj + kOwnFreeze);
+}
+inline int own_limit(const Enemy& e) { return e.own_auto ? kOwnAutoFrames : e.own_cap > 0 ? e.own_cap : own_cap(e.own_n); }
+inline int own_gate_begin(uint8_t*, uint32_t) { return 0; }   // (no decider gate: 3 / 9 run only on later calls)
+inline void own_gate_end(uint8_t*, uint32_t, int) {}
+void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {   // (his room measure, pending since Init)
+  if (!own_measured(base, obj) && int32_t(REX_LOAD_U32(obj + kOwnState)) == 0 && !REX_LOAD_U8(obj + kOwnFreeze) &&
+      !REX_LOAD_U8(obj + 689))
+    own_start(lib, base, obj, e, 0, -1.0, 0.0, true);
+}
+
+#elif HODAI_OWN_STATE == 3
+// ---- R. Queen Medusa (DLL_FCmedusa; the read: docs/research/ai_copies/DLL_FCmedusa_OWN_STATE.md). +17600 is the
+// state, +17620 "entered" (0: the entry runs on the next call), +17604 the previous state (never read). No run flag,
+// no set-state function (a start is the three stores), no decider gate (her decision runs only from states 0 / 1).
+// One think runs one state, so it stopped when +17600 != N after a call (state 1, her whole loop 1 -> 4 -> 2 -> 1:
+// once it is back at 1 after 2). At every stop the engine parks her at 5, where her think only bobs (her death still
+// switches from there: it is tested before the states); the replace start parks her too. None needs gravity
+constexpr uint32_t kOwnState = 17600, kOwnPrev = 17604, kOwnSub = 17608, kOwnTimer = 17612, kOwnEntered = 17620,
+                   kOwnDead = 17621, kOwnDied = 17623, kOwnHome = 17624, kOwnStartX = 17628, kOwnStartY = 17632,
+                   kOwnPhase = 17636, kOwnDirX = 17640, kOwnDirY = 17644, kOwnFly = 17648, kOwnEaseX0 = 17704,
+                   kOwnEaseY0 = 17708, kOwnEaseX1 = 17712, kOwnEaseY1 = 17716, kOwnPhase0 = 17720, kOwnPhase1 = 17724,
+                   kOwnEase = 17728, kOwnNextHome = 17729;
+constexpr uint32_t kOwnPark = 5;
+inline int own_cap(int n) { return n == 1 ? 360 : n == 2 ? 240 : 120; }
+inline bool own_guest(uint32_t obj, uint8_t* base) { return REX_LOAD_U8(obj + 17418) && !REX_LOAD_U8(obj + 17416); }
+bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
+  if (n != 1 && n != 2 && n != 4) return false;
+  if (REX_LOAD_U8(obj + kOwnDead) || REX_LOAD_U8(obj + kOwnDied)) return false;
+  return !(n == 1 && own_guest(obj, base));   // (a guest's state 1 waits for the host's command forever)
+}
+bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
+  if (!automatic && !own_allowed(base, obj, e, n)) return false;
+  const bool given = std::isfinite(arg) && arg >= 0;
+  const double x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
+  const uint8_t room = REX_LOAD_U8(obj + 545);
+  const uint8_t home = e.home_room ? uint8_t(e.home_room) : room;
+  REX_STORE_U8(obj + 543, home);   // (her state 0's entry, which never ran: the home room, the start point)
+  st_f32(base, obj + kOwnStartX, float(e.home_x));
+  st_f32(base, obj + kOwnStartY, float(e.home_y));
+  // her decision's home flag: the player in her home room and she in it too
+  const bool home_flag = REX_LOAD_U8(obj + 544) == home && room == home;
+  if (n == 4) {   // her pause, ending where she is (it moves her to +17712 / +17716), the bob not jumping
+    st_f32(base, obj + kOwnEaseX0, float(x));
+    st_f32(base, obj + kOwnEaseY0, float(y));
+    st_f32(base, obj + kOwnEaseX1, float(x));
+    st_f32(base, obj + kOwnEaseY1, float(y));
+    const float ph = ld_f32(base, obj + kOwnPhase);
+    st_f32(base, obj + kOwnPhase0, ph);
+    st_f32(base, obj + kOwnPhase1, ph);
+    REX_STORE_U8(obj + kOwnEase, 0);
+    REX_STORE_U8(obj + kOwnNextHome, given ? (arg != 0 ? 1 : 0) : (home_flag ? 1 : 0));
+  } else if (n == 2) {   // her wind-up, snakes and flight: a direction in whole degrees, the flight time, the home flag
+    double a;
+    if (given) {
+      a = std::floor(arg);
+    } else {
+      const double px = ld_f32(base, obj + 156), py = ld_f32(base, obj + 160);
+      double dx, dy;
+      if (home_flag) {   // (her home flight: sideways toward the player, back toward her start height)
+        dx = px - x >= 0 ? 1.0 : -1.0;
+        dy = (e.home_y - y) / 64.0;
+        dy = dy < -1 ? -1 : dy > 1 ? 1 : dy;
+      } else {
+        dx = px - x;
+        dy = py - y;
+      }
+      a = (dx * dx + dy * dy < 1e-5 || !std::isfinite(dx) || !std::isfinite(dy))
+              ? 0.0 : std::floor(std::atan2(dy, dx) * 180.0 / 3.14159265358979323846);
+    }
+    const double rad = a * 3.14159265358979323846 / 180.0;
+    st_f32(base, obj + kOwnDirX, float(std::cos(rad)));
+    st_f32(base, obj + kOwnDirY, float(std::sin(rad)));
+    const bool hard = REX_LOAD_U8(obj + 560) != 0;   // (RandInt(100, 150) x 0.01 s, on Hard RandInt(30, 100))
+    const double t = hard ? 0.30 + std::floor(71 * r01) * 0.01 : 1.00 + std::floor(51 * r01) * 0.01;
+    st_f32(base, obj + kOwnFly, float(t));
+    // the flight's home flag: with the AI's angle, the one her pause keeps for the next flight (+17729: `own state 4,
+    // H` writes it, her constructor 1); else her decision's rule, kept for the next flight too
+    if (!given) REX_STORE_U8(obj + kOwnNextHome, home_flag ? 1 : 0);
+    REX_STORE_U8(obj + kOwnHome, REX_LOAD_U8(obj + kOwnNextHome) ? 1 : 0);
+  }
+  REX_STORE_U32(obj + kOwnPrev, REX_LOAD_U32(obj + kOwnState));
+  REX_STORE_U32(obj + kOwnState, uint32_t(n));
+  REX_STORE_U8(obj + kOwnEntered, 0);
+  REX_STORE_U32(obj + kOwnSub, 0);
+  st_f32(base, obj + kOwnTimer, 0.0f);
+  lib.velocity(0.0, 0.0);
+  e.own_grav = -1;
+  if (REX_LOAD_U8(obj + 553)) {   // (the AI's gravity off for the call: her pause would sink, her flight bend)
+    e.own_grav = 1;
+    lib.gravity(0);
+  }
+  e.own_n = n;
+  e.own_auto = automatic;
+  e.own_frames = 0;
+  e.own_seen = false;
+  if (!automatic) {
+    e.look_owned = true;
+    e.hidden_start = false;
+  }
+  return true;
+}
+void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
+  (void)forced;
+  if (REX_LOAD_U32(obj + kOwnState) != 3 && !REX_LOAD_U8(obj + kOwnDead)) {   // (parked: her think only bobs)
+    REX_STORE_U32(obj + kOwnPrev, REX_LOAD_U32(obj + kOwnState));
+    REX_STORE_U32(obj + kOwnState, kOwnPark);
+    REX_STORE_U8(obj + kOwnEntered, 0);
+  }
+  lib.velocity(0.0, 0.0);   // (her flight leaves its speed; she has no gravity)
+  e.move = -1;
+  const uint32_t p0 = part_addr(base, obj, 0);   // (her states leave the body shown, the waiting picture hidden)
+  e.hid = p0 && !REX_LOAD_U8(p0 + 41);
+  e.hid_mask = e.hid ? 1u : 0u;
+  if (e.own_grav >= 0) lib.gravity(uint8_t(e.own_grav));
+  e.own_grav = -1;
+  e.own_n = -1;
+  e.own_auto = false;
+  e.own_frames = 0;
+  e.own_seen = false;
+}
+bool own_stopped(uint8_t* base, uint32_t obj, Enemy& e) {
+  const uint32_t s = REX_LOAD_U32(obj + kOwnState);
+  if (s == 3 || REX_LOAD_U8(obj + kOwnDead)) return true;
+  if (e.own_n == 1) {   // (her loop: over once it is back at 1 after her flight)
+    if (s == 2) e.own_seen = true;
+    return s == 1 && e.own_seen;
+  }
+  return int32_t(s) != e.own_n;
+}
+inline int own_limit(const Enemy& e) { return own_cap(e.own_n); }
+inline int own_gate_begin(uint8_t*, uint32_t) { return 0; }
+inline void own_gate_end(uint8_t*, uint32_t, int) {}
+void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
+  (void)lib;
+  (void)e;
+  // parked, so her think, which the engine calls while she dies, runs no wake test or decision before her death's
+  // switch (her state 0 would also move her to her pause's stale end point)
+  if (REX_LOAD_U32(obj + kOwnState) == 0 && !REX_LOAD_U8(obj + kOwnDead)) REX_STORE_U32(obj + kOwnState, kOwnPark);
+}
+#elif HODAI_OWN_STATE == 4
+// ---- Ryukotsuki (DLL_Ryukotsu; the read: docs/research/ai_copies/DLL_Ryukotsu_OWN_STATE.md). +17600 is the state
+// (2 form 1, 6 form 2, 10 form 3: each a loop of moves), +17604 the step (sub 0 picks a move, 1..4 run it, then a
+// pause step), +17612 the current move. No run flag, no decider gate: "only my AI" calls his think only while an own
+// state runs, so nothing he would pick next ever runs. N = 10 x state + move for a move (21 walk, 22 hop, 23 vanish,
+// 24 breath; 61 walk, 62 high breath, 63 low breath), the state itself for a burst (3 -> form 2, 7 -> form 3).
+// A move starts with the stores his sub 0 makes after its pick (form 1 0x8BF13638.., form 2 0x8BF13DE4..; copied, not
+// run: his sub 0 would pick at random or wait for an online host): facing the player (+17640 +1.0 / -1.0), his probe
+// requests +618 / +619 and offsets +584..+596, his turn 0x8BF12550 (enemyclone.TURN), +17604 = +17608 = +17612 = the
+// move, the repeat count +17616, the animation (s199 on part 0, start 0.0) and speed; the vanish also +484 = 0 (vt+156:
+// not hurtable) and the flicker +17700 = 1, and the spot n +17632 that his sub 0 draws only when it picks itself.
+// It stops when +17604 leaves the move's step (his pause next) or +17600 changes (his death's 11); a burst when
+// +17600 leaves {N, N + 1} (the normal end: the next form's 6 / 10, nothing of it run). His HP gates +17688 / +17692
+// (80 % / 60 % of his HP) are -3e38 from the replace start: his damage hook 0x8BF12FE0 holds his HP at the gate and
+// clears his dying flag +64 while his state is <= 3 (<= 7 for the second), and with his think not running his state
+// stays 0 (B-em-ai-ryukotsu-hp-gate); his think's header would also start a burst by HP during an own state. Only
+// those three places and his Init read them.
+constexpr uint32_t kOwnState = 17600, kOwnSub = 17604, kOwnLast = 17608, kOwnMove = 17612, kOwnRep = 17616,
+                   kOwnSpot = 17632, kOwnFace = 17640, kOwnT0 = 17644, kOwnT1 = 17648, kOwnWalk1 = 17664,
+                   kOwnHopVy = 17668, kOwnWalk2 = 17672, kOwnGate80 = 17688, kOwnGate60 = 17692, kOwnFlick = 17700,
+                   kOwnStartY = 17708, kOwnHurt = 484, kOwnAir = 67;
+constexpr float kRyuProbe = -16.0f, kRyuProbeB = 16.0f;   // (his probe offsets: the words 0x8BF01E84 / 0x8BF01E80)
+constexpr float kOwnHop = 3.0f;                           // (the hop's run: 3 x his walk speed, the word 0x8BF01D20)
+// his vanish spots: x = 3724 + n x 62.2857 (the words 0x8BF01CEC / 0x8BF01DA8), moved with his room by RoomXScope
+// (centre - 3976, the stock room 3664-4288); a spot needs this much room to each wall
+constexpr float kOwnSpot0 = 3724.0f, kOwnSpotStep = 62.2857132f, kOwnStockMid = 3976.0f, kOwnSpotMargin = 16.0f;
+constexpr double kOwnFloorTol = 8.0;   // (the hop and burst 1 snap him to his start height +17708 at the end)
+constexpr float kOwnNoGate = -3.0e38f;   // (his HP gates blanked: below any HP)
+struct OwnMove { int n; uint32_t state, move; uint32_t anim; uint8_t mode; int cap; };
+constexpr OwnMove kOwnMoves[7] = {
+    {21, 2, 1, 0, 1, 120}, {22, 2, 2, 1, 1, 300}, {23, 2, 3, 0, 1, 120}, {24, 2, 4, 1, 1, 120},
+    {61, 6, 1, 3, 1, 120}, {62, 6, 2, 12, 0, 120}, {63, 6, 3, 13, 0, 120},
+};
+inline const OwnMove* own_move(int n) {
+  for (const OwnMove& m : kOwnMoves)
+    if (m.n == n) return &m;
+  return nullptr;
+}
+inline bool own_burst(int n) { return n == 3 || n == 7; }
+inline int own_phase(uint8_t* base, uint32_t obj) {   // 1 / 2 / 3 his form by +17600 (1 / 5 / 9 his online waits), 0 dead
+  const uint32_t s = REX_LOAD_U32(obj + kOwnState);
+  return s <= 2 ? 1 : s <= 6 ? 2 : s <= 10 ? 3 : 0;
+}
+inline bool own_walls(uint8_t* base, uint32_t obj, const Enemy& e) {   // the game's collision on (as kind 1's jumps)
+  return has_collision() && e.walls != 0 && !REX_LOAD_U8(obj + 689);
+}
+inline bool own_at_start_height(uint8_t* base, uint32_t obj) {
+  const double y = ld_f32(base, obj + 168), sy = ld_f32(base, obj + kOwnStartY);
+  return std::isfinite(y) && std::isfinite(sy) && std::fabs(y - sy) <= kOwnFloorTol;
+}
+// the vanish spots inside his room now (bit n), from the row at his position as RoomXScope reads it; 0: no room found
+uint32_t own_spots(uint8_t* base, uint32_t obj) {
+  const float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168);
+  float l = 0, r = 0;
+  if (!roomx_row(base, x, y - 8.0f, &l, &r) && !roomx_row(base, x, y - 32.0f, &l, &r) && !roomx_row(base, x, y, &l, &r))
+    return 0;
+  // (the words stay stock where RoomXScope can't move them)
+  const float dx = own_roomx_on(base) ? (l + r) * 0.5f - kOwnStockMid : 0.0f;
+  uint32_t m = 0;
+  for (int n = 0; n < 8; n++) {
+    const float sx = kOwnSpot0 + dx + float(n) * kOwnSpotStep;
+    if (sx >= l + kOwnSpotMargin && sx <= r - kOwnSpotMargin) m |= 1u << n;
+  }
+  return m;
+}
+bool own_allowed(uint8_t* base, uint32_t obj, const Enemy& e, int n) {
+  const int ph = own_phase(base, obj);
+  if (ph == 0) return false;
+  if (const OwnMove* m = own_move(n)) {
+    if ((m->state == 2 && ph != 1) || (m->state == 6 && ph != 2)) return false;
+    if (n == 22)   // (his hop rises and waits for the game's gravity and floor, then lands at his start height)
+      return own_walls(base, obj, e) && !REX_LOAD_U8(obj + kOwnAir) && own_at_start_height(base, obj);
+    if (n == 23) return own_spots(base, obj) != 0;
+    return true;
+  }
+  if (n == 3)   // (his pieces are parts 1..4; he ends at his start height with the game's gravity on)
+    return ph == 1 && part_count(base, obj) >= 5 && own_walls(base, obj, e) && own_at_start_height(base, obj);
+  if (n == 7) return (ph == 1 || ph == 2) && part_count(base, obj) >= 3;   // (2 pieces from part 1; reforms at +17704)
+  return false;
+}
+bool own_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, int n, double arg, double r01, bool automatic) {
+  if (!automatic && !own_allowed(base, obj, e, n)) return false;
+  const bool given = std::isfinite(arg) && arg >= 0;
+  int spot = -1;
+  if (n == 23) {   // the spot: the AI's COLUMN (refused when it is outside the room), else a random one inside it
+    const uint32_t ok = own_spots(base, obj);
+    if (given) {
+      spot = arg < 8 ? int(arg) : 8;
+      if (spot > 7 || !(ok >> spot & 1)) return false;
+    } else {
+      int count = 0;
+      for (int i = 0; i < 8; i++) count += int(ok >> i & 1);
+      int k = int(std::floor(count * r01));
+      if (k >= count) k = count - 1;
+      for (int i = 0; i < 8; i++)
+        if ((ok >> i & 1) && k-- == 0) {
+          spot = i;
+          break;
+        }
+      if (spot < 0) return false;
+    }
+  }
+  // what his set-state 0x8BF12360 always does (its N = 3 / 7 extras for the bursts), as the stores
+  const OwnMove* m = own_move(n);
+  REX_STORE_U32(obj + kOwnState, m ? m->state : uint32_t(n));
+  REX_STORE_U32(obj + kOwnSub, 0);
+  REX_STORE_U32(obj + kOwnMove, 0);
+  REX_STORE_U32(obj + kOwnSpot, 0);   // (the bytes +17632..+17635)
+  st_f32(base, obj + kOwnT0, 0.0f);   // (the word 0x8BF01D44, 0.0)
+  st_f32(base, obj + kOwnT1, 0.0f);
+  REX_STORE_U8(obj + kOwnFlick, 0);
+  REX_STORE_U8(obj + kOwnFlick + 1, 0);
+  REX_STORE_U8(obj + kOwnFlick + 2, 0);
+  if (own_burst(n)) {
+    REX_STORE_U32(obj + kOwnLast, 0);
+    REX_STORE_U32(obj + kOwnRep, 0);
+    REX_STORE_U32(obj + 17636, 0);   // (the bytes +17636..+17639)
+  }
+  for (int i = 0, c = part_count(base, obj); i < 5 && i < c; i++) lib.visible(i, i == 0);
+  REX_STORE_U8(obj + kOwnHurt, 1);
+  if (m) {   // his sub 0 after its pick
+    const double px = ld_f32(base, obj + 156), x = ld_f32(base, obj + 164);
+    const int dir = px - x > 0.0 ? 1 : -1;
+    const float face = dir > 0 ? 1.0f : -1.0f;
+    st_f32(base, obj + kOwnFace, face);
+    REX_STORE_U32(obj + kOwnSub, m->move);
+    if (spot >= 0) REX_STORE_U8(obj + kOwnSpot, uint8_t(spot));
+    REX_STORE_U8(obj + 618, 1);
+    REX_STORE_U8(obj + 619, 1);
+    st_f32(base, obj + 584, kRyuProbe);
+    st_f32(base, obj + 588, kRyuProbe);
+    st_f32(base, obj + 592, kRyuProbeB);
+    st_f32(base, obj + 596, kRyuProbe);
+    if (!lib.turn(dir)) turn_to(lib, e, dir);
+    e.side = dir;
+    REX_STORE_U32(obj + kOwnLast, m->move);
+    REX_STORE_U32(obj + kOwnMove, m->move);
+    const bool counts = m->state == 2 ? m->move == 2 : (m->move == 2 || m->move == 3);   // (his repeat rule's count)
+    REX_STORE_U32(obj + kOwnRep, counts ? REX_LOAD_U32(obj + kOwnRep) + 1 : 0);
+    lib.anim(0, m->anim, m->mode, 0.0f);
+    double vx = 0, vy = 0;
+    if (n == 21) vx = ld_f32(base, obj + kOwnWalk1) * face;
+    else if (n == 22) vx = kOwnHop * ld_f32(base, obj + kOwnWalk1) * face, vy = ld_f32(base, obj + kOwnHopVy);
+    else if (n == 61) vx = ld_f32(base, obj + kOwnWalk2) * face;
+    lib.velocity(vx, vy);
+    if (n == 23) {
+      REX_STORE_U8(obj + kOwnHurt, 0);
+      REX_STORE_U8(obj + kOwnFlick, 1);
+    }
+  } else {
+    lib.velocity(0.0, 0.0);
+  }
+  // the hop needs the game's gravity (it waits for vy >= 0 and the floor); burst 1 turns it off and on itself: both
+  // give back what the AI had
+  e.own_grav = -1;
+  if (n == 22 || n == 3) {
+    e.own_grav = REX_LOAD_U8(obj + 553);
+    if (n == 22) lib.gravity(1);
+  }
+  e.own_n = n;
+  e.own_auto = automatic;
+  e.own_frames = 0;
+  if (!automatic) {
+    e.look_owned = true;
+    e.hidden_start = false;
+  }
+  return true;
+}
+// After it stopped (or was stopped: its time ran out): forced, he is hurtable and unflickered with part 0 shown and his
+// pieces hidden (what his set-state leaves), and a burst cut short leaves him in the next form (6 / 10), not halfway
+void own_end(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e, bool forced) {
+  if (forced && own_phase(base, obj) != 0) {
+    REX_STORE_U8(obj + kOwnHurt, 1);
+    REX_STORE_U8(obj + kOwnFlick, 0);
+    for (int i = 0, c = part_count(base, obj); i < 5 && i < c; i++) lib.visible(i, i == 0);
+    if (own_burst(e.own_n)) {
+      REX_STORE_U32(obj + kOwnState, e.own_n == 3 ? 6u : 10u);
+      REX_STORE_U32(obj + kOwnSub, 0);
+    }
+  }
+  // (forced or his hop: no speed at all, a hop cut short would carry on rising with the gravity given back; else (0, vy))
+  lib.velocity(0.0, forced || e.own_n == 22 ? 0.0 : ld_f32(base, obj + 176));
+  e.move = -1;
+  const double s = ld_f32(base, obj + kOwnFace);
+  if (s > 0) e.side = 1;
+  else if (s < 0) e.side = -1;
+  const uint32_t p0 = part_addr(base, obj, 0);
+  e.hid = p0 && !REX_LOAD_U8(p0 + 41);
+  e.hid_mask = e.hid ? 1u : 0u;
+  if (e.own_grav >= 0) lib.gravity(uint8_t(e.own_grav));
+  e.own_grav = -1;
+  e.own_n = -1;
+  e.own_auto = false;
+  e.own_frames = 0;
+}
+bool own_stopped(uint8_t* base, uint32_t obj, const Enemy& e) {
+  const uint32_t s = REX_LOAD_U32(obj + kOwnState);
+  if (const OwnMove* m = own_move(e.own_n)) return s != m->state || REX_LOAD_U32(obj + kOwnSub) != m->move;
+  return s != uint32_t(e.own_n) && s != uint32_t(e.own_n + 1);
+}
+inline int own_limit(const Enemy& e) {
+  const OwnMove* m = own_move(e.own_n);
+  return m ? m->cap : 600;
+}
+inline int own_gate_begin(uint8_t*, uint32_t) { return 0; }
+inline void own_gate_end(uint8_t*, uint32_t, int) {}
+void own_replace_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
+  (void)lib;
+  (void)e;
+  // (B-em-ai-ryukotsu-hp-gate: his clamp is "HP < gate"; -3e38, not -1.0, so an overkill hit below -1 isn't clamped
+  // back and his dying flag isn't cleared)
+  st_f32(base, obj + kOwnGate80, kOwnNoGate);
+  st_f32(base, obj + kOwnGate60, kOwnNoGate);
+}
+#endif
+
 struct GameHost : hodai::Host, hodgame::Query {
   PPCContext& ctx;
   uint8_t* base;
@@ -1110,8 +1997,8 @@ struct GameHost : hodai::Host, hodgame::Query {
         return m > 0 ? 100.0 * ld_f32(base, obj + 488) / m : 0;
       }
       case 12: return e.time_in_state;
-      case 13: {
-        uint32_t p = part_addr(base, obj, 0);
+      case 13: {   // anim_done: its animation part's "finished" +40
+        uint32_t p = part_addr(base, obj, anim_part(base, obj));
         return p && REX_LOAD_U8(p + 40) ? 1 : 0;
       }
       case 14: return t ? 1 : 0;   // players: the exe gives an enemy its nearest player only
@@ -1148,11 +2035,28 @@ struct GameHost : hodai::Host, hodgame::Query {
     if (!base_box() && (e.gravity >= 0 || g_program.mode == MODE_REPLACE)) lib.gravity(e.gravity == 1);
     e.box = e.physics = true;
   }
-  // the box check (see kQuestions): the question q asked now, through the cell code probe
+  // the box check (see kQuestions): the question q asked now. Through the exe's cell query itself (cell(), the same
+  // sub_823C31D8 the probe asks), answered at the start of the next think at the position then plus the offset, as the
+  // probe would answer it if its origin were the position (ask_cell: it is part 0's world position, or (0, 0)). Where
+  // the query can't be asked (its words differ, no stage, no room this think), the probe: its offset from the map's
+  // origin for a body with no parts (Legion: the stand-in's part 0 lookup fails, origin (0, 0)), else from the position
+  // as before (part 0 at the position: the bat, Gaibon)
   void ask(int q) {
     Question c = question(q, e.push);
     e.lift_q = q;
-    ask_cell(base, obj, e, float(c.dx), float(c.dy));
+    if (!e.cell_mailbox && queries() >= 2 && stage_set()) {
+      e.cell_direct = true;
+      e.cell_dx = float(c.dx);
+      e.cell_dy = float(c.dy);
+      return;
+    }
+    e.cell_mailbox = e.cell_direct = false;
+    float dx = float(c.dx), dy = float(c.dy);
+    if (part_count(base, obj) == 0) {   // (as the exe adds them: float position + float offset)
+      dx = float(x()) + dx;
+      dy = float(y()) + dy;
+    }
+    ask_cell(base, obj, e, dx, dy);
   }
   void start_check() {   // a whole check from the first question (a "walls on", a retry, after an 8 px move)
     e.head_solid = e.head_deep = false;
@@ -1162,6 +2066,7 @@ struct GameHost : hodai::Host, hodgame::Query {
   void stop_lift() {   // no more waiting: the box came, "walls off", dying (a question still out goes back)
     e.lift = e.lifts = e.lift_dir = e.lift_wait = 0;
     e.lift_q = -1;
+    e.cell_direct = e.cell_mailbox = false;
     give_back_cell(lib, e);
   }
   // no box now: the check again later (it flies on meanwhile)
@@ -1194,6 +2099,11 @@ struct GameHost : hodai::Host, hodgame::Query {
         if (e.box) jump(h);
       }
       return;
+    }
+    if (e.cell_direct) {   // (the question asked last frame through the exe's cell query: answered now, before the AI,
+      e.cell_direct = false;   // as the probe answers before think; as the exe: float position + float offset, truncated)
+      e.cell = cell(int32_t(float(x()) + e.cell_dx), int32_t(float(y()) + e.cell_dy));
+      if (e.cell < 0) e.cell_mailbox = true;   // (not asked: the question again through the probe)
     }
     int code = e.cell;
     e.cell = -1;
@@ -1336,10 +2246,12 @@ struct GameHost : hodai::Host, hodgame::Query {
   }
   double jump_v(double h, double vx) { return e.jc.speed(h, standin_k(base, obj), std::isfinite(vx) ? std::fabs(vx) : 0.0); }
   void anim(int n) override {
-    uint32_t p = part_addr(base, obj, 0);
+    const int i = anim_part(base, obj);
+    uint32_t p = part_addr(base, obj, i);
     if (!p || n < 0) return;
-    // the library's SetAnim s199 on part 0, with the part's own mode (+43) and speed (+84) passed back in
-    lib.anim(0, uint32_t(n), REX_LOAD_U8(p + 43), ld_f32(base, p + 84));
+    // the library's SetAnim s199 on its animation part (anim_part), with the part's own mode (+43) and speed (+84)
+    // passed back in
+    lib.anim(i, uint32_t(n), REX_LOAD_U8(p + 43), ld_f32(base, p + 84));
   }
   void attack(int n) override {
     if (n < 0) return;   // (no such animation: no attack)
@@ -1360,18 +2272,28 @@ struct GameHost : hodai::Host, hodgame::Query {
     auto put32 = [&](int o, uint32_t v) { req[o] = uint8_t(v >> 24); req[o + 1] = uint8_t(v >> 16); req[o + 2] = uint8_t(v >> 8); req[o + 3] = uint8_t(v); };
     auto putf = [&](int o, float f) { uint32_t u; memcpy(&u, &f, 4); put32(o, u); };
     // (from the front edge of its body at its middle height: the widest wall point's x ahead, halfway between the
-    // highest and the lowest wall point, as on base-game clones)
-    hodgame::Points p = body();
-    double ox = 0, lo = p.wy[0], hi = p.wy[0];
-    for (uint32_t k = 0; k < p.nw; k++) {
-      ox = p.wx[k] > ox ? p.wx[k] : ox;
-      lo = p.wy[k] < lo ? p.wy[k] : lo;
-      hi = p.wy[k] > hi ? p.wy[k] : hi;
+    // highest and the lowest wall point, as on base-game clones; `shoot ... from X, Y` (the key's "@X,Y"): X px
+    // ahead, Y px down of its position instead, as the base's own code puts its shot, e.g. the Fish Man's (6, -24))
+    double ox = 0, oy = 0;
+    const bool from = hodai::shot_from(key, ox, oy);
+    if (!from) {
+      hodgame::Points p = body();
+      double lo = p.wy[0], hi = p.wy[0];
+      for (uint32_t k = 0; k < p.nw; k++) {
+        ox = p.wx[k] > ox ? p.wx[k] : ox;
+        lo = p.wy[k] < lo ? p.wy[k] : lo;
+        hi = p.wy[k] > hi ? p.wy[k] : hi;
+      }
+      oy = (lo + hi) / 2;
     }
-    putf(0, float(x() + dir * ox)); putf(4, float(y() + (lo + hi) / 2));
+    // (a shot its base drops over the player, hodai::shot_at_target: X px from the player's x, Y down of its own y)
+    const bool at = hodai::shot_at_target(key) && has_target();
+    putf(0, float(at ? ld_f32(base, obj + 156) + (from ? ox : 0.0) : x() + dir * ox)); putf(4, float(y() + oy));
     putf(8, float(clampv(dir * speed * 60 * std::cos(a)))); putf(12, float(clampv(-speed * 60 * std::sin(a))));
     put32(16, uint32_t(type)); put32(20, uint32_t(id));
     put32(24, dir < 0 ? 1 : 0);
+    // (its argument, as its own base passes it: the bone's 1; Ryukotsuki's fan its direction, by the Hard byte +560)
+    put32(32, hodai::shot_arg(type, id, key, hodai::shot_deg(dir, angle), REX_LOAD_U8(obj + 560) != 0));
     uint32_t pow = REX_LOAD_U32(obj + 496), pow2 = REX_LOAD_U32(obj + 480);
     put32(36, pow); put32(40, 0x4000002Au); put32(44, pow2);
     push_shot(req);
@@ -1382,30 +2304,67 @@ struct GameHost : hodai::Host, hodgame::Query {
   // it goes into the vector through the base's own PushEffect where the base links it (Lib::push_effect: 22 bases),
   // else through the engine's own push below (the same push_back: the zombie, the Warg and the others never link it)
   void push_shot(const uint8_t* req) {   // std::vector<ShotReq> at +456: begin +460, end +464, capacity +468
-    uint32_t b = REX_LOAD_U32(obj + 460), en = REX_LOAD_U32(obj + 464), cap = REX_LOAD_U32(obj + 468);
+    uint32_t b = REX_LOAD_U32(obj + 460), en = REX_LOAD_U32(obj + 464);
     if (b && en >= b && en - b >= kMaxQueuedShots * 60u) return;
     if (lib.push_effect(req)) return;
-    if (!b || en + 60 > cap) {   // grow through the exe's allocator (as the library's vectors do)
-      if (!room()) return;       // (no room on the guest stack for the allocator's calls: no shot this time)
-      uint32_t used = b ? en - b : 0, n = (b ? (cap - b) / 60 : 0) * 2;
+    vec_push(456, req, 60, kMaxQueuedShots);
+  }
+  // push_back of a size-byte record into its std::vector at obj + v (begin +4, end +8, capacity +12), at most max records
+  // in it; grows through the exe's allocator (as the library's vectors do, and the vectors' memory the destructor frees)
+  bool vec_push(uint32_t v, const uint8_t* rec, uint32_t size, uint32_t max) {
+    uint32_t b = REX_LOAD_U32(obj + v + 4), en = REX_LOAD_U32(obj + v + 8), cap = REX_LOAD_U32(obj + v + 12);
+    if (b && (en < b || cap < en)) return false;   // (not a vector as the library keeps it: left alone)
+    if (b && en - b >= max * size) return false;
+    if (!b || en + size > cap) {
+      if (!room()) return false;   // (no room on the guest stack for the allocator's calls: nothing this time)
+      uint32_t used = b ? en - b : 0, n = (b ? (cap - b) / size : 0) * 2;
       if (n < 4) n = 4;
       PPCContext saved = ctx;
-      ctx.r3.u64 = n * 60;
+      ctx.r3.u64 = n * size;
       REX_CALL_INDIRECT_FUNC(kExeAllocate);
       uint32_t nb = ctx.r3.u32;
       restore(ctx, saved);
-      if (!nb) return;
+      if (!nb) return false;
       if (used) memmove(base + nb, base + b, used);
       if (b) {
         ctx.r3.u64 = b;
         REX_CALL_INDIRECT_FUNC(kExeFree);
         restore(ctx, saved);
       }
-      b = nb; en = nb + used; cap = nb + n * 60;
-      REX_STORE_U32(obj + 460, b); REX_STORE_U32(obj + 468, cap);
+      b = nb; en = nb + used; cap = nb + n * size;
+      REX_STORE_U32(obj + v + 4, b); REX_STORE_U32(obj + v + 12, cap);
     }
-    memcpy(base + en, req, 60);
-    REX_STORE_U32(obj + 464, en + 60);
+    memcpy(base + en, rec, size);
+    REX_STORE_U32(obj + v + 8, en + size);
+    return true;
+  }
+  // An attack rectangle for this frame (`hitbox`): the 36-byte record the DLC bases' own code pushes into the
+  // attack-shape vector +396 (Hellmont 0x88F11D74, Peepilliary 0x8909210C, the Fire Pillar 0x89311A98); the exe pops it
+  // after s5 (s104 PopRectShape, cursor +412), registers it as an attack box, then empties the vector (s107). Record:
+  // +0..+12 left, top, right, bottom (stage px), +16 / +20 a point (-1, -1: none; the Fire Pillar's 0, 0), +24 its flags
+  // (HODAI_HIT_FLAGS, enemyclone.HIT_RECORD; else +476, its attack flags, which the exe would take for 0 too), +28 / +32
+  // its attack stats +496 / +480 (the values vt+608 / vt+596 give)
+  void push_rect(double l, double t, double r, double b) {
+    if (e.rects_frame != e.vm.frame) { e.rects_frame = e.vm.frame; e.rects_n = 0; }
+    if (e.rects_n >= kRectsPerFrame) return;
+    if (!std::isfinite(l) || !std::isfinite(t) || !std::isfinite(r) || !std::isfinite(b)) return;
+    auto cl = [](double v) { return float(std::fmax(-32768.0, std::fmin(32768.0, v))); };
+    uint8_t rec[36] = {};
+    auto put32 = [&](int o, uint32_t v) { rec[o] = uint8_t(v >> 24); rec[o + 1] = uint8_t(v >> 16); rec[o + 2] = uint8_t(v >> 8); rec[o + 3] = uint8_t(v); };
+    auto putf = [&](int o, float f) { uint32_t u; memcpy(&u, &f, 4); put32(o, u); };
+    putf(0, cl(std::fmin(l, r))); putf(4, cl(std::fmin(t, b))); putf(8, cl(std::fmax(l, r))); putf(12, cl(std::fmax(t, b)));
+#ifdef HODAI_HIT_PT
+    putf(16, float(HODAI_HIT_PT)); putf(20, float(HODAI_HIT_PT));
+#else
+    putf(16, -1.0f); putf(20, -1.0f);
+#endif
+#ifdef HODAI_HIT_FLAGS
+    put32(24, uint32_t(HODAI_HIT_FLAGS));
+#else
+    put32(24, REX_LOAD_U32(obj + 476));
+#endif
+    put32(28, REX_LOAD_U32(obj + 496)); put32(32, REX_LOAD_U32(obj + 480));
+    if (vec_push(396, rec, 36, kMaxQueuedRects)) e.rects_n++;
   }
   void spawn(const char*, double, double) override {}   // (not yet: DLC enemy code cannot create enemies; see ENEMY_AI.md)
   void say(const char*) override {}
@@ -1424,11 +2383,18 @@ struct GameHost : hodai::Host, hodgame::Query {
   }
   // Format 2 (hodlib/enemyai.EXT, the ids there) on the DLL mirror object: the fields the exe fills every frame (its
   // room +545, its target's +544, its home room +543; the difficulty +560, copied at its Init), the library's own
-  // part setters' stores on part 0 (colour +12, offset +64 / +68, rotation +80; visible s187, scale s192), the speed
-  // through s123, the position through s122; and the exe's functions (fmt2_calls) on the guest stack's room
+  // part setters' stores on its body parts (body_parts: colour +12, offset +64 / +68, rotation +80; visible s187, scale
+  // s192), the speed through s123, the position through s122; and the exe's functions (fmt2_calls) on the guest
+  // stack's room
   double ext(int id, const double* a, int n) override {
     double a0 = n > 0 ? a[0] : 0, a1 = n > 1 ? a[1] : 0, a2 = n > 2 ? a[2] : 0;
-    uint32_t p0 = part_addr(base, obj, 0);
+    // (the picture actions: each body part, body_parts, that it has: f(index, part address))
+    auto for_body = [&](auto f) {
+      const uint32_t m = body_parts(base, obj);
+      for (int i = 0; i < 32 && (m >> i); i++)
+        if (m >> i & 1)
+          if (uint32_t p = part_addr(base, obj, i)) f(i, p);
+    };
     switch (id) {
       case 0: return ld_f32(base, obj + 172) / 60.0;
       case 1: return ld_f32(base, obj + 176) / 60.0;
@@ -1439,7 +2405,9 @@ struct GameHost : hodai::Host, hodgame::Query {
         if (!room() || !stage_set() || !(fmt2_calls(base) & 2)) return 0;
         return exe_call(kExeWater, uint64_t(int64_t(std::floor(x()))), uint64_t(int64_t(std::floor(y()))), 0) & 0xFF ? 1 : 0;
       }
-      case 6: return double(REX_LOAD_U8(obj + (a0 == 1 ? 544 : a0 == 2 ? 543 : 545)));
+      case 6:   // room / room(player) / room(home): +545 / +544 / +543; home in mode 2: the room at its start (Enemy)
+        if (a0 == 2 && g_program.mode == MODE_REPLACE) return double(e.home_room);
+        return double(REX_LOAD_U8(obj + (a0 == 1 ? 544 : a0 == 2 ? 543 : 545)));
       case 7: {   // field(offset, kind) of its own object (placement reads), read only
         if (!(a0 >= 0 && a0 < 0x10000) || a0 != std::floor(a0)) return 0;
         uint32_t o = obj + uint32_t(a0);
@@ -1469,28 +2437,93 @@ struct GameHost : hodai::Host, hodgame::Query {
         ctx.r1 = r1;
         return f == 0.0 ? 1 : 0;
       }
+      case 10: {   // anim_frame: its animation part's frame +8 (u32), which the exe fills each frame with the sprite's
+                   // frame sub_823D4098(inner, anim) (82254840 -> s172 r8); R. The Count's hellfire compares part 1 +8
+                   // with 4 (0x8BF13348)
+        const uint32_t p = part_addr(base, obj, anim_part(base, obj));
+        return p ? double(REX_LOAD_U32(p + 8) & 0xFFFF) : 0;
+      }
+      case 11: case 12: {   // room_left / room_right: its room's edges along the cell row at its position, minus its x
+                            // (its feet may sit on the floor's row: 8 and 32 px above first, as RoomXScope)
+        float l = 0, r = 0;
+        const float fx = float(x()), fy = float(y());
+        if (!roomx_row(base, fx, fy - 8.0f, &l, &r) && !roomx_row(base, fx, fy - 32.0f, &l, &r) && !roomx_row(base, fx, fy, &l, &r))
+          return 0;
+        return id == 11 ? double(l) - x() : double(r) - x();
+      }
+      case 13:   // own_running: an `own state` it started still runs (the compiler's wait after the action reads it)
+        return e.own_n >= 0 ? 1 : 0;
+      case 48: {   // own state N, COLUMN (-1: none): its base's own state N (HODAI_OWN_STATE, see own_start); 1 started.
+                   // Refused (0, nothing happens) beside its own AI, while dying or another one runs, or where the
+                   // state is not allowed now (own_allowed)
+#if HODAI_OWN_STATE
+        if (g_program.mode != MODE_REPLACE || e.own_n >= 0 || REX_LOAD_U8(obj + 64) || !std::isfinite(a0) ||
+            a0 != std::floor(a0) || a0 < 0 || a0 > 127)
+          return 0;
+        const double r = random01();   // (drawn every start, as his own pick draws one: the same sequence either way)
+        return own_start(lib, base, obj, e, int(a0), a1, r, false) ? 1 : 0;
+#else
+        return 0;
+#endif
+      }
       case 32:
         e.move = 8;
         e.vel_x = std::isfinite(a0) ? a0 : 0;
         e.vel_y = std::isfinite(a1) ? a1 : 0;
         return 0;
-      case 33:   // offset: part 0's drawn offset (+64 / +68, s191's pair)
-        if (p0 && std::isfinite(a0) && std::isfinite(a1)) {
-          st_f32(base, p0 + 64, float(std::fmax(-4096.0, std::fmin(4096.0, a0))));
-          st_f32(base, p0 + 68, float(std::fmax(-4096.0, std::fmin(4096.0, a1))));
+      case 33:   // offset: each body part's drawn offset (+64 / +68, s191's pair); R. The Count's head (part 2 in
+                 // forms 0 / 1) keeps its 44 px rise on top (dracula_frame)
+        if (std::isfinite(a0) && std::isfinite(a1))
+          for_body([&](int i, uint32_t p) {
+            double hy = 0;
+#ifdef HODAI_TURN
+            if (HODAI_TURN_KIND == 2 && i == 2 && REX_LOAD_U32(obj + kDraculaForm) <= 1) hy = kDraculaHeadY;
+#endif
+            (void)i;
+            st_f32(base, p + 64, float(std::fmax(-4096.0, std::fmin(4096.0, a0))));
+            st_f32(base, p + 68, float(std::fmax(-4096.0, std::fmin(4096.0, a1 + hy))));
+          });
+        return 0;
+      case 34:   // opacity: each body part's colour's alpha byte (+12 RGBA, s189's store)
+        // (a start-hidden copy, HODAI_START_HIDDEN, still held back: a fade means it is to be seen, so its body is shown
+        // now; else `opacity` alone would take its look from the engine and leave it hidden for good)
+        if (e.hidden_start && !e.look_owned) {
+          const uint32_t lm = look_parts(base, obj);   // (its look, not an effect part: B-em-ai-show-hidden-parts)
+          for_body([&](int i, uint32_t) { if (lm >> i & 1) lib.visible(i, true); });
         }
+        e.look_owned = true;
+        if (std::isfinite(a0))
+          for_body([&](int, uint32_t p) { REX_STORE_U8(p + 15, uint8_t(std::fmax(0.0, std::fmin(100.0, a0)) * 2.55 + 0.5)); });
         return 0;
-      case 34:   // opacity: part 0's colour's alpha byte (+12 RGBA, s189's store)
-        if (p0 && std::isfinite(a0)) REX_STORE_U8(p0 + 15, uint8_t(std::fmax(0.0, std::fmin(100.0, a0)) * 2.55 + 0.5));
-        return 0;
-      case 35:   // rotate: part 0's rotation +80 (radians, s195's store)
-        if (p0 && std::isfinite(a0)) st_f32(base, p0 + 80, float(std::fmod(a0, 360.0) * hodai::kDeg));
+      case 35:   // rotate: each body part's rotation +80 (radians, s195's store)
+        if (std::isfinite(a0)) for_body([&](int, uint32_t p) { st_f32(base, p + 80, float(std::fmod(a0, 360.0) * hodai::kDeg)); });
         return 0;
       case 36:
-        if (p0 && std::isfinite(a0)) lib.scale(0, float(std::fmax(0.0, std::fmin(16.0, a0))));
+        if (std::isfinite(a0)) for_body([&](int i, uint32_t) { lib.scale(i, float(std::fmax(0.0, std::fmin(16.0, a0)))); });
         return 0;
-      case 37:
-        if (p0) lib.visible(0, a0 != 0);
+      case 37:   // show 1 / hide (show 0): hide hides the body parts that are shown and remembers them; show shows those
+                 // again (its look, look_parts, when no hide came before), so a part its own code keeps hidden stays
+                 // hidden
+        e.look_owned = true;
+        if (a0 == 0) {
+          uint32_t m = 0;
+          for_body([&](int i, uint32_t p) {
+            if (REX_LOAD_U8(p + 41)) m |= 1u << i;
+            lib.visible(i, false);
+          });
+          if (!e.hid) e.hid_mask = m;
+          else e.hid_mask |= m;
+          e.hid = true;
+        } else {
+          // (a hide that found nothing shown, e.g. a body hidden from its start, or no hide: its look, the body parts
+          // without the effects its own code shows only at one moment, B-em-ai-show-hidden-parts)
+          const uint32_t want = e.hid && e.hid_mask ? e.hid_mask : look_parts(base, obj);
+          for_body([&](int i, uint32_t) {
+            if (want >> i & 1) lib.visible(i, true);
+          });
+          e.hid = false;
+          e.hid_mask = 0;
+        }
         return 0;
       case 38:
         if (room() && (fmt2_calls(base) & 1) && e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 && a0 < 0x10000)
@@ -1509,6 +2542,24 @@ struct GameHost : hodai::Host, hodgame::Query {
             ctx.r4.u64 = uint64_t(int64_t(std::floor(x())));
             ctx.r5.u64 = uint64_t(int64_t(std::floor(y())));
             ctx.r6.u64 = 0;   // (force 0: only while the stage runs)
+            REX_CALL_INDIRECT_FUNC(hodsnd::kPlay);
+            ctx.r1 = r1;
+          }
+        }
+        return 0;
+      case 49:   // voice "VX_NAME": the game's sound table's entry a0 by name at its position (sub_82239218: the swap
+        // to the voice language copies the name, so the entry itself is passed; AI_ENGINE_SHARED_RULES.md §9)
+        if (room() && voice_code(base) && e.snd.allowed(e.vm.frame) && std::isfinite(a0) && a0 >= 0 &&
+            a0 < hodsnd::kSoundTableN) {
+          uint32_t nm = hodsnd::kSoundTable + uint32_t(a0) * hodsnd::kSoundTableRec;
+          uint8_t* b = base;
+          if (hodsnd::voice_entry_ok(b, nm, [b](uint32_t a, uint32_t n) { return readable(b, a, n); })) {
+            auto r1 = ctx.r1;
+            ctx.r1.u64 = lib.frame();
+            ctx.r3.u64 = nm;
+            ctx.r4.u64 = uint64_t(int64_t(std::floor(x())));
+            ctx.r5.u64 = uint64_t(int64_t(std::floor(y())));
+            ctx.r6.u64 = 0;   // (force 0: only while the stage runs, as the bases' own calls)
             REX_CALL_INDIRECT_FUNC(hodsnd::kPlay);
             ctx.r1 = r1;
           }
@@ -1553,6 +2604,60 @@ struct GameHost : hodai::Host, hodgame::Query {
           e.harmless_box = -1;
         }
         return 0;
+      case 45: {   // form N (R. The Count only: the compiler refuses it elsewhere): his form +17624 (0 / 1 first form,
+                   // 2 true form), then that form's parts shown and the others hidden (his own transform 0x8BF135B8
+                   // hides part 1 and blinks part 0 in), his box part and animation part follow (dracula_frame,
+                   // anim_part). Only in "Only my AI" (beside his own AI his own think owns the form)
+#ifdef HODAI_TURN
+        if (HODAI_TURN_KIND == 2 && g_program.mode == MODE_REPLACE && (a0 == 0 || a0 == 1 || a0 == 2)) {
+          REX_STORE_U32(obj + kDraculaForm, uint32_t(a0));
+          const uint32_t m = dracula_parts(base, obj);
+          for (int i = 0; i < 3; i++)
+            if (part_addr(base, obj, i)) lib.visible(i, (m >> i & 1) != 0);
+          e.hid = false;
+          e.hid_mask = 0;
+          e.look_owned = true;
+          dracula_frame(base, obj);
+        }
+#endif
+        return 0;
+      }
+      case 46: {   // hitbox L, T, R, B: an attack rectangle for this frame, L..R px ahead (mirrored by its facing), T..B px
+                   // down of its position (Hellmont's swing on key frame 4: 8..48 ahead, -22..-16, 0x88F11D74)
+        const double a3 = n > 3 ? a[3] : 0;
+        if (!std::isfinite(a0) || !std::isfinite(a1) || !std::isfinite(a2) || !std::isfinite(a3)) return 0;
+        const int side = facing(base, obj, e);
+        push_rect(x() + side * a0, y() + a1, x() + side * a2, y() + a3);
+        return 0;
+      }
+      case 47: {   // hitbox frame N: box N (0 first) of its animation part's frame now as an attack rectangle for this
+                   // frame, at its position and turned with the part (+80), as the Fire Pillar (box 0, 0x89311A98) and
+                   // Peepilliary (box 1, 0x8909210C) push theirs. The boxes: part +108, a std::vector of 16-byte float
+                   // rectangles (l, t, r, b from its position, already flipped) the exe fills before each think while
+                   // part +102 is set (s179 GetPart1Hitboxes): set here, as those bases' own code sets it, so a frame
+                   // with no box yet gives one from the next frame on
+        const uint32_t p = part_addr(base, obj, anim_part(base, obj));
+        if (!p || !std::isfinite(a0) || a0 < 0 || a0 >= 64 || a0 != std::floor(a0)) return 0;
+        REX_STORE_U8(p + 102, 1);
+        const uint32_t vb = REX_LOAD_U32(p + 112), ve = REX_LOAD_U32(p + 116), k = uint32_t(a0);
+        if (!vb || ve < vb || (ve - vb) / 16 <= k || !readable(base, vb + k * 16, 16)) return 0;
+        const uint32_t q = vb + k * 16;
+        double bl = ld_f32(base, q), bt = ld_f32(base, q + 4), br = ld_f32(base, q + 8), bb = ld_f32(base, q + 12);
+        double th = ld_f32(base, p + 80);
+        if (!std::isfinite(th)) th = 0;
+        // (its turn: the Fire Pillar's own mapping, rotation +80 = -pi/2 -> (x, y) to (-y, x), +pi/2 -> (y, -x), pi ->
+        // (-x, -y): x' = x cos + y sin, y' = y cos - x sin; then the corners' bounds)
+        const double c = std::cos(th), s = std::sin(th);
+        double lo_x = 1e30, hi_x = -1e30, lo_y = 1e30, hi_y = -1e30;
+        for (int j = 0; j < 4; j++) {
+          const double px = j & 1 ? br : bl, py = j & 2 ? bb : bt;
+          const double rx = px * c + py * s, ry = py * c - px * s;
+          lo_x = std::fmin(lo_x, rx); hi_x = std::fmax(hi_x, rx);
+          lo_y = std::fmin(lo_y, ry); hi_y = std::fmax(hi_y, ry);
+        }
+        push_rect(x() + lo_x, y() + lo_y, x() + hi_x, y() + hi_y);
+        return 0;
+      }
       case 42: {
         double m = ld_f32(base, obj + 492);
         if (std::isfinite(m) && m > 0) { st_f32(base, obj + 488, float(m)); e.hp_last = m; }
@@ -1784,13 +2889,16 @@ constexpr FumaKind kFuma[3] = {
     {0x89180000u, {0x1E44, 0x1E54}, {"DLL_FuKyokotsu", "DLL_FuRyukibi"}, {0, 1}, {17800, 17804}},
 };
 constexpr uint32_t kFumaState = 17600, kFumaSub = 17604, kFumaObj = 17808;   // (the fields read; +17804 the last slot)
-constexpr uint32_t kCloneFirst = 0x86000000u, kCloneLast = 0x87F00000u, kCloneSlot = 0x100000u;   // (enemyclone.SLOT_*)
+// The 64 clone slots (enemyclone.SLOTS): 0-31 at 0x86000000-0x87F00000, 32-63 at 0x89F00000-0x8BE00000, 1 MB each
+inline bool clone_slot(uint32_t s) {
+  return !(s & 0xFFFFFu) && ((s >= 0x86000000u && s <= 0x87F00000u) || (s >= 0x89F00000u && s <= 0x8BE00000u));
+}
 constexpr uint16_t kFumaEvery = 15, kFumaGiveUp = 180;   // (a search 4 times a second; alone after 3 s)
 int fuma_kind(uint8_t* base, uint32_t name_ptr) {   // the kind of the image a DLL name pointer is in, -1: none
   uint32_t s = name_ptr & 0xFFFF0000u;
   for (int k = 0; k < 3; k++) {
     const FumaKind& f = kFuma[k];
-    if (s != f.image && !(s >= kCloneFirst && s <= kCloneLast && (s - kCloneFirst) % kCloneSlot == 0)) continue;
+    if (s != f.image && !clone_slot(s)) continue;
     bool ok = true;
     for (int i = 0; i < 2 && ok; i++) {
       size_t n = strlen(f.name[i]) + 1;
@@ -1945,9 +3053,96 @@ double standin_k(uint8_t* base, uint32_t obj) {
   return hodgame::gravity_k(ld_f32(base, it->second.standin + kStandInK));
 }
 
+#ifdef HODAI_ROOM_X
+// Fixed stage x in the base's own AI, made relative to the clone's room (HODAI_ROOM_X = enemyclone.ROOM_X's kind,
+// HODAI_ROOM_X_IMAGE = the clone's image base; docs/research/BOSS_STAGE_DEPENDENCIES.md §6). Kind 0, Ryukotsuki
+// (DLL_Ryukotsu), stock room 11 of the Fuma stage (stage00_11, x 3664-4288) [code, 2026-12-06]: form 1 0x8BF13138 puts
+// him at x = 3724 + n x 62.29 when he vanishes (and 4160, the last spot, unread); form 3 0x8BF14140 picks its moves by
+// x < 4055; its steps 0x8BF14800 turn back outside 3880-4170; its sword rain 0x8BF15210 drops a sword only at x 3710-4180.
+// Nothing else reads these words. For the length of this clone's think they hold the value mapped to the room at its
+// position (hodgame::room_x_word, the table hodgame::kRoomX: the spots shifted by the rooms' centres' difference, the
+// bands and the pick scaled to the same share of the room; 2026-12-09, B-em-ryukotsu-room-x-rain-no-rocks), then the
+// stock value again: one image serves every placement of the clone, each in its own room, and a clone in his stock room
+// reads the stock values. No room, or a word that does not hold its stock value or can't be written: nothing changes.
+using hodgame::RoomXKind;
+using hodgame::kRoomX;
+int g_roomx_ok = -1;   // -1 not checked yet, 0 off, 1 the words hold their stock values and can be written
+bool roomx_ok(uint8_t* base) {
+  if (g_roomx_ok >= 0) return g_roomx_ok > 0;
+  g_roomx_ok = 0;
+  const RoomXKind& k = kRoomX[HODAI_ROOM_X];
+  for (int i = 0; i < k.n; i++) {
+    const uint32_t a = HODAI_ROOM_X_IMAGE + k.rva[i];
+    if (!readable(base, a, 4) || ld_f32(base, a) != k.stock[i]) return false;
+    HodaiMbi m;
+    if (!VirtualQuery(base + a, &m, sizeof m)) return false;
+    if (!(m.Protect & (0x04 | 0x08 | 0x40 | 0x80))) {   // (PAGE_READWRITE, _WRITECOPY, _EXECUTE_READWRITE, _WRITECOPY)
+      unsigned long old = 0;   // (its own image's page, made writable once and kept so: guest code never runs from it)
+      if (!VirtualProtect(base + (a & ~0xFFFu), 0x1000, 0x04, &old)) return false;
+    }
+  }
+  g_roomx_ok = 1;
+  return true;
+}
+struct RoomXScope {   // the mapped words for one think; the stock ones back when it ends
+  uint8_t* base = nullptr;
+  RoomXScope(uint8_t* b, uint32_t obj) {
+    ReadScope rs;   // (every think: one VirtualQuery per region, not per check)
+    if (!obj || !readable(b, obj + 164, 8) || !roomx_ok(b)) return;
+    const float x = ld_f32(b, obj + 164), y = ld_f32(b, obj + 168);
+    float l, r;   // (its feet may sit on the floor's row: the cell just above first)
+    if (!roomx_row(b, x, y - 8.0f, &l, &r) && !roomx_row(b, x, y - 32.0f, &l, &r) && !roomx_row(b, x, y, &l, &r)) return;
+    const RoomXKind& k = kRoomX[HODAI_ROOM_X];
+    if (l == k.room_l && r == k.room_r) return;   // (its stock room: the stock values are right)
+    for (int i = 0; i < k.n; i++) st_f32(b, HODAI_ROOM_X_IMAGE + k.rva[i], hodgame::room_x_kind_word(k, i, l, r));
+    base = b;
+  }
+  ~RoomXScope() {
+    if (!base) return;
+    const RoomXKind& k = kRoomX[HODAI_ROOM_X];
+    for (int i = 0; i < k.n; i++) st_f32(base, HODAI_ROOM_X_IMAGE + k.rva[i], k.stock[i]);
+  }
+  RoomXScope(const RoomXScope&) = delete;
+  RoomXScope& operator=(const RoomXScope&) = delete;
+};
+#endif
+
 }  // namespace
 
+#ifndef HODAI_START_HIDDEN
+#define HODAI_START_HIDDEN 0
+#endif
+// "Only my AI": its own think would have shown it (a zombie rises from the floor, showing part 0 and turning its touch
+// box on): part 0 only, since other parts are effects its own code shows when needed (the zombie's death burst).
+// Dracula: the parts of his form now, the ones his turn function flips (forms 0 / 1: parts 1 and 2, his body there; 2:
+// part 0; 4: all three), as his own think shows in the game (mode 1 read 2026-12-05: forms 0 and 1 show parts 1 and 2,
+// part 0 stays hidden). Part 0 alone showed another body, which his turns never flip. Then the touch box on.
+uint32_t start_parts(uint8_t* base, uint32_t obj) {   // (the parts show_start shows, a mask)
+  uint32_t show = 1u;
+#ifdef HODAI_TURN
+  if (HODAI_TURN_KIND == 2 && dracula_parts(base, obj)) show = dracula_parts(base, obj);   // (a form his turn knows;
+#endif                                                                                     // else part 0)
+  (void)base; (void)obj;
+  return show;
+}
+void show_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
+  const uint32_t show = start_parts(base, obj);
+  for (int i = 0; i < 3; i++) {
+    if (!(show & (1u << i))) continue;
+    uint32_t p = part_addr(base, obj, i);
+    if (!p) continue;
+    lib.visible(i, true);   // s187
+    lib.scale(i, 1.0f);     // s192 (x and y)
+    st_f32(base, p + 16, 1.0f);   // (0 -> 1 at the end of rising: maybe alpha; no library setter, the zombie stores it)
+  }
+  REX_STORE_U8(obj + 17480, 0);   // (the touch box on: no library setter, see attack)
+  e.box_touched = true;
+}
+
 extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
+#ifdef HODAI_ROOM_X
+  RoomXScope room_x(base, ctx.r3.u32);   // (its stage x words follow its own room for this think, every mode)
+#endif
   refresh_program(base, false);
   apply_gravity(ctx, base, ctx.r3.u32);   // (its own gravity, with or without an AI; reads only, no call)
   own_sounds_think(ctx, base, ctx.r3.u32);   // (its own sounds' bank, once a stage; its context put back)
@@ -2023,6 +3218,7 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
       Enemy& en = it->second;      // the probe given back above)
       en.lift = en.lifts = en.lift_dir = en.lift_wait = 0;
       en.lift_q = -1;
+      en.cell_direct = en.cell_mailbox = false;
       en.jump_h = 0;
     }
     Lib lib(ctx, base, obj);   // (the speeds through s123; the context is put back before its own think reads it)
@@ -2052,7 +3248,11 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
       it->second.box_before = -1;
       REX_STORE_U8(obj + 17480, 1);
     }
-    if (it != g_enemies.end()) it->second.started = false;   // (if it is revived in place, it starts again)
+    if (it != g_enemies.end()) {
+      it->second.started = false;   // (if it is revived in place, it starts again)
+      it->second.own_n = -1;        // (an own state ends with it: his death's state 11 runs above, by his own think)
+      it->second.own_grav = -1;     // (the gravity stays as his death leaves it; a revive gives back start_gravity)
+    }
     restore(ctx, saved);
     return;
   }
@@ -2092,7 +3292,24 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
     e.start_gravity = revived ? start_gravity : REX_LOAD_U8(obj + 553);
     e.started = true;
     e.handle = handle;
-    e.rng = handle * 2654435761u + 1;
+    {   // (its seed: its handle and this play's numbers, or HOD_AI_SEED's; online the same on every machine, its handle
+        // and the host's stage seed, or its handle's alone while that seed is not here. Online: +17418, the exe's online
+        // test 8243F6D0 the stand-in gives the module at init and again through s86, the byte the module's own host/guest
+        // split reads (own_guest); AI_ENGINE_SHARED_RULES.md §1)
+      const hodai::SeedSwitch& sw = seed_switch();
+      int net = hodai::SEED_OFFLINE;
+      uint32_t stage = 0;
+      if (REX_LOAD_U8(obj + 17418)) {
+        net = hodai::SEED_ONLINE_WAIT;
+        const uint32_t lobby = REX_LOAD_U32(hodai::kGameState + hodai::kGameLobby);
+        if (lobby && readable(base, lobby, hodai::kLobbySeed + 4) && REX_LOAD_U8(lobby + hodai::kLobbySeeded)) {
+          net = hodai::SEED_ONLINE;
+          stage = REX_LOAD_U32(lobby + hodai::kLobbySeed);
+        }
+      }
+      e.rng = sw.seed(handle, !sw.fixed() && net == hodai::SEED_OFFLINE && lib.room() ? game_rand(ctx, base, obj, lib.frame()) : 0,
+                      net, stage);
+    }
     e.home_x = ld_f32(base, obj + 164);
     e.home_y = ld_f32(base, obj + 168);
     e.side = facing(base, obj, e);   // (the AI's side from its body at the start: Enemy::side)
@@ -2101,28 +3318,34 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
     // "everything", from the base constructor in the bases seen; the masks also choose what is pulled back, so the
     // engine leaves them alone)
     if (g_program.mode == MODE_REPLACE) {
-      // its own think would have shown it (a zombie rises from the floor, showing part 0 and turning its touch box
-      // on): part 0 only, since other parts are effects its own code shows when needed (the zombie's death burst).
-      // Dracula: the parts of his form now, the ones his turn function flips (forms 0 / 1: parts 1 and 2, his body
-      // there; 2: part 0; 4: all three), as his own think shows in the game (mode 1 read 2026-12-05: forms 0 and 1
-      // show parts 1 and 2, part 0 stays hidden). Part 0 alone showed another body, which his turns never flip.
-      uint32_t show = 1u;
-#ifdef HODAI_TURN
-      if (HODAI_TURN_KIND == 2 && dracula_parts(base, obj)) show = dracula_parts(base, obj);   // (a form his turn
-#endif                                                                                         // knows; else part 0)
-      for (int i = 0; i < 3; i++) {
-        if (!(show & (1u << i))) continue;
-        uint32_t p = part_addr(base, obj, i);
-        if (!p) continue;
-        lib.visible(i, true);   // s187
-        lib.scale(i, 1.0f);     // s192 (x and y)
-        st_f32(base, p + 16, 1.0f);   // (0 -> 1 at the end of rising: maybe alpha; no library setter, the zombie stores it)
+      // shown with its touch box on (show_start), or, for a base its own code keeps hidden until the fight starts
+      // (HODAI_START_HIDDEN), left hidden: shown the first frame a player is in its room, unless the AI has shown,
+      // hidden or faded it by then (its intro)
+      if (HODAI_START_HIDDEN) {
+        // (as show_start but its parts left hidden: scale 1, +16 1.0 and the touch box on, which counts only on a shown
+        // part; so a later `show` needs nothing more, and `harmless on / off` keeps "on" as the value to go back to)
+        show_start(lib, base, obj, e);
+        for (int i = 0; i < 3; i++)
+          if (part_addr(base, obj, i)) lib.visible(i, false);
+        e.hidden_start = true;
       }
-      REX_STORE_U8(obj + 17480, 0);   // (the touch box on: no library setter, see attack)
-      e.box_touched = true;
+      else show_start(lib, base, obj, e);
+#ifdef HODAI_TURN
+      if (HODAI_TURN_KIND == 2) {   // (his head in its fight pose: dracula_frame)
+        if (uint32_t p2 = part_addr(base, obj, 2)) {
+          st_f32(base, p2 + 64, 0.0f);
+          st_f32(base, p2 + 68, kDraculaHeadY);
+        }
+      }
+#endif
       // it falls like a walker unless the AI says "gravity off" (its own think would have turned gravity on, or keeps
       // it walking on the floor: the Mummy, the Creature, the Warg and Slogra never turn the game's gravity on)
       if (has_collision()) lib.gravity(base_box() ? 1 : 0);   // (Dracula: his Init turns it on, he would sink)
+#if HODAI_OWN_STATE
+      // per kind (AI_ENGINE_SHARED_RULES.md §8): R. The Count's and Chimyriad's room measures, which their skipped
+      // thinks never ran, run now by the engine with the AI waiting; R. Queen Medusa parked
+      own_replace_start(lib, base, obj, e);
+#endif
     }
   }
 #ifdef HODAI_PART_BREAK
@@ -2138,15 +3361,54 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
     }
   }
 #endif
+  // (its home room: +545 at its first think in a room; 0 is outside any room. +545 arrives before think, push mask 2)
+  if (!e.home_room) e.home_room = REX_LOAD_U8(obj + 545);
   GameHost h(ctx, base, obj, e);
-  h.lift_step();   // (a "walls on" waiting for its box)
+  if (e.own_n < 0) h.lift_step();   // (a "walls on" waiting for its box; paused while an own state runs)
   {   // (format 2: `hit`, its HP fell since its last think; `frame_time`)
     double hp = ld_f32(base, obj + 488);
     e.hit = e.hp_last >= 0 && std::isfinite(hp) && hp < e.hp_last;
     if (std::isfinite(hp)) e.hp_last = hp;
     e.dt = dt > 0 && dt < 1 ? dt : 1.0 / 60;
   }
-  hodai::step(g_program.prg, e.vm, h);
+  if (!(e.own_n >= 0 && e.own_auto)) hodai::step(g_program.prg, e.vm, h);   // (the engine's own room measure: it waits)
+#if HODAI_OWN_STATE
+  if (g_program.mode == MODE_REPLACE && e.own_n >= 0) {   // an own state: its own think runs it (see own_start)
+    const int limit = own_limit(e);   // (own_stopped, own_limit, the gate: per kind, above)
+    bool done = own_stopped(base, obj, e);
+    if (!done && e.own_frames < limit) {
+      const int gate = own_gate_begin(base, obj);
+      restore(ctx, saved);
+      HODAI_THINK_IMP(ctx, base);
+      restore(ctx, saved);
+      own_gate_end(base, obj, gate);
+      e.own_frames++;
+      done = own_stopped(base, obj, e);
+    }
+    if (done || e.own_frames >= limit) {
+      Lib lib(ctx, base, obj);
+      own_end(lib, base, obj, e, !done);
+    }
+    restore(ctx, saved);
+    return;
+  }
+#endif
+  if (g_program.mode == MODE_REPLACE && e.hidden_start) {   // (HODAI_START_HIDDEN: see the replace start)
+    if (e.look_owned) {
+      e.hidden_start = false;
+    } else if (REX_LOAD_U8(obj + 544) && REX_LOAD_U8(obj + 544) == REX_LOAD_U8(obj + 545)) {
+      // (only its parts shown: the replace start already set their scale, +16 and the touch box, and the AI may have
+      // changed them since, `harmless on` or `scale`, which a second show_start would undo)
+      Lib lib(ctx, base, obj);
+      const uint32_t show = start_parts(base, obj);
+      for (int i = 0; i < 3; i++)
+        if ((show & (1u << i)) && part_addr(base, obj, i)) lib.visible(i, true);
+      e.hidden_start = false;
+    }
+  }
+#ifdef HODAI_TURN
+  if (g_program.mode == MODE_REPLACE) dracula_frame(base, obj);
+#endif
   h.apply(dt > 0 && dt < 1 ? dt : 1.0 / 60);
   // the wall and floor probes: the exe's queries asked by the engine itself (GameHost::wall_ahead / ledge_ahead);
   // without them (or without room on the guest stack for the calls this think) the mailbox, the engine's when it runs

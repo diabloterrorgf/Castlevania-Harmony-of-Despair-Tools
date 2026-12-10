@@ -4,9 +4,10 @@
 // design "proxy follow-up"):
 // - a mod's own shot module: dll/shot/dllshot<1-24 of a-z 0-9>.dll (the runtime's lower-case key), never the official
 //   dllshotfcaxe nor a path the exe registers itself (hodproxy.cpp checks that), for any mod: no mod's names are listed;
-// - a clone line (dll/enemy or dll/shot) may carry a fourth field, its clone slot: "|0x8XX00000", one of the 32 slots
-//   0x86000000-0x87F00000 (hodlib/enemyclone SLOT_FIRST/LAST/SIZE). Older proxies refuse a line with it, so the tools
-//   write it only when the proxy holds the "hodshotmodules 3" mark;
+// - a clone line (dll/enemy or dll/shot) may carry a fourth field, its clone slot: "|0x8XX00000", one of the 64 slots
+//   (hodlib/enemyclone SLOTS): 0-31 at 0x86000000-0x87F00000, 32-63 at 0x89F00000-0x8BE00000 (2026-12-08; before, the
+//   32 slots of the first run only). Older proxies refuse a line with it, so the tools write it only when the proxy
+//   holds the "hodshotmodules 3" mark, and for slots 32-63 only when the pool mark says 64;
 // - two lines with one guest path are kept once when they are the same line, and both refused otherwise (two packages
 //   offering one name: neither wins by list order); two clone lines naming one slot are both refused;
 // - at most kShotPool shot modules (the slot count: every clone needs its own slot); later ones are refused.
@@ -20,8 +21,16 @@
 
 namespace modlines {
 
-constexpr uint32_t kSlotFirst = 0x86000000, kSlotLast = 0x87F00000, kSlotSize = 0x100000;
-constexpr int kShotPool = 32;   // (== the clone slot count; the mark says it: keep "hodshotpool 32" in step)
+// The clone slots: two runs of 32, 1 MB each (docs/research/ENEMY_DLLS.md §6.4)
+constexpr uint32_t kSlotSize = 0x100000;
+constexpr uint32_t kSlotRun0 = 0x86000000, kSlotRun1 = 0x89F00000, kSlotsPerRun = 32;
+constexpr int kShotPool = 64;   // (== the clone slot count; the mark says it: keep "hodshotpool 64" in step)
+
+inline bool clone_slot_ok(uint32_t v) {
+  if (v % kSlotSize) return false;
+  return (v >= kSlotRun0 && (v - kSlotRun0) / kSlotSize < kSlotsPerRun) ||
+         (v >= kSlotRun1 && (v - kSlotRun1) / kSlotSize < kSlotsPerRun);
+}
 constexpr size_t kShotNameMin = 1, kShotNameMax = 24;
 
 inline bool lower_alnum(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
@@ -47,7 +56,7 @@ inline bool parse_slot(const std::string& s, uint32_t* out) {
     if (d < 0) return false;
     v = v << 4 | (uint32_t)d;
   }
-  if (v < kSlotFirst || v > kSlotLast || (v - kSlotFirst) % kSlotSize) return false;
+  if (!clone_slot_ok(v)) return false;
   *out = v;
   return true;
 }

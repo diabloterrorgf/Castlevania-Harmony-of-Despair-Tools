@@ -17,6 +17,7 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from hodlib import bossrules, build_package, chapterpack, hodmod, version  # noqa: E402
+from hodlib import kinds as kinds_mod  # noqa: E402
 from hodlib.stage import StageDef  # noqa: E402
 
 out = []
@@ -60,7 +61,7 @@ src = open(os.path.join(TOOLS, "hodproxy", "bossrules.h"), encoding="utf-8").rea
 ok("the proxy reads the same row format", '"%7s %39s %u %u %23s %n"' in src and '":h"' in src and 'strcmp(r.name, "*")' in src and '"kinds 1"' in src and
    "boss_rules.txt" in src and bossrules.FILE == "boss_rules.txt")
 fsrc = open(os.path.join(TOOLS, "hodproxy", "features.h"), encoding="utf-8").read()
-ok("its hub rows are named boss-rules", fsrc.count('{"boss-rules", ') == 5 and bossrules.HUB_ID == "boss-rules" and
+ok("its hub rows are named boss-rules", fsrc.count('{"boss-rules", ') == 6 and bossrules.HUB_ID == "boss-rules" and
    hodmod.FEATURES.get("boss-rules") == hodmod.HUB_VAR and "boss-rules" in hodmod.ENGINE_FEATURES)
 
 
@@ -86,6 +87,43 @@ ok("hard-only gate rows carry their layer",
 ok("the proxy parses gate rows and logs the gates mark", '"%7s %39s %u %u %23s %u %n"' in src and '"kinds 2"' in src and
    'kGatesMark[] = "hodgates 1"' in src and bossrules.GATES_MARK == b"hodgates 1" and "kGateMagic = 0x4547" in src and
    bossrules.GATE_MAGIC == 0x45470000)
+
+# Stage bosses (ANY_ENEMY_BOSS.md §5): "boss": true -> one boss row (its tag / need flags give no other rows), "kinds 3",
+# the downgrade for an older proxy, the gated and music checks, and the proxy parses the kind and has the mark
+bp = {"bgm": "BGM_1_1", "bgm_boss": "BGM_1_B1",
+      "normal": {"enemies": [{"name": "ya_skl", "x": 600, "y": 200, "boss": True, "boss_tag": True},
+                             {"name": "zombi", "x": 700, "y": 200, "boss_need": True}],
+                 "gimmicks": [{"name": "treasureBox", "params": "0000000400000000"}]}}
+br_ = bossrules.project_rows(bp)
+ok("a Stage boss placement is one boss row", br_ == [{"kind": "boss", "x": 600, "y": 200, "name": "ya_skl"},
+                                                     {"kind": "need", "x": 700, "y": 200, "name": "zombi"}], br_)
+bt = bossrules.text({"stage31_99": br_})
+ok("a file with a boss row starts kinds 3", bt == "kinds 3\nboss stage31_99 600 200 ya_skl\nneed stage31_99 700 200 zombi\n", bt)
+bt_old = bossrules.text({"stage31_99": br_ + [{"kind": "gate", "x": 1, "y": 2, "name": "a", "gate": 4}]}, boss=False)
+ok("an older proxy gets tag + need for it (kinds 2 with a gate row)",
+   bt_old == "kinds 2\ntag stage31_99 600 200 ya_skl\nneed stage31_99 600 200 ya_skl\nneed stage31_99 700 200 zombi\n"
+             "gate stage31_99 1 2 a 4\n", bt_old)
+ok("boss rows survive cleaning (a chapter's manifest)", bossrules.clean_rows(br_) == br_ and
+   bossrules.clean_rows([{"kind": "bos", "x": 1, "y": 1, "name": "a"}]) == [])
+ok("a hard-only Stage boss carries its layer",
+   bossrules.project_rows({"normal": {"enemies": []}, "hard": {"enemies": [{"name": "a", "x": 2, "y": 4, "boss": True}]}}) ==
+   [{"kind": "boss", "x": 2, "y": 4, "name": "a", "layer": "hard"}])
+ok("a co-op-only Stage boss is refused", bossrules.gated_needs({"normal": {"enemies": [{"name": "a", "x": 2, "y": 0x4004,
+                                                                                         "boss": True}]}}))
+ok("no level check lines for a Stage boss with its music and a chest", bossrules.problems(bp) == [], bossrules.problems(bp))
+pm = bossrules.problems(dict(bp, bgm_boss=""))
+ok("a Stage boss with no boss music of its own is warned", len(pm) == 1 and "boss music" in pm[0], pm)
+pc = bossrules.problems({"normal": {"enemies": [{"name": "a", "x": 2, "y": 4, "boss": True}]}, "bgm_boss": "X"})
+ok("a Stage boss with no chest is warned", any("boss chest" in m for m in pc), pc)
+ok("the proxy parses boss rows, kinds 3, and logs the boss mark",
+   '"kinds 3"' in src and '!strcmp(k, "boss")' in src and 'kBossMark[] = "hodboss 1"' in src and
+   bossrules.BOSS_MARK == b"hodboss 1" and kinds_mod.BOSS_MARK == bossrules.BOSS_MARK)
+ok("the proxy hooks the HP setter for the boss byte, only with boss rows",
+   "kFnHpSetter = 0x82240538" in src and "kHpSetterRet = 0x8224C74C" in src and
+   '0x82240538, 0x1EB0, 0x3A6B90832B66D35Cull, 50, &bossrules::hp_setter' in
+   open(os.path.join(TOOLS, "hodproxy", "features.h"), encoding="utf-8").read() and "&bossrules::boot_boss" in
+   open(os.path.join(TOOLS, "hodproxy", "features.h"), encoding="utf-8").read())
+ok("Survival keeps the rows off in the proxy", "kModeOff = 0xFB8" in src and src.count("survival(b)") >= 4)
 
 
 # the proxy's spawn_y (bossrules.h) in Python: the stage placer's y (low 14 bits, bit 0x2000 the sign)
@@ -183,6 +221,66 @@ try:
     ok("junk rows are none", info["boss_rules"] == [], info["boss_rules"])
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
+
+# ---------------------------------------------------------------- the boss-byte list (tools/hodproxy/bossbyte.h)
+from hodlib import bossbyte, customenemies  # noqa: E402
+ok("bossbyte: ALLOW is the header's list (bossbyte.py --check)", bossbyte.check() == "", bossbyte.check())
+_hl = bossbyte.header_list()
+ok("bossbyte: Dullahan and the 9 exe boss classes, Dullahan first",
+   list(_hl)[0] == "dula00" and set(_hl) == {"dula00", "fafni", "puppet", "last", "brau", "death", "asyu", "x1dr00",
+                                              "x1dr01", "DRA3"}, list(_hl))
+_hsrc = open(bossbyte.HEADER, encoding="utf-8").read()
+ok("bossbyte: every line inside the markers is an entry (none skipped by the parse)",
+   len(re.findall(r'^\s*\{"', _hsrc.split(bossbyte.BEGIN)[1].split(bossbyte.END)[0], re.M)) == len(_hl))
+for _bad in ('{"zombi", 0x821E55F0},\n', '{"zombi", 0x821E55F0},   // maybe\n', '{"a", 0x1},   // tested: x\n'):
+    try:
+        bossbyte.parse("%s\n%s%s\n" % (bossbyte.BEGIN, _bad, bossbyte.END))
+        ok("bossbyte: a line without its evidence or a full vtable is refused: %r" % _bad, False)
+    except bossbyte.ListError:
+        ok("bossbyte: a line without its evidence or a full vtable is refused: %r" % _bad.strip(), True)
+_cpp = open(os.path.join(TOOLS, "hodproxy", "hodproxy.cpp"), encoding="utf-8").read()
+_cls = {m.group(1): int(m.group(2), 16) for m in re.finditer(r'\{"(\w+)", 0x[0-9A-F]+, 0x([0-9A-F]+), 0x[0-9A-F]+, 0x[0-9A-F]+\}', _cpp)}
+_br = open(os.path.join(TOOLS, "hodproxy", "bossrules.h"), encoding="utf-8").read()
+_bvt = {int(x, 16) for x in re.findall(r"0x([0-9A-F]{8})", re.search(r"kBossClassVt\[\] = \{([^}]*)\}", _br).group(1))}
+ok("bossbyte: each vtable is its class's in hodproxy.cpp's class table, or one of bossrules.h's kBossClassVt",
+   all(_cls.get(n) == v or (n not in _cls and v in _bvt) for n, v in _hl.items()), {n: hex(v) for n, v in _hl.items()})
+ok("bossbyte: every exe boss class (kBossClassVt) is on the list", _bvt <= set(_hl.values()))
+ok("bossbyte: the proxy's P2 reads the list (bossrules.h includes bossbyte.h, no vt+20 rule left)",
+   '#include "bossbyte.h"' in _br and "bossbyte::kAllow" in _br and "== kBaseUpdate" not in _br)
+ok("bossbyte: the tools' names are base-game classes (BASE_GAME) but x1dr01 and DRA3 (Dracula's forms)",
+   all(n in customenemies.BASE_GAME for n in _hl if n not in ("x1dr01", "DRA3")))
+ok("bossbyte: allowed()", bossbyte.allowed("dula00") and bossbyte.allowed("death") and not bossbyte.allowed("zombi")
+   and not bossbyte.allowed("ya_skl") and not bossbyte.allowed("honeb"))
+_ed = open(os.path.join(TOOLS, "editor", "server.py"), encoding="utf-8").read()
+_em = open(os.path.join(TOOLS, "editor", "enemymaker.py"), encoding="utf-8").read()
+ok("bossbyte: the editor and the Enemy Maker get the list from hodlib/bossbyte.py",
+   "bossbyte.NAMES" in _ed and "bossbyte.allowed" in _em)
+
+# ---------------------------------------------------------------- the proxy's Stage boss rows (C++ harness, P1-P3)
+CLANG =os.path.join(ROOT, "toolchain", "clang+llvm-20.1.8-x86_64-pc-windows-msvc", "bin", "clang++.exe")
+if os.path.exists(CLANG):
+    import subprocess
+    bd = tempfile.mkdtemp()
+    try:
+        exe = os.path.join(bd, "t.exe")
+        cmd = 'call "%s" >nul && "%s" -O1 -std=c++20 -D_CRT_SECURE_NO_WARNINGS -I"%s" "%s" -o "%s"' % (
+            os.path.join(TOOLS, "vsenv.cmd"), CLANG, os.path.join(TOOLS, "hodproxy"),
+            os.path.join(TOOLS, "hodproxy", "test_bossrules.cpp"), exe)
+        bat = os.path.join(bd, "build.cmd")
+        with open(bat, "w") as f:
+            f.write("@echo off\n" + cmd + "\n")
+        r = subprocess.run(["cmd", "/c", bat], capture_output=True, text=True)
+        ok("the proxy harness builds", r.returncode == 0, (r.stdout + r.stderr)[-1500:])
+        if r.returncode == 0:
+            r = subprocess.run([exe], cwd=bd, capture_output=True, text=True, timeout=60)
+            for ln in r.stdout.splitlines():
+                if ln.startswith(("ok  ", "FAIL")):
+                    ok("proxy: " + ln[5:], ln.startswith("ok"))
+            ok("the proxy harness ran to the end", r.returncode == 0 and "passed" in r.stdout, r.stdout[-800:])
+    finally:
+        shutil.rmtree(bd, ignore_errors=True)
+else:
+    print("(no portable clang: the proxy harness is skipped)")
 
 bad = [o for o in out if not o[1]]
 for what, good, detail in out:

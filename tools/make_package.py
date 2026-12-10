@@ -30,7 +30,9 @@ TOOL_FILES = ["start.py", "extract_library.py", "extract_portraits.py", "extract
               "play_chapter.py", "dev_unlock_lib.py", "dump_guest.py"]   # (Play: straight into the stage)
 TOOL_DIRS = {"hodlib": None, "editor": ("tests",), "modloader": ("loader_data",), "bin": None, "enemyai": None,   # (bin: hodxex, the HoD proxy; enemyai: the engine built into clone modules)
              "charhost": ("test_template.py", "test_build.py"),   # (character host templates and the host build: playerhost)
-             "enemyhost": None}   # (the enemy module template catalogue, read by hodlib/behaviourmod.py: spec v0.30)
+             "enemyhost": None,
+             # (Game-sense, the "hodsense" command: this PC's settings (hodsense.local.json), its shots, runs and caches never ship)
+             "hodsense": ("shots", "runs", "hodsense.local.json", "item_names.json", "selftest_overlay.png", ".last_menu_press")}   # (the enemy module template catalogue, read by hodlib/behaviourmod.py: spec v0.30)
 # (Dana's ported mods' compiled module code, tools/nathanmodule and tools/cotmmodule, is never packaged: the user's rule,
 # 2026-12-01; hodlib/proxyrelease.py DANA_PACKAGES, checked in main() for both kinds.)
 # The C++ the player's PC compiles (clone building): every file of these folders must be in the package, in both kinds
@@ -43,10 +45,11 @@ DATA_SKIP = ("hodlib/rom_art/*.png",       # (generated test art: ooe_glyphs.ref
              "modloader/builtin/*",        # (make_hodmods.py's inputs: built into the .hodmod files of modloader/mods)
              "modloader/k7_golden.json",   # (test_k7_builtins.py's record of the compiled versions)
              "enemyai/*_test.cpp",         # (the AI engine's own tests)
-             "charhost/moves/offline/*")   # (the move library's offline test bench: engine_test.cpp, lua_run.c)
+             "charhost/moves/offline/*",   # (the move library's offline test bench: engine_test.cpp, lua_run.c)
+             "hodsense/recorder/*")        # (Game-sense's video recorder source: `record` is refused in the compiled program)
 MOD_DOCS = ("research/behaviour_api/BEHAVIOUR_API_SPEC.md", "research/ROM_ART_RECIPES.md",   # (docs\ beside the
             "research/CHARACTER_HOST_DESIGN.md", "research/ITEM_SLOTS_SPEC.md",              #  reference, at the
-            "research/CHEST_POOLS.md")                                                     #  paths it names them by)
+            "research/CHEST_POOLS.md", "HODSENSE_FOR_MOD_CREATORS.md")                                                     #  paths it names them by)
 EXAMPLE_LEVELS = ("Group Switch Example.json",)   # (examples/levels: examples/build_group_switch_example.py)
 WAMR_FILES = ("hodwasmprep.exe", "wamrc.exe", "WAMR-LICENSE.txt", "LLVM-LICENSE.txt", "README.txt")   # (tools/bin/wamr)
 PY_SKIP = {"test", "tests", "idlelib", "ensurepip", "turtledemo", "site-packages", "__pycache__", "venv", "lib2to3"}
@@ -362,6 +365,13 @@ def main():
             raise SystemExit("the compiled program is older than the tools (built as %s; the tools are %s, or a source "
                              "changed since): run python tools/build_exe.py again" % (built.get("version", "unknown"), now))
         copy_tree(EXE_DIST, tools, skip=("loader_data", build_exe.STAMP))   # (never a test run's settings, lists or backups)
+        hs = os.path.join(tools, "hodsense")   # (a selftest or a run of the built program writes this PC's files there)
+        for d in ("shots", "runs"):
+            shutil.rmtree(os.path.join(hs, d), ignore_errors=True)
+        for d in (hs, os.path.join(hs, "data")):
+            for f in build_exe.HODSENSE_LOCAL:
+                if os.path.isfile(os.path.join(d, f)):
+                    os.remove(os.path.join(d, f))
     else:
         python_runtime()
         for f in TOOL_FILES:
@@ -476,6 +486,9 @@ def main():
         raise SystemExit("these example .hodmod files have no \"builds\" list, so the Mod Loader refuses them: %s "
                          "(pack them again with examples/wasm/pack_hodmod.py)" % ", ".join(stale))
     import leakcheck   # (nothing that ships may name this PC's user folder: notes, logs, debug paths in a DLL or exe)
+    msis = [f for _, _, fs in os.walk(OUT) for f in fs if f.lower().endswith(".msi")]
+    if msis:   # (no driver installer in a package: the ViGEmBus driver is the player's own install, user 2026-12-06)
+        raise SystemExit("the package carries a driver installer: %s" % ", ".join(msis))
     leaks = leakcheck.scan([OUT])
     if leaks:
         raise SystemExit("these packaged files name your user folder; fix them before releasing:\n  " +

@@ -137,7 +137,7 @@
     ok('Save as writes a new .hodmod and clears the mark', /hv-page-test\.hodmod$/.test(saved.path) && !S.dirty, saved);
     window.__hvSaved = saved.path;
     let refusedSave = '';
-    try { await doSave('C:/definitely/not/here/\u0000x.hodmod'); } catch (e) { refusedSave = e.message; }
+    try { await doSave('\u0000x.hodmod'); } catch (e) { refusedSave = e.message; }
     ok('a bad save path is refused with a message', refusedSave !== '', refusedSave);
   } catch (e) { ok('no exception', false, String(e && e.stack || e)); }
   return out;

@@ -27,6 +27,8 @@
 #include "bh_wasm.h"
 #include "bh_store_api.h"
 #include "bh_colview.h"   // (the debug view's capture table, namespace bhcv)
+#include "bh_aiview.h"    // (the AI view's capture table, namespace bhav)
+#include "bh_feed.h"      // (debug feeds from outside tools, namespace bhfeed)
 #include "../padmap.h"     // (padmap::reads: hod.key's pad buttons follow the copy's pad option)
 
 namespace bh {
@@ -51,6 +53,11 @@ static int api_play_motion(lua_State* L);
 static int api_mute_native_voice(lua_State* L);
 static int api_motion_map(lua_State* L);
 static int api_facing(lua_State* L);
+static int api_reset_attack(lua_State* L);
+static int api_mirror(lua_State* L);
+static int api_mirrored(lua_State* L);
+static int api_stream(lua_State* L);     // (v0.68)
+static int api_streamed(lua_State* L);
 static int api_is_replay(lua_State* L);
 static int api_set(lua_State* L);
 // hod.debug.record's hooks (bh_record.h, below): a handler run begins / ends, a field read, the game's answer
@@ -659,6 +666,7 @@ enum MpSource : uint8_t { MPS_OTHER = 0, MPS_HIT, MPS_CURSE, MPS_ITEM, MPS_HEART
 #include "bh_menudraw.h"   // (v0.42 hod.menu_draw, part 1: Character Select)
 #include "bh_skill_api.h"   // (Familiars G6-G8: status, cast_skill, soul_orb, exists)
 #include "bh_character_api.h"   // (host characters, v0.23: the load steps and the Lua calls)
+#include "bh_texture.h"   // (assets.textures: hod.texture, draw_quads source = {texture}; v0.52)
 #include "bh_menupal.h"   // (hod.menu_palette: a host body's palette row in the menus, per costume)
 #include "bh_weaponclip.h"   // (DSS: hod.weapon_clip)
 #include "bh_anchor.h"   // (DSS: hod.anchor)
@@ -1543,12 +1551,12 @@ static void api_open_lua(lua_State* L) {
                                   {"withdraw", api_withdraw}, {"rule_uses", api_rule_uses},
                                   {"body_override", api_body_override}, {"get", api_get}, {"trace", api_trace},
                                   {"heal", api_heal}, {"add_mastery", api_add_mastery}, {"equip", api_equip},
-                                  {"grant_item", api_grant_item},
+                                  {"modify_item", api_modify_item},
                                   {"drain_hp", api_drain_hp}, {"clear_enemy_shots", api_clear_enemy_shots},
                                   {"hurt_self", api_hurt_self},
                                   {"skill_power", api_skill_power}, {"sprite", api_sprite},
                                   {"sprite_ready", api_sprite_ready}, {"frame_rect", api_frame_rect},
-                                  {"draw", api_draw}, {"draw_quads", api_draw_quads}, {"players", api_players},
+                                  {"draw", api_draw}, {"draw_quads", api_draw_quads}, {"texture", api_texture}, {"players", api_players},
                                   {"body_sprite", api_body_sprite},
                                   {"spend_mp", api_spend_mp}, {"restore_mp", api_restore_mp},
                                   {"floor_push", api_floor_push}, {"wall", api_wall},
@@ -1568,7 +1576,9 @@ static void api_open_lua(lua_State* L) {
                                   {"ceiling_push", api_ceiling_push}, {"solid_box", api_solid_box},
                                   {"solid_clear", api_solid_clear}, {"cell", api_cell},
                                   {"key", api_key}, {"collision_boxes", api_collision_boxes}, {"cells", api_cells},
-                                  {"cell_runs", api_cell_runs}, {"cell_mask", api_cell_mask},
+                                  {"cell_runs", api_cell_runs}, {"cell_mask", api_cell_mask}, {"ray_cell", api_ray_cell},
+                                  {"rooms", api_rooms}, {"room_at", api_room_at}, {"ai_view", api_ai_view},
+                                  {"debug_feed", api_debug_feed},
                                   {"has_status", api_has_status}, {"cure_status", api_cure_status},
                                   {"add_status", api_add_status},
                                   {"cast_skill", api_cast_skill}, {"soul_orb", api_soul_orb}, {"exists", api_exists},
@@ -1576,7 +1586,9 @@ static void api_open_lua(lua_State* L) {
                                   {"character", api_character}, {"grounded", api_grounded},
                                   {"native_off", api_native_off}, {"set", api_set},
                                   {"play_motion", api_play_motion}, {"mute_native_voice", api_mute_native_voice}, {"motion_map", api_motion_map},
-                                  {"facing", api_facing}, {"is_replay", api_is_replay}, {"is_host", api_is_host},
+                                  {"facing", api_facing}, {"reset_attack", api_reset_attack}, {"is_replay", api_is_replay}, {"mirror", api_mirror}, {"mirrored", api_mirrored}, {"stream", api_stream}, {"streamed", api_streamed}, {"is_host", api_is_host},
+                                  {"cpu_ms", api_cpu_ms},   // (v0.57: debug mode only)
+                                  {"last_stop", lm_api_last_stop}, {"clear_stop", lm_api_clear_stop},   // (Lua only)
                                   {nullptr, nullptr}};
   g_handle_get = handle_field_get;   // (p.hp and the other player fields, bh_game_api.h)
   dv_open(L);
@@ -2168,7 +2180,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"debug_stats", "i(*i)", &wapi_debug_stats},
                               {"debug_mark", "i(*i)", &wapi_debug_mark},
                               {"debug_measure", "F(*i)", &wapi_debug_measure},
-                              {"debug_net", "i(i)", &wapi_debug_net},
+                              {"debug_net", "i(i)", &wapi_debug_net}, {"cpu_ms", "F()", &wapi_cpu_ms},
                               {"on", "i(*iii)", &wapi_on},             {"deferred", "i(i)", &wapi_deferred},
                               {"claim_skill", "i(iiiFii)", &wapi_claim_skill},
                               {"damage_rule", "i(iiiiFiFi)", &wapi_damage_rule},
@@ -2191,6 +2203,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"skill_power", "F(iiii)", &wapi_skill_power}, {"sprite", "i(*i)", &wapi_sprite},
                               {"sprite_ready", "i(i)", &wapi_sprite_ready}, {"frame_rect", "i(ii*)", &wapi_frame_rect},
                               {"draw", "i(iiFFFFFFii)", &wapi_draw},  {"draw_quads", "i(ii*ii)", &wapi_draw_quads},
+                              {"texture", "i(*i*)", &wapi_texture},
                               {"draw_placed", "i(iiFFFFFFiiFi)", &wapi_draw_placed},
                               {"draw_quads_placed", "i(ii*iiFi)", &wapi_draw_quads_placed},
                               {"draw_layer", "i(iiFFFFFFiiFi)", &wapi_draw_layer},
@@ -2234,7 +2247,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"ceiling_push", "F(FF)", &wapi_ceiling_push},   // (Lua/WASM parity, 2026-12-03)
                               {"key", "i(*i)", &wapi_key}, {"collision_boxes", "i(*i)", &wapi_collision_boxes},
                               {"cells", "i(FFFF*i*)", &wapi_cells}, {"cell_runs", "i(FFFF**i)", &wapi_cell_runs},
-                              {"cell_mask", "i(FF*)", &wapi_cell_mask},
+                              {"cell_mask", "i(FF*)", &wapi_cell_mask}, {"ray_cell", "i(FFFF*i*)", &wapi_ray_cell},
                               // (parity stage 2: the host-character calls; get_num reads host fields too)
                               {"set", "i(i*iF)", &wapi_char_set}, {"character", "i(i*i)", &wapi_character},
                               {"grounded", "i(i)", &wapi_grounded}, {"native_off", "i(i*ii)", &wapi_native_off},
@@ -2266,10 +2279,12 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"hod_state", "i(*iiiii)", &wapi_hod_state},   // (host characters, v0.23)
                               {"set_state", "i(i*ii)", &wapi_char_set_state},
                               {"play_motion", "i(i*i)", &wapi_char_play_motion}, {"facing", "i(ii)", &wapi_char_facing},
-                              {"is_replay", "i()", &wapi_char_is_replay},
+                              {"reset_attack", "i(i)", &wapi_char_reset_attack},   // (v0.61)
+                              {"is_replay", "i()", &wapi_char_is_replay}, {"mirror", "i(iii)", &wapi_char_mirror}, {"stream", "i(ii)", &wapi_char_stream}, {"streamed", "i(i*)", &wapi_char_streamed},
+                              {"mirrored", "i(i*)", &wapi_char_mirrored},
                               {"draw_pivot", "i(iiFFFFFFiiFii*iii)", &wapi_draw_pivot},   // (parity 2c)
                               {"on_miss", "i(*iiii)", &wapi_on_miss},   // (parity 2d)
-                              {"grant_item", "i(iiii)", &wapi_grant_item}};   // (v0.41 hod.grant_item)
+                              {"modify_item", "i(iiii)", &wapi_modify_item}};   // (v0.41 hod.modify_item)
   g_wasm_imps = kImps, g_wasm_nimps = (int)(sizeof kImps / sizeof kImps[0]);   // (the AOT tier's table, bh_wasm.h)
   for (const WasmImport& i : kImps) {
     M3Result r = m3_LinkRawFunction(wm->module, "hod", i.name, i.sig, i.fn);

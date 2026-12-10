@@ -7,11 +7,14 @@ section 16 has the formats.
 Synthetic (always): a small GameMaker data.win and a small Unity 2021.3 .assets file (with a .resS) made here, in
 game folders with a program, read as frames; the FRAMES container's checks; the converter; the resources block's
 pc-game rules; what the params may not name; damaged and unsupported files refused.
-Golden (the player's own installs, read only; each skipped when absent): Steam's Touhou Luna Nights and Gestalt:
-Steam & Cinder in X:/STEAM/steamapps/common (or LUNA_DIR / GESTALT_DIR): each told by its files' sha256, the
-examples' frames taken out through the resources block (their sha256 the examples' own), Sakuya's and Aletheia's
-frames as rom-sprite sprites whose pixels read back as the game's, two rom-icon icons. Nothing is written but a
-temporary folder.
+Synthetic Unity 2017.2 (La-Mulana 2's format): a version 17 file, its textures (a .resS stream holding more than the
+top mip), sprites, names with spaces, a Sprite Atlas (a tight-packed set masked by its mesh, a set packed as
+rectangles, two sets of the same names told apart by their set, a rotated sprite refused) and an AudioClip.
+Golden (the player's own installs, read only; each skipped when absent): Steam's Touhou Luna Nights, Gestalt:
+Steam & Cinder and La-Mulana 2 in X:/STEAM/steamapps/common (or LUNA_DIR / GESTALT_DIR / LAMULANA2_DIR): each told
+by its files' sha256, the examples' frames taken out through the resources block (their sha256 the examples' own),
+Sakuya's, Aletheia's and Lumisa's frames as rom-sprite sprites whose pixels read back as the game's, three rom-icon
+icons, a sound of each. Nothing is written but a temporary folder.
 """
 import hashlib
 import io
@@ -31,6 +34,8 @@ FAILS = []
 STEAM = "X:/STEAM/steamapps/common"
 LUNA = os.path.join(os.environ.get("LUNA_DIR", STEAM + "/Touhou Luna Nights"), "touhou_luna_nights.exe")
 GESTALT = os.path.join(os.environ.get("GESTALT_DIR", STEAM + "/Gestalt"), "Gestalt.exe")
+LAMULANA2 = os.path.join(os.environ.get("LAMULANA2_DIR", STEAM + "/La-Mulana 2"), "LaMulana2.exe")
+LM2_DLL = "LaMulana2_Data/Managed/Assembly-CSharp.dll"
 # (the Steam releases' files and the examples' frames, sha256)
 SHA = {"touhou_luna_nights.exe": "866d17df7f00819d99fe1954fcf6e47c223483c50aa116a17683bc49e2a291f0",
        "GameAssembly.dll": "aa494310e168cdd075d0d605c4d9523d63cf4f34a76f41828fa2679af6e164c9",
@@ -39,7 +44,12 @@ SHA = {"touhou_luna_nights.exe": "866d17df7f00819d99fe1954fcf6e47c223483c50aa116
        "Gestalt_Data/sharedassets2.assets/sprites/aletheia_revamp_idle_":
            "31beb51dde8b78c589341d779d43a989ee6b69b0cfaec875f6cc9f0dc28e1324",
        "Gestalt_Data/sharedassets0.assets/textures/iconset_16x16_gear_weapons":
-           "d57616836eef41dbc35b8f3d1306b9cee12a074ab80a9fca29e7a0643a9bcff5"}
+           "d57616836eef41dbc35b8f3d1306b9cee12a074ab80a9fca29e7a0643a9bcff5",
+       LM2_DLL: "1c8bff6aeb07f067e71bd85d8234529d9d63e50b9ebd8153e0affc9d1620e3c5",
+       "LaMulana2_Data/resources.assets/sprites/p/a2495e0f":
+           "581e763d1ee3219e80dd8c6591d14e724ee52fb6e32edabbc08b61b773ca4fc7",
+       "LaMulana2_Data/resources.assets/textures/icons_itemmenu":
+           "f589c1011aee9841746236a541ff156fa70bd10a348a0f6c21437c1eca753492"}
 TPL = {"opd": "dlc:04/data/enemy/DLL_FCbat/p_FCbat.opd", "csr": "dlc:04/data/enemy/DLL_FCbat/f_FCbat.csr",
        "col": "dlc:04/data/enemy/DLL_FCbat/c_FCbat.col"}
 
@@ -360,7 +370,8 @@ def synthetic_unity(tmp):
         gg = dumps.open_dump(os.path.join(root, "test.exe"), "pc-game")
         refused(lambda gg=gg: gg.read_file("test_Data/s.assets/sprites/walk_"), part, what)
     objs = [(1, 28, _texture_obj("t", 4, 4, 4, inline=bytes(64)))]
-    for kw, part, what in (({"version": 17}, "version 17", "an older serialized file"),
+    for kw, part, what in (({"version": 16}, "version 16", "an older serialized file"),
+                           ({"version": 23}, "version 23", "a newer serialized file"),
                            ({"unity": "2019.4.1f1"}, "Unity 2019.4.1f1", "another Unity version"),
                            ({"typetree": 1}, "type trees", "a file with type trees")):
         refused(lambda kw=kw: pcgames.UnityFile(make_assets(objs, **kw), "x", None), part, what)
@@ -375,6 +386,178 @@ def synthetic_unity(tmp):
     px = pcgames._texture_rgba(10, 4, 4, blk, "dxt")
     check(px[4 * 12:4 * 13] == bytes((0, 0, 0, 255)) and px[:4] == bytes((255, 255, 255, 255)),
           "DXT1: a block, flipped to top down")
+
+
+# ------------------------------------------------------------------------------------------------ Unity 2017.2
+KEY_A = bytes.fromhex("a2495e0f") + bytes(12) + struct.pack("<q", 1)
+KEY_B = bytes.fromhex("03f2d253") + bytes(12) + struct.pack("<q", 1)
+KEY_C = bytes.fromhex("1111aaaa") + bytes(12) + struct.pack("<q", 2)
+
+
+def _texture_obj17(name, w, h, fmt, inline=b"", res=None):
+    """A 2017.2 Texture2D: no fallback format, no mips stripped, one flag, no platform blob, a u32 stream offset."""
+    b = _ustr(name) + struct.pack("<iiiii", w, h, len(inline) or (res[1] if res else 0), fmt, 1)
+    b += b"\0" + bytes(3)                                       # (readable)
+    b += struct.pack("<iiiifiiiii", 1, 2, 1, 1, 0.0, 1, 1, 1, 0, 1)
+    b += struct.pack("<i", len(inline)) + inline + bytes(-len(inline) % 4)
+    off, size, path = (res if res else (0, 0, ""))
+    return b + struct.pack("<II", off, size) + _ustr(path)
+
+
+def _sprite_obj17(name, rect, pivot, tex_id, key=bytes(24), atlas=0, quad=(0, 0, 1, 1), ppu=1.0, settings=0x40):
+    """A 2017.2 Sprite: 44-byte sub-meshes, the current channels before the vertex count, no secondary textures or
+    bind poses. Its mesh: the quad (x0, y0, x1, y1, in units from the pivot) as two triangles."""
+    b = _ustr(name) + struct.pack("<4f", *rect) + struct.pack("<2f", 0, 0) + struct.pack("<4f", 0, 0, 0, 0)
+    b += struct.pack("<f", ppu) + struct.pack("<2f", *pivot) + struct.pack("<I", 1) + b"\0" + bytes(3)
+    b += key + struct.pack("<i", 1) + _ustr("tag")                 # (render data key, atlas tags)
+    b += struct.pack("<iq", 0, atlas)
+    b += struct.pack("<iq", 0, tex_id) + struct.pack("<iq", 0, 0)
+    b += struct.pack("<i", 1) + bytes(44)                           # (a sub-mesh)
+    idx = struct.pack("<6H", 0, 1, 2, 0, 2, 3)
+    b += struct.pack("<i", len(idx)) + idx                          # (index buffer)
+    x0, y0, x1, y1 = quad
+    verts = b"".join(struct.pack("<3f2f", x, y, 0, 0, 0) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+    b += struct.pack("<II", 9, 4)                                   # (current channels, vertex count)
+    b += struct.pack("<i", 4) + bytes((0, 0, 0, 3)) + bytes(4) + bytes(4) + bytes((0, 12, 0, 2))
+    b += struct.pack("<i", len(verts)) + verts
+    b += struct.pack("<4f", *rect) + struct.pack("<2f", 0, 0) + struct.pack("<2f", 0, 0)
+    return b + struct.pack("<I", settings) + struct.pack("<4f", 0, 0, 0, 0) + struct.pack("<f", 1.0)
+
+
+def _atlas_obj17(name, entries):
+    """A SpriteAtlas: entries [(key, texture id, rect (x, y, w, h), offset (x, y), settings)]."""
+    b = _ustr(name) + struct.pack("<i", 0) + struct.pack("<i", 0)      # (packed sprites, their names)
+    b += struct.pack("<i", len(entries))
+    for key, tid, rect, off, settings in entries:
+        b += key + struct.pack("<iq", 0, tid) + struct.pack("<iq", 0, 0) + struct.pack("<4f", *rect)
+        b += struct.pack("<2f", *off) + struct.pack("<2f", -1, -1) + struct.pack("<4f", 1, 1, 0, 0)
+        b += struct.pack("<f", 1.0) + struct.pack("<I", settings)
+    return b + _ustr("") + b"\0" + bytes(3)
+
+
+def make_assets17(objs, unity="2017.2.2f1", version=17):
+    """A version 17 serialized file: the header's four u32 and the endianness, the metadata from byte 20, u32 object
+    offsets."""
+    types = sorted({c for _p, c, _b in objs})
+    meta = bytearray(unity.encode() + b"\0" + struct.pack("<IB", 19, 0) + struct.pack("<i", len(types)))
+    for c in types:
+        meta += struct.pack("<iBh", c, 0, -1) + bytes(16)
+    meta += struct.pack("<i", len(objs))
+    data, table = bytearray(), []
+    for pid, c, b in objs:
+        table.append((pid, len(data), len(b), types.index(c)))
+        data += b + bytes(-len(b) % 8)
+    for pid, at, n, ti in table:
+        while (20 + len(meta)) % 4:
+            meta += b"\0"
+        meta += struct.pack("<qIIi", pid, at, n, ti)
+    meta += struct.pack("<ii", 0, 0)
+    start = 20 + len(meta)
+    start += -start % 16
+    head = struct.pack(">IIII", len(meta), start + len(data), version, start) + bytes(4)
+    return head + bytes(meta) + bytes(start - 20 - len(meta)) + bytes(data)
+
+
+def atlas_px(x, y):
+    """The synthetic 8x8 atlas texture (top down): x 0-3 red, x 4-7 blue, all opaque."""
+    return (255, 0, 0, 255) if x < 4 else (0, 0, 255, 255)
+
+
+def make_unity2017_game(root, rotated=False):
+    os.makedirs(os.path.join(root, "old_Data"))
+    exe = os.path.join(root, "old.exe")
+    open(exe, "wb").write(b"MZ unity 2017 program")
+    open(os.path.join(root, "old_Data", "globalgamemanagers"), "wb").write(b"x")
+    sheet = tex_rows(16, 8, sheet_px)
+    atl = tex_rows(8, 8, atlas_px)
+    res = bytes(6) + sheet + bytes(32)   # (the stream's size takes in a mip after the top one: not read)
+    snd = fsb5(TONE[:120], 1, 8)
+    objs = [(1, 28, _texture_obj17("sheet", 16, 8, 4, res=(6, len(sheet) + 32, "o.assets.resS"))),
+            (2, 28, _texture_obj17("my icons", 4, 2, 4, inline=tex_rows(4, 2, lambda x, y: (x * 60, y * 100, 7, 255)))),
+            (3, 28, _texture_obj17("atlas tex", 8, 8, 4, inline=atl)),
+            (4, 28, _texture_obj17("big", 16, 8, 4, res=(6, pcgames.MAX_FILE + 64, "o.assets.resS"))),
+            (10, 213, _sprite_obj17("run 0", (0, 0, 8, 8), (0.5, 0.0), 1)),
+            (11, 213, _sprite_obj17("run 1", (8, 0, 8, 8), (0.5, 0.0), 1)),
+            # (hero0/hero1, set a2495e0f: tight-packed in the atlas, the red 4x4 at (1, 1) in a 6x6 rect, the mesh
+            # the rect's bottom 3 rows; set 03f2d253: packed as rectangles, the blue 4x4 the whole rect)
+            (20, 213, _sprite_obj17("hero0", (0, 0, 6, 6), (0.0, 0.0), 3, KEY_A, 30, (0, 0, 6, 3))),
+            (21, 213, _sprite_obj17("hero1", (0, 0, 6, 6), (0.0, 0.0), 3, KEY_A[:-8] + struct.pack("<q", 2), 30,
+                                    (0, 0, 6, 3))),
+            (22, 213, _sprite_obj17("hero0", (0, 0, 4, 4), (0.5, 0.0), 3, KEY_B, 30)),
+            (23, 213, _sprite_obj17("hero1", (0, 0, 4, 4), (0.5, 0.0), 3, KEY_B[:-8] + struct.pack("<q", 2), 30)),
+            (24, 213, _sprite_obj17("lone0", (0, 0, 4, 4), (0.5, 0.0), 3, KEY_C, 30)),
+            (30, pcgames.ATLAS_CLASS, _atlas_obj17("atl", [
+                (KEY_A, 3, (0, 4, 4, 4), (1, 1), 1), (KEY_A[:-8] + struct.pack("<q", 2), 3, (0, 0, 4, 4), (1, 1), 1),
+                (KEY_B, 3, (4, 4, 4, 4), (0, 0), 3), (KEY_B[:-8] + struct.pack("<q", 2), 3, (4, 0, 4, 4), (0, 0), 3),
+                (KEY_C, 3, (4, 4, 4, 4), (0, 0), 3 | (1 << 2) if rotated else 3)])),
+            (40, 83, _audio_obj("Jump Low", "o.resource", 0, len(snd)))]
+    open(os.path.join(root, "old_Data", "o.assets"), "wb").write(make_assets17(objs))
+    open(os.path.join(root, "old_Data", "o.assets.resS"), "wb").write(res)
+    open(os.path.join(root, "old_Data", "o.resource"), "wb").write(snd)
+    return exe
+
+
+def synthetic_unity2017(tmp):
+    print("-- synthetic: a Unity 2017.2 game's folder (La-Mulana 2's format)")
+    exe = make_unity2017_game(os.path.join(tmp, "u17"))
+    g = dumps.open_dump(exe, "pc-game")
+    try:
+        u = g._unity_file(["old_Data", "o.assets"])
+        check(u.v == 17 and u.unity == "2017.2.2f1" and len(u.objects) == 13, "a version 17 file: its header, "
+              "metadata from byte 20, u32 object offsets")
+        fr = pcgames.unpack_frames(g.read_file("old_Data/o.assets/sprites/run_"))
+        check([f[:5] for f in fr] == [("run_0", 8, 8, 4, 8), ("run_1", 8, 8, 4, 8)] and
+              fr[0][5] == b"".join(bytes(sheet_px(x, y)) for y in range(8) for x in range(8)),
+              "2017.2 sprites and their texture in the .resS (its top mip only); spaces in names written _")
+        t = pcgames.unpack_frames(g.read_file("old_Data/o.assets/textures/my_icons"))
+        check(t[0][1:5] == (4, 2, 0, 0) and t[0][5][:4] == bytes((0, 0, 7, 255)), "a 2017.2 texture in the file")
+        big = pcgames.unpack_frames(g.read_file("old_Data/o.assets/textures/big"))
+        check(big[0][5] == b"".join(bytes(sheet_px(x, y)) for y in range(8) for x in range(16)), "a stream over "
+              "%d MB (its mips): only the top mip read" % (pcgames.MAX_FILE >> 20))
+        refused(lambda: g.read_file("old_Data/o.assets/sprites/hero"), "sets 03f2d253, a2495e0f",
+                "sprites of the same names from two pictures: the sets named")
+        a = pcgames.unpack_frames(g.read_file("old_Data/o.assets/sprites/hero/a2495e0f"))
+        red, clear = bytes((255, 0, 0, 255)), bytes(4)
+        want = b"".join((red if 1 <= x <= 4 and yb in (1, 2) else clear) for yb in reversed(range(6)) for x in range(6))
+        check([f[:5] for f in a] == [("hero0", 6, 6, 0, 6), ("hero1", 6, 6, 0, 6)] and a[0][5] == want and
+              a[1][5] == want, "a set packed tight in a Sprite Atlas: its rect in the atlas texture at its offset, "
+              "only what its mesh covers kept")
+        b = pcgames.unpack_frames(g.read_file("old_Data/o.assets/sprites/hero/03f2d253"))
+        check([f[:5] for f in b] == [("hero0", 4, 4, 2, 4), ("hero1", 4, 4, 2, 4)] and
+              b[0][5] == bytes((0, 0, 255, 255)) * 16, "a set packed as rectangles: its rect whole")
+        refused(lambda: g.read_file("old_Data/o.assets/sprites/hero/deadbeef"), "of the set deadbeef",
+                "a set the file lacks")
+        check(pcgames.frames_path("old_Data/o.assets/sprites/hero/a2495e0f") and
+              not pcgames.frames_path("old_Data/o.assets/sprites/hero/A2495E0F") and
+              not pcgames.frames_path("old_Data/o.assets/textures/hero/a2495e0f"), "frames_path: a set path")
+        refused(lambda: g.read_file("old_Data/o.assets/sprites/hero/a2495e0"), "is not in", "a set not 8 hex digits")
+        smp, ch, rate = romsound.wav_pcm(g.read_file("old_Data/o.assets/sounds/Jump_Low"), "w")
+        check((ch, rate) == (1, 44100) and list(smp) == TONE[:120], "a 2017.2 AudioClip: its FSB5 bank")
+    finally:
+        g.close()
+    gr = dumps.open_dump(make_unity2017_game(os.path.join(tmp, "u17r"), rotated=True), "pc-game")
+    refused(lambda: gr.read_file("old_Data/o.assets/sprites/lone"), "rotated", "a sprite rotated in its atlas")
+    gr.close()
+    # (damaged values refused with a message: a NaN rect, a NaN vertex, a mesh covering its rect many times over)
+    tex = (1, 28, _texture_obj17("t", 8, 8, 4, inline=bytes(256)))
+    atl = (30, pcgames.ATLAS_CLASS, _atlas_obj17("a", [(KEY_A, 1, (0, 0, 4, 4), (0, 0), 1)]))
+    for spr, part, what in (
+            (_sprite_obj17("s0", (0, 0, float("nan"), 4), (0.5, 0), 1), "rect is damaged", "a NaN rect"),
+            (_sprite_obj17("s0", (0, 0, 4, 4), (0, 0), 1, KEY_A, 30, (0, 0, float("inf"), 4)), "vertices are damaged",
+             "an infinite vertex"),
+            (_sprite_obj17("s0", (0, 0, 4, 4), (0, 0), 1, KEY_A, 30, (0, 0, 4, 4), ppu=float("nan")), "mesh is damaged",
+             "a NaN pixels-to-units")):
+        refused(lambda spr=spr: pcgames.UnityFile(make_assets17([tex, atl, (2, 213, spr)]), "x", None).sprite_frames(
+            "s"), part, what)
+    many = [(0, 0, 4, 0, 0, 4)] * 20000
+    refused(lambda: pcgames._mesh_mask(bytes(64), 4, 4, many), "times over",
+            "a mesh whose triangles cover its rect many times over")
+    objs = [(1, 28, _texture_obj17("t", 4, 4, 4, inline=bytes(64)))]
+    refused(lambda: pcgames.UnityFile(make_assets17(objs, unity="2017.4.1f1"), "x", None), "Unity 2017.4.1f1",
+            "another 2017 version")
+    refused(lambda: pcgames.UnityFile(make_assets17(objs, unity="2021.3.29f1"), "x", None), "Unity 2021.3.29f1",
+            "a version 17 file that says 2021.3")
+    refused(lambda: pcgames.UnityFile(make_assets17(objs)[:-4], "x", None), "damaged", "a cut 2017.2 file")
 
 
 def synthetic_frames():
@@ -596,7 +779,11 @@ def golden(tmp):
             ("Gestalt.exe", GESTALT, "GESTALT-STEAM", "GameAssembly.dll",
              "Gestalt_Data/sharedassets2.assets/sprites/aletheia_revamp_idle_", (0, 1, 2, 7), "bottom-center",
              {"file": "Gestalt_Data/sharedassets0.assets/textures/iconset_16x16_gear_weapons", "frame": 0,
-              "rect": [0, 0, 16, 16]})):
+              "rect": [0, 0, 16, 16]}),
+            ("LaMulana2.exe", LAMULANA2, "LAMULANA2-STEAM", LM2_DLL,   # (Unity 2017.2; Lumisa, a Sprite Atlas set)
+             "LaMulana2_Data/resources.assets/sprites/p/a2495e0f", (0, 1, 3, 40), "bottom-center",
+             {"file": "LaMulana2_Data/resources.assets/textures/icons_itemmenu", "frame": 0,
+              "rect": [1, 1, 32, 32], "size": [16, 16]})):
         if not os.path.isfile(path):
             print("skip: %s is not here" % path)
             continue
@@ -637,8 +824,10 @@ def golden_sounds(tmp):
             ("Gestalt.exe", GESTALT, "GESTALT-STEAM", "GameAssembly.dll",
              "Gestalt_Data/sharedassets2.assets/sounds/Aletheia_Jump", 0.122),
             ("Gestalt.exe", GESTALT, "GESTALT-STEAM", "GameAssembly.dll",   # (Vorbis: rebuilt as Ogg, ffmpeg decodes)
-             "Gestalt_Data/sharedassets2.assets/sounds/sfx_aletheia_double_jump", 0.517)):
-        if snd.endswith("double_jump") and not ffmpegtools.path():
+             "Gestalt_Data/sharedassets2.assets/sounds/sfx_aletheia_double_jump", 0.517),
+            ("LaMulana2.exe", LAMULANA2, "LAMULANA2-STEAM", LM2_DLL,   # (Vorbis, as all of La-Mulana 2's)
+             "LaMulana2_Data/sharedassets1.assets/sounds/se05_lumissa", 0.596)):
+        if (snd.endswith("double_jump") or "LaMulana2" in snd) and not ffmpegtools.path():
             print("skip: no ffmpeg here for %s" % snd)
             continue
         if not os.path.isfile(path):
@@ -676,6 +865,7 @@ def main():
     try:
         gm = synthetic_gamemaker(tmp)
         synthetic_unity(tmp)
+        synthetic_unity2017(tmp)
         synthetic_frames()
         synthetic_resources(tmp, gm)
         synthetic_sounds(gm, os.path.join(tmp, "un"))

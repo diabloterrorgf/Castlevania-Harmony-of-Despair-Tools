@@ -1,0 +1,14 @@
+{
+ "name": "a killing hit leaves 1 HP, smaller hits land, a hurt player is healed to max every 2 s",
+ "fields": {"hp": 100, "hp_max": 200, "is_local": true},
+ "steps": [
+  {"event": "hurt", "amount": 30, "expect": {"amount": 30, "cancel": false, "no_log": ["saved"]}},
+  {"event": "hurt", "amount": 100, "expect": {"amount": 99, "cancel": false, "log": ["keep_alive saved: hit 100 cut to 99 (hp 100)"]}},
+  {"event": "hurt", "amount": 500, "fields": {"hp": 40}, "expect": {"amount": 39, "log": ["keep_alive saved"]}},
+  {"event": "hurt", "amount": 20, "fields": {"hp": 1}, "expect": {"cancel": true, "log": ["cancelled"]}},
+  {"event": "hurt", "amount": 500, "fields": {"hp": 10, "is_local": false}, "expect": {"amount": 500, "no_log": ["saved"]}},
+  {"event": "update", "fields": {"hp": 50, "is_local": true}, "repeat": 119, "expect": {"no_calls": ["recover"], "no_log": ["heal"]}},
+  {"event": "update", "expect": {"calls": ["recover 4096 f1=150"], "log": ["keep_alive heal +150 (50 of 200)"]}},
+  {"event": "update", "fields": {"hp": 200}, "repeat": 120, "expect": {"no_calls": ["recover"], "no_log": ["keep_alive heal"]}}
+ ]
+}

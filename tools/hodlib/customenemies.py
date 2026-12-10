@@ -124,8 +124,10 @@ BASE_GAME_BASE_STATS = ("x1dr00",)
 #  * "boss": False makes it a mini-boss (its boss byte +0xEC = 0: no intro, no stage clear, several per stage);
 #  * "floor_break": False (Gergoth only) starts it with its fall done (+0xF3C1 = 1): no stomp through his tower and no
 #    50 % HP clamp, so it can be beaten in any room.
-# Any other copy can be made a boss ("boss": True: +0xEC = 1, and +467 once it dies, which clears the stage when it is
-# the stage's boss). Dracula (x1dr00) is the controller of his three forms: a mini-boss copy's forms still play the boss
+# Another copy can be made a boss ("boss": True: +0xEC = 1, and +467 once it dies, which clears the stage when it is
+# the stage's boss) only when its class is on the boss-byte list (hodlib/bossbyte.py, from tools/hodproxy/bossbyte.h:
+# Dullahan today); for any other class the setting is kept but no poke is written (as a boss the base update would skip
+# its pending damage: it would never lose HP; ANY_ENEMY_BOSS.md R1). Dracula (x1dr00) is the controller of his three forms: a mini-boss copy's forms still play the boss
 # music, and the HoD proxy gives every copy its block of three net ids at its factory (enemyproxy writes a clone line
 # for each copy).
 BASE_GAME_BOSSES = ("fafni", "puppet", "last", "brau", "death", "asyu", "x1dr00")
@@ -143,12 +145,18 @@ BASE_GAME_FALL_DONE = 0xF3C1     # (fafni: "fall done", stored 0 by his construc
 #    package's drive (packages installed before the renaming: p_<stem>.opd). Not for the classes left out of
 #    BASE_GAME_SPRITES (no generic sprite path: Treant, Final Guard, Buer, Gurkha Master); for those in
 #    BASE_GAME_SPRITES_PARTIAL some parts load from fixed paths and stay in the stock colours.
-BASE_GAME_REPLACE = ("zombi", "ya_skl", "axe_am", "armc02", "imp")
+BASE_GAME_REPLACE = ("zombi", "ya_skl", "axe_am", "armc02", "imp", "matan0", "oferia", "amala", "frdm", "thdm", "sedm")
 # Their animations' loop flags as their own code plays them (the proxy's kReplace loop tables, ENEMY_AI.md 4.5): with
 # "only my AI", `anim N` plays N looped or once as listed; the AI preview's anim_done follows them (a looped one ends a
 # cycle now and then, a one-shot ends once)
 BASE_GAME_LOOPS = {"zombi": {0: 0, 1: 1, 2: 0}, "ya_skl": {0: 1, 1: 1, 2: 1},
-                   "axe_am": {0: 1, 1: 0, 2: 0, 4: 0, 5: 1, 8: 1}, "armc02": {0: 1, 1: 1, 2: 1}, "imp": {0: 1, 1: 1}}
+                   "axe_am": {0: 1, 1: 0, 2: 0, 4: 0, 5: 1, 8: 1}, "armc02": {0: 1, 1: 1, 2: 1}, "imp": {0: 1, 1: 1},
+                   "matan0": {i: 1 for i in range(10)}, "oferia": {0: 1, 1: 1, 2: 1, 3: 1, 4: 1},
+                   "amala": {0: 1, 1: 1, 2: 1, 3: 1, 5: 1},
+                   **{d: {0: 1, 1: 1, 2: 1, 3: 0, 4: 0, 6: 1, 7: 0, 8: 1, 9: 0, 10: 0} for d in ("frdm", "thdm", "sedm")}}
+# (matan0, oferia, amala: docs/research/ai_copies/<class>_MODE2.md; oferia and amala also need the proxy's kStartWrite.
+# frdm / thdm / sedm: their numbers are their jointed part's poses (0 hover, 1 climb, 2 close in, 3 wind-up, 4 dive,
+# 6 death, 7-10 strike steps), which the proxy's dm_sync asks the part for; thdm_MODE2.md "Build")
 # The gravity scale (+232; sub_82243EA8 multiplies its gravity by it, 1.0 from the base constructor) of the classes whose
 # own code changes it: pros halves it in its first update (vt+8, 0x82342F7C), cyupa sets 0.7 (0x822FE254). The engine on exe
 # objects reads the clone's own +232; the Enemy Maker's preview uses these
@@ -619,7 +627,10 @@ def bases(content_dir, basegame=False):
 #       sprites/<folder>/...                 installed as data/enemy/<folder>/
 #       portrait.png                         the Compendium picture (384x272 RGBA, any size is fitted)
 #       sound/VX_<voice>.xsb/.xwb (+ VXJ_)   its voice bank
-# Only a mod that comes with the tools (BUILTIN_MODS_DIR/<mod id>.hodmod) can have enemies.
+# The tools' own mods (BUILTIN_MODS_DIR/<mod id>.hodmod) and the mods players add in the Mod Loader (ADDED_MODS_DIR)
+# can have enemies: any whose manifest has an enemy_kit block (kit_mods). An added mod's kit is module-clone recipes
+# and art files it carries; levels name its enemies by UUID (levelrefs), and a chapter that places them needs the mod
+# by UUID (added_mod_refs). docs/HODMOD_REFERENCE_FOR_AI.md 9.0-9.0a; example: examples/mod_enemies.
 def mod_base_parts(base):
     """(mod id, module name) of a mod enemy's base "mod:<mod id>/<module name>", or None."""
     m = MOD_BASE_RE.match(base) if isinstance(base, str) else None
@@ -746,7 +757,7 @@ def read_mod_enemy(base, store=None, builtin_dir=None, need_module=True, need_on
     need_module=False: the module and host libraries may be missing still (the editor's list). need_on: also refused
     while the mod is turned off in the Mod Loader (mod_turned_on False: its kit stays on this PC, but a level with
     the enemy can't be played until it is on again)."""
-    from .enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE, image_base as xex_base, layout_ok
+    from .enemyclone import is_slot, image_base as xex_base, layout_ok
     parts = mod_base_parts(base)
     if not parts:
         raise CustomEnemyError("%s is not an enemy from a game mod" % (base,))
@@ -782,7 +793,7 @@ def read_mod_enemy(base, store=None, builtin_dir=None, need_module=True, need_on
         raise CustomEnemyError("%s: its template %r is not a DLC enemy" % (label, tpl))
     ib = k.get("image_base")
     ib = int(ib, 16) if isinstance(ib, str) and re.fullmatch(r"0x[0-9A-Fa-f]{1,8}", ib) else None
-    if ib is None or not (SLOT_FIRST <= ib <= SLOT_LAST and (ib - SLOT_FIRST) % SLOT_SIZE == 0):
+    if ib is None or not is_slot(ib):
         raise CustomEnemyError("%s: bad guest address for its module" % label)
     stats = _kit_stats(label, k.get("stats"))
     sprites = {}
@@ -1082,7 +1093,8 @@ def _check_project(project):
             if base in BASE_GAME_BOSSES and isinstance(e.get("ai"), dict) and e["ai"].get("mode", "original") != "original":
                 raise CustomEnemyError("%s: a copy of %s can't have an AI of its own (data only)" % (c["name"], base))
             if isinstance(e.get("boss"), bool) and e["boss"] != (base in BASE_GAME_BOSSES):   # (unlike its base: the
-                c["boss"] = e["boss"]                                                         # proxy's "poke" line)
+                c["boss"] = e["boss"]   # proxy's "poke" line; true is kept for any class, but the poke is written only
+                #                         for a class on the boss-byte list, hodlib/bossbyte.py, enemyproxy)
             if base == "fafni" and e.get("floor_break") is False:   # (its fall done from the start: no tower needed)
                 c["floor_break"] = False
             if e.get("ai"):
@@ -1104,7 +1116,7 @@ def _check_project(project):
                 if own:
                     c["art"] = own
         elif e.get("clone"):   # an enemy module of its own (hodlib/enemyclone.py): no case-flipped name, own colours
-            from .enemyclone import SLOT_FIRST, SLOT_LAST, SLOT_SIZE
+            from .enemyclone import is_slot
             cl = e["clone"]
             if not isinstance(cl, dict):
                 raise CustomEnemyError("%s: damaged clone data" % c["name"])
@@ -1115,8 +1127,7 @@ def _check_project(project):
                 raise CustomEnemyError("%s: bad game name %r for a clone of %s" % (c["name"], name[:20], base))
             if name.lower() in mod_module_names():   # (the built-in mods' enemy modules: their names are taken)
                 raise CustomEnemyError("%s: the game name %s is a game mod's enemy's: pick another" % (c["name"], name))
-            if not (isinstance(ib, int) and not isinstance(ib, bool) and SLOT_FIRST <= ib <= SLOT_LAST
-                    and (ib - SLOT_FIRST) % SLOT_SIZE == 0):
+            if not is_slot(ib):
                 raise CustomEnemyError("%s: bad guest address for its module" % c["name"])
             c["clone"] = {"name": name, "image_base": ib}
             if isinstance(cl.get("boss"), bool) and cl["boss"] != (base in BOSSES):   # (boss or not, unlike its base:
@@ -1133,6 +1144,9 @@ def _check_project(project):
                 if own:
                     c["art"] = own
         else:
+            if isinstance(e.get("ai"), dict) and e["ai"].get("mode", "original") != "original":
+                raise CustomEnemyError("%s: an AI needs a module of its own (a clone of %s); a plain copy runs the "
+                                       "official module" % (c["name"], base))
             if clean_gravity(c["name"], e.get("gravity")) is not None:
                 raise CustomEnemyError("%s: only enemies with a module of their own or made from base-game enemies can "
                                        "have a gravity of their own" % c["name"])
