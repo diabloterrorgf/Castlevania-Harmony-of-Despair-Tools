@@ -271,9 +271,10 @@ class KeepAlive(unittest.TestCase):
         errs = hs_run.validate(kit)
         self.assertTrue(any("keep_alive.every_s" in e for e in errs), errs)
         self.assertEqual(len([e for e in errs if "--no-fight" in e]), 2, errs)
-        kit["launches"][0]["setup"] = {"instances": {"n": 2}}
+        kit["launches"][0]["setup"] = {"instances": {"n": 2}}   # (since 2026-12-12: keep_alive per instance, hs_mi)
+        kit["launches"][0]["cases"][0]["steps"] = [{"hs": "play --no-fight --until room:3"}]
         errs = hs_run.validate(kit)
-        self.assertTrue(any("setup.keep_alive does not go with setup.instances" in e for e in errs), errs)
+        self.assertFalse([e for e in errs if "keep_alive" in e], errs)
 
 
 if __name__ == "__main__":

@@ -3,14 +3,15 @@
 param([switch]$NoBuild)
 $d = $PSScriptRoot
 Set-Location $d
-$suites = @("core", "lua", "wasm", "loader", "api", "data", "timers", "state", "debug", "events", "deferred", "rules", "budget", "game", "store", "char", "fields_golden", "timing", "art", "castfire", "hubguest", "hubparts", "pure", "waits")
+$suites = @("core", "lua", "wasm", "loader", "api", "data", "timers", "state", "debug", "events", "deferred", "rules", "budget", "game", "store", "char", "fields_golden", "timing", "art", "castfire", "hubguest", "hubparts", "pure", "waits", "panel")
 if (-not $NoBuild) {
   foreach ($s in $suites) {
     $o = cmd /c "`"$d\build_$s.cmd`"" 2>&1 | Select-String -NotMatch "vswhere|operable program"
     if ($LASTEXITCODE -ne 0) { "BUILD FAILED: $s"; $o | Select-Object -Last 20; exit 1 }
   }
-  # the enemy-sync suite (tools\hodproxy\test_enemysync.cpp) and the injection pass's differential test's C side
-  foreach ($b in @("enemysync", "prep")) {
+  # the enemy-sync suite (tools\hodproxy\test_enemysync.cpp), the injection pass's differential test's C side and the
+  # proxy's overlay layer (ovl_raster.h, ovl_d3d12.h on WARP)
+  foreach ($b in @("enemysync", "widemap", "prep", "ovl")) {
     $o = cmd /c "`"$d\build_$b.cmd`"" 2>&1 | Select-String -NotMatch "vswhere|operable program"
     if ($LASTEXITCODE -ne 0) { "BUILD FAILED: $b"; $o | Select-Object -Last 20; exit 1 }
   }
@@ -31,10 +32,22 @@ foreach ($s in $suites) {
   $fails | ForEach-Object { "   $_" }
   if ($last -notmatch " 0 failed$") { $bad++ }   # (Start-Process with a redirect doesn't keep the exit code)
 }
+foreach ($t in @("ovl_raster", "ovl_d3d12", "ovl_font")) {
+  $ov = & "$d\out\test_$t.exe" 2>&1
+  $last = $ov | Select-Object -Last 1
+  "$t : $last"
+  $ov | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
+  if ($last -notmatch " 0 failed$") { $bad++ }
+}
 $es = & "$d\out\test_enemysync.exe" 2>&1
 $last = $es | Select-Object -Last 1
 "enemysync : $last"
 $es | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
+if ($last -notmatch " 0 failed$") { $bad++ }
+$wm = & "$d\out\test_widemap.exe" 2>&1   # (wide stages online, widemap.h)
+$last = $wm | Select-Object -Last 1
+"widemap : $last"
+$wm | Where-Object { $_ -match "^FAIL" } | ForEach-Object { "   $_" }
 if ($last -notmatch " 0 failed$") { $bad++ }
 $ij = py -3 -I "$d\..\..\..\..\tools\hodlib\test_wasminject.py" 300 2>&1
 $last = $ij | Select-Object -Last 1

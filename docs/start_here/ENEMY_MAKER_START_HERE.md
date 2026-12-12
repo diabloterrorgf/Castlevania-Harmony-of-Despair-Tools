@@ -2,6 +2,7 @@
 
 **Status 2026-12-06 (HEAD 388752f9):** every kind is built offline: variants, clones, base-game copies, and enemies made from scratch (M1-M5: own art, AI, attack box, shots, sounds, boss setting). Packages 9, 10 and 17-99 are usable (`SAFE_PACKAGES`; ENEMY_DLLS.md "Kill counts").
 Newest, shipped in 0.8.0: ROM art and sound for from-scratch enemies (Enemy Maker "From a ROM…", Mod Loader prompt, `examples/rom_enemies`); game check PASS 2026-12-05 (game-test-results.md; FROM_SCRATCH_ENEMY_DESIGN.md "As built").
+Unreleased: the AI page's Timeline tab (`docs/research/EM_TIMELINE_EDITOR_PLAN.md`; `hodlib/enemytimeline.py`, `enemies_timeline.js`, suite `timeline`).
 Game checks: the `C-em-*` rows of `docs/research/TEST_STATUS_INDEX.md` (the boss setting, attack box and packages passed 2026-12-03, runner 26; left from them: `C-em-235` and the tones in `C-em-scratch-sounds`; collision: `C-em-226`, `C-em-231`).
 History: `ENEMY_MAKER_HISTORY.md` (older status blocks, struck-through done items).
 
@@ -15,6 +16,7 @@ points to. Everything targets **Wrexxial v0.6.0** (`recomps\wrexxial\game`); Doj
 - **clones** of DLC enemies (an own module, AI, colours, gravity);
 - **base-game copies** (AI beside or instead of the class's own, colours, gravity, run by the HoD proxy);
 - **enemies made from scratch** (own art, frames, hitboxes, animations, AI compiled to PowerPC; M1-M4).
+- **quick variants** (Make variant…, `enemylib.make_variant`, `enemies_variant.js`, 2026-12-12): one of the kinds above made from an existing enemy in one step, its own name, colours (tint, row swaps) and stats; no size (ENEMY_AI.md 4.10).
 
 **Owned code:**
 - **Editor:** `tools/editor/enemymaker.py`, `tools/editor/static/enemies*.{html,js,css}` (enemies_ai.js, enemies_own.js).
@@ -54,6 +56,7 @@ projects/ (git-ignored or untracked), see section 7.
     sprite files and finds 325 of 395 on this PC's install, unrelated to the code).
   - `python -m hodlib.test_copy_sprites`.
   - `python -m unittest hodlib.test_procs_paths`.
+  - `python -m unittest hodlib.test_quick_variants` (and the browser suite `quickvariants`).
   - `python tools/enemyai/vm_test.py`.
 - **Browser suites:** `tools/editor/static/tests/*.js` (enemymaker, enemylib, customenemies, ownai, ownmaker, ownedit, ownflow, ownshots, ownshotslevel, ownsounds, ownboss, gravity, cereopen, previewgame, clonekit). Run them with `.venv/Scripts/python.exe -I tools/run_suites.py [name words]` (starts its own editor server and headless Edge on free ports, stops them by PID; `--list`, `--timeout S`). The older `docs/start_here/enemy_maker_scripts/runsuites.py` needs PORT edited by hand.
 - **DLC module engine harness:** it lived in the scratchpad (fix168/harness, run_dlc.py, 1408 tests). It's not kept; rebuild one from enemyai/vm_test.* if needed.

@@ -64,7 +64,10 @@ from modloader import hodmods, modlist, readiness  # noqa: E402  (game mods, .ho
 #                                                                 use a list's game mods)
 from modloader import steamapi, steamtunnel  # noqa: E402  (online co-op over Steam's relays)
 from modloader import netem  # noqa: E402  (tests only: fake network conditions and a Steam room on this PC alone)
+from modloader import conflicts, profiles  # noqa: E402  (the conflict view of the game mods that are on; mod profiles)
+from modloader import modupdates  # noqa: E402  (Check for updates: mods that say where they are published)
 from modloader import proxylog  # noqa: E402  (the live log view: the HoD proxy's last 5 starts' logs)
+from modloader import overlaystyle  # noqa: E402  (Settings > Overlay text: HOD_OVERLAY_STYLE)
 from modloader import instances  # noqa: E402  (Play's Start Instance 2-6: several instances on one PC)
 
 DATA = os.path.join(ROOT, "loader_data")
@@ -427,6 +430,7 @@ def _load_abs(path):
 artbrowse.configure(DATA, [os.path.join(DATA, "hodmods")])   # (its source list and the mods added here)
 HODMODS = hodmods.Mods(os.path.join(ROOT, "mods"), DATA, _load, _store, game_data_dir,
                        lambda cfg: marketplace(cfg) if cfg.get("content_root") else None, lambda cfg: save_folders(cfg))
+PROFILES = profiles.Profiles(_load, _store)   # (mod profiles: loader_data/profiles.json, with the loader's other data)
 
 
 def game_running():
@@ -509,7 +513,7 @@ ONLINE = steamtunnel.Online(DATA, _steam,
 
 
 def online_route(path, req):
-    """/api/online/state | host | join {code} | leave | launch | desync {on} | steady {on} | share {on} | fetch: each answers with
+    """/api/online/state | host | join {code} | leave | launch | desync {on} | steady {on} | direct {on} | share {on} | fetch: each answers with
     the panel's state."""
     try:
         if path in ("/api/online/host", "/api/online/join", "/api/online/launch", "/api/online/guest"):
@@ -524,6 +528,8 @@ def online_route(path, req):
             ONLINE.launch(anyway=req.get("anyway") is True)   # that is off here; the refusal stays the default)
         elif path == "/api/online/steady":
             ONLINE.set_steady(bool(req.get("on")))
+        elif path == "/api/online/direct":   # "Allow direct connection (shows your IP to other players)": off by default
+            ONLINE.set_direct(req.get("on") is True)
         elif path == "/api/online/share":
             ONLINE.set_share(bool(req.get("on")))
         elif path == "/api/online/fetch":
@@ -546,7 +552,6 @@ def online_route(path, req):
     else:
         status = dict(steamapi.client_status(), dll=bool(steamapi.find_dll(DATA)), app_id=steamtunnel.APP_ID)
     return dict(ONLINE.state(status), error=err)
-
 
 
 # ---------------------------------------------------------------- starting the game from here
@@ -902,6 +907,9 @@ def _kinds_plan(act, feats, ready):
     return {"mods": mods, "feats": feats, "notes": notes}
 
 
+WIDE_MAPS_ID = "wide-maps"   # (the proxy's hub row for levels over 409 cells online: Enhanced Level Editor Features)
+
+
 def _kinds_tables(cfg, plan, pkgs, ready):
     """The kind files of this start from _kinds_plan's mods and the installed chapters' shape tables -> plan updated
     with "texts" ({file: text}, {} with no kinds), "summary" (lines) and "feats" (+ the hub rows gimmick-tags /
@@ -1015,6 +1023,15 @@ def _kinds_tables(cfg, plan, pkgs, ready):
         plan["texts"][enemypaths.FILE] = ep
         plan["feats"][enemypaths.HUB_ID] = hodmod.HUB_VAR
         plan["summary"].append("enemy_paths.txt: %d placements" % sum(1 for ln in ep.splitlines() if ln.startswith("path")))
+    # (wide and tall levels online: the proxy's wide-maps row unwraps every position the game packs into 16 bits past
+    # 6553.6 px, ONLINE_SYNC_AND_DESYNC.md §1.7. Enhanced Level Editor Features turns it on for every start it is on in;
+    # it does nothing on a stage up to 409 cells. A level over 409 cells needs that mod: build_package)
+    if any(mid == kinds.LEGACY_MOD for mid, _u, _t, _k in plan["mods"]):
+        if ready(WIDE_MAPS_ID):
+            plan["feats"][WIDE_MAPS_ID] = hodmod.HUB_VAR
+        else:
+            plan["summary"].append("wide-maps: off (this tools' HoD proxy is older: levels over 409 cells wrap online; "
+                                   "update the HoD proxy)")
     for key, fid in kinds.HUB_IDS.items():
         if merged[key]:
             if not ready(fid):
@@ -1067,6 +1084,7 @@ def start_setup(cfg, check_needs=True, saved=None, allow_unmet=False):
           {getattr(m.get("patch"), "uuid", None) or m.get("uuid") for m in act})
     need, wanted = chapter_needs(own, feats, *on)
     play_need = chapter_needs(play, feats, *on)[0] if play else {}
+    from hodlib import enemyproxy
     if need and check_needs and not allow_unmet:
         raise chapterpack.PackError("the game was not started: " + needs_text(need, builtin))
     unmet_note = ("started anyway, as asked: " + needs_text(need, builtin)) if need and check_needs else ""
@@ -1234,6 +1252,9 @@ def start_setup(cfg, check_needs=True, saved=None, allow_unmet=False):
             env[aotcache.AOT_VAR] = aot
     if kd["texts"]:   # (the kind files, read from HOD_FEATURE_DATA\kinds\)
         env[hodmod.HUB_DATA_VAR] = HODMODS.feature_root()
+    ov_style = overlaystyle.overlay_style_env(_load("config.json", {}))   # (Settings > Overlay text; None: all default)
+    if ov_style:
+        env[overlaystyle.VAR] = ov_style
     if redirects:
         env["HOD_REDIRECTS"] = redirects
     if high:   # (the chapters feature: no settings file; its store sits beside the game save)
@@ -1287,7 +1308,7 @@ def start_env(env_add, base=None):
     """The environment of a start: `base` (os.environ) without any game mod variable of an earlier start, plus this
     start's (start_setup()["env"])."""
     env = {k: v for k, v in (os.environ if base is None else base).items() if k not in hodmod.FEATURES.values() and
-           k not in ("HOD_REDIRECTS", hodmod.HUB_DATA_VAR, hodmod.HUB_VAR, aotcache.AOT_VAR)}
+           k not in ("HOD_REDIRECTS", hodmod.HUB_DATA_VAR, hodmod.HUB_VAR, aotcache.AOT_VAR, overlaystyle.VAR)}
     env.update(env_add)
     return env
 
@@ -1344,7 +1365,8 @@ def launch_instance(n):
             vals, more = ONLINE.guest_values(int(n), slot, gamepaths.game_config_path(cfg["exe"]))
             steamtunnel.set_values(os.path.join(folder, "harmonyrecomp.toml"), vals)
             env.update(more)
-        _INSTANCES[int(n)] = procs.start_detached(instances.start_cmd(cmd, folder), cwd=gamepaths.launch_cwd(cmd), env=env)
+        i_cmd = instances.start_cmd(cmd, folder)
+        _INSTANCES[int(n)] = procs.start_detached(i_cmd, cwd=gamepaths.launch_cwd(cmd), env=env)
     except BaseException:
         if slot:
             ONLINE.guest_gone(int(n))
@@ -1454,7 +1476,7 @@ def launch_game(pressed=None, anyway=False):
             cmd = cmd + i_args
         _LAST_START.update(cmd=list(cmd), env=dict(st["env"]), exe=cfg["exe"], content_root=cfg["content_root"],
                            act=list(act))
-        procs.start_detached(cmd, cwd=gamepaths.launch_cwd(cmd), env=env)   # (outlives the loader, and HoD Tools.exe)
+        proc = procs.start_detached(cmd, cwd=gamepaths.launch_cwd(cmd), env=env)   # (outlives the loader, and HoD Tools.exe)
         HODMODS.after_start(cfg, act, procs.find_pid)
         loud = no_pefile_note(cfg)
         if loud:
@@ -1642,10 +1664,15 @@ def state(running=None, sync=True):
     st["window"] = {"supported": gamepaths.window_support(cfg.get("exe")), "mode": gamepaths.window_mode(cfg.get("exe")),
                     "default": gamepaths.WINDOW_DEFAULTS.get(gamepaths.build_family(cfg.get("exe"))),
                     "file": gamepaths.game_config_path(cfg.get("exe"))}
+    st["overlay_style"] = {"style": overlaystyle.clean(_load("config.json", {}).get("overlay_style")),   # (Settings > Overlay text)
+                           "fonts": overlaystyle.FONTS, "defaults": overlaystyle.default_style(),
+                           "min": overlaystyle.PCT_MIN, "max": overlaystyle.PCT_MAX}
     st["save_backups"] = {"keep": savebackups.keep_count(DATA), "folder": savebackups.folder(DATA),
                           "count": len(savebackups.automatic(DATA))}   # (the backups made before each start)
     if not st["configured"]:
-        st.update(slots=[], mods=[], free_packages=[], stage_count=0, hodmods=[], music_packs=[])
+        st.update(slots=[], mods=[], free_packages=[], stage_count=0, hodmods=[], music_packs=[],
+                  overlaps={"pairs": [], "count": 0, "refused": 0, "notes": []},
+                  profiles={"profiles": [], "current": None, "ext": profiles.EXT})
         return st
     try:   # (game files an older Mod Loader wrote a mod's version of: the game's own back at the first look with the
         # game closed, before the list is made; the ones it can't put back go in the page's banner)
@@ -1654,7 +1681,7 @@ def state(running=None, sync=True):
     except Exception as e:  # noqa: BLE001  (never stops the page: tried again at the next change or start)
         traceback.print_exc()
         st["game_file_notes"] = ["the game's files could not be checked for mods' versions (%s)" % e]
-    mods_now = HODMODS.list(cfg)
+    mods_now, stack_now = HODMODS.scan(cfg)
     if sync and not _IN_SYNC[0] and st["configured"] and not st["game_running"] and (
             _PKG_DIRTY[0] or hodmod_packages_differ(cfg, mods_now)):
         try:   # (changed while it ran, a new mod file, or the folders changed outside: put right on the next look)
@@ -1725,6 +1752,16 @@ def state(running=None, sync=True):
         free.remove(low[-1])                                 # package a chapter in 64-99 needs: titlepack.py, F4)
     st.update(slots=slots, mods=out_mods, stage_count=stage_count, free_packages=free)
     st["music_packs"] = music_state(cfg, pk)
+    # (the conflict view: what the game mods that are on, and the installed music packs, both touch; informational
+    # only, it never blocks Start: modloader/conflicts.py)
+    try:
+        st["overlaps"] = conflicts.overlaps(mods_now, stack_now, st["music_packs"])
+    except Exception as e:  # noqa: BLE001  (informational: never stops the page)
+        st["overlaps"] = {"pairs": [], "count": 0, "refused": 0, "notes": ["mods could not be compared (%s)" % e]}
+    try:   # (mod profiles: named sets of game mods; an unreadable file shows none)
+        st["profiles"] = profiles.summary(PROFILES, mods_now)
+    except Exception as e:  # noqa: BLE001
+        st["profiles"] = {"profiles": [], "current": None, "ext": profiles.EXT, "error": str(e)}
     try:   # (the Survival arena game mod's row: the installed chapters that are arenas, and the player's pick)
         st["survival_arenas"] = survivalarena.loader_state(marketplace(cfg), DATA)
     except Exception:  # noqa: BLE001  (unreadable folders: the row shows no picker)
@@ -4946,6 +4983,172 @@ def reveal(what):
     return path
 
 
+def _after_hodmods_change(cfg, running):
+    """After the game mods' stored state changed: their own packages made again (or once the game is closed) -> notes."""
+    if not running:   # (their own packages)
+        return hodmod_packages_sync(cfg)
+    if any((m["patch"].m.get("packages") for m in HODMODS.list(cfg) if not m.get("broken"))) or \
+            modpackage.installed(marketplace(cfg)):
+        _PKG_DIRTY[0] = True
+        return ["game mods' own packages change once the game is closed"]
+    return []
+
+
+def apply_hodmods(cfg, changes, order, running=None):
+    """The game mods' plan stored as Install does (hodmods.Mods.apply), then their packages -> notes."""
+    running = game_running() if running is None else running
+    notes = HODMODS.apply(cfg, changes, order, running=running)
+    return notes + _after_hodmods_change(cfg, running)
+
+
+def profiles_api(action, req):
+    """Mod profiles (modloader/profiles.py): list, save {name, replace}, rename {name, new}, duplicate {name, new},
+    delete {name}, export {name, path}, import {path}, switch {name}. Only switch changes what Start starts."""
+    name = str(req.get("name") or "")
+    if action == "save":
+        cfg = _need_configured()
+        PROFILES.save(name, HODMODS.list(cfg), replace=bool(req.get("replace")))
+    elif action == "rename":
+        PROFILES.rename(name, str(req.get("new") or ""))
+    elif action == "duplicate":
+        PROFILES.duplicate(name, req.get("new") or None)
+    elif action == "delete":
+        PROFILES.delete(name)
+    elif action == "export":
+        return {"ok": True, "result": PROFILES.export(name, str(req.get("path") or ""))}
+    elif action == "import":
+        p = PROFILES.import_file(str(req.get("path") or ""))
+        cfg = config()
+        mods = HODMODS.list(cfg) if cfg.get("exe") and cfg.get("content_root") else []
+        return {"ok": True, "name": p["name"], "mods": profiles.resolve(p, mods)}
+    elif action == "switch":
+        cfg = _need_configured()
+        d = PROFILES.read()
+        p = PROFILES.find(d, name)
+        if not p:
+            raise profiles.ProfileError("no profile named %s" % name)
+        mods = HODMODS.list(cfg)
+        changes, order, res = profiles.plan(p, mods)
+        notes = apply_hodmods(cfg, changes, order)
+        PROFILES.set_current(p["name"])
+        missing = [r["title"] for r in res if r["state"] == "missing"]
+        cant = ["%s (%s)" % (r["title"], r["why"]) for r in res if r["state"] == "cant"]
+        if missing:
+            notes.append("not in the Mod Loader, so left out (the profile keeps them): %s" % ", ".join(missing))
+        if cant:
+            notes.append("can't be on in this game, so left off: %s" % "; ".join(cant))
+        return {"ok": True, "name": p["name"], "notes": notes, "mods": res}
+    elif action != "list":
+        raise profiles.ProfileError("no such profile action: %s" % action)
+    cfg = config()
+    mods = HODMODS.list(cfg) if cfg.get("exe") and cfg.get("content_root") else []
+    return dict(profiles.summary(PROFILES, mods), ok=True)
+
+
+def _published_mod(mod_id):
+    cfg = _need_configured()
+    m = next((x for x in HODMODS.list(cfg) if x["id"] == mod_id and not x.get("broken")), None)
+    if not m:
+        raise modupdates.UpdateError("no game mod %s in the Mod Loader" % mod_id)
+    return cfg, m
+
+
+def _rollback_info(m):
+    """{"backups": n, "shipped": bool}: what Roll back would put back for a mod."""
+    try:
+        n = len(modupdates.backups(DATA, m["id"]))
+    except modupdates.UpdateError:
+        n = 0
+    return {"backups": n, "shipped": bool(m.get("builtin") and m.get("update"))}
+
+
+def updates_check(ids=None):
+    """Check for updates (only when the player asks): the mods that say where they are published, against their
+    latest GitHub release -> {"ok", "results": {id: ...}, "checked": n}. The network is used outside the lock."""
+    with LOCK:
+        cfg = _need_configured()
+        mods = [m for m in HODMODS.list(cfg) if not m.get("broken")]
+    if isinstance(ids, list):
+        mods = [m for m in mods if m["id"] in ids]
+    res = modupdates.check(mods)
+    by = {m["id"]: m for m in mods}
+    for mid, r in res.items():
+        r["rollback"] = _rollback_info(by[mid])
+    return {"ok": True, "results": res, "checked": len(res)}
+
+
+def update_install(mod_id):
+    """Update (the player clicked it): the release file downloaded through the GitHub API, checked to be the same mod
+    at a higher version, the copy in use backed up, then added with the same checks as Add (hodmods.Mods.add)."""
+    with LOCK:
+        cfg, m = _published_mod(mod_id)
+    if not m.get("published"):
+        raise modupdates.UpdateError("%s doesn't say where it is published" % m["title"])
+    r = modupdates.check_one(m)
+    if r["state"] != "update":
+        raise modupdates.UpdateError("%s: %s" % (m["title"], r["message"]))
+    if not r.get("asset") or not r["asset"].get("api"):
+        raise modupdates.UpdateError("%s: %s" % (m["title"], r["message"]))
+    data = modupdates.download(r["asset"]["api"], hodmod.MAX_ZIP)
+    with LOCK:
+        _wait_cancel()   # (a change, as route() does for every other one)
+        ONLINE.recheck()
+        cfg, m = _published_mod(mod_id)
+        try:
+            p = hodmod.Patch(data, HODMODS.frozen())
+        except (hodmod.PatchError, OSError) as e:
+            raise modupdates.UpdateError("the release file of %s is not a mod the Mod Loader can read: %s"
+                                         % (m["title"], e)) from None
+        if p.uuid != m["uuid"] or p.id != m["id"]:
+            raise modupdates.UpdateError("the release file is another mod (%s, %s), not %s: not installed"
+                                         % (p.m["title"], p.id, m["title"]))
+        if p.m["version"] <= int(m["version"]):
+            raise modupdates.UpdateError("the release file is version %d, not newer than version %d in use: not "
+                                         "installed" % (p.m["version"], m["version"]))
+        saved = None
+        if os.path.normcase(os.path.dirname(os.path.abspath(m["file"]))) == \
+                os.path.normcase(os.path.abspath(HODMODS.user_dir)) and os.path.isfile(m["file"]):
+            saved = modupdates.backup(DATA, m["id"], m["version"], m["file"])   # (a shipped file stays as it is)
+        try:
+            added = HODMODS.add(data, r["asset"]["name"] or (m["id"] + hodmod.EXT))
+        except Exception:
+            if saved:   # (refused by Add: the copy in use stays, so its backup would roll back to itself)
+                try:
+                    os.remove(saved)
+                except OSError:
+                    pass
+            raise
+        modupdates.prune(DATA, m["id"])
+        _PKG_DIRTY[0] = True   # (a new version of a mod that is on: its package is made again)
+        return {"ok": True, "hodmod": added, "version": p.m["version"], "backup": saved, "url": r["url"]}
+
+
+def update_rollback(mod_id):
+    """Roll back the last Update: the newest backup put back as the mod's file (it passed Add's checks before), or,
+    for a mod that comes with the tools and has no backup, its added update taken away (the shipped one is used)."""
+    cfg, m = _published_mod(mod_id)
+    olds = modupdates.backups(DATA, mod_id)
+    if olds:
+        with open(olds[0], "rb") as f:
+            data = f.read()
+        p = hodmod.Patch(data, HODMODS.frozen())
+        if p.uuid != m["uuid"] or p.id != m["id"]:
+            raise modupdates.UpdateError("the backup is another mod: not put back")
+        dst = os.path.join(HODMODS.user_dir, p.id + hodmod.EXT)
+        os.makedirs(HODMODS.user_dir, exist_ok=True)
+        with open(dst + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(dst + ".tmp", dst)
+        os.remove(olds[0])
+        _PKG_DIRTY[0] = True
+        return {"ok": True, "version": p.m["version"], "notes": []}
+    if m.get("builtin") and m.get("update"):
+        running = game_running()
+        title, notes = HODMODS.remove_update(cfg, mod_id, running=running)
+        return {"ok": True, "version": None, "notes": notes + _after_hodmods_change(cfg, running)}
+    raise modupdates.UpdateError("%s has no earlier copy to go back to" % m["title"])
+
+
 def browse(kind, initial=""):
     """A path the player picks in the system's own dialog ("" when they cancel)."""
     from hodlib import dialogs
@@ -4990,6 +5193,11 @@ def browse(kind, initial=""):
         elif kind == "stores-import":
             p = dialogs.open_file("Import mod save data", [("Mod save data", "*.zip;store.json"), ("All files", "*.*")],
                                   initial)
+        elif kind == "save-profile":
+            p = dialogs.save_file("Export the mod profile", [("Mod profiles", "*" + profiles.EXT)], initial,
+                                  profiles.EXT[1:])
+        elif kind == "profile":
+            p = dialogs.open_file("Import a mod profile", [("Mod profiles", "*" + profiles.EXT)], initial)
         elif kind == "save-list":
             p = dialogs.save_file("Export the mod list", [("Mod lists", "*" + modlist.EXT)], initial, modlist.EXT[1:])
         else:
@@ -5000,15 +5208,17 @@ def browse(kind, initial=""):
 
 
 # ---------------------------------------------------------------- HTTP
-READ_ONLY_POSTS = {"/api/chaptermusic/set", "/api/launch","/api/launch_instance", "/api/instances", "/api/instances/copy_saves", "/api/state", "/api/window", "/api/setup/detect", "/api/saves", "/api/saves/clear",
+READ_ONLY_POSTS = {"/api/chaptermusic/set", "/api/launch","/api/launch_instance", "/api/instances", "/api/instances/copy_saves", "/api/state", "/api/window", "/api/overlay_style", "/api/setup/detect", "/api/saves", "/api/saves/clear",
                    "/api/saves/clear_options", "/api/saves/clear_selected", "/api/list/current",   # (saves/clear: a chapter's save data, not what Start starts)
                    "/api/list/export", "/api/hodmods/check", "/api/hodmods/resources/status", "/api/reveal",
                    "/api/list/declined", "/api/stores/list", "/api/stores/view", "/api/stores/remove_note",
                    "/api/stores/export", "/api/stores/import_plan", "/api/stores/import", "/api/stores/clear",
                    "/api/stores/restore", "/api/stores/delete", "/api/stores/prune",
-                   "/api/save_backups", "/api/romchar/list", "/api/romchar/detect"}   # (stores: mod save data, not
-#                                                                               what Start starts; /api/list/check can
-#                                                                               add mods: add: true; it is a change)
+                   "/api/save_backups", "/api/romchar/list", "/api/romchar/detect",
+                   "/api/profiles/list", "/api/profiles/save", "/api/profiles/rename", "/api/profiles/duplicate",
+                   "/api/profiles/delete", "/api/profiles/export", "/api/profiles/import"}
+# (stores: mod save data, not what Start starts; /api/list/check can add mods: add: true; it is a change. Profiles:
+# their own file, not what Start starts; /api/profiles/switch is a change)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -5112,6 +5322,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if url.path.startswith("/api/online/"):   # the Online panel: its own lock (the launch takes LOCK)
                 st = online_route(url.path, json.loads(self.body(1 << 16) or b"{}"))
                 return self.send_json(st, 400 if st["error"] else 200)
+            if url.path in ("/api/modupdates/check", "/api/modupdates/install"):   # GitHub: never under the lock
+                req = json.loads(self.body(1 << 12) or b"{}")
+                if url.path == "/api/modupdates/check":
+                    return self.send_json(updates_check(req.get("ids")))
+                return self.send_json(update_install(str(req.get("id") or "")))
             if url.path == "/api/reveal":   # {what}: Settings' Open in Explorer (no change: outside the lock)
                 req = json.loads(self.body(1 << 12) or b"{}")
                 return self.send_json({"ok": True, "path": reveal(str(req.get("what", "")))})
@@ -5156,7 +5371,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json(dict(check_list(dest), token=tok))
             with LOCK:
                 return self.route(url.path, q)
-        except (chapterpack.PackError, hodmod.PatchError, modlist.ListError, musicpack.MusicPackError) as e:
+        except (chapterpack.PackError, hodmod.PatchError, modlist.ListError, musicpack.MusicPackError,
+                profiles.ProfileError, modupdates.UpdateError) as e:
             self.send_json({"error": str(e)}, 400)
         except (KeyError, TypeError, ValueError) as e:   # (a request with a missing or wrong-typed value)
             traceback.print_exc()
@@ -5226,7 +5442,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not os.path.isdir(root):
                 raise chapterpack.PackError("that folder does not exist")
             root, note = content_root_for(exe, root)
-            _store("config.json", {"exe": os.path.abspath(exe), "content_root": os.path.abspath(root)})
+            _store("config.json", dict({"exe": os.path.abspath(exe), "content_root": os.path.abspath(root)},
+                                       **({"overlay_style": _load("config.json", {})["overlay_style"]}
+                                          if "overlay_style" in _load("config.json", {}) else {})))   # (kept)
             return self.send_json({"ok": True, "content_root": os.path.abspath(root), "note": note})
         if path == "/api/window":   # the game window: fullscreen, windowed or default (the game's own settings file)
             cfg = config()
@@ -5240,6 +5458,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             note = ("the game is running: it saves the window as it is now when it closes, which replaces this. Close "
                     "the game, then choose again" if gamepaths.remembers_window(cfg.get("exe")) and game_running() else "")
             return self.send_json({"ok": True, "mode": gamepaths.window_mode(cfg.get("exe")), "note": note})
+        if path == "/api/overlay_style":   # {style: {panel|collision|ai: {font, pct}}}: Settings > Overlay text (saved in config.json)
+            if "style" in req:
+                try:
+                    style = overlaystyle.validate(req.get("style"))
+                except ValueError as e:
+                    raise chapterpack.PackError(str(e)) from None
+                c = dict(_load("config.json", {}))
+                c["overlay_style"] = style
+                _store("config.json", c)
+            return self.send_json({"ok": True, "overlay_style": overlaystyle.clean(_load("config.json", {}).get("overlay_style"))})
         if path == "/api/save_backups":   # {keep}: how many save backups made before starts are kept (pruned at once)
             try:
                 keep, gone = savebackups.set_keep(DATA, req.get("keep"))
@@ -5270,21 +5498,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json({"hodmods": HODMODS.preview(cfg, req.get("changes") or {}, req.get("order"))})
             running = game_running()
             if path == "/api/hodmods/apply":   # the page's plan: {changes: {id: {enabled, options}}, order: [ids]}
-                notes = HODMODS.apply(cfg, req.get("changes") or {}, req.get("order"), running=running)
+                return self.send_json({"ok": True, "notes": apply_hodmods(cfg, req.get("changes") or {},
+                                                                          req.get("order"), running)})
             elif path == "/api/hodmods/remove_update":   # {id}: a built-in mod's added update goes (the shipped one
                 title, notes = HODMODS.remove_update(cfg, str(req.get("id", "")), running=running)   # is used again)
             else:
                 title, notes = HODMODS.remove(cfg, str(req.get("id", "")), running=running,
                                               delete_saves=bool(req.get("delete_saves")))
-            if not running:   # (their own packages)
-                notes += hodmod_packages_sync(cfg)
-            elif any((m["patch"].m.get("packages") for m in HODMODS.list(cfg) if not m.get("broken"))) or \
-                    modpackage.installed(marketplace(cfg)):
-                _PKG_DIRTY[0] = True
-                notes.append("game mods' own packages change once the game is closed")
-            if path == "/api/hodmods/apply":
-                return self.send_json({"ok": True, "notes": notes})
+            notes += _after_hodmods_change(cfg, running)
             return self.send_json({"ok": True, "removed": title, "notes": notes})
+        if path == "/api/modupdates/rollback":   # {id}: the copy in use before the last Update (modupdates.py)
+            return self.send_json(update_rollback(str(req.get("id") or "")))
+        if path.startswith("/api/profiles/"):   # mod profiles: named sets of game mods (modloader/profiles.py)
+            return self.send_json(profiles_api(path.rsplit("/", 1)[1], req))
         if path == "/api/list/current":   # the setup as it is: its set code and what a list of it holds
             return self.send_json(current_list(_need_configured()))
         if path == "/api/list/export":   # {path, files}: write the mod list there (with its files, when asked)

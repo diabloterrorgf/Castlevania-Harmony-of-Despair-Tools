@@ -965,3 +965,137 @@ proxy in place). Why each one is not a bug: **[code + game]**
   the mod's Debug mode on (`"options": {"behaviour-debug": "on"}`: the 1 MB cap), and each instance's expects gain an
   absent-wanted "log cap ... reached" line, so a cap reached again fails as itself. The check stays owed: rerun the
   kit (the M3 dll, md5 0dbdbb31) when game testing reopens.
+
+## Fixed 2026-12-12: B-loader-release-build-alias (Reserve 275)
+
+- **B-loader-release-build-alias** (found 2026-12-12 reviewing Dana's Rusty v2, whose `builds` lists only
+  `wrexxial-v0.6.0`; the user: "Her mod works on our version too") `hodmod.check` refused a proxy-run mod as
+  "made for Wrexxial v0.6.0 only" on the tools' hash-known build `wrexxial-v0.6.0-2d977c2`, which is compiled from the
+  v0.6.0 tag's own commit (HarmonyRecomp: `v0.6.0` = 2d977c2; likewise v0.3.1 = 9255d5a, v0.5.1 = f966936), and a mod
+  listing only the hash-known name was likewise "potential" on a Setup build named `wrexxial-v0.6.0`. Fix:
+  `hodmod.release_alias` / `named_build` treat a KNOWN_BUILDS name `<family>-v<X.Y.Z>-<commit7>` and its tag name
+  `<family>-v<X.Y.Z>` as one release for mods without exe writes (behaviour, features); exe-writing mods stay exact
+  (a Setup build is compiled per PC). `-no-title-update` and other builds are still refused. Test:
+  `tools/hodlib/test_release_alias.py`.
+
+## Fixed 2026-12-12: B-proxy-hubmasks-sse-riprel (Reserve 279)
+
+- **B-proxy-hubmasks-sse-riprel** (found 2026-12-12 by a build comparison) `tools/hodproxy/gen_hubmasks.py`
+  masked a RIP-relative displacement only when capstone reported `disp_size == 4`; capstone 5.0.7 reports 2 for some
+  SSE operands (e.g. `paddq xmm0, xmmword ptr [rip + x]`), so those fields stayed in `hubmasks.h`'s fingerprints and a
+  build whose code moves relative to its data (+0x20) failed 61 of the 117 hooked functions.
+  Fix: every RIP-based memory operand is a 4-byte field at `disp_offset` (asserted: those bytes read back as the
+  operand's displacement); `hubmasks.h` regenerated (117 functions, 6423 fields); `--check` reads the other build's
+  functions at its own map's RVAs (`--check-map`); `compare_builds.py` uses the same rule. Offline: 0 of 117 differ on
+  `recomps/wrexxial/game` and `game_v060_tag` (the old rule: 61 on a build with moved code), C++ `test_hubmasks.py`
+  passes (a 1-byte change is still caught), harness run_all and check_proxy pass.
+  Boot check of the new DLL (md5 daabb5d4) on stock.
+
+## Fixed 2026-12-12: B-em-variant-colours-not-applied (Reserve 282)
+
+- **B-em-variant-colours-not-applied** (found 2026-12-12 by GTC 7's C-em-quick-variants run, user's look) A quick
+  variant's colours never reached the game for (a) a clone of a clone and (b) a plain DLC variant; base-game copies
+  worked. (a) The game keys sprite files by bare name (ENEMY_DLLS.md "Per-copy sprite sets"): a clone's own folder
+  kept the stock names (`p_FCarmor.opd`, `c_FCarmor.col`), so the plain source clone, loaded first, gave both its
+  palette. Fix: `customenemies.clone_image` renames the main .opd in the DLL's path string and `finalize` renames the
+  clone's own folder to match (`clone_sprite_name`: first character + the clone's five letters + the rest, lower-case,
+  same length; the palette and pages inside the .opd too, `rename_sprite_set`, shared with base-game copies; `sprites.Opd`
+  now reads names of 16 characters, Medusa Head's and the White Dragon's palette and page). 38 of
+  the 40 DLC bases get their own names (Beelzebub's DLL builds its path otherwise; Killer Fish's stem is too short:
+  both keep the stock names). The guest data comes from the package's DLL, so built modules stay valid. (b) A DLC
+  variant runs the official module and draws from the official DLC's sprites (`DLC09:` in the run log): quick
+  variants refuse colour changes on a DLC variant (`enemylib.make_variant`) and the dialog defaults a DLC base to an
+  own module, colours off for a variant. The Level Editor's DLC-variant colours stay open as B-em-dlc-variant-colours.
+  Offline: `hodlib.test_copy_sprites` (CloneNames, CloneDlc: every owned DLC base), `hodlib.test_quick_variants`,
+  suite quickvariants 28/28. Game recheck: C-em-quick-variants QV_LOOK (GTC 7, kit pair D as an own module).
+
+## Fixed 2026-12-12: B-api-screen-text-zoom (Reserve 286)
+
+- **B-api-screen-text-zoom** (found 2026-12-12 by GTC 7's C-api-debug-panel run, `tools/hodsense/shots/dp1_lua_a.png`
+  / `dp1_lua_b.png`) The script debug panel's 5x7 letters were garbled while the camera was zoomed out (R3: 0.68), clean
+  at zoom 1 (`dp4_lua_off`, `dp5_wasm`); the backing and the line spacing were right, each letter lost its top row
+  and left column ("T" read as "I"). Cause (static reading of the recomp's 823D2648 / 823D69E0): the owner draw's
+  route for `space = "screen"` and `snap` (v0.66 / v0.67) drew the frame at scale 1 and scaled its vertices itself;
+  the game moves a frame's u / v by `c / (frame size * scale * zoom)`, half a pixel of the size it expects, so at
+  zoom 0.68 the move was about 0.74 texel and the point-sampled letters slid one texel. Fix: the draw is given the
+  scale the frame lands at, the vertices written in its units (`tools/hodproxy/behaviour/bh_screenfit.h`, used in
+  `features.h` `behaviour_art_one`); at zoom 1 the same draw as before. Covers `hod.draw` screen / snap and
+  `hod.debug.text` too. Offline: harness `test_bh_screenfit.cpp` 404/404 (the old route fails 102 of them, every zoom
+  but 1). Game recheck: C-api-debug-panel, pad hold then R3 to zoom out, panel letters read (GTC 7).
+
+## Fixed 2026-12-12: B-online-wide-map-x-wrap ("Wide maps" session)
+
+- **B-online-wide-map-x-wrap** (found 2026-12-12, HIGH, player report via the user; "Wide maps" session)
+  On custom maps wider than ~410 tiles, online, other players' x wraps back to the map's left side past ~410 tiles
+  (display only: their hits land where they really are), and projectile enemies don't shoot past that mark.
+  Cause (static, [code]): the player record (type 0/1, parser `82440108`) packs positions as u16 tenths of a pixel
+  (scale 0.1 at `0x821037D8`), so x wraps at 6553.6 px = 409.6 tiles of 16 px; the per-member history the enemy AI
+  targets with (`82441280` / `82440B70`) packs u16 x/y too. Projectiles: online only, the same history: a Skeleton
+  throws only with its target within 160 px (`8236D278`), and the wrapped target is ~6553 px away; no shot field is
+  16-bit.
+  - **Effect:** remote players drawn at the wrong place past tile 409; enemy targeting and shots wrong there.
+  Fix (proxy feature "wide-maps", `tools/hodproxy/widemap.h`, `features.h` wmap; implied on every hub start; only on
+  an axis longer than 6553.6 px): the remote copy's PAMA / PASH positions are unwrapped in the replay `824626F0` to the
+  period nearest the copy's position or the sender's hint (exact position, spawn-event channel kind 11/1, r10 0x0E03:
+  on a period change, a jump of 1024 px, and every second once sent); the AI history `82440B70` answer to the period
+  nearest the member's player now. Left: B-online-wide-map-host-points. Offline: `test_widemap.cpp` 2239/2239,
+  harness run_all. Game check owed: C-online-wide-map-x-wrap (GTC 7, kits in `work/widemap_1212/kits`).
+
+
+## Fixed again 2026-12-12: B-api-screen-text-zoom (Reserve 294 "Debug panel own overlay")
+
+- **B-api-screen-text-zoom** (reopened 2026-12-12 by GTC 7: the user's look at the 6526fefb recheck shots dz1_a..dz4,
+  "Same issue as before, the overlay is unreadable"; user's direction: "The overlay may need to be rendered on its own
+  canvas with proper scaling applied based on window and resolution.") Through the game's sprite route the 5x7 letters
+  lost rows at zoom != 1 and at back buffers not 720 high (1080: 1.5 px a texel; "LUA" read "LUN").
+  Fix 5c875805: the panel is drawn by the proxy's own overlay layer (`tools/hodproxy/ovl_raster.h`, `ovl_d3d12.h`):
+  the factory's swap chain calls and the D3D12 swap chain's Present / Present1 patched in dxgi.dll's vtables, the
+  panel rasterised on the CPU at a whole-number scale of the back buffer (720: 1, 1080: 2, 1440: 3, 4K: 4) and copied
+  into the back buffer on the swap chain's queue before Present; `bh_panel.h` publishes a snapshot, no game sprites.
+  Offline: harness test_ovl_raster 41/41, test_ovl_d3d12 29/29 (WARP), test_bh_panel 63/63, run_all pass; Sonnet high
+  review 3 rounds (R1 MAJOR fixed, R2 + R3 clean). Game: GTC 8 dp_ovl DZ1 PASS (proxy 3373db39, boot check PASS,
+  1920x1080), user's look: "overlay looks way better". Screen-space `hod.draw` / `hod.debug.text` stay on the game
+  route (B-api-screen-quads-uv-zoom open).
+
+## Fixed 2026-12-12: B-overlay-hodmod-stale (Reserve 324)
+
+- **B-overlay-hodmod-stale** (found 2026-12-12 in GTC 8's C-api-overlay-style run 14:20: OS2's legend and AI labels
+  looked the same as the defaults) The shipped `tools/modloader/mods/hitbox-overlay.hodmod` was still version 3 after
+  e7c45697 changed `builtin/hitbox-overlay/hitbox_overlay.lua` to v4 (the hod.overlay route) and raised the version in
+  `make_hodmods.py`, so the game ran the old sprite-only overlay. Its "waiting for its art" log line was at line 612,
+  the v3 file's. The proxy had parsed `HOD_OVERLAY_STYLE`, but no text was drawn on its layer. Fix: package rebuilt
+  (`make_hodmods.py --only hitbox-overlay`, shipped.json version 4). test_hitbox_overlay now checks that the package's
+  lua and overlay.json equal the sources and that shipped.json's version equals the manifest's (it fails on the v3
+  package). Sonnet high review 2 rounds, both clean. Game recheck: C-api-overlay-style rerun at GTC 8 (same proxy
+  f06395f7).
+
+## Fixed 2026-12-12: B-online-wide-map-host-points (official DLC modules, proxy late hub hooks; user look PASS, C-online-wide-map-dlc-official)
+
+- **B-online-wide-map-host-points** (accepted limit 2026-12-12, from B-online-wide-map-x-wrap; "Wide maps" session, Opus;
+  narrowed 2026-12-12 by "Wide maps 2")
+  The host's boss commands for DLC bosses (and clones built from them) carry points packed by `8243F648` as u16
+  tenths of a pixel. The bosses decode them in their own module code (`dll_fcdeath` 88392C98, `dll_fudokugan`
+  89192C68; the stand-in `822510C8` -> `822546D8`, type 10 or 15), which the proxy's exe hub can't hook. Past 6553.6
+  px (409.6 tiles), a guest's copy gets the wrapped point and may move there.
+  - **Covered since 2026-12-12 ("wide-maps", which Enhanced Level Editor Features turns on):** every exe receiver in
+    `ONLINE_SYNC_AND_DESYNC.md` §1.7.1. That covers the bosses of type 10, Dracula's forms (11-13), the 4 type-15
+    classes that send a point, the spawners' respawn points (16), Shanoa's held magnet, players and the AI's
+    position history.
+  - **Covered since 2026-12-12 for Enemy Maker clones of these two bosses ("Wide maps DLC clones", Reserve 335, Opus):**
+    a clone's module is built by the tools, so its engine overrides the base's own unpacking function
+    (`enemyclone.WIDE_POINTS`; `hodai_engine.cpp` HODAI_WIDE_SPOT / HODAI_WIDE_MOVE): the Grim Reaper's sickle spot
+    (`88393018`, fed by its sickle fire `88392C98`; every machine queues the spot packed, so the host's and offline
+    sickles past the line are mended too), the Grim Reaper's hop target (+17768/+17772 after `883923E8`, a guest's
+    received hop) and Decapiclops's sync point (+17896/+17900, the host's position at his move command after `89192C68`), each to the period nearest the boss. No proxy change; clones built before need a rebuild (the engine version changed). Check:
+    C-online-wide-map-dlc-clones.
+  - **Fixed since 2026-12-12 for the official DLC modules** (Grim Reaper, Decapiclops, Phantom Bat, Queen Medusa, Mummy
+    Man, Hunchback, The Creature, Ryukotsuki): the proxy's late hub hooks (`hub.h` ModSpec / late_install; `features.h`
+    wmap::module_load with `kModSites` / `kModSpecs`, triggered from the exe module-load wrappers 826565F0 / 826565A8;
+    feature wide-maps part dlc-modules) unwrap their packed points when the module loads. Machine checks passed in two
+    Game-sense kit runs (`work/widemap_dlc_official`); user look verdicts pending: C-online-wide-map-dlc-official
+    (T-proxy-wide-maps-dlc-official). Ryukotsuki official teleports to x 3724-4160, so his case only verifies the hook
+    line. The owner closes this row with `--fixes` in the commit.
+  - **Limit that stays:** the unwrap picks the period nearest the boss, so it is right only within +-3276.8 px of the
+    boss; the decide's ease flag comes from the wrapped point (harmless).
+  - **Effect (before the fix):** on levels over 409 tiles wide or tall, the official DLC bosses could act at the wrong
+    place on guests (the Grim Reaper's sickles on every machine).

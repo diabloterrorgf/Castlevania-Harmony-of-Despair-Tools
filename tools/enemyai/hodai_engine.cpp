@@ -32,6 +32,8 @@
 // (its own part break, enemyclone.PART_BREAK: Legion's), each only for the bases that have one, and
 // HODAI_FLIP_LEFT / HODAI_FLIP_RIGHT (the part flip its own code stores for each side, enemyclone.FLIP), and
 // HODAI_NO_FLIP (1: its own code never turns its body, enemyclone.NO_FLIP: the engine only keeps the AI's side).
+// HODAI_WIDE_SPOT / _IMP, or HODAI_WIDE_MOVE / _IMP / _AT (enemyclone.WIDE_POINTS: the base's function that unpacks
+// an online host's point, overridden to unwrap it on stages over 6553.6 px).
 #include HODAI_HEADER
 
 #include <cmath>
@@ -2863,6 +2865,12 @@ uint32_t find_standin(uint8_t* base, uint32_t obj, uint32_t handle) {
   uint32_t st = table_obj(base, handle);
   return standin_ok(base, st, obj, handle) ? st : 0;
 }
+#if defined(HODAI_FUMA) || defined(HODAI_PARTNER)
+// The 64 clone slots (enemyclone.SLOTS): 0-31 at 0x86000000-0x87F00000, 32-63 at 0x89F00000-0x8BE00000, 1 MB each
+inline bool clone_slot(uint32_t s) {
+  return !(s & 0xFFFFFu) && ((s >= 0x86000000u && s <= 0x87F00000u) || (s >= 0x89F00000u && s <= 0x8BE00000u));
+}
+#endif
 #ifdef HODAI_FUMA
 // The Fuma trio's partner link (HODAI_FUMA = enemyclone.FUMA_TRIO: 0 Oxocutioner DLL_FuKyokotsu, 1 Chimyriad
 // DLL_FuRyukibi, 2 Decapiclops DLL_FuDokugan; docs/research/ai_copies/FUMA_TRIO_LINK.md). Their own setup (state +17600
@@ -2889,10 +2897,6 @@ constexpr FumaKind kFuma[3] = {
     {0x89180000u, {0x1E44, 0x1E54}, {"DLL_FuKyokotsu", "DLL_FuRyukibi"}, {0, 1}, {17800, 17804}},
 };
 constexpr uint32_t kFumaState = 17600, kFumaSub = 17604, kFumaObj = 17808;   // (the fields read; +17804 the last slot)
-// The 64 clone slots (enemyclone.SLOTS): 0-31 at 0x86000000-0x87F00000, 32-63 at 0x89F00000-0x8BE00000, 1 MB each
-inline bool clone_slot(uint32_t s) {
-  return !(s & 0xFFFFFu) && ((s >= 0x86000000u && s <= 0x87F00000u) || (s >= 0x89F00000u && s <= 0x8BE00000u));
-}
 constexpr uint16_t kFumaEvery = 15, kFumaGiveUp = 180;   // (a search 4 times a second; alone after 3 s)
 int fuma_kind(uint8_t* base, uint32_t name_ptr) {   // the kind of the image a DLL name pointer is in, -1: none
   uint32_t s = name_ptr & 0xFFFF0000u;
@@ -2980,6 +2984,138 @@ void fuma_link(PPCContext& ctx, uint8_t* base, uint32_t obj) {
     REX_STORE_U32(obj + kFumaSub, sub + 2);
     g_fuma.erase(obj);
   }
+}
+#endif
+#ifdef HODAI_PARTNER
+// A partner its own code looks for by the partner's stock name (HODAI_PARTNER = enemyclone.PARTNER_LINK's kind). Kind
+// 0, R. Hunchback in Igor mode (flags 16): its state 7 (+17600; 0x88892C98 in the stock image) asks once, on its first
+// think there (then its latch byte +17616 is 1), for "DLL_FCfranc" (0x88881DE4) with the exe's findNamedAt (+17524)
+// at its own x, y + 24 (the word 0x88881D04), itself (+17404) left out, the handle into +17692; found, it asks for the
+// link (s293), and each think after it takes the linked object (s294) and goes on to state 8 (it rides The Creature).
+// Not found, it stays in state 7 for good. A clone of The Creature carries a name of its own (customenemies.clone_image
+// renames "DLL_FCfranc" in its image), which findNamedAt compares (strcmp with the stand-in's +48): only the stock
+// module answers. After its own think, while it is still in state 7 past its own lookup and that lookup found nothing,
+// the engine asks the same findNamedAt, at the same point and with the same exclusion, for each live Creature clone's
+// own name (the first from the next think on, then every kPartnerEvery thinks; every kPartnerSlow after kPartnerSlowAt
+// thinks without one). Found, it does what its own code does on a find (+17692 = the handle, s293); its own code takes
+// the linked object in the next think. A Creature clone: a live stand-in of the handle table, not dying, whose DLL
+// object's name pointer (+56) is in a clone slot where the stock image keeps its name (HODAI_PARTNER_NAME) and whose
+// image holds the stock think's words there (code_sig, the lis halves masked: the clone is the stock image moved). The
+// stock Creature is left to its own lookup (it asks once, as before). Only the calls its own code makes: findNamedAt
+// (the exe's 0x8225ABA0, only when +17524 holds it, in a frame on the guest stack) and s293.
+struct PartnerKind {
+  uint32_t state, latch, found;   // its lookup's state (+17600 value), the latch byte, the handle it writes
+  float dy;                       // the point: its own x, y + dy
+};
+constexpr PartnerKind kPartner[1] = {{7, 17616, 17692, 24.0f}};
+constexpr uint32_t kPartnerState = 17600, kPartnerObj = 17696, kExeFindNamed = 0x8225ABA0, kDllFindNamed = 17524;
+constexpr uint16_t kPartnerEvery = 15, kPartnerSlowAt = 600, kPartnerSlow = 120;   // (4 a second; after 10 s, every 2 s)
+constexpr int kPartnerNames = 8;   // (the names asked in one search, at most)
+// the image of a DLL name pointer is a clone of the partner: a clone slot, the name where the stock image has it, the
+// stock think's words
+bool partner_clone(uint8_t* base, uint32_t np) {
+  constexpr uint32_t name_rva = HODAI_PARTNER_NAME - HODAI_PARTNER_IMAGE, think_rva = HODAI_PARTNER_THINK - HODAI_PARTNER_IMAGE;
+  const uint32_t s = np - name_rva, a = s + think_rva;   // (another module's code: read, never called)
+  return clone_slot(s) && readable(base, a, 4u * HODAI_PARTNER_N) && code_sig(base, a, HODAI_PARTNER_N) == HODAI_PARTNER_SIG;
+}
+// the distinct names of the live partner clones (their name pointers), at most kPartnerNames; n back
+int partner_names(uint8_t* base, uint32_t obj, uint32_t* names) {
+  if (!handle_fn_ok(base) || !readable(base, kExeHandleTable, 4)) return 0;
+  uint32_t mgr = REX_LOAD_U32(kExeHandleTable);
+  if (!mgr || !readable(base, mgr + kHandleTableAt, 8)) return 0;
+  uint32_t tab = REX_LOAD_U32(mgr + kHandleTableAt), end = REX_LOAD_U32(mgr + kHandleTableAt + 4);
+  if (!tab || end <= tab) return 0;
+  uint32_t n = (end - tab) / 16;
+  if (n > kHandleEntries) n = kHandleEntries;
+  if (!readable(base, tab, n * 16)) return 0;
+  const uint32_t me = REX_LOAD_U32(obj + kDllHandle);
+  int got = 0;
+  for (uint32_t i = 0; i < n && got < kPartnerNames; i++) {
+    uint32_t h = REX_LOAD_U32(tab + i * 16);
+    if (!h || h == 0xFFFFFFFFu || h == me || (h & 0xFFFFu) != i) continue;
+    uint32_t st = table_obj(base, h);   // (live, as findNamedAt takes it)
+    if (!st || !readable(base, st, 8) || REX_LOAD_U32(st) != kStandInVt || REX_LOAD_U32(st + 4) != h ||
+        !readable(base, st + kStandInDll, 4))
+      continue;
+    uint32_t d = REX_LOAD_U32(st + kStandInDll);
+    if (!d || !readable(base, d, kDllHandle + 4) || REX_LOAD_U32(d + kDllHandle) != h || REX_LOAD_U8(d + 64)) continue;
+    uint32_t np = REX_LOAD_U32(d + 56);
+    bool seen = false;
+    for (int k = 0; k < got && !seen; k++) seen = names[k] == np;
+    if (!seen && partner_clone(base, np)) names[got++] = np;
+  }
+  return got;
+}
+struct PartnerTry {
+  uint32_t handle = 0, thinks = 0;
+  bool own = false;   // (its own lookup found one: left to it)
+};
+std::unordered_map<uint32_t, PartnerTry> g_partner;
+// after its own think: its lookup state, past its own lookup, which found nothing
+void partner_link(PPCContext& ctx, uint8_t* base, uint32_t obj) {
+  const PartnerKind& f = kPartner[HODAI_PARTNER];
+  if (!readable(base, obj, kPartnerObj)) return;
+  const uint32_t handle = REX_LOAD_U32(obj + kDllHandle);
+  if (REX_LOAD_U32(obj + kPartnerState) != f.state || !REX_LOAD_U8(obj + f.latch)) {
+    if (!g_partner.empty()) g_partner.erase(obj);
+    return;
+  }
+  if (g_partner.size() > 64 && !g_partner.count(obj)) g_partner.clear();
+  auto it = g_partner.find(obj);
+  if (it == g_partner.end() || it->second.handle != handle) {   // (a new lookup: the think its own one was made in)
+    PartnerTry t;
+    t.handle = handle;
+    const uint32_t h = REX_LOAD_U32(obj + f.found);
+    t.own = h != 0 && h != 0xFFFFFFFFu;
+    g_partner[obj] = t;
+    return;   // (its own link, if any, is answered before the next think)
+  }
+  PartnerTry& t = it->second;
+  if (t.own) return;
+  const uint32_t every = t.thinks >= kPartnerSlowAt ? kPartnerSlow : kPartnerEvery;
+  if (t.thinks++ % every) return;
+  if (REX_LOAD_U32(obj + kDllFindNamed) != kExeFindNamed) return;
+  Lib lib(ctx, base, obj);
+  if (!lib.room()) return;
+  uint32_t names[kPartnerNames];
+  int n;
+  {
+    ReadScope rs;   // (the walk checks thousands of addresses: one VirtualQuery per region, not per check)
+    n = partner_names(base, obj, names);
+  }
+  const float x = ld_f32(base, obj + 164), y = ld_f32(base, obj + 168) + f.dy;   // (fadds, as its own code)
+  for (int k = 0; k < n; k++) {
+    const uint32_t sp = lib.frame(), a = sp + kArgs;
+    st_f32(base, a, x);
+    st_f32(base, a + 4, y);
+    REX_STORE_U32(a + 8, 0);
+    auto r1 = ctx.r1;
+    ctx.r1.u64 = sp;
+    ctx.r3.u64 = names[k];
+    ctx.r4.u64 = a;
+    ctx.r5.u64 = handle;
+    ctx.r6.u64 = a + 8;
+    REX_CALL_INDIRECT_FUNC(kExeFindNamed);
+    const bool hit = (ctx.r3.u32 & 0xFF) != 0;
+    ctx.r1 = r1;
+    const uint32_t h = REX_LOAD_U32(a + 8);
+    if (!hit || h == 0 || h == 0xFFFFFFFFu) continue;
+    REX_STORE_U32(obj + f.found, h);
+    lib.link(h);   // (its own code takes it in the next think and leaves state 7; if not, asked again later)
+    return;
+  }
+}
+#endif
+#if defined(HODAI_FUMA) || defined(HODAI_PARTNER)
+#define HODAI_OWN_LINKS 1
+// after its own think: the partners its own lookup can't find (the Fuma trio's, a partner's clone)
+void own_links(PPCContext& ctx, uint8_t* base, uint32_t obj) {
+#ifdef HODAI_FUMA
+  fuma_link(ctx, base, obj);
+#endif
+#ifdef HODAI_PARTNER
+  partner_link(ctx, base, obj);
+#endif
 }
 #endif
 inline bool k_ok(float k) { return std::isfinite(k) && k > 0 && k <= float(hodgame::kGravityKMax); }
@@ -3139,6 +3275,68 @@ void show_start(Lib& lib, uint8_t* base, uint32_t obj, Enemy& e) {
   e.box_touched = true;
 }
 
+#if defined(HODAI_WIDE_SPOT) || defined(HODAI_WIDE_MOVE)
+// Wide stages (B-online-wide-map-host-points, enemyclone.WIDE_POINTS, ONLINE_SYNC_AND_DESYNC.md §1.7.1): the base's own
+// code unpacks the host's points (u16 tenths), so past 6553.6 px they come out wrapped; the clone's copy of that code
+// is overridden here (a strong definition of the generated weak sub_X, as HODAI_THINK) to unwrap each point to the
+// period nearest its own position (+164/+168 before the call). A stage no longer than 6553.6 px on either axis: nothing
+// changes (hodgame::wide_unwrap). The official DLC bosses keep the wrap (their module code is not ours to change).
+namespace {
+// The period counts of the stage's axes (the map header's cells * 16, as the cell query reads it); false: no stage
+// or nothing to unwrap
+bool wide_axes(uint8_t* base, int* kx, int* ky) {
+  const uint32_t st = readable(base, kExeStageVar, 4) ? REX_LOAD_U32(kExeStageVar) : 0;
+  if (!st || !readable(base, st + 0x10, 4)) return false;
+  const uint32_t hdr = REX_LOAD_U32(st + 0x10);
+  if (!hdr || !readable(base, hdr + 4, 4)) return false;
+  const int w = REX_LOAD_U8(hdr + 4) << 8 | REX_LOAD_U8(hdr + 5), h = REX_LOAD_U8(hdr + 6) << 8 | REX_LOAD_U8(hdr + 7);
+  *kx = hodgame::wide_max_k(w * 16.0), *ky = hodgame::wide_max_k(h * 16.0);
+  return *kx > 0 || *ky > 0;
+}
+}  // namespace
+#endif
+
+#ifdef HODAI_WIDE_SPOT
+// The Grim Reaper (DLL_FCdeath 0x88393018, its sickle's shot request): r3 the object, r4 the spot its sickle fire
+// (0x88392C98) unpacked from its queue (x the high word, y the low one, float bits). Every machine queues the packed
+// spot (the host its own draw too), so this mends the host's and an offline play's sickles as well as a guest's.
+extern "C" void HODAI_WIDE_SPOT_IMP(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void HODAI_WIDE_SPOT(PPCContext& __restrict ctx, uint8_t* base) {
+  int kx = 0, ky = 0;
+  const uint32_t obj = ctx.r3.u32;
+  if (obj && wide_axes(base, &kx, &ky))
+    ctx.r4.u64 = hodgame::wide_pair(ctx.r4.u64, ld_f32(base, obj + 164), ld_f32(base, obj + 168), kx, ky);
+  return HODAI_WIDE_SPOT_IMP(ctx, base);
+}
+#endif
+
+#ifdef HODAI_WIDE_MOVE
+// A function that writes an unpacked point to HODAI_WIDE_MOVE_AT (x) / + 4 (y): the Grim Reaper's decide state
+// (DLL_FCdeath 0x883923E8: a guest's received hop target, +17768, where his pause puts him) or Decapiclops's wait state
+// (DLL_FuDokugan 0x89192C68: a received move's target, +17896, and his host's own through its send 0x89193070). After
+// (the guest-only hops of the Phantom Bat, Queen Medusa, Mummy Man, Hunchback, The Creature and Ryukotsuki work the same:
+// enemyclone.WIDE_POINTS lists each function and its target field.)
+// the call each of the two it changed is unwrapped (left alone otherwise, so a point is unwrapped once, the call it
+// arrived in; a point the host drew itself is near the boss already and stays as it is). Nothing else in those calls
+// reads the point after it is unpacked, except the Reaper's ease flag +17782 (distance >= 8 px): a wrapped point sets
+// it to ease where a true one within 8 px would not, so the pause eases those few px instead (harmless).
+extern "C" void HODAI_WIDE_MOVE_IMP(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void HODAI_WIDE_MOVE(PPCContext& __restrict ctx, uint8_t* base) {
+  const uint32_t obj = ctx.r3.u32;
+  if (!obj) return HODAI_WIDE_MOVE_IMP(ctx, base);
+  const uint32_t at = obj + HODAI_WIDE_MOVE_AT;
+  const uint32_t bx = REX_LOAD_U32(at), by = REX_LOAD_U32(at + 4);
+  const double rx = ld_f32(base, obj + 164), ry = ld_f32(base, obj + 168);
+  HODAI_WIDE_MOVE_IMP(ctx, base);
+  const uint32_t ax = REX_LOAD_U32(at), ay = REX_LOAD_U32(at + 4);
+  int kx = 0, ky = 0;
+  if ((ax == bx && ay == by) || !wide_axes(base, &kx, &ky)) return;
+  float v;
+  if (hodgame::wide_written(bx, ax, rx, kx, &v)) st_f32(base, at, v);
+  if (hodgame::wide_written(by, ay, ry, ky, &v)) st_f32(base, at + 4, v);
+}
+#endif
+
 extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
 #ifdef HODAI_ROOM_X
   RoomXScope room_x(base, ctx.r3.u32);   // (its stage x words follow its own room for this think, every mode)
@@ -3163,11 +3361,11 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
   }
 #endif
   if (!g_program.ok) {   // (no AI of its own: the enemy's own think)
-#ifdef HODAI_FUMA
+#ifdef HODAI_OWN_LINKS
     PPCContext own = ctx;
     HODAI_THINK_IMP(ctx, base);
     restore(ctx, own);
-    fuma_link(ctx, base, own.r3.u32);   // (its partners, where its own lookup fails)
+    own_links(ctx, base, own.r3.u32);   // (its partners, where its own lookup fails)
     restore(ctx, own);
     return;
 #else
@@ -3206,8 +3404,8 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
   if (g_program.mode == MODE_EXTEND) {
     HODAI_THINK_IMP(ctx, base);
     restore(ctx, saved);
-#ifdef HODAI_FUMA
-    fuma_link(ctx, base, obj);   // (its partners, where its own lookup fails)
+#ifdef HODAI_OWN_LINKS
+    own_links(ctx, base, obj);   // (its partners, where its own lookup fails)
     restore(ctx, saved);
 #endif
     own_ran = true;
@@ -3264,8 +3462,8 @@ extern "C" void HODAI_THINK(PPCContext& __restrict ctx, uint8_t* base) {
       if (!own_ran) {   // (extend mode ran it above already)
         HODAI_THINK_IMP(ctx, base);
         restore(ctx, saved);
-#ifdef HODAI_FUMA
-        fuma_link(ctx, base, obj);
+#ifdef HODAI_OWN_LINKS
+        own_links(ctx, base, obj);
 #endif
       }
       restore(ctx, saved);

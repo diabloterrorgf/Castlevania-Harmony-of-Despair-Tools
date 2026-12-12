@@ -670,6 +670,7 @@ static void test_arma() {
 #include "test_bh_game_smallcalls.inc"
 #include "test_bh_game_hurtbox.inc"
 #include "test_bh_game_gunner.inc"   // (Gunner feedback 2026-12-06)
+#include "test_bh_game_mastery.inc"   // (hod.mastery, v0.69)
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
@@ -738,6 +739,8 @@ int main() {
   test_smallcalls_lua();
   test_smallcalls_wasm();
   test_gunner_feedback();
+  test_mastery_lua();
+  test_mastery_wasm();
   test_menudraw_lua();
   test_menudraw_wasm();
   test_menuvalue_lua();

@@ -129,6 +129,14 @@ end
 
 -- ---------------------------------------------------------------------------------------------- quads
 local MAX_QUADS = 500   -- (hod.draw_quads: 2048 vertices a frame; a few left for safety)
+-- The proxy's own overlay layer (hod.overlay, 2026-12-12: drawn in back buffer pixels at present time, sharp at every
+-- zoom, the player's fonts and sizes from the Mod Loader's Settings, Overlay text): used whenever the proxy has it and
+-- draws it (hod.overlay.ready()), with more quads (the handler's instruction budget of 200,000, not the 2048 vertices,
+-- is the limit there: a mod shape cell's rows cost about 100 instructions a quad); else the sprite route below
+-- (hod.draw_quads and the art's fonts)
+local OVL = type(rawget(hod, "overlay")) == "table" and hod.overlay or nil
+local OVL_QUADS, OVL_AI_QUADS = 1200, 340
+local use_ovl = false   -- (this frame's route)
 local POOL, V = {}, {}   -- the vertex tables (reused frame to frame) and this frame's list of them
 local nv, limit = 0, MAX_QUADS * 4
 local function vert(x, y, u, v, col)
@@ -233,22 +241,39 @@ local function shape_cell(x, y)
   if water then rect(x, y, x + 16, y + 16, argb(FILL_A, C.water)) end
   return true
 end
+-- The view's cell rows in bands hod.cell_runs reads whole (at most CELLS_CALL cells a call; a larger area is cut at
+-- its bottom rows: zoomed out, the floor's cells were left out, user 2026-12-12 "the zoom out also seemed to remove the
+-- tile colorings for the floor entirely"): {y0, y1, ...} in stage pixels, each band whole cell rows, none read twice
+local CELLS_CALL = 16384
+local function cell_bands(x0, y0, x1, y1)
+  local cols = math.floor(x1 / 16) - math.floor(x0 / 16) + 1
+  local rows = math.max(1, CELLS_CALL // math.max(1, cols))
+  local t, r, last = {}, math.floor(y0 / 16), math.floor(y1 / 16)
+  while r <= last do
+    local r1 = math.min(last, r + rows - 1)
+    t[#t + 1], t[#t + 2] = r * 16, r1 * 16 + 15
+    r = r1 + 1
+  end
+  return t
+end
 local function draw_cells(x0, y0, x1, y1)
-  local runs = hod.cell_runs(x0, y0, x1, y1, CLASS_BYTES)
-  if not runs then return end
-  for i = 1, #runs, 4 do
-    local cx, cy, n, code = runs[i] * 16, runs[i + 1] * 16, runs[i + 2] * 16, runs[i + 3]
-    local k = CODE_CLASS[code]
-    if k == SLOPE then slope_cell(cx, cy, code)
-    elseif k == SHAPE then shape_cell(cx, cy)
-    else
-      for _, p in ipairs(CLASS[k]) do
-        if not rect(cx, cy + p[2], cx + n, cy + p[3], argb(p[4] and FILL_A or FILL_A + 0x20 <= 255 and FILL_A + 0x20 or 255, C[p[1]])) then
-          return
+  local bands = cell_bands(x0, y0, x1, y1)
+  for b = 1, #bands, 2 do
+    local runs = hod.cell_runs(x0, bands[b], x1, bands[b + 1], CLASS_BYTES)
+    for i = 1, runs and #runs or 0, 4 do
+      local cx, cy, n, code = runs[i] * 16, runs[i + 1] * 16, runs[i + 2] * 16, runs[i + 3]
+      local k = CODE_CLASS[code]
+      if k == SLOPE then slope_cell(cx, cy, code)
+      elseif k == SHAPE then shape_cell(cx, cy)
+      else
+        for _, p in ipairs(CLASS[k]) do
+          if not rect(cx, cy + p[2], cx + n, cy + p[3], argb(p[4] and FILL_A or FILL_A + 0x20 <= 255 and FILL_A + 0x20 or 255, C[p[1]])) then
+            return
+          end
         end
       end
+      if nv >= limit then return end
     end
-    if nv >= limit then return end
   end
 end
 
@@ -261,6 +286,9 @@ end
 local BOLD5_ADV = 7
 local TEXT = {}   -- this frame's labels (drawn after the quads, so they lie over the boxes)
 local function text(s, x, y, scale, rgbv) TEXT[#TEXT + 1] = {s, x, y, scale, rgbv} end
+-- (the legend's backing this frame in 1280x720 screen pixels: the layer draws every quad before every text, so its
+-- world labels that start inside the legend are left out rather than drawn over it)
+local LBOX = {0, 0, -1, -1}
 
 -- ---------------------------------------------------------------------------------------------- AI (how the AI reads the room)
 -- Rooms as the game's AI reads them (the stage cell's room byte: the game's room of a point, which enemy AI compares
@@ -368,7 +396,7 @@ local function draw_ai(vx0, vy0, vx1, vy1, s, w)
   local g, cx0, cy0, cx1, cy1 = room_grid(vx0, vy0, vx1, vy1)
   if g then   -- (the borders take at most 60 % of the AI share: the enemies' rooms, targets and senses come after)
     local cap = limit
-    limit = math.min(cap, nv + AI_QUADS * 4 * 6 // 10)
+    limit = math.min(cap, nv + (use_ovl and OVL_AI_QUADS or AI_QUADS) * 4 * 6 // 10)
     draw_room_borders(g, cx0, cy0, cx1, cy1, w)
     limit = cap
   end
@@ -441,7 +469,19 @@ function draw_view(vx0, vy0, vx1, vy1, s, w)
 end
 
 -- ---------------------------------------------------------------------------------------------- legend
-local function draw_text(max_draws)
+local function draw_text(max_draws, s, vx0, vy0)
+  if use_ovl then   -- (the layer: style "ai", size in screen pixels a 5x7 pixel = the texel scale at a 1280-wide view)
+    local o = {style = "ai", size = 1, color = 0xFFFFFF}
+    local k = 2 / s   -- (screen pixels a world pixel)
+    for _, t in ipairs(TEXT) do
+      local sx, sy = (t[2] - vx0) * k, (t[3] - vy0) * k
+      if not (LEGEND and sx >= LBOX[1] and sx < LBOX[3] and sy >= LBOX[2] and sy < LBOX[4]) then
+        o.size, o.color = math.max(.25, math.min(16, t[4] * k)), t[5]
+        OVL.text(t[2], t[3], t[1], o)
+      end
+    end
+    return
+  end
   local draws = 0
   for _, t in ipairs(TEXT) do
     -- (snap, spec v0.67: the proxy puts the label's start on a whole back buffer pixel of the camera the game draws
@@ -517,34 +557,58 @@ end
 local function lrect(x0, y0, x1, y1, col)   -- (top-left, top-right, bottom-right, bottom-left)
   lvert(x0, y0, 0, 0, col) lvert(x1, y0, 1, 0, col) lvert(x1, y1, 1, 1, col) lvert(x0, y1, 0, 1, col)
 end
+-- The layer's legend text: style "collision" (the player's font and size; default Segoe UI 125 %); its widths from
+-- the proxy, the line its font's line height (text_width's second value; at least the art font's line scaled by how
+-- much wider it draws), and the swatches and gaps scaled with the line (as the art's at B_LINE)
+local LOPT = {style = "collision", size = 1, color = 0xFFFFFF, space = "screen"}
+local L_SAMPLE = "Player attack Hurtbox"
+local function legend_w(s) return use_ovl and OVL.text_width(s, LOPT) or bold_w(s) end
 local function layout_legend()   -- -> the legend's characters to draw (its quads in LV, its text in LTEXT)
   nlv, LTEXT = 0, {}
   local rows = {}
   for _, r in ipairs(LEGEND_ROWS) do
     if layer[r[1]] and (r[1] ~= "ai" or ok_rooms) then rows[#rows + 1] = r end
   end
+  local k, line = 1, B_LINE
+  if use_ovl then
+    local w, lh = OVL.text_width(L_SAMPLE, LOPT)
+    k = math.max(.25, math.min(16, w / bold_w(L_SAMPLE)))
+    line = math.ceil(math.max(B_LINE * k, math.min(16 * B_LINE, (tonumber(lh) or 0) * 1.1)))   -- (a little apart)
+  end
+  local m = line / B_LINE   -- (1 on the art's route: the layout as before)
+  local sw, tx, gap = math.ceil(LEGEND_SW * m), math.ceil(LEGEND_TX * m), math.ceil(LEGEND_GAP * m)
   local per = math.max(1, math.ceil(#rows / LEGEND_COLS))
   local colw, colx = {}, {}
   for i, r in ipairs(rows) do
     local c = (i - 1) // per + 1
-    colw[c] = math.max(colw[c] or 0, LEGEND_TX + bold_w(r[3]))
+    colw[c] = math.max(colw[c] or 0, tx + legend_w(r[3]))
   end
   local wc = 0
-  for c = 1, #colw do colx[c], wc = wc, wc + colw[c] + (c < #colw and LEGEND_GAP or 0) end
-  local x0, y0 = LEGEND_RIGHT - 6 - math.max(wc, bold_w(HINT)), LEGEND_TOP
-  lrect(x0 - 6, y0 - 4, LEGEND_RIGHT, y0 + (per + 1) * B_LINE + 6, argb(0xE0, 0x000000))
+  for c = 1, #colw do colx[c], wc = wc, wc + colw[c] + (c < #colw and gap or 0) end
+  local x0, y0 = LEGEND_RIGHT - 6 - math.max(wc, legend_w(HINT)), LEGEND_TOP
+  LBOX[1], LBOX[2], LBOX[3], LBOX[4] = x0 - 6, y0 - 4, LEGEND_RIGHT, y0 + (per + 1) * line + math.ceil(3 * m) + 3
+  lrect(LBOX[1], LBOX[2], LBOX[3], LBOX[4], argb(0xE0, 0x000000))
   local chars = 0
   for i, r in ipairs(rows) do
-    local xx, yy = x0 + colx[(i - 1) // per + 1], y0 + ((i - 1) % per) * B_LINE
-    lrect(xx, yy + 3, xx + LEGEND_SW, yy + 3 + LEGEND_SW, argb(0xFF, C[r[2]]))
-    LTEXT[#LTEXT + 1] = {r[3], xx + LEGEND_TX, yy, 0xFFFFFF}
+    local xx, yy = x0 + colx[(i - 1) // per + 1], y0 + ((i - 1) % per) * line
+    local sy = yy + (line - sw) // 2   -- (the swatch centred on its line: 3 above an 8 px one at 14)
+    lrect(xx, sy, xx + sw, sy + sw, argb(0xFF, C[r[2]]))
+    LTEXT[#LTEXT + 1] = {r[3], xx + tx, yy, 0xFFFFFF}
     chars = chars + #r[3]
   end
-  LTEXT[#LTEXT + 1] = {HINT, x0, y0 + per * B_LINE + 3, 0xC0C0C0}
+  LTEXT[#LTEXT + 1] = {HINT, x0, y0 + per * line + math.ceil(3 * m), 0xC0C0C0}
   for i = nlv + 1, #LV do LV[i] = nil end
   return chars + #HINT
 end
 local function draw_legend()   -- (after the world's draws: on top of them)
+  if use_ovl then   -- (the layer: the screen's quads, then the text over them)
+    if nlv > 0 then OVL.quads(LV, {space = LOPT.space}) end
+    for _, t in ipairs(LTEXT) do
+      LOPT.color = t[4]
+      OVL.text(t[2], t[3], t[1], LOPT)
+    end
+    return
+  end
   if nlv > 0 then hod.draw_quads{source = {ART, 0}, verts = LV, list = 6, depth = 1e6, space = "screen"} end
   for _, t in ipairs(LTEXT) do
     local s, px = t[1], t[2]
@@ -608,7 +672,8 @@ hod.on("after_update", function(p)
     if held_pad == PAD_HOLD then shown = not shown end
   end
   if not shown then return end
-  if not hod.sprite_ready(ART) or not hod.sprite_ready(BOLD) then
+  use_ovl = OVL ~= nil and OVL.ready() == true
+  if not use_ovl and (not hod.sprite_ready(ART) or not hod.sprite_ready(BOLD)) then
     if not logged then hod.log("info", "Hitbox overlay: waiting for its art (data/opd/skill/dbg/p_dbg00.opd, p_dbg01.opd)") logged = true end
     return
   end
@@ -618,8 +683,9 @@ hod.on("after_update", function(p)
   local w = LINE_PX * s * .5
   VIEW[1], VIEW[2], VIEW[3], VIEW[4] = vx0 - 64 * s, vy0 - 64 * s, vx1 + 64 * s, vy1 + 64 * s
   local ai_on = layer.ai and ok_rooms
-  local body = (MAX_QUADS - (LEGEND and LEGEND_QUADS or 0)) * 4   -- (the quads below the legend's)
-  nv, limit, TEXT = 0, body - (ai_on and AI_QUADS * 4 or 0), {}   -- (the AI layer's share kept free of the rest)
+  local maxq, aiq = use_ovl and OVL_QUADS or MAX_QUADS, use_ovl and OVL_AI_QUADS or AI_QUADS
+  local body = (maxq - (LEGEND and LEGEND_QUADS or 0)) * 4   -- (the quads below the legend's)
+  nv, limit, TEXT = 0, body - (ai_on and aiq * 4 or 0), {}   -- (the AI layer's share kept free of the rest)
   if layer.hit or layer.hurt then
     local boxes = hod.collision_boxes()
     for _, pass in ipairs(PASSES) do   -- (hitboxes first: the hurtboxes draw over their fill and stay readable)
@@ -642,7 +708,9 @@ hod.on("after_update", function(p)
   end
   local lchars = LEGEND and layout_legend() or 0   -- (its quads: LEGEND_QUADS, kept free of the world's above)
   for i = nv + 1, #V do V[i] = nil end
-  if nv > 0 then hod.draw_quads{source = {ART, 0}, verts = V, list = 6, depth = 1e6} end
-  draw_text(math.max(0, 480 - lchars))   -- (the world's labels: what the legend's text leaves of 480 draws)
+  if nv > 0 then
+    if use_ovl then OVL.quads(V) else hod.draw_quads{source = {ART, 0}, verts = V, list = 6, depth = 1e6} end
+  end
+  draw_text(math.max(0, 480 - lchars), s, vx0, vy0)   -- (the world's labels: what the legend's text leaves of 480 draws)
   if LEGEND then draw_legend() end   -- (last: on top of the boxes, cells and labels)
 end)

@@ -77,8 +77,8 @@ def parse_profile(obj):
 
 
 class Netem:
-    """Delays, drops, doubles and reorders the bridge's datagrams per link. One thread only (the bridge's): submit()
-    and run_due() are never called at once. `clock` returns seconds (monotonic)."""
+    """Delays, drops, doubles and reorders the bridge's datagrams per link. One thread at a time: submit() and
+    run_due() are never called at once (the bridge holds a lock around both). `clock` returns seconds (monotonic)."""
 
     def __init__(self, path, log=None, clock=time.monotonic):
         self.path, self.log, self.clock = path, log or (lambda m: None), clock
@@ -291,10 +291,12 @@ class LocalSteam:
     def allow_peers(self, ids):
         pass
 
-    def send(self, peer, data, reliable):
+    channels = True
+
+    def send(self, peer, data, reliable, channel=0):
         return False   # (nobody else is in the room)
 
-    def receive(self, limit=64):
+    def receive(self, limit=64, channel=0):
         return []
 
     def ping(self, peer):

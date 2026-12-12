@@ -1,0 +1,9 @@
+{
+ "name": "options: refill on the key only, invincibility off, one-hit kills on",
+ "fields": {"hp": 100, "hp_max": 200, "mp": 10, "mp_max": 50, "is_local": true},
+ "data": {"options": {"hp_mp": "key", "invincible": "off", "onehit": "on"}},
+ "steps": [
+  {"event": "update", "repeat": 10, "expect": {"log": ["one-hit kill rule set"], "no_log": ["invincibility rule set"], "no_calls": ["recover", "hearts"]}},
+  {"event": "hurt", "amount": 40, "expect": {"amount": 40, "cancel": false}}
+ ]
+}

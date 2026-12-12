@@ -323,6 +323,46 @@ state chase:
     <tr><td>go to state (state machine only)</td><td><code>goto NAME</code></td></tr>
     <tr><td>its own attack (number), base-game enemies only</td><td><code>attack own 1</code></td></tr>
   </table>
+  <h3>A.11b The Timeline tab</h3>
+  <p>A third way to write a script: the attack patterns as <b>lanes</b> of <b>blocks</b> played left to right (a block's width is its time), in <b>phases</b>. Each lane becomes one <code>state</code>; the blocks become the lines below, in order. "Edit as script" switches to the script it makes (the timeline is kept beside it). Back on the Timeline tab the script is read back: when the timeline would write exactly that script again (numbers, names and conditions may be changed by hand) it opens editable; otherwise it opens read-only with a note naming the first line it can't show, and the script stays what runs.</p>
+  <ul>
+    <li><b>Blocks</b>: Move (for a time, until a condition with an "at most", or as a setting that stays on), Wait (a fixed or random time), Wind-up and Attack (an animation for a time or until it ends; an attack can shoot, play a sound or a voice, show an effect or say something at times inside it), Cooldown, Jump (and wait for the landing), Face, Turn, Shoot, Sound, Voice, Effect, Say, a Setting, "If → lane" and "Chance → lane".</li>
+    <li>"Until" blocks wait for their condition but never longer than their "at most" (at most 60 s), using the variable <code>tl_t</code>; the lane end "pick at random" uses <code>tl_r</code>. Lane names follow state names (A.1).</li>
+    <li><b>Phases</b>: a later phase starts when its condition holds, checked before each block and at each lane's end, so the running block always finishes first. A phase is never left for an earlier one, and lanes go only to lanes of their own phase.</li>
+    <li>Marker comments (<code># timeline 1</code>, <code># phase NAME</code>, <code># block KIND</code>) say where each block's lines start: keep them if you want to edit the script and go back to the timeline.</li>
+    <li><b>Graph</b> shows a phase's lanes as nodes: "If → lane" and "Chance → lane" blocks are solid arrows (click one to pick its block), lane ends dashed ones. Dragging from a lane's round port onto another lane adds an "If → lane" block at the end of the first. It only draws the lanes: the script is the same.</li>
+  </ul>
+  <p>A wind-up, an attack with a sound 0.2 s into it and a cooldown, then a second phase under half HP:</p>
+  <pre style="font: 8.5pt/1.35 Consolas, monospace; background: var(--soft); border-left: 3px solid var(--accent); padding: 2mm 3mm; margin: 1mm 0 3mm; white-space: pre-wrap; break-inside: avoid;"># timeline 1
+# phase calm
+state slash:
+    if hp_percent &lt; 50:
+        goto fury
+    # block windup
+    face player
+    anim 2
+    wait 0.4
+    if hp_percent &lt; 50:
+        goto fury
+    # block attack
+    attack 3
+    wait 0.2
+    sound 98
+    wait 0.8
+    if hp_percent &lt; 50:
+        goto fury
+    # block cooldown
+    move stop
+    wait 0.8
+    if hp_percent &lt; 50:
+        goto fury
+    # end loop
+# phase rage when hp_percent &lt; 50
+state fury:
+    # block attack
+    attack 3
+    wait 0.6
+    # end loop</pre>
   <h3>A.12 Ready-made AIs (Start from...)</h3>
   <p><b>Start from...</b> copies one of these into the enemy's AI, as rules or a state machine you can then change. The "like official" ones imitate official enemies with this language only (the game's own enemies are never touched); they hurt by touch, and play no animations (numbers differ per base): add <code>attack N</code> with your base's attack animation.</p>
   <table class="tight">

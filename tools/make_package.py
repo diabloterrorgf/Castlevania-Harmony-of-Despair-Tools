@@ -49,7 +49,7 @@ DATA_SKIP = ("hodlib/rom_art/*.png",       # (generated test art: ooe_glyphs.ref
              "hodsense/recorder/*")        # (Game-sense's video recorder source: `record` is refused in the compiled program)
 MOD_DOCS = ("research/behaviour_api/BEHAVIOUR_API_SPEC.md", "research/ROM_ART_RECIPES.md",   # (docs\ beside the
             "research/CHARACTER_HOST_DESIGN.md", "research/ITEM_SLOTS_SPEC.md",              #  reference, at the
-            "research/CHEST_POOLS.md", "HODSENSE_FOR_MOD_CREATORS.md")                                                     #  paths it names them by)
+            "research/CHEST_POOLS.md", "HODSENSE_FOR_MOD_CREATORS.md", "HOD_AUTOCOMPLETE.md")                                                     #  paths it names them by)
 EXAMPLE_LEVELS = ("Group Switch Example.json",)   # (examples/levels: examples/build_group_switch_example.py)
 WAMR_FILES = ("hodwasmprep.exe", "wamrc.exe", "WAMR-LICENSE.txt", "LLVM-LICENSE.txt", "README.txt")   # (tools/bin/wamr)
 PY_SKIP = {"test", "tests", "idlelib", "ensurepip", "turtledemo", "site-packages", "__pycache__", "venv", "lib2to3"}
@@ -477,6 +477,10 @@ def main():
     for f in ("HODMOD_REFERENCE_FOR_AI.md", "MARKUP_AND_BUILD.md") + MOD_DOCS:
         os.makedirs(os.path.dirname(os.path.join(OUT, "docs", f)), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, "docs", f), os.path.join(OUT, "docs", f))
+    # the editor autocomplete for hod.* scripts (docs/HOD_AUTOCOMPLETE.md): the annotations (the how-to has the .luarc.json)
+    lu = os.path.join(OUT, "docs", "luals")
+    os.makedirs(lu, exist_ok=True)
+    shutil.copy2(os.path.join(ROOT, "tools", "hodlib", "luals", "hod_api.lua"), lu)
     # the WebAssembly behaviour mod examples (built .hodmod files, their C sources and build scripts; rebuilding needs
     # the source checkout's tools/hodlib, its README says so)
     shutil.copytree(os.path.join(ROOT, "examples", "wasm"), os.path.join(OUT, "examples", "wasm"),

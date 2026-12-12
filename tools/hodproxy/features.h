@@ -17,6 +17,7 @@
 #include "gamecore.h"   // (the engine's own includes: never through a port, which K7 deletes)
 #include "behaviour/bh_gamefacts.h"
 #include "behaviour/bh_art.h"
+#include "behaviour/bh_screenfit.h"   // (the owner draw's fitted sprites: space "screen" and snap)
 #include "behaviour/bh_soundfind.h"   // (hod.sound_bank in a mod's package, hod.sound's cue check)
 #ifndef HOD_RETIRED_NATHAN
 #include "nathan.h"   // (nathan-dss: the Nathan port)
@@ -780,6 +781,15 @@ static double behaviour_snap_y(const BhScreenCam& s, double y) {
 static double behaviour_snap_scale(const BhScreenCam& s, double scale) {   // (world units a texel -> whole bb pixels)
   double n = std::round(scale * s.zoom);
   return (n < 1 ? 1 : n) / s.zoom;
+}
+// The proxy overlay layer's camera (ovl_list.h Cam, 2026-12-12): the projection above and the game's back buffer size
+static bool behaviour_overlay_cam(uint8_t* b, ovl::Cam* c) {
+  BhScreenCam s = b ? behaviour_screen_cam(b) : BhScreenCam{};
+  if (!s.ok || !(s.zoom > 0) || !std::isfinite(s.zoom)) return false;
+  double gw = (double)(int32_t)gc::rd(b, kBhBackWidth), gh = (double)(int32_t)gc::rd(b, kBhBackHeight);
+  if (!(gw >= 16 && gw <= 16384 && gh >= 16 && gh <= 16384)) return false;
+  *c = {s.zoom, s.sx, s.sy, s.shx, s.shy, gw, gh, true};
+  return true;
 }
 // hod.music / hod.music_now / hod.stage (music zones, 2026-12-02; static reading of v0.6.0, not yet game-checked;
 // docs/research/MUSIC_SWITCH.md). This machine's music manager M = [0x8291D9D0]: +4 its state (2 the stage's bank
@@ -2623,6 +2633,7 @@ static bool behaviour_player_tmpl(uint8_t* b, uint32_t player, const char* name,
 static int behaviour_hooks(uint8_t* b, int tmpl, int8_t* st, int n);   // (hod.debug.hooks: beside player_tmpl)
 static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot);   // (beside behaviour_game_owned)
 static bool behaviour_game_hurtbox_site(uint8_t* b);   // (hod.hurtbox: beside its row, behaviour_hurtbox_shape)
+static int64_t behaviour_game_saved_mastery(uint8_t* b, int character, int index);   // (beside saved_equip)
 static struct BehaviourGameInit {
   BehaviourGameInit() {
     bh::g_game = {&behaviour_game_call, &behaviour_game_field, &behaviour_game_set_mp, &behaviour_game_players,
@@ -2638,7 +2649,8 @@ static struct BehaviourGameInit {
                   &behaviour_player_tmpl, &behaviour_hooks,
                   &behaviour_game_saved_equip,
                   &behaviour_game_sound_h, &behaviour_game_stop_sound, &behaviour_game_sound_alive,   // (v0.45)
-                  &behaviour_game_actors, &behaviour_game_shot_preload, &behaviour_game_hurtbox_site};
+                  &behaviour_game_actors, &behaviour_game_shot_preload, &behaviour_game_hurtbox_site,
+                  &behaviour_game_saved_mastery};   // (v0.69)
   }
 } g_behaviour_game_init;
 
@@ -2849,24 +2861,31 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
       //  each, so the exact point above was lost: drawn unscaled at the rounded point, its 4 vertices (the frame's
       //  rectangle in frame pixels, y up, as the quads' route writes them) are then scaled and moved by what the
       //  rounding left, pivot included, so the draw lands where it was put, on whole back buffer pixels)
+      //  The draw is given the scale the frame lands at (bh_screenfit.h, 2026-12-12): the game moves a frame's u / v
+      //  by half a pixel of the size it expects, and at scale 1 a zoomed-out view garbled small letters.
       double rx = std::round((double)x), ry = std::round((double)y);
-      uint32_t packet = draw((float)rx, (float)ry, 1, 1, d.opacity, 0, false, d.tint & 0xFFFFFF, 0, 0);
+      if (!std::isfinite(sx) || !std::isfinite(sy)) return;   // (nothing to land: no stray frame at the point)
+      bh::ScreenFit fit = bh::screen_fit(sx, sy);
+      uint32_t packet = draw((float)rx, (float)ry, (float)fit.draw_sx, (float)fit.draw_sy, d.opacity, 0, false,
+                             d.tint & 0xFFFFFF, 0, 0);
       uint32_t v = packet ? gc::rd(p.b, packet + 424) : 0;
       if (!v || !hubcore::block_ok(p.b, v, 160)) return;
       double dx = x - rx, dy = -(y - ry), px = d.pivot_x, py = d.pivot_y;
       for (uint32_t i = 0; i < 4; i++) {
         uint32_t at = v + 40 * i;
-        double vx = gc::rdf(p.b, at), vy = gc::rdf(p.b, at + 4);
-        gc::wrf(p.b, at, (float)((vx - px) * sx + dx));
-        gc::wrf(p.b, at + 4, (float)((vy + py) * sy + dy));
+        float ox, oy;
+        if (!bh::screen_fit_vertex(fit, gc::rdf(p.b, at), gc::rdf(p.b, at + 4), px, py, sx, sy, dx, dy, &ox, &oy)) continue;
+        gc::wrf(p.b, at, ox);
+        gc::wrf(p.b, at + 4, oy);
       }
       return;
     }
     uint32_t packet = draw(x, y, sx, sy, d.opacity, d.angle, d.flip != 0, d.tint & 0xFFFFFF,
                            (int16_t)d.pivot_x, (int16_t)d.pivot_y);
     uint32_t v = packet ? gc::rd(p.b, packet + 424) : 0;
-    // (learned only from an unscaled, unrotated, unflipped draw: whether the packet's vertices carry the draw's scale
-    //  is not known for sure, and a scaled first draw would teach a wrong size: game test 2026-11-29, a flat plume)
+    // (learned only from an unscaled, unrotated, unflipped draw: the packet's vertices are the frame's rectangle and
+    //  the matrix carries the scale (823D2648 / 823D69E0, read 2026-12-12), but a scaled first draw once taught a wrong
+    //  size: game test 2026-11-29, a flat plume)
     if (v && !d.screen && !d.snap && d.angle == 0 && !d.flip && d.scale_x == 1 && d.scale_y == 1 && d.pivot_x == 0 && d.pivot_y == 0 &&
         hubcore::block_ok(p.b, v, 160))
       learn(v);
@@ -4479,6 +4498,15 @@ static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot) {
   if (!game || character < 1 || character > 16 || slot < 0 || slot > 14) return -1;
   return gc::rd(b, game + gc::kSaveModel + 0x28 + 60u * (uint32_t)(character - 1) + 4u * (uint32_t)slot);
 }
+// hod.mastery (v0.69): character 1..16's mastery word for index 0..49, a plain read of the block behaviour_mastery
+// copies (82223348's game object + 0x1018 + 0x98E x 4: 16 characters x 50 words; 8245D008 raises the word
+// (character - 1) x 50 + the skill's index within its item kind, 823C8BE8 = id minus the kind's base; nathan.h E11
+// reads the same word). -1 no game object yet.
+static int64_t behaviour_game_saved_mastery(uint8_t* b, int character, int index) {
+  uint32_t game = gc::game_object(b);
+  if (!game || character < 1 || character > 16 || index < 0 || index >= 50) return -1;
+  return gc::rd(b, game + gc::kSaveModel + 0x98E * 4 + 200u * (uint32_t)(character - 1) + 4u * (uint32_t)index);
+}
 // The character's vt+156 / vt+168 checks (dead / unable: every item path tests both first). A call that fails counts
 // as unable (the event is skipped; the game runs as before)
 static bool behaviour_item_unable(void* c, uint8_t* b, uint32_t p) {
@@ -4667,6 +4695,10 @@ static void behaviour_owner_draw(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
   bool player = p && (gc::rd(b, p + 8) & 2);
   bool art = g_bh_art_on.load(std::memory_order_relaxed) || bh::g_wants_body_art.load(std::memory_order_relaxed);
+  if (player && ovl::g_list_have.load(std::memory_order_relaxed)) {   // (the overlay layer's world draws: this camera)
+    ovl::Cam oc;
+    if (behaviour_overlay_cam(b, &oc)) ovl::cam_capture(oc);
+  }
   int index = player && art ? bh::owner_of_number((int32_t)gc::rd(b, p + 0x938)) : -1;
   if (index >= 0) behaviour_art_pass(c, b, p, index, 0);
   uint32_t sprite = player && bh::ev_wants(bh::EV_DRAW_BODY) ? gc::rd(b, p + 0x2C) : 0;
@@ -5972,6 +6004,307 @@ static void oneway_walk_check(const hub::Next& next, void* c, uint8_t* b) {
 #include "lastrects.h"
 static void menace_rects(const hub::Next& next, void* c, uint8_t* b) { lastr::hook(next, c, b); }
 
+// Wide and tall stages online (widemap.h; B-online-wide-map-x-wrap, ONLINE_SYNC_AND_DESYNC.md §1.7): feature
+// "wide-maps", implied on every hub start (hodproxy.cpp hub_implied). Each hook first asks the stage's size
+// (gc::stage_size) and leaves everything as it was unless an axis is longer than 6553.6 px.
+#include "widemap.h"
+namespace wmap {
+constexpr uint32_t kPama = 0x50414D41u, kPash = 0x50415348u;   // ("PAMA" / "PASH": the records' first word)
+constexpr uint32_t kHistDefault = 0x82931AC0;   // (82440B70's answer when it has no sample: this pair, unchanged)
+static std::atomic<uint32_t> g_local{0}, g_member{0};   // this machine's player object and session member id
+static widemap::TxState g_tx{};                         // (the local player's update only)
+static double g_prev_x, g_prev_y;
+// One log line for each kind of fix and player object (a new one each stage; the kits' expects), the first 32 of each
+struct LogSet {
+  std::atomic<uint32_t> seen[32];
+};
+static LogSet g_log_replay, g_log_hint, g_log_hist;
+static void log_once(LogSet& set, uint32_t p, const char* what, double from, double to) {
+  for (auto& k : set.seen) {
+    uint32_t v = k.load(std::memory_order_relaxed);
+    if (v == p) return;
+    if (!v && k.compare_exchange_strong(v, p)) {
+      logf("wide-maps: %s %.1f -> %.1f", what, from, to);
+      return;
+    }
+    if (v == p) return;   // (another thread noted this same object first)
+  }
+}
+static bool axes(uint8_t* b, int* kx, int* ky) {
+  float w = 0, h = 0;
+  if (!gc::stage_size(b, &w, &h)) return false;
+  *kx = widemap::max_k(w), *ky = widemap::max_k(h);
+  return *kx > 0 || *ky > 0;
+}
+// A wrapped pair at a (x) / a + 4 (y) to the period nearest (rx, ry); the result in (ox, oy)
+static void fix_pair(uint8_t* b, uint32_t a, double rx, double ry, int kx, int ky, double* ox, double* oy) {
+  double x = gc::rdf(b, a), y = gc::rdf(b, a + 4);
+  double nx = widemap::unwrap(x, rx, kx), ny = widemap::unwrap(y, ry, ky);
+  if (nx != x) gc::wrf(b, a, (float)nx);
+  if (ny != y) gc::wrf(b, a + 4, (float)ny);
+  *ox = nx, *oy = ny;
+}
+// 82440108 (the player record parser, net thread; r3 the sender's member id, r4 its remote copy): note the pair
+static void parse(const hub::Next& next, void* c, uint8_t* b) {
+  widemap::note((uint32_t)reg(c, 3) & 0xFFFF, (uint32_t)reg(c, 4));
+  next(c, b);
+}
+// 824626F0 (a remote copy's record replay, game thread; r3 the copy, r4 the record) before the game
+static void replay(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t p = (uint32_t)reg(c, 3), pk = (uint32_t)reg(c, 4);
+  int kx = 0, ky = 0;
+  if (p >= 0x10000 && pk >= 0x10000 && gc::rd(b, p + 0x930) == 2 && axes(b, &kx, &ky) && hubcore::block_ok(b, pk, 64)) {
+    widemap::Rx* r = widemap::rx_of(p);
+    double rx = gc::rdf(b, p + 2260), ry = gc::rdf(b, p + 2264);
+    if (r && r->hint == p) rx = r->hx, ry = r->hy;
+    uint32_t magic = gc::rd(b, pk);
+    double fx, fy;
+    if (magic == kPama) {
+      double wx = gc::rdf(b, pk + 4), wy = gc::rdf(b, pk + 8);
+      fix_pair(b, pk + 4, rx, ry, kx, ky, &fx, &fy);
+      if (fx != wx || fy != wy) log_once(g_log_replay, p, fx != wx ? "remote copy x" : "remote copy y", fx != wx ? wx : wy, fx != wx ? fx : fy);
+      double mx, my;   // (+56/+60: the magnet Shanoa holds, ctrl+548/+552, within a grab's reach of the player;
+      // the others send (-1,-1), which arrives as 6552.6 on both axes: left as it is)
+      if (std::fabs(gc::rdf(b, pk + 56) - 6552.6) > 0.05 || std::fabs(gc::rdf(b, pk + 60) - 6552.6) > 0.05)
+        fix_pair(b, pk + 56, fx, fy, kx, ky, &mx, &my);
+      if (r) r->hint = 0;
+    } else if (magic == kPash) {
+      fix_pair(b, pk + 12, rx, ry, kx, ky, &fx, &fy);   // (the hint inside this packet counts from its records on)
+    }
+  }
+  next(c, b);
+}
+// 8244CA98 (spawn event) on a remote copy: the sender's hint (kind 11 / sub 1, r9 0, r10 kHintTag, f1 x, r7/r8 y)
+static void hint(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t p = (uint32_t)reg(c, 3);
+  if ((reg(c, 5) & 0xFF) == 11 && (reg(c, 6) & 0xFF) == 1 && !(reg(c, 9) & 0xFFFF) &&
+      (reg(c, 10) & 0xFFFF) == widemap::kHintTag && p >= 0x10000 && gc::rd(b, p + 0x930) == 2) {
+    double x = gc::f1(c), y = widemap::unpack_y((uint32_t)reg(c, 7), (uint32_t)reg(c, 8));
+    if (widemap::Rx* r = widemap::rx_of(p); r && std::isfinite(x) && std::fabs(x) < 1e6)
+      r->hx = x, r->hy = y, r->hint = p;
+  }
+  next(c, b);
+}
+// 8244FFF8 (a player's update) after the game: this machine's player notes itself, and in a net game on a wide stage
+// sends a hint when widemap::want_send says so
+static void send(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t p = (uint32_t)reg(c, 3);
+  next(c, b);
+  if (p < 0x10000 || gc::rd(b, p + 0x930) != 1) return;
+  if (g_local.exchange(p) != p) g_tx = {}, g_prev_x = g_prev_y = 0;   // (a new stage's player: start over)
+  int kx = 0, ky = 0;
+  if (!axes(b, &kx, &ky)) return;
+  uint64_t net = 0, me = 0;
+  if (!hub::call(c, b, 0x8243F6D0, nullptr, 0, &net) || !(net & 0xFF)) return;   // (a net game: as esync's role)
+  if (hub::call(c, b, 0x82441B00, nullptr, 0, &me)) g_member.store((uint32_t)me & 0xFF);   // (82440B70's own test: & 0xFF)
+  double x = gc::rdf(b, p + 2260), y = gc::rdf(b, p + 2264);
+  if (!std::isfinite(x) || !std::isfinite(y)) return;
+  bool go = widemap::want_send(g_tx, x, y, g_prev_x, g_prev_y);
+  g_prev_x = x, g_prev_y = y;
+  g_tx.frames++;
+  if (!go) return;
+  uint32_t r7 = 0, r8 = 0;
+  widemap::pack_y(y, &r7, &r8);
+  uint64_t args[8] = {p, 0, 11, 1, r7, r8, 0, widemap::kHintTag};
+  double f1 = x;
+  if (hub::call(c, b, gc::kFnSpawnEvent, args, 8, nullptr, &f1)) {
+    g_tx = {true, x, y, widemap::period_of(x), widemap::period_of(y), 0};
+    log_once(g_log_hint, p, "hint sent, x", x, y);   // (the line's "->" value is y here)
+  }
+}
+// 82440B70(out, member, time) (the enemy AI's position history, u16 samples) after the game: the answer to the period
+// nearest that member's player now (this machine's live player, or the remote copy the parser named)
+static void history(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t out = (uint32_t)reg(c, 3), member = (uint32_t)reg(c, 4) & 0xFFFF;
+  next(c, b);
+  int kx = 0, ky = 0;
+  if (out < 0x10000 || !member || !axes(b, &kx, &ky)) return;
+  if (gc::rd(b, out) == gc::rd(b, kHistDefault) && gc::rd(b, out + 4) == gc::rd(b, kHistDefault + 4)) return;
+  uint32_t p = g_member.load() == member ? g_local.load() : widemap::player_of_member(member);
+  if (p < 0x10000) return;
+  double wx = gc::rdf(b, out), wy = gc::rdf(b, out + 4), fx, fy;
+  fix_pair(b, out, gc::rdf(b, p + 2260), gc::rdf(b, p + 2264), kx, ky, &fx, &fy);
+  if (fx != wx || fy != wy) log_once(g_log_hist, p, fx != wx ? "AI history x" : "AI history y", fx != wx ? wx : wy, fx != wx ? fx : fy);
+}
+// The host's boss and enemy commands (widemap::Site; the receivers of ONLINE_SYNC_AND_DESYNC.md §1.7's table, each
+// unpacking the host's point on a guest): each hook snapshots the fields, runs the game, then unwraps what it wrote
+using widemap::Site;
+static const Site kSites[] = {
+    // type 10, the exe bosses (the first one registered gets every type-10 message: 82613B68)
+    {0x82260908, 3, widemap::kOwn, 0, {88}, 0, 0},                        // asyu: decoder, snaps its own +88/+92
+    {0x82270958, 3, widemap::kOwn, 0, {62816, 62764}, 0, 0},              // brau: decoder (own position, AI point)
+    {0x8229C698, 6, widemap::kOwn, 0, {65892}, 0, 0},                     // fafni (Gergoth): handler
+    {0x822AAA68, 3, widemap::kOwn, 0, {62484}, 0, 0},                     // last (Menace): decoder (AI point)
+    {0x822B8958, 6, widemap::kOwn, 0, {64624, 64636, 64800, 64924}, 0, 0},  // puppet: handler (by action)
+    {0x822C5AC8, 6, widemap::kBlock, 64596, {24}, 0, 0},                  // death: handler -> [obj+64596]+24/+28
+    // types 11-13, Dracula's forms
+    {0x82279878, 6, widemap::kOwn, 0, {0xF434, 0xF43C, 0xF444, 0xF44C, 0xF454, 0xF45C}, 0, 0},  // 11: pillar targets
+    {0x822804A0, 6, widemap::kOwn, 0, {0xF460, 88}, 0xF460, 0xF458},      // 12: kind 1 point (+ ease vector), kind 3 +88
+    {0x8228CAC0, 6, widemap::kOwn, 0, {0xF784}, 0xF784, 0xF77C},          // 13: kind 1 (x only; y is its own)
+    // type 15, enemy AI commands: the decoders the think calls for the mailbox the vt+0x80 receiver filled
+    {0x82359910, 3, widemap::kOwn, 0, {0xF4F8, 0xF500}, 0, 0},            // succ: acts 1 and 2
+    {0x8230EBE0, 3, widemap::kOwn, 0, {0xF434}, 0, 0},                    // final
+    {0x823162D0, 3, widemap::kOwn, 0, {0xF454, 0xF43C}, 0, 0},            // frank: own point / target (nibble 7)
+    {0x82302000, 3, widemap::kOwn, 0, {0xF4E8}, 0, 0},                    // dula00
+    // type 16, a spawner's respawn point (vt+0x4C of the two spawner classes, from 8224B730)
+    {0x82249C80, 3, widemap::kSpawner, 0, {12}, 0, 0},
+    {0x822C7760, 3, widemap::kSpawner, 0, {12}, 0, 0},
+};
+constexpr int kNSites = (int)(sizeof(kSites) / sizeof(kSites[0]));
+static LogSet g_log_cmd[kNSites];
+// The fields' base (0: none) and the reference, at entry
+// (block_ok probes at most 4096 bytes: each field is probed on its own)
+static uint32_t site_base(uint8_t* b, const Site& s, uint32_t obj, void* c, double* rx, double* ry) {
+  uint32_t base = 0;
+  if (s.mode == widemap::kSpawner) {   // (the spawn box: +196 left, +200 top, +204 right, +208 bottom; the slots +240)
+    uint32_t a5 = (uint32_t)reg(c, 5);
+    if (!hubcore::block_ok(b, obj + 196, 48) || a5 < 0x10000 || !hubcore::block_ok(b, a5, 8)) return 0;
+    uint32_t arr = gc::rd(b, obj + 240), idx = hubcore::rd8(b, a5 + 4);
+    if (arr < 0x10000 || !hubcore::block_ok(b, arr + 4 * idx, 4)) return 0;
+    base = gc::rd(b, arr + 4 * idx);
+    *rx = (gc::rdf(b, obj + 196) + gc::rdf(b, obj + 204)) * 0.5, *ry = (gc::rdf(b, obj + 200) + gc::rdf(b, obj + 208)) * 0.5;
+  } else {
+    if (!hubcore::block_ok(b, obj + 88, 8)) return 0;
+    *rx = gc::rdf(b, obj + 88), *ry = gc::rdf(b, obj + 92);
+    if (s.mode == widemap::kOwn) base = obj;
+    else if (hubcore::block_ok(b, obj + s.ind, 4)) base = gc::rd(b, obj + s.ind);
+  }
+  if (base < 0x10000) return 0;
+  for (int k = 0; k < widemap::kSitePairs && s.pairs[k]; k++)
+    if (!hubcore::block_ok(b, base + s.pairs[k], 8)) return 0;
+  if (s.diff_to && !hubcore::block_ok(b, base + s.diff_to, 8)) return 0;
+  return base;
+}
+static void site_hook(int i, const hub::Next& next, void* c, uint8_t* b) {
+  const Site& s = kSites[i];
+  uint32_t obj = (uint32_t)reg(c, s.self);
+  int kx = 0, ky = 0;
+  double rx = 0, ry = 0;
+  uint32_t base = obj >= 0x10000 && axes(b, &kx, &ky) ? site_base(b, s, obj, c, &rx, &ry) : 0;
+  if (!base || !std::isfinite(rx) || !std::isfinite(ry)) return next(c, b);
+  uint32_t before[widemap::kSitePairs][2] = {};
+  int n = 0;
+  while (n < widemap::kSitePairs && s.pairs[n]) {
+    before[n][0] = gc::rd(b, base + s.pairs[n]), before[n][1] = gc::rd(b, base + s.pairs[n] + 4);
+    n++;
+  }
+  next(c, b);
+  for (int k = 0; k < n; k++) {
+    uint32_t a = base + s.pairs[k];
+    for (int ax = 0; ax < 2; ax++) {
+      double v;
+      uint32_t after = gc::rd(b, a + 4 * ax);
+      if (widemap::fix_written(before[k][ax], after, gc::rdf(b, a + 4 * ax), ax ? ry : rx, ax ? ky : kx, &v)) {
+        log_once(g_log_cmd[i], obj, ax ? "command y" : "command x", gc::rdf(b, a + 4 * ax), v);
+        gc::wrf(b, a + 4 * ax, (float)v);
+        // (the "point - own position" the game stored from the wrong one: only the axis fixed here; DRA3 writes x only)
+        if (s.diff_of == s.pairs[k] && s.diff_to)
+          gc::wrf(b, base + s.diff_to + 4 * ax, (float)(v - gc::rdf(b, obj + (ax ? 92 : 88))));
+      }
+    }
+  }
+}
+template <int I>
+static void site(const hub::Next& next, void* c, uint8_t* b) {
+  static_assert(I < kNSites);
+  site_hook(I, next, c, b);
+}
+// The official DLC bosses' own unpacks (enemyclone.WIDE_POINTS, the clone engine's HODAI_WIDE_SPOT / HODAI_WIDE_MOVE in
+// hodai_engine.cpp): their functions are in each module's own host library, hooked when the module loads (hub late
+// hooks, kModSpecs below). r3 is the module object; the reference is its own +164/+168 before the call.
+//   spot: r4 holds the point (x the high word, y the low one, float bits): unwrapped before the call;
+//   move: the call writes the point to +at (x) / +at+4 (y): each axis it changed is unwrapped after it.
+enum ModKind : uint8_t { kModSpot, kModMove };
+struct ModSite {
+  uint32_t guest;
+  ModKind kind;
+  uint32_t at;
+};
+static const ModSite kModSites[] = {
+    {0x88393018, kModSpot, 0},      // fcdeath sickle shot request: r4 = spot; every machine (host and offline too)
+    {0x883923E8, kModMove, 17768},  // fcdeath decide state: a guest's received hop
+    {0x89192C68, kModMove, 17896},  // fudokugan wait state: a received move, and the host's own through 89193070
+    {0x88A922B0, kModMove, 17728},  // fcbigbat decide (a guest's hop)
+    {0x88B12088, kModMove, 17712},  // fcmedusa
+    {0x88B922F0, kModMove, 17708},  // fcmummy
+    {0x888933D0, kModMove, 17744},  // fcnomi
+    {0x88A12350, kModMove, 17704},  // fcfranc
+    {0x8BF11800, kModMove, 164},    // ryukotsu record consumer: his own +164/+168
+};
+constexpr int kNModSites = (int)(sizeof(kModSites) / sizeof(kModSites[0]));
+static LogSet g_log_mod[kNModSites];
+static void mod_site_hook(int i, const hub::Next& next, void* c, uint8_t* b) {
+  const ModSite& s = kModSites[i];
+  uint32_t obj = (uint32_t)reg(c, 3);
+  int kx = 0, ky = 0;
+  if (obj < 0x10000 || !hubcore::block_ok(b, obj + 164, 8) || !axes(b, &kx, &ky)) return next(c, b);
+  const double rx = gc::rdf(b, obj + 164), ry = gc::rdf(b, obj + 168);
+  if (!std::isfinite(rx) || !std::isfinite(ry)) return next(c, b);
+  if (s.kind == kModSpot) {
+    uint64_t xy = reg(c, 4), nxy = widemap::pair(xy, rx, ry, kx, ky);
+    if (nxy != xy) {
+      bool xs = (nxy >> 32) != (xy >> 32);
+      uint32_t wb = xs ? uint32_t(xy >> 32) : uint32_t(xy), nb = xs ? uint32_t(nxy >> 32) : uint32_t(nxy);
+      float wf, nf;
+      memcpy(&wf, &wb, 4);
+      memcpy(&nf, &nb, 4);
+      log_once(g_log_mod[i], obj, xs ? "DLC spot x" : "DLC spot y", wf, nf);
+      reg(c, 4) = nxy;
+    }
+    return next(c, b);
+  }
+  const uint32_t a = obj + s.at;
+  if (!hubcore::block_ok(b, a, 8)) return next(c, b);
+  const uint32_t before[2] = {gc::rd(b, a), gc::rd(b, a + 4)};
+  next(c, b);
+  for (int ax = 0; ax < 2; ax++) {
+    double v;
+    uint32_t after = gc::rd(b, a + 4 * ax);
+    if (widemap::fix_written(before[ax], after, gc::rdf(b, a + 4 * ax), ax ? ry : rx, ax ? ky : kx, &v)) {
+      log_once(g_log_mod[i], obj, ax ? "DLC move y" : "DLC move x", gc::rdf(b, a + 4 * ax), v);
+      gc::wrf(b, a + 4 * ax, (float)v);
+    }
+  }
+}
+template <int I>
+static void mod_site(const hub::Next& next, void* c, uint8_t* b) {
+  static_assert(I < kNModSites);
+  mod_site_hook(I, next, c, b);
+}
+// 826565F0 / 826565A8 (XexLoadImage's wrappers: r3 the guest path -> r3 the handle, 0 failed; every module load, the
+// DLC stand-in's 82250B78 among them): the late hooks of the loaded file's functions, installed right after the load
+// that registered them (one registered before this call is never patched: a thread may be running it)
+static void module_load(const hub::Next& next, void* c, uint8_t* b) {
+  const uint32_t p = (uint32_t)reg(c, 3);
+  char path[261];
+  int len = 0;
+  if (p >= 0x10000)
+    for (; len < 260; len++) {
+      if ((len == 0 || ((p + len) & 0xFFF) == 0) && !readable(b + p + len, 1)) break;
+      char ch = (char)b[p + len];
+      if (!ch) break;
+      path[len] = ch;
+    }
+  path[len] = 0;
+  const char* f = path;
+  for (const char* q = path; *q; q++)
+    if (*q == '\\' || *q == '/' || *q == ':') f = q + 1;
+  char file[64];
+  size_t fl = strlen(f);
+  int ks[8], n = 0;
+  bool was[8] = {};
+  if (fl && fl < sizeof file) {
+    for (size_t i = 0; i <= fl; i++) file[i] = (char)tolower((unsigned char)f[i]);
+    n = hub::late_for(file, ks, 8);
+    for (int j = 0; j < n; j++) was[j] = hub::late_registered(ks[j]);
+  }
+  next(c, b);
+  if (!n || !(uint32_t)reg(c, 3)) return;
+  for (int j = 0; j < n; j++)
+    if (!was[j]) hub::late_install(ks[j], b);
+}
+}  // namespace wmap
+
 static const hub::Spec kSpecs[] = {
 #ifdef HOD_FEATURE_BEHAVIOUR
     {"behaviour", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 5, &behaviour_player_update, "player update"},
@@ -6170,6 +6503,33 @@ static const hub::Spec kSpecs[] = {
 #endif
     {"hubtest", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 50, &hubtest_player_update, "player update"},
     {"hubtestcell", 0x823C31D8, 0x5C0, 0xFA9F7C194CD06211ull, 50, &hubtestcell_cell_read, "cell read"},
+    // wide and tall stages online (wmap above, widemap.h): named by the Mod Loader when Enhanced Level Editor Features is
+    // on (modloader._kinds_tables); each hook does nothing unless the stage is longer than 6553.6 px on an axis
+    {"wide-maps", 0x82440108, 0x3AD0, 0x3930ADD4A0FF42CEull, 50, &wmap::parse, "player record parser (wide maps)"},
+    {"wide-maps", 0x824626F0, 0x7770, 0xA277C86B6224AD03ull, 50, &wmap::replay, "remote record replay (wide maps)"},
+    {"wide-maps", 0x8244CA98, 0x1D10, 0x664AC13DAE06C0F1ull, 4, &wmap::hint, "spawn event (wide maps hint)"},
+    {"wide-maps", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 90, &wmap::send, "player update (wide maps hint)"},
+    {"wide-maps", 0x82440B70, 0x1270, 0x75B2F7ED2AC3D855ull, 50, &wmap::history, "AI position history (wide maps)"},
+    // (the host's boss and enemy commands: wmap::kSites, in the same order)
+    {"wide-maps", 0x82260908, 0x1120, 0x67B85A011BAF0B24ull, 50, &wmap::site<0>, "asyu point decoder (wide maps)"},
+    {"wide-maps", 0x82270958, 0xBB0, 0x1F9A6081009D6794ull, 50, &wmap::site<1>, "brau point decoder (wide maps)"},
+    {"wide-maps", 0x8229C698, 0x1910, 0x072491F7D3AFD8C8ull, 50, &wmap::site<2>, "fafni type-10 handler (wide maps)"},
+    {"wide-maps", 0x822AAA68, 0xA50, 0x041E7B3217F668CBull, 50, &wmap::site<3>, "last point decoder (wide maps)"},
+    {"wide-maps", 0x822B8958, 0x1870, 0xC103E23513313F31ull, 50, &wmap::site<4>, "puppet type-10 handler (wide maps)"},
+    {"wide-maps", 0x822C5AC8, 0x1590, 0x721AB0B4F1C17A8Aull, 50, &wmap::site<5>, "death type-10 handler (wide maps)"},
+    {"wide-maps", 0x82279878, 0x1070, 0xDC4F204BFEFACC4Full, 50, &wmap::site<6>, "x1dr00 type-11 handler (wide maps)"},
+    {"wide-maps", 0x822804A0, 0xD90, 0xDD6D947907D0D768ull, 50, &wmap::site<7>, "x1dr01 type-12 handler (wide maps)"},
+    {"wide-maps", 0x8228CAC0, 0x1810, 0xE590DF10AA59794Bull, 50, &wmap::site<8>, "DRA3 type-13 handler (wide maps)"},
+    {"wide-maps", 0x82359910, 0xF30, 0x673F50A39EB9592Dull, 50, &wmap::site<9>, "succ command decoder (wide maps)"},
+    {"wide-maps", 0x8230EBE0, 0xA50, 0xC86FBE78EB4D98DAull, 50, &wmap::site<10>, "final command decoder (wide maps)"},
+    {"wide-maps", 0x823162D0, 0xEF0, 0x07DCE630A05EABAEull, 50, &wmap::site<11>, "frank command decoder (wide maps)"},
+    {"wide-maps", 0x82302000, 0x7D0, 0xE597D5A42472D7F1ull, 50, &wmap::site<12>, "dula00 command decoder (wide maps)"},
+    {"wide-maps", 0x82249C80, 0xE10, 0xD000A0D62B0E8AB7ull, 50, &wmap::site<13>, "spawner type-16 receiver (wide maps)"},
+    {"wide-maps", 0x822C7760, 0x1080, 0x08461E543A6D2EE4ull, 50, &wmap::site<14>, "spawner 2 type-16 receiver (wide maps)"},
+    // (the official DLC bosses' unpacks: their module functions, kModSpecs below, are hooked when their module loads,
+    // from these two; part "dlc-modules": a refusal here turns off only those)
+    {"wide-maps", 0x826565F0, 0x130, 0xAC4D7500B6DD9028ull, 50, &wmap::module_load, "module load (wide maps: DLC rows)", nullptr, "dlc-modules"},
+    {"wide-maps", 0x826565A8, 0x130, 0x0D52C89524A4A8A8ull, 50, &wmap::module_load, "module load 2 (wide maps: DLC rows)", nullptr, "dlc-modules"},
     // the collision guard on its own (hubcore.h): booted by the proxy without HOD_FEATURES whenever it registered a game
     // mod's module (Nathan's player module, the CotM shot modules), as Dana's core keeps it on for every mod: a game
     // started without the Mod Loader's Start (Steam, a shortcut) still has those modules' colliders (release review)
@@ -6254,6 +6614,24 @@ static const hub::Spec kSpecs[] = {
     {"oneway-walls", 0x82455AD0, 0x2A70, 0xE55C2DB405AD438Aull, 50, &oneway_walk_check, "walk check (one-way walls)"},
     // Menace copies' player rects on an online host (menace_rects above; implied with base clones)
     {"menace-rects", 0x822ABC00, 0x7C0, 0x4FB8026099D185BAull, 50, &menace_rects, "rect test (Menace copies online)"},
+};
+
+// Game module functions (hub::ModSpec: hooked when their module loads, by a feature's module-load handler). gwords /
+// gsig: the guest check over the function's words to the next function start (tools/hodproxy/gen_modsites.py prints
+// these rows from the user's DLC images). 0x8BF00000 is shared by dll_ryukotsu, dll_region, dll_psbeel and
+// dll_fcdracula (one per stage; 8BF11800 is a function only in Ryukotsu's): the file name and the guest check tell them
+// apart.
+static const hub::ModSpec kModSpecs[] = {
+    // wide-maps (wmap::kModSites, in the same order)
+    {"wide-maps", "dll_fcdeath.dll", 0x88393018, 48, 0x0D03153AA638E744ull, 50, &wmap::mod_site<0>, "Grim Reaper sickle spot (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fcdeath.dll", 0x883923E8, 356, 0xA52EE7B20F1DC735ull, 50, &wmap::mod_site<1>, "Grim Reaper hop (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fudokugan.dll", 0x89192C68, 258, 0xC271490C68FBD4FDull, 50, &wmap::mod_site<2>, "Decapiclops move (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fcbigbat.dll", 0x88A922B0, 316, 0x22B7FCFA851AC846ull, 50, &wmap::mod_site<3>, "Phantom Bat hop (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fcmedusa.dll", 0x88B12088, 372, 0x2D275E3649FA55F8ull, 50, &wmap::mod_site<4>, "Queen Medusa hop (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fcmummy.dll", 0x88B922F0, 314, 0x11DAC86B69A1C425ull, 50, &wmap::mod_site<5>, "Mummy Man hop (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fcnomi.dll", 0x888933D0, 246, 0x8E1028DA84E6603Dull, 50, &wmap::mod_site<6>, "Hunchback hop (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_fcfranc.dll", 0x88A12350, 350, 0x71D1583EEFBD2300ull, 50, &wmap::mod_site<7>, "The Creature hop (wide maps)", "dlc-modules"},
+    {"wide-maps", "dll_ryukotsu.dll", 0x8BF11800, 124, 0xA232F1E7AA9FFF0Dull, 50, &wmap::mod_site<8>, "Ryukotsuki record (wide maps)", "dlc-modules"},
 };
 
 static const hub::ThunkSpec kThunks[] = {

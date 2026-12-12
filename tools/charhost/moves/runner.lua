@@ -46,11 +46,11 @@ local function helpers(entry)
     return type(f) == "number" and f or p.y
   end
   -- one attack box ahead of the player for this frame. o: ahead (px), up (px above the box's middle, or above the
-  -- feet with feet = true), hw, hh, power (nil: no hit), repeat
+  -- feet with feet = true), hw, hh, power (nil: no hit), repeat, key (0-127: strikes with one key share a target's repeat window)
   function M.hit(p, dir, o)
     if not o.power then return end
     local y0 = o.feet and M.feet_y(p) or p.y
-    hod.strike{owner = p, x = p.x + dir * o.ahead, y = y0 - o.up, hw = o.hw, hh = o.hh, power = o.power, key = 0,
+    hod.strike{owner = p, x = p.x + dir * o.ahead, y = y0 - o.up, hw = o.hw, hh = o.hh, power = o.power, key = o.key or 0,
                ["repeat"] = o["repeat"] or 0.5, life = 2 / 60}
   end
   function M.landed(p, vy)   -- on the floor: the game's own flag, or the floor's push-out just under the feet
@@ -112,7 +112,7 @@ for i, entry in ipairs(CFG.moves) do
   assert(entry.trigger == nil or mv.trigger, "moves: unknown trigger '" .. tostring(entry.trigger) .. "'")
   for _, st in ipairs(mv.states or {}) do
     hod.state{id = st.id, motion = st.motion, air = st.air or nil, enter = st.enter, update = st.update,
-              exit = st.exit, display = st.display}
+              exit = st.exit, display = st.display, mirror = st.mirror}
   end
   MOVES[i] = mv
 end
@@ -130,10 +130,16 @@ hod.on("input", function(p, held, pressed, released)
   -- (the last two reads: a combo's button may come a read before its direction, the game's D-pad is a frame behind)
   local back = v.back
   v.back = {{s = s, pressed = pressed, t = now}, back and back[1] or nil}
-  for _, mv in ipairs(MOVES) do   -- (a move's own input hook first: it may change the words, e.g. a re-press)
+  -- (a move's own input hook first: it may change the words, e.g. a re-press. A hook's answer ends the read, unless
+  -- it says go_on: then its words are the read's from there on and the next hooks and the triggers still run)
+  local narrowed = false
+  for _, mv in ipairs(MOVES) do
     if mv.input then
       local r = mv.input(p, s, held, pressed, v)
-      if r then return r end
+      if r then
+        if not r.go_on then return r end
+        held, pressed, narrowed = r.buttons or held, r.pressed or pressed, true
+      end
     end
   end
   for _, mv in ipairs(MOVES) do
@@ -155,10 +161,11 @@ hod.on("input", function(p, held, pressed, released)
         if t.consume ~= 0 then
           return {buttons = held & ~t.consume, pressed = pressed & ~t.consume}
         end
-        return
+        break
       end
     end
   end
+  if narrowed then return {buttons = held, pressed = pressed} end
 end, BY)
 
 hod.on("after_update", function(p, dt)

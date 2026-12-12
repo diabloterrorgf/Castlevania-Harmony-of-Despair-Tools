@@ -38,11 +38,12 @@ if not os.path.isfile(PY):
 SERVER_LOG = os.path.join(ROOT, "work", "suite_server.log")   # the editor server's output during the last run
 PAGES = {"musictab": "/music", "hodmods": "/hodmods?mod=collision-shapes"}
 # suites that don't open suite_ch1 but still read the player's game files
-NEEDS_GAME = {"enemylib", "customenemies", "catacombs", "clonekit", "previewgame"}
+NEEDS_GAME = {"enemylib", "customenemies", "catacombs", "clonekit", "previewgame", "quickvariants"}
 SKIP_ALWAYS = {"testlevel": "helper: makes projects/suite_ch1.json; every level suite runs it first",
                "charviewer": "a Mod Loader page: py:test_charviewer_page runs it",
                "artbrowser": "a Mod Loader page: py:test_artbrowser_page runs it",
-               "charbuild": "a Mod Loader page: py:test_charbuild_page runs it"}
+               "charbuild": "a Mod Loader page: py:test_charbuild_page runs it",
+               "charmoves": "a Mod Loader page: py:test_charbuild_page runs it"}
 
 
 # Runs first in every page the runner opens: notes script errors, unhandled rejections, console errors and warnings,

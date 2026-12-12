@@ -59,6 +59,9 @@ static int (*g_ep_path_anim)(uint8_t* b, uint32_t obj, int k) = nullptr;   // (p
 #ifdef HOD_FEATURE_BEHAVIOUR
 #include "behaviour/bh_engine.h"    // (the behaviour engine: Lua + WebAssembly mods; runs only with HOD_BEHAVIOUR set)
 #endif
+#ifdef HOD_FEATURE_BEHAVIOUR
+#include "ovl_d3d12.h"   // (the proxy's own overlay layer: the script debug panel drawn at present time)
+#endif
 
 // ---------------------------------------------------------------------------------------------------- forwarding
 #define DXGI_EXPORTS(X)                                                                                      \
@@ -5943,6 +5946,8 @@ static const char* hub_implied_base();
 static const char* hub_implied() {
   static std::string s;
   const char* base = hub_implied_base();
+  // ("wide-maps", features.h wmap: not implied since 2026-12-12; Enhanced Level Editor Features names it, the Mod
+  // Loader's _kinds_tables, as for its other parts)
   std::string add;
   if (cs_oneway_walls()) add += ",oneway-walls";
   if (GetFileAttributesW((std::wstring(g_dir) + L"hodmods\\baseclones.txt").c_str()) != INVALID_FILE_ATTRIBUTES)
@@ -6040,7 +6045,8 @@ static void install_hooks() {
             hub::Services{&hub_call, &hub_alloc, &hub_call_ex}, features::kThunks,
             (int)(sizeof features::kThunks / sizeof features::kThunks[0]),
             (hub::AllocThunkFn)GetProcAddress(g_runtime, kAllocThunkName),   // (HOD_FEATURES set: after collision)
-            hub_implied());   // (the collision guard: a game mod's module registered; behaviour: its mods loaded)
+            hub_implied(),   // (the collision guard: a game mod's module registered; behaviour: its mods loaded)
+            features::kModSpecs, (int)(sizeof features::kModSpecs / sizeof features::kModSpecs[0]));
 #endif
   // H5 first (the menu steps must be able to end; the base clones need it), with the game's map insert
   o_stage_enter = g_get(g_disp, kStageEnter);
@@ -6179,6 +6185,45 @@ static void patch_exe() {
 #endif
 }
 
+#ifdef HOD_FEATURE_BEHAVIOUR
+// The script debug panel's text for the overlay layer (ovl_d3d12.h, at present time)
+static bool overlay_source(ovl::Text* out) {
+  static_assert(sizeof(ovl::Text) == sizeof(bh::PanelText) && ovl::kLines == bh::kPanelLines &&
+                    ovl::kCols == bh::kPanelCols, "the panel's text and the overlay's are the same layout");
+  return bh::panel_snapshot((bh::PanelText*)out);
+}
+// The overlay layer's camera at present time (when the owner draw gave none lately: ovl_list.h present_cam)
+static bool overlay_cam(ovl::Cam* out) {
+  return features::behaviour_overlay_cam(bh::g_game_base.load(std::memory_order_relaxed), out);
+}
+#endif
+// The overlay layer's factory wrap (DllMain: three pointer swaps): only with the behaviour engine asked for
+// (HOD_BEHAVIOUR set; the debug panel is its only user) and not turned off by HOD_OVERLAY=0
+static void overlay_attach() {
+#ifdef HOD_FEATURE_BEHAVIOUR
+  wchar_t v[8];
+  if (!GetEnvironmentVariableW(L"HOD_BEHAVIOUR", v, 8)) return;   // (unset or empty: no behaviour mods this start)
+  DWORD n = GetEnvironmentVariableW(L"HOD_OVERLAY", v, 8);
+  if (n == 1 && v[0] == L'0') {
+    logf("overlay: off (HOD_OVERLAY=0)");
+    return;
+  }
+  ovl::set_source(&overlay_source);
+  ovl::g_cam_source.store(&overlay_cam);
+  ovl::wrap(&hod_real_CreateDXGIFactory, &hod_real_CreateDXGIFactory1, &hod_real_CreateDXGIFactory2, &logf);
+  logf("overlay: on (the script debug panel and hod.overlay's draws are drawn into the back buffer at present time)");
+  {   // (HOD_OVERLAY_STYLE: the Mod Loader's Settings, Overlay text; ovl_font.h. Parsing only: fonts are made later)
+    static char sv[512];
+    DWORD k = GetEnvironmentVariableA("HOD_OVERLAY_STYLE", sv, sizeof sv);
+    int bad = 0;
+    ovl::set_styles(k && k < sizeof sv ? sv : "", &bad);
+    const ovl::Style* st = ovl::styles();
+    logf("overlay: text styles panel %s %d%%, collision %s %d%%, ai %s %d%%%s", st[0].face, st[0].pct, st[1].face,
+         st[1].pct, st[2].face, st[2].pct, bad ? " (HOD_OVERLAY_STYLE: some parts not understood, left at their defaults)" : "");
+  }
+#endif
+}
+
 // The attach work lives in its own function, so DllMain itself has a tiny stack frame: DllMain may also be called
 // on threads the game starts with small stacks.
 static __declspec(noinline) BOOL proxy_attach(HINSTANCE h);
@@ -6222,6 +6267,7 @@ static __declspec(noinline) BOOL proxy_attach(HINSTANCE h) {
     logf("dxgi: the real dxgi.dll could not be loaded");
     return FALSE;
   }
+  if (game) overlay_attach();
   if (game) {
     arm_fastplay();
     patch_exe();

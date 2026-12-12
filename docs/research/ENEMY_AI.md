@@ -2371,3 +2371,23 @@ k · 0.4 · t², section 1 "The game's movement rules"). The game's own collisio
   call into the game, sub_82232BA0 never called: the lookup once, jumps at 2.0 and 0.5, walls-off
   fall, no AI, fail closed, the context put back; G1: the lookup retried every 30 thinks, a full table and a lost entry
   keep 1 × k), Python (`t_r57.py`, `t_g1.py`) and the browser suite `tests/gravity.js`. In the game: owed (`owed-game-tests.md`).
+
+### 4.10 Quick variants: why no size (2026-12-12, T-em-quick-variants) [from the facts above; not game-tested]
+
+The Enemy Maker's **Make variant…** (`enemylib.make_variant`) gives an existing enemy its own name, colours (hue,
+saturation, light, a tint, palette-row swaps: `customenemies.recolor_col`) and stats in one step. It offers **no size**,
+because the engine has no lever that scales an enemy as a whole:
+
+- The only size the game has is a sprite part's draw scale (part +56 / +60, set through s192 vt+768; the AI's
+  `scale SIZE`, section 1.7 and AI_SCRIPT_REFERENCE.md). It scales the **picture** only.
+- The boxes come from the opd, not from the picture: the exe's attack / hurt boxes are the current frame's opd hitbox,
+  read through part vt+60 / +56 / +228 / +132 / +136 (`sub_82256B88`, FROM_SCRATCH_ENEMY_DESIGN.md "What the game does
+  with an opd"); whether that read applies the part's scale was never traced. The body box for walls and floors is the
+  rectangle +668..+680 that each base's own code fills (hitbox 0 or constants), so it stays the base's either way.
+- A plain variant (no module) runs its base's shared code and a mod enemy is the mod's: neither has an engine of ours
+  that could set the scale at spawn.
+
+So a "bigger" variant would draw bigger but be hit, hurt and collide at its base's size. Doing it right needs (1) a
+trace of whether `sub_82256B88`'s box read honours the part scale, (2) for each kind, a scale set at spawn by our
+engines (clones: hodai_engine; base-game copies: the HoD proxy) and the body rectangle scaled with it, or the copy's own
+opd rewritten with scaled pivots, boxes and pages. That is the follow-up `T-em-variant-scale`.

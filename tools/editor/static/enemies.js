@@ -514,7 +514,7 @@ $('a-swatches').addEventListener('contextmenu', (ev) => {
 for (const [id, k, def] of [['a-hue', 'hue', 0], ['a-sat', 'sat', 100], ['a-light', 'light', 100]]) {
   $(id).oninput = () => { setArt((a) => { a[k] = +$(id).value; if (a[k] === def) delete a[k]; }); $(id + '-v').textContent = $(id).value + (k === 'hue' ? '°' : '%'); spriteSoon(); };
 }
-$('a-reset').onclick = () => { setArt((a) => { delete a.hue; delete a.sat; delete a.light; delete a.colors; }); renderArt(); };
+$('a-reset').onclick = () => { setArt((a) => { for (const k of ['hue', 'sat', 'light', 'tint', 'tint_amount', 'swap', 'colors']) delete a[k]; }); renderArt(); };
 function renderPages() {
   const info = S.art[S.cur.base], pages = art().pages || {};
   $('a-pages').innerHTML = info.pages.map((p) => `<div class="em-page${pages[p.file] ? ' set' : ''}"><img src="${pages[p.file] ? '/assets/' + encodeURIComponent(pages[p.file]) : p.image}" alt="">` +
@@ -575,19 +575,22 @@ function drawLoop(t) {
 requestAnimationFrame(drawLoop);
 
 // ---------------------------------------------------------------- actions
+// Why a clone (a module of its own) can't be built here now, or '' when it can (New enemy and Make variant ask).
+function cloneBlocked() {
+  if (!Object.values(S.lib.profiles).every((p) => p.available)) return '';
+  const k = S.lib.kit || {};
+  return k.applies && k.ready && k.repair ? 'Modules cannot be built here now: clone building needs a repair (Clone building…, then Repair), or make a variant'
+    : k.applies && k.ready && !k.ok ? `Modules cannot be built here: ${k.why}. Make a variant instead`
+    : k.applies ? 'Modules cannot be built here yet: Set up clone building… first, or make a variant'
+    : k.advice ? `Modules cannot be built here: ${k.advice}. Make a variant instead`
+    : 'Modules cannot be built here: make a variant, or build a recomp from source first';
+}
 $('em-new').onclick = async () => {
   if (S.dirty && !confirm(`${S.cur.name} has unsaved changes. Leave them?`)) return;
   try {
     const own = $('em-kind').value === 'own';
     const base = own ? 'own' : $('em-base').value, kind = own ? 'own' : isBg(base) ? 'basegame' : $('em-kind').value;
-    if (kind === 'clone' && Object.values(S.lib.profiles).every((p) => p.available)) {
-      const k = S.lib.kit || {};
-      status(k.applies && k.ready && k.repair ? 'Modules cannot be built here now: clone building needs a repair (Clone building…, then Repair), or make a variant'
-        : k.applies && k.ready && !k.ok ? `Modules cannot be built here: ${k.why}. Make a variant instead`
-        : k.applies ? 'Modules cannot be built here yet: Set up clone building… first, or make a variant'
-        : k.advice ? `Modules cannot be built here: ${k.advice}. Make a variant instead`
-        : 'Modules cannot be built here: make a variant, or build a recomp from source first', true); return;
-    }
+    if (kind === 'clone' && cloneBlocked()) { status(cloneBlocked(), true); return; }
     const r = await post('/api/enemylib/new', { base, kind });
     r.enemy.name = own ? 'My enemy' : ('My ' + baseName(base).replace(/^R\. /, '')).slice(0, 40);
     const saved = await post('/api/enemylib/save', { enemy: r.enemy });

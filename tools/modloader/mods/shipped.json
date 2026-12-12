@@ -20,7 +20,7 @@
   },
   "hitbox-overlay": {
    "uuid": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84",
-   "version": 3,
+   "version": 6,
    "privileged": []
   },
   "pad-message-box": {
@@ -29,6 +29,11 @@
    "privileged": [
     "needs:pad-message-box"
    ]
+  },
+  "practice-mode": {
+   "uuid": "d6dd4503-227e-4376-b2ac-961da7e6fc0f",
+   "version": 1,
+   "privileged": []
   },
   "sound-heap": {
    "uuid": "75731f05-3129-53d0-b26a-d0a4a71f6d92",

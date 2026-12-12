@@ -10,6 +10,9 @@ Facts:
 - equipped: 15 u32 item ids per character at +0x28 + (id - 1) * 60 [docs + data, CLAUDE.local.md game-checked]
 - inventory: u8 at +0x3E8 + item id, high nibble = copies, low nibble = flags (0x13 = 1 copy, owned); ids < 8331
   [docs SAVE_NUMBER_KEYED_FIELDS (code 82224DD0)]
+- mastery: 50 u32 per character at +0x2638 + (id - 1) * 200 + 4 * index (the skill's index within its item kind:
+  sub-weapon, glyph, spirit or beast), capped at 99,999; only the award 8245D008 raises it [docs SAVE_NUMBER_KEYED_FIELDS
+  + code; the proxy's hod.mastery reads the same words]
 - selected character: u8 save +0x32C8 [docs]; the lobby's character GameData+0xFC1 [proxy roster.h]
 - gold: u32 GameData+13452 (= save + 9332), cap 99,999,999 [docs SHOP_RE, code]
 - global item id = base[type] + index (the item catalogue's rows) [docs ITEM_SLOTS_SPEC §3, file-checked]
@@ -25,6 +28,8 @@ SAVE = 0x829345A0
 EQUIP = SAVE + 0x28
 INVENTORY = SAVE + 0x3E8
 INV_SIZE = 8331
+MASTERY = SAVE + 0x2638
+MASTERY_WORDS = 50
 SELECTED = SAVE + 0x32C8
 GOLD = hs.GAME_STATE + 13452
 CHAR_ID = hs.GAME_STATE + 0xFC1
@@ -101,7 +106,8 @@ def find_item(name):
 
 
 def snapshot(mem, chars=None):
-    """{"gold", "char", "selected", "equipped": {char id: [15 ids]}, "owned": {id: (copies, flags)}}"""
+    """{"gold", "char", "selected", "equipped": {char id: [15 ids]}, "owned": {id: (copies, flags)},
+    "mastery": {char id: [50 points]} (characters with any point, or every one asked for; {} when unreadable)}"""
     inv = mem.raw(INVENTORY, INV_SIZE)
     eq = mem.raw(EQUIP, 16 * 60)
     if inv is None or eq is None:
@@ -115,19 +121,28 @@ def snapshot(mem, chars=None):
     for i, b in enumerate(inv):
         if b:
             out["owned"][i] = (b >> 4, b & 15)
+    ma = mem.raw(MASTERY, 16 * MASTERY_WORDS * 4)
+    out["mastery"] = {}
+    for c in (chars or range(1, 17)) if ma else ():
+        if 1 <= c <= 16:
+            pts = list(struct.unpack_from(">%dI" % MASTERY_WORDS, ma, MASTERY_WORDS * 4 * (c - 1)))
+            if any(pts) or chars:
+                out["mastery"][c] = pts
     return out
 
 
 def to_json(s):
     return dict(gold=s["gold"], char=s["char"], selected=s["selected"],
                 equipped={str(k): v for k, v in s["equipped"].items()},
-                owned={str(k): list(v) for k, v in s["owned"].items()})
+                owned={str(k): list(v) for k, v in s["owned"].items()},
+                mastery={str(k): v for k, v in s.get("mastery", {}).items()})
 
 
 def from_json(d):
     return dict(gold=d["gold"], char=d["char"], selected=d["selected"],
                 equipped={int(k): v for k, v in d["equipped"].items()},
-                owned={int(k): tuple(v) for k, v in d["owned"].items()})
+                owned={int(k): tuple(v) for k, v in d["owned"].items()},
+                mastery={int(k): v for k, v in (d.get("mastery") or {}).items()})
 
 
 def show(s, char=None, items=None):
@@ -137,6 +152,10 @@ def show(s, char=None, items=None):
             continue
         lines.append("char %d equipped: %s" % (c, ", ".join("%d:%s" % (i, item_name(g)) for i, g in enumerate(ids)
                                                              if g)))
+    for c, pts in sorted(s.get("mastery", {}).items()):
+        if char and c != char:
+            continue
+        lines.append("char %d mastery: %s" % (c, ", ".join("%d:%d" % (i, v) for i, v in enumerate(pts) if v) or "none"))
     if items:
         for n in items:
             g = find_item(n)
@@ -167,6 +186,12 @@ def diff(a, b):
         if x != y:
             out.append("owned %s: %d -> %d%s" % (item_name(g), x[0], y[0],
                                                  " (flags %X -> %X)" % (x[1], y[1]) if x[1] != y[1] else ""))
+    ma, mb = a.get("mastery", {}), b.get("mastery", {})
+    for c in sorted(set(ma) | set(mb)):
+        x, y = ma.get(c, [0] * MASTERY_WORDS), mb.get(c, [0] * MASTERY_WORDS)
+        for i in range(MASTERY_WORDS):
+            if x[i] != y[i]:
+                out.append("char %d mastery %d: %d -> %d (%+d)" % (c, i, x[i], y[i], y[i] - x[i]))
     return out or ["no change"]
 
 
@@ -186,7 +211,7 @@ def cmd(args, sn):
 
 def selftest():
     m, _ = hs.synth()
-    m.blocks[SAVE] = bytes(0x3E8 + INV_SIZE + 0x100)
+    m.blocks[SAVE] = bytes(0x2638 + 16 * MASTERY_WORDS * 4)
     m.blocks[hs.GAME_STATE] = bytes(14000)
     global _names
     keep = _names
@@ -197,20 +222,27 @@ def selftest():
         m.put(CHAR_ID, ">B", 7)
         m.put(EQUIP + 60 * 6, ">I", 0x33)            # char 7 slot 0: Death Scythe
         m.put(INVENTORY + 0x912, ">B", 0x23)         # 2 potions
+        m.put(MASTERY + 200 * 9 + 4 * 5, ">I", 40)     # char 10 (Simon) sub-weapon 5: 40 points
         a = snapshot(mem)
         assert a["equipped"] == {7: [0x33] + [0] * 14} and a["owned"] == {0x912: (2, 3)}, a
+        assert a["mastery"] == {10: [0] * 5 + [40] + [0] * 44}, a["mastery"]
         assert find_item("potion") == 0x912 and find_item("golden") == 0x34 and find_item("weapon#1") == 0x34
         assert item_name(0x34) == "Golden Axe (weapon#1)" and item_name(0x913) == "consumable#2"
         m.put(EQUIP + 60 * 6, ">I", 0x34)
         m.put(INVENTORY + 0x912, ">B", 0x13)
         m.put(GOLD, ">I", 1200)
+        m.put(MASTERY + 200 * 9 + 4 * 5, ">I", 43)
         b = from_json(json.loads(json.dumps(to_json(snapshot(mem)))))
         d = diff(a, b)
         assert d == ["gold 1500 -> 1200 (-300)", "char 7 slot 0: Death Scythe (weapon#0) -> Golden Axe (weapon#1)",
-                     "owned Potion (consumable#1): 2 -> 1"], d
+                     "owned Potion (consumable#1): 2 -> 1", "char 10 mastery 5: 40 -> 43 (+3)"], d
         txt = show(b, 7, ["golden axe"])
         assert "equipped by char [7]" in txt, txt
+        assert "char 10 mastery: 5:43" in show(b), show(b)
+        assert snapshot(mem, [3])["mastery"] == {3: [0] * MASTERY_WORDS}
+        m.blocks[SAVE] = bytes(0x3E8 + INV_SIZE + 0x100)   # (a save block too short for the mastery words: none)
+        assert snapshot(mem)["mastery"] == {}
     finally:
         _names = keep
-    print("save: ok (equipped/owned by name, diff)")
+    print("save: ok (equipped/owned by name, mastery, diff)")
     return 0

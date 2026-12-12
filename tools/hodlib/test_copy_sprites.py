@@ -306,6 +306,114 @@ class MirrorRows(unittest.TestCase):
         self.assertEqual(ce.BASE_GAME_PAL_MIRROR["syoku"], (7, 8))   # (it draws with the Ectoplasm's sprites)
 
 
+class CloneNames(unittest.TestCase):
+    """A clone's own sprite names (clone_sprite_name; C-em-quick-variants, 2026-12-12: a recoloured clone placed after
+    its plain source drew with the source's palette, the game keying sprite files by bare name)."""
+
+    def test_name_rule(self):
+        self.assertEqual(ce.clone_sprite_name("p_FCskl.opd", "DLL_XFXQ9"), "pxfxq9l.opd")
+        self.assertEqual(ce.clone_sprite_name("c_FCarmor.col", "DLL_aNTV5"), "cantv5mor.col")
+        self.assertEqual(ce.clone_sprite_name("f_FCskl", "DLL_XFXQ9"), "fxfxq9l")   # (a page named without .csr)
+        self.assertEqual(ce.clone_sprite_name("p_abcd.opd", "DLL_XFXQ9"), "pxfxq9.opd")   # (a six-character stem)
+        for name in ("p_abc.opd", "ab", "_abcdefg.opd"):
+            self.assertIsNone(ce.clone_sprite_name(name, "DLL_XFXQ9"), name)
+        self.assertIsNone(ce.clone_sprite_name("p_FCskl.opd", "DLL_FCskl!"))
+        self.assertIsNone(ce.clone_sprite_name("p_FCab_arc.opd", "DLL_XFXQ9"))   # (would hold "_arc")
+        # the same in every package (a clone's game name only flips the case of its letters), never a '_' second
+        # character (stock names are "x_..."), and two clones never share one
+        self.assertEqual(ce.clone_sprite_name("p_FCskl.opd", "DLL_xfXq9"), "pxfxq9l.opd")
+        self.assertNotEqual(ce.clone_sprite_name("p_FCskl.opd", "DLL_ANTV5"), ce.clone_sprite_name("p_FCskl.opd", "DLL_XFXQ9"))
+
+    def test_main_opd_found(self):
+        img = b"\0" * 8 + b"data/enemy/DLL_FCarmor/p_FCarmor.opd\0data/enemy/DLL_FCcommon/p_FCcommon.opd\0"
+        self.assertEqual(ce.clone_main_opd(img, "DLL_FCarmor"), "p_FCarmor.opd")
+        self.assertIsNone(ce.clone_main_opd(img, "DLL_FCskl"))
+
+    def test_rename_folder(self):
+        """A synthetic folder: the .opd's palette and page names patched, files renamed, nothing else touched."""
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+
+            class FakeOpd:   # (sprites.Opd's name_fields: (offset of the length byte, kind, text))
+                def __init__(self, path):
+                    data = open(path, "rb").read()
+                    self.name_fields = [(data.index(b"c_FCskl.col") - 1, "palette", "c_FCskl.col"),
+                                        (data.index(b"p_FCskl\0") - 1, "label", "p_FCskl"),
+                                        (data.index(b"f_FCskl.csr") - 1, "page", "f_FCskl.csr")]
+                    calls.append(path)
+
+            blob = b"HEAD\x0bc_FCskl.col\0\x07p_FCskl\0\x0bf_FCskl.csr\0TAIL"
+            for f, b in (("p_FCskl.opd", blob), ("c_FCskl.col", b"COL"), ("f_FCskl.csr", b"CSR"), ("x.col", b"X")):
+                open(os.path.join(tmp, f), "wb").write(b)
+            import hodlib.sprites as sp
+            orig = sp.Opd
+            sp.Opd = FakeOpd
+            try:
+                self.assertEqual(ce.rename_clone_sprites(tmp, "DLL_XFXQ9", "p_FCskl.opd"), "pxfxq9l.opd")
+            finally:
+                sp.Opd = orig
+            self.assertEqual(sorted(os.listdir(tmp)), ["cxfxq9l.col", "fxfxq9l.csr", "pxfxq9l.opd", "x.col"])
+            self.assertEqual(open(os.path.join(tmp, "pxfxq9l.opd"), "rb").read(),
+                             b"HEAD\x0bcxfxq9l.col\0\x07pxfxq9l\0\x0bfxfxq9l.csr\0TAIL")
+            self.assertEqual(open(os.path.join(tmp, "cxfxq9l.col"), "rb").read(), b"COL")
+            # a name too short to rename: the set keeps the stock names, the DLL's path too (clone_image)
+            self.assertIsNone(ce.rename_clone_sprites(tmp, "DLL_XFXQ9", "p_ab.opd"))
+
+
+def _dlc_folders():
+    try:
+        return ce.package_folders(library.CONTENT)
+    except Exception:  # noqa: BLE001  (no content folder on this PC)
+        return {}
+
+
+@unittest.skipUnless(_dlc_folders(), "no DLC content")
+class CloneDlc(unittest.TestCase):
+    """Every DLC base the player owns: the clone's DLL names its own .opd, and its folder renamed to match draws."""
+
+    def test_every_dlc_base(self):
+        from hodlib import enemyclone
+        folders = _dlc_folders()
+        done, unnamed = 0, []
+        with tempfile.TemporaryDirectory() as tmp:
+            for base in sorted(ce.BASES):
+                try:
+                    _, dlc = ce.base_record(base, folders)
+                except ce.CustomEnemyError:
+                    continue
+                dll = os.path.join(dlc, "dll", "enemy", base + ".dll")
+                folder0 = ce.BASES[base][1][0]
+                src = os.path.join(dlc, "data", "enemy", folder0)
+                if not os.path.exists(dll) or not os.path.isdir(src):
+                    continue
+                main = ce.clone_main_opd(enemyclone.unpack(dll), folder0)
+                if not main:   # (a DLL that builds its path another way, as Beelzebub's: it keeps the stock names)
+                    unnamed.append(base)
+                    continue
+                xex = ce.clone_image(base, "DLL_QZ7XK", 0x86000000, dll, base)
+                t = os.path.join(tmp, "x%d" % done)
+                p = os.path.join(tmp, "c.dll")
+                with open(p, "wb") as f:
+                    f.write(xex)
+                img = enemyclone.unpack(p)
+                new = ce.clone_sprite_name(main, "DLL_QZ7XK")
+                self.assertEqual(ce.clone_main_opd(img, "DLL_QZ7XK"), new or main, base)   # (the DLL's path)
+                shutil.copytree(src, t)
+                got = ce.rename_clone_sprites(t, "DLL_QZ7XK", main)
+                self.assertEqual(got, new, base)
+                if new:
+                    s = Sprite(os.path.join(t, new))
+                    self.assertIsNotNone(s.col, base)
+                    self.assertTrue(all(p is not None for p in s.pages), base)
+                    for _, kind, x in Opd(os.path.join(t, new)).name_fields:   # (its palette and pages renamed too)
+                        if kind != "label":
+                            self.assertEqual(x, ce.clone_sprite_name(x, "DLL_QZ7XK") or x, (base, x))
+                            self.assertNotEqual(x[1:2], "_", (base, x))
+                    self.assertFalse(any(f.lower() == main.lower() for f in os.listdir(t)), base)
+                done += 1
+        self.assertGreater(done, 3 * len(unnamed), unnamed)
+
+
 class GameFolderForArt(unittest.TestCase):
     """The from-scratch art lookup uses the game folder it is given (the Mod Loader's), not only this PC's editor game."""
 

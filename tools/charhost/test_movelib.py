@@ -42,7 +42,7 @@ def main():
     good = True
     for h in cat:
         d = os.path.join(L.MOVES_DIR, h["id"])
-        good &= os.path.isfile(os.path.join(d, "move.lua")) and L.ID_RE.match(h["id"]) is not None
+        good &= os.path.isfile(os.path.join(d, "move.lua")) and L.ID_RE.fullmatch(h["id"]) is not None
         good &= h["trigger"] in h["triggers"] and all(t in L.TRIGGERS for t in h["triggers"])
         good &= h["kind"] in ("state", "modifier") and (h["states"] == 0) == (h["kind"] == "modifier")
         for name, m in h["motions"].items():

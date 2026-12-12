@@ -351,7 +351,8 @@ def _boss_bases():
 
 def own_function_defines(base, base_image, image_base, gen, sources, has=None):
     """The engine's defines for the base's own functions it calls on the clone (enemyclone.TURN, PUSH_EFFECT,
-    PART_BREAK), moved to
+    PART_BREAK) or overrides (WIDE_POINTS), and the partner it looks for by name (PARTNER_LINK: the exe's findNamedAt
+    for that partner's clones; no function of its own, so no check of its code below), moved to
     the clone's image: each only when the clone's generated code has that function (else the engine turns it with the
     library's s186, and pushes shots itself: the call table has no entry for a function codegen did not find).
     has: a stand-in for that check (engine_version passes one that says yes to each)."""
@@ -389,6 +390,19 @@ def own_function_defines(base, base_image, image_base, gen, sources, has=None):
     if b and generated(b[0] - base_image + image_base):
         out += " -DHODAI_PART_BREAK=0x%08Xu -DHODAI_PART_BREAK_N=%d -DHODAI_PART_BREAK_SIG=0x%016Xull -DHODAI_PARTS=%d" % (
             b[0] - base_image + image_base, b[1], b[2], b[3])
+    k = enemyclone.PARTNER_LINK.get(base)   # (a partner its own findNamedAt can't find as a clone: partner_link)
+    if k:
+        out += (" -DHODAI_PARTNER=%d -DHODAI_PARTNER_IMAGE=0x%08Xu -DHODAI_PARTNER_NAME=0x%08Xu -DHODAI_PARTNER_THINK=0x%08Xu"
+                " -DHODAI_PARTNER_N=%d -DHODAI_PARTNER_SIG=0x%016Xull" % (k[0], k[2], k[3], k[4], k[5], k[6]))
+    for w in enemyclone.WIDE_POINTS.get(base, ()):   # (its unpacked host points, unwrapped on wide stages)
+        fn = w[1] - base_image + image_base
+        if not generated(fn):
+            continue
+        if w[0] == "spot":
+            out += " -DHODAI_WIDE_SPOT=sub_%08X -DHODAI_WIDE_SPOT_IMP=__imp__sub_%08X" % (fn, fn)
+        else:
+            out += " -DHODAI_WIDE_MOVE=sub_%08X -DHODAI_WIDE_MOVE_IMP=__imp__sub_%08X -DHODAI_WIDE_MOVE_AT=%du" % (
+                fn, fn, w[2])
     return out
 
 
@@ -916,7 +930,8 @@ def engine_version():
     """A short hash of the AI engine's sources (hodai_engine.cpp, hodai_game.h, hodai_vm.h, hodai_sound.h), the tables built into
     it (enemyclone.COLLISION, COLLISION_IN_THINK, FLY_BOX, WALK_BOX, TURN, TURN_PROBE, TURN_S178, TURN_FLIP0,
     PUSH_EFFECT, FLIP, NO_FLIP, THINK, PART_BREAK, FUMA_TRIO, ROOM_X, START_HIDDEN, OWN_STATE, HIT_RECORD) and the code
-    that turns TURN / PUSH_EFFECT into its defines (own_function_defines): recorded in each module's JSON. Modules built from
+    that turns TURN / PUSH_EFFECT / WIDE_POINTS / PARTNER_LINK into its defines (own_function_defines): recorded in each
+    module's JSON. Modules built from
     another engine are flagged by the Enemy Maker for a rebuild (enemylib: modules_old_engine), and by Install, Play
     and the Mod Loader (enemyproxy.plan) and the chapter and share pack exports (old_engine_notes).
     Line ends count as LF: a copy whose sources came out with CRLF (a zip, a git checkout with autocrlf) hashes alike."""

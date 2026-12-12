@@ -10,7 +10,9 @@
 //     upper case) with its top-left at x, y; opts.color, opts.scale 0.25-8 (default 1: 5x7 pixel letters, 6 apart)
 //   hod.debug.watch(name, value) -> bool: "name: value" in this mod's column of the screen's top-left table (up to 32
 //     names, in the order first watched; a value prints as hod.log prints it, at most 48 characters). Call it each
-//     frame: like every draw it lasts one frame.
+//     frame: like every draw it lasts one frame. Its value is kept in the script debug panel's row too (v0.71).
+//   hod.watch(name, value) -> bool (v0.71, not under hod.debug; any handler): only keeps the value as the script debug
+//     panel's row (bh_panel.h; no draw); false unless the panel shows this Debug mod now. WASM watch (below).
 //   color: 0xRRGGBB (opaque) or 0xAARRGGBB (any value past 0xFFFFFF; alpha 0 then means invisible); default white.
 //   opts.space: "world" (default: stage pixels, y down, as p.x / p.y) or "screen" (a 1280x720 view of this machine's
 //     camera: 0, 0 its top-left). Drawn over the game (the highest list and depth a mod draw may ask for), this frame
@@ -134,7 +136,7 @@ static int dd_watch_row(Mod& m, const char* name, size_t n) {
   for (int i = 0; i < m.nwatch; i++)
     if (!strncmp(m.watch[i], name, n) && !m.watch[i][n]) return i;
   if (m.nwatch >= kWatchMax) {
-    mod_limit(m, LIM_WATCH, "hod.debug.watch: 32 names: later names not shown");
+    mod_limit(m, LIM_WATCH, "hod.watch / hod.debug.watch: 32 names: later names not shown");
     return -1;
   }
   memcpy(m.watch[m.nwatch], name, n);
@@ -144,6 +146,7 @@ static int dd_watch_row(Mod& m, const char* name, size_t n) {
 // "name: text" at its row of the mod's column (screen space: 8 px in, 10 px a row, a column a mod in load order)
 static bool dd_watch(Mod& m, DrawList* d, int g, const char* name, size_t nn, const char* text, size_t tn) {
   int row = dd_watch_row(m, name, nn);
+  if (row >= 0) dstats_watch_keep(m.dstats, row, text, tn);   // (the script debug panel's row too, v0.71)
   DdSpace s;
   if (row < 0 || !dd_space(true, s)) return false;
   char line[sizeof m.watch[0] + 2 + kWatchValueMax + 1];
@@ -367,6 +370,44 @@ static int api_debug_watch(lua_State* L) {
   return 1;
 }
 
+// hod.watch(name, value) -> bool (spec v0.71, the script debug panel): keep value as the panel's row name (no draw;
+// rows shared with hod.debug.watch). Any handler; false past the name check unless the mod is in debug mode and the
+// panel shows it now (bh_panel.h). The mod's lock is held (an entry), as for its watch names.
+static const int kWatchCost = 8;   // (+ 4 a character when kept)
+static bool watch_shown(const Mod& m) { return m.debug && m.dstats.panel_shown.load(std::memory_order_relaxed); }
+static bool watch_keep(Mod& m, const char* name, size_t nn, const char* v, size_t vn) {
+  int row = dd_watch_row(m, name, nn);
+  if (row < 0) return false;
+  dstats_watch_keep(m.dstats, row, v, vn);
+  return true;
+}
+static int api_watch(lua_State* L) {
+  size_t nn = 0;
+  const char* name = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &nn) : nullptr;
+  if (!name || nn < 1 || nn > 23) return luaL_error(L, "hod.watch: the name is a string of 1-23 bytes");
+  lm_charge(L, kWatchCost);
+  Mod& m = *lm_of(L)->mod;
+  if (!watch_shown(m)) return lua_pushboolean(L, 0), 1;
+  char val[kWatchValueMax + 8];   // (as hod.log formats a value: never a metamethod)
+  const char* s = val;
+  size_t vn = 0;
+  switch (lua_type(L, 2)) {
+    case LUA_TSTRING: s = lua_tolstring(L, 2, &vn); break;
+    case LUA_TNUMBER:
+      vn = (size_t)(lua_isinteger(L, 2) ? snprintf(val, sizeof val, "%lld", (long long)lua_tointeger(L, 2))
+                                        : snprintf(val, sizeof val, "%.6g", lua_tonumber(L, 2)));
+      break;
+    case LUA_TBOOLEAN: s = lua_toboolean(L, 2) ? "true" : "false"; vn = strlen(s); break;
+    case LUA_TNONE:
+    case LUA_TNIL: s = "nil"; vn = 3; break;
+    default: vn = (size_t)snprintf(val, sizeof val, "<%s>", lua_typename(L, lua_type(L, 2))); break;
+  }
+  if (vn > (size_t)kWatchValueMax) vn = kWatchValueMax;
+  lm_charge(L, 4 * (nn + vn));
+  lua_pushboolean(L, watch_keep(m, name, nn, s, vn));
+  return 1;
+}
+
 // --- WebAssembly ----------------------------------------------------------------------------------------------------
 
 static DrawList* dd_wasm_begin(IM3Runtime runtime, int* g) {
@@ -487,4 +528,22 @@ m3ApiRawFunction(wapi_debug_watch) {
   if (!d) m3ApiReturn(0);
   WasmMod* wm = (WasmMod*)m3_GetUserData(runtime);
   m3ApiReturn(dd_watch(*wm->mod, d, g, np, (size_t)nlen, vp, vlen < kWatchValueMax ? (size_t)vlen : kWatchValueMax) ? 1 : 0);
+}
+
+// hod.watch's WASM form (v0.71): watch(name ptr, len, text ptr, len) -> i32 1 kept, 0 not (the lengths trap first)
+m3ApiRawFunction(wapi_watch) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(const char*, np);
+  m3ApiGetArg(int32_t, nlen);
+  m3ApiGetArgMem(const char*, vp);
+  m3ApiGetArg(int32_t, vlen);
+  if (nlen < 1 || nlen > 23 || vlen < 0 || vlen > 4096) m3ApiTrap("hod.watch: a name of 1-23 bytes, a text of at most 4 KB");
+  m3ApiCheckMem(np, (size_t)nlen);
+  m3ApiCheckMem(vp, (size_t)vlen);
+  if (!wm_pay(runtime, kWatchCost)) m3ApiTrap(wm_pay_trap(runtime));
+  Mod& m = *((WasmMod*)m3_GetUserData(runtime))->mod;
+  if (!watch_shown(m)) m3ApiReturn(0);
+  size_t vn = vlen < kWatchValueMax ? (size_t)vlen : (size_t)kWatchValueMax;
+  if (!wm_pay(runtime, 4 * (uint64_t)((size_t)nlen + vn))) m3ApiTrap(wm_pay_trap(runtime));
+  m3ApiReturn(watch_keep(m, np, (size_t)nlen, vp, vn) ? 1 : 0);
 }

@@ -116,6 +116,14 @@
     </section>
 
     <section class="cb-part">
+      <h3>Make your own move <span class="tag">a graph of moves, each a timeline</span></h3>
+      <div class="muted small">Nodes are the move's parts (each one script slot); arrows are the inputs that start them
+        and the cancels between them. Each node's timeline sets its animation, hit boxes, movement, invulnerable time
+        and sounds. The Mod Loader checks it as you edit and shows the Lua it makes.</div>
+      <div id="cb-custom"></div>
+    </section>
+
+    <section class="cb-part">
       <h3>Portrait</h3>
       <div class="cb-row">
         <input id="cb-portrait" type="file" accept="image/png">
@@ -145,6 +153,9 @@
 </main>
 <script src="/spriteanim.js"></script>
 <script src="/charbuild_moves.js"></script>
+<script src="/bh_graph.js"></script>
+<script src="/bh_tracks.js"></script>
+<script src="/charbuild_custom.js"></script>
 <script src="/charbuild.js"></script>
 </body>
 </html>

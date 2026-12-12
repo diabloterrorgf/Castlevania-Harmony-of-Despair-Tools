@@ -440,6 +440,13 @@ def screen_now():
         return None
 
 
+def screen_now_msgbox():
+    try:
+        return dev_unlock_lib.msgbox_open()
+    except (OSError, SystemExit, subprocess.SubprocessError):
+        return False
+
+
 SAVED_FLAGS = {}   # chapter -> its clear flags before Play opened it (put back when Play ends, whatever happens)
 
 
@@ -624,6 +631,9 @@ def play_fast(a, launch):
                              "the game ignored the keys (is keyboard/mouse mode "
                              "off in HarmonyRecomp's settings?)" if sent else "the game window never got the focus from "
                              "%s: close or minimise it and press Play again" % foreground_title()))
+        if screen_now_msgbox():   # (a message box, e.g. "create save" on a copy with no profile, takes A: Start would never pass it)
+            sent += press(hwnd, "space", gap=0.1)
+            continue
         sent += press(hwnd, "start", gap=0.1)
     step("main menu")
     if screen_now() == 3:   # a late Start opened Single Player before the lobby was set: back to the main menu

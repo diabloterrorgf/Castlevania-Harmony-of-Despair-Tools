@@ -93,6 +93,7 @@ BUILTIN_UUIDS = {
     "hitbox-overlay": {"": "5b0e8c2a-7d41-4f39-9a6e-2c1f0b7d3e84"},
     "pad-message-box": {"": "0c537d3d-ab34-4451-a16c-3d8ecad5ed33"},
     "voice-language": {"": "fe377901-2812-4454-bf2f-14d6241afe92"},
+    "practice-mode": {"": "d6dd4503-227e-4376-b2ac-961da7e6fc0f"},
     "glyphs": {"": "9e10c84c-f890-58aa-b863-e1243c9c6b46",
                "item/glyph/refectio": "b13f8b09-daa8-535d-96e0-7649388a674e",
                "item/glyph/arma-custos": "c58f9173-ee07-5a2e-a167-3384b99ca4fb"},
@@ -2908,6 +2909,63 @@ def voice_language():
     return m, files
 
 
+# ---------------------------------------------------------------- practice-mode: full HP/MP, invincibility, one-hit kills
+# For learning bosses and testing levels (docs/research/PRACTICE_MODE.md, T-mod-practice-mode): a Lua behaviour mod on
+# existing calls (hod.heal, hod.restore_mp, hod.damage_rule, hod.attack_rule, hod.key), with the Hitbox overlay on
+# through `depends` (its boxes, its AI view and its bold font for the status line). Local only: off in online sessions.
+PRACTICE_MODE_DIR = os.path.join(HERE, "modloader", "builtin", "practice-mode")
+PRACTICE_MODE_SCRIPT = "files/behaviour/practice_mode.lua"
+PRACTICE_MODE_TESTED = set()   # (not tried in the game yet: C-mod-practice-mode-live)
+PRACTICE_KEYS = [("HOME", "Home"), ("PAGEUP", "Page Up"), ("PAGEDOWN", "Page Down"), ("DELETE", "Delete"),
+                 ("INSERT", "Insert"), ("NUM1", "Numpad 1"), ("NUM2", "Numpad 2"), ("off", "No key")]   # (8 at most)   # (not F1-F12: the recomp's, Windows', Steam's and the
+# hitbox overlay's; not End: the overlay's AI view; not Ctrl + Insert: the debug panel)
+
+
+def practice_mode():
+    """(manifest, carried files)."""
+    with open(os.path.join(PRACTICE_MODE_DIR, "practice_mode.lua"), "rb") as f:
+        files = {PRACTICE_MODE_SCRIPT: f.read()}
+
+    def key(oid, label, default):
+        return {"id": oid, "label": label, "default": default,
+                "choices": [{"value": v, "label": t} for v, t in PRACTICE_KEYS]}
+    m = {
+        "format": "hodmod", "format_version": 1, "id": "practice-mode", "version": 1,   # (raise it with any change)
+        "title": "Practice mode",
+        "summary": "For learning bosses and testing levels: HP and MP kept full (or refilled on a key), "
+                   "invincibility on and off, optional one-hit kills, a status line with the last hit's damage and "
+                   "the room; the Hitbox overlay comes on with it. Keys: Home refill, Page Up invincibility, Page Down "
+                   "one-hit kills, Delete status line. The mod saves nothing, but what you gain (experience, gold, "
+                   "drops, clears) is saved as usual. To start in a room of your level, move Player start 1 there in the "
+                   "Level Editor and Play. Off online. Needs the HoD proxy that comes with these tools.",
+        "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "local-only",   # (its own switch-off online;
+        # no online rule for other mods: user)
+        "needs": ["behaviour"],
+        "depends": [{"uuid": BUILTIN_UUIDS["hitbox-overlay"][""], "name": "Hitbox overlay", "min_version": 3}],
+        "builds": [{"name": b, "family": "wrexxial", "tested": b in PRACTICE_MODE_TESTED}
+                   for b in (WREXXIAL_060, WREXXIAL_060_SETUP)],
+        "options": [{"id": "hp_mp", "label": "HP and MP", "default": "full",
+                     "choices": [{"value": "full", "label": "Kept full"},
+                                 {"value": "key", "label": "Refilled on its key only"}]},
+                    {"id": "invincible", "label": "Invincible when the game starts (its key toggles it)", "default": "on",
+                     "choices": [{"value": "on", "label": "On"}, {"value": "off", "label": "Off until its key"}]},
+                    {"id": "onehit", "label": "One-hit kills when the game starts (their rewards are saved)",
+                     "default": "off",
+                     "choices": [{"value": "off", "label": "Off until its key"}, {"value": "on", "label": "On"}]},
+                    {"id": "status", "label": "Status line when the game starts", "default": "shown",
+                     "choices": [{"value": "shown", "label": "Shown"}, {"value": "hidden", "label": "Hidden"}]},
+                    key("key_refill", "Key: refill HP and MP", "HOME"),
+                    key("key_invincible", "Key: invincibility on/off", "PAGEUP"),
+                    key("key_onehit", "Key: one-hit kills on/off", "PAGEDOWN"),
+                    key("key_status", "Key: status line on/off", "DELETE")],
+        "behaviour": {"api": 1, "families": ["wrexxial"],
+                      "scripts": [{"id": "practice-mode", "lua": PRACTICE_MODE_SCRIPT}],
+                      "data": {"options": {"computed": "options"}}},
+        "groups": [],
+    }
+    return m, files
+
+
 # ---------------------------------------------------------------- hitbox-overlay: hitboxes, hurtboxes and collision drawn
 # The game's attack hitboxes, hurtboxes and collision cells drawn over the world in different colours with a legend,
 # each layer and the whole overlay turned on and off by keyboard keys (HITBOX_OVERLAY_DESIGN.md). A Lua behaviour mod
@@ -2929,7 +2987,7 @@ def hitbox_overlay_manifest(overlays):
         return {"id": oid, "label": label, "default": default,
                 "choices": [{"value": v, "label": t} for v, t in keys]}
     return {
-        "format": "hodmod", "format_version": 1, "id": "hitbox-overlay", "version": 3,   # (raise it with any change)
+        "format": "hodmod", "format_version": 1, "id": "hitbox-overlay", "version": 6,   # (raise it with any change)
         "title": "Hitbox overlay",
         "summary": "Draws the game's attack hitboxes, hurtboxes and collision (solid ground, one-way floors, walls, "
                    "half blocks, slopes, hazards, water and Level Editor shapes) over the stage in different colours, "
@@ -3047,7 +3105,7 @@ def main():
                          "pin the art made from it (never carried)")
     ap.add_argument("--only", choices=("charlotte-jump-kick", "yoko-dive-kick", "charlotte-triple-jump", "sound-heap",
                                        "collision-shapes", "survival-arena", "hitbox-overlay",
-                                       "voice-language", "pad-message-box", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies"),
+                                       "voice-language", "practice-mode", "pad-message-box", "glyphs", "shield-rod", "familiars", "nathan", "cotm-enemies"),
                     help="build just this mod (each build rewrites its file, with a new time inside)")
     ap.add_argument("--jump-boots", action="store_true",
                     help="collision-shapes: build it with Jump Boots (needs a HoD proxy with the behaviour engine and "
@@ -3092,6 +3150,7 @@ def main():
               "hitbox-overlay": lambda: hitbox_overlay(a.wrexxial, a.content),
               "pad-message-box": lambda: (pad_message_box(), None),
               "voice-language": voice_language,
+              "practice-mode": practice_mode,
               "glyphs": lambda: glyphs(a.wrexxial, a.content, a.ooe),
               "shield-rod": lambda: shield_rod(a.wrexxial, a.content, a.sotn),
               "familiars": lambda: familiars(a.wrexxial, a.content, a.sotn),

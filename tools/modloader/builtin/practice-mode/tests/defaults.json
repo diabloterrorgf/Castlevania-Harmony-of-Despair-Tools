@@ -1,0 +1,11 @@
+{
+ "name": "defaults: HP and MP kept full, invincible, one-hit kills off",
+ "fields": {"hp": 200, "hp_max": 200, "mp": 50, "mp_max": 50, "is_local": true},
+ "steps": [
+  {"event": "update", "expect": {"log": ["invincibility rule set"], "no_log": ["one-hit kill rule set"], "no_calls": ["recover", "hearts"]}},
+  {"event": "update", "fields": {"hp": 120, "mp": 20}, "expect": {"calls": ["recover 4096 f1=80", "hearts 4096 0 0 1 f1=30"]}},
+  {"event": "hurt", "amount": 40, "expect": {"cancel": true}},
+  {"event": "update", "repeat": 2, "fields": {"hp": 150}, "expect": {"no_calls": ["recover"]}},
+  {"event": "update", "repeat": 3, "expect": {"calls": ["recover"]}}
+ ]
+}

@@ -377,6 +377,13 @@ def plan(setup):
                    % (KEEP_ALIVE_ID, ka))
     for e in setup.get("edit_at_start") or ():
         out.append("edit at start: copy:%s /%s/ -> %s" % (e["file"], e["re"], e["to"]))
+    if setup.get("launch_by") == "modloader":
+        out.append("the kit's own Mod Loader on a free port, no game: the kit's ml steps start them%s" % (
+            " (env %s)" % ", ".join(sorted(setup["env"])) if setup.get("env") else ""))
+        if setup.get("ml_pads"):
+            out.append("ml_pads: the kit Mod Loader's own pads on; padd.py X360 pads 1-%d (own PID, XInput slots 1-%d "
+                       "must be free) + one bridge per game, no hodsense pad daemon" % (setup["ml_pads"], setup["ml_pads"]))
+        return out
     st = setup.get("start") or {}
     out.append("start: %s" % ("%s chapter %s stage %s character %s" % (
         "menus by our pad (no proxy)" if pr == "none" else "fast start",
@@ -846,7 +853,17 @@ class Setup:
         request ('reset' -> 'ok': an open port alone is not enough). Called before each launch and each case: a
         daemon that went away since (2026-12-06 19:23: a foreign one, left by another run, was stopped mid-launch and
         four cases failed on a refused pad) is started again; one whose port is open but that does not answer is
-        an error (ours: stopped by its PID and started again; not ours: left alone, the run says which)."""
+        an error (ours: stopped by its PID and started again; not ours: left alone, the run says which).
+        setup "ml_pads": N (launch_by modloader): padd.py's pads 1..N and a bridge per game instead (hs_mi.MlPads)."""
+        if self.s.get("ml_pads"):
+            if getattr(self, "mlpads", None) is None:
+                import hs_mi
+                mp = hs_mi.MlPads(self.s["ml_pads"], self.ml_game_pids, self.run, self.log)
+                mp.start()
+                self.mlpads = mp
+            else:
+                self.mlpads.check()
+            return
         st = pad_probe()
         if self.padd and self.padd.poll() is None:
             if st == "ok":
@@ -894,6 +911,8 @@ class Setup:
 
     def _start(self):
         self._kit_path()
+        if self.s.get("launch_by") == "modloader":
+            return self._start_modloader()
         gp = self._gamepaths()
         from hodlib import library
         from hodlib import enemyproxy
@@ -978,6 +997,108 @@ class Setup:
             time.sleep(1)
         raise RuntimeError("no new harmonyrecomp.exe under %s within 60 s" % self.copy)
 
+    def _start_modloader(self, wait=60):
+        """setup "launch_by": "modloader": the kit's own Mod Loader (the kit's tools; its paths.json = this copy) on a
+        free port, and NO game: the kit's `ml` steps start the games as a player would (Play, Start Instance), so the check covers the loader's own starts. The backend attaches to the first game of this
+        copy that shows (ml_game_pid). Returns 0 (no game yet)."""
+        exe = os.path.join(self.copy, "harmonyrecomp.exe")
+        self.ml_before = set(_pids_of(exe))
+        script = os.path.join(self.kit, "tools", "modloader", "modloader.py")
+        if not os.path.isfile(script):
+            raise RuntimeError("launch_by modloader: the kit has no Mod Loader (%s)" % script)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        py = VENV_PY if os.path.isfile(VENV_PY) else sys.executable
+        if self.s.get("ml_pads"):   # (each game reads its own XInput pad n: the loader's own-pads setting, put back at stop)
+            self._own_pads_on()
+        env = dict(os.environ)
+        env.update(self.s.get("env") or {})   # (setup.env: the loader's games inherit it, instances too)
+        self.ml_out = open(os.path.join(self.run, "modloader.out"), "a", encoding="utf-8")
+        self.ml_proc = subprocess.Popen([py, "-I", script, "--port", str(port), "--no-browser"],
+                                        cwd=os.path.dirname(script), stdout=self.ml_out, stderr=subprocess.STDOUT,
+                                        env=env)
+        self.ml_url = "http://127.0.0.1:%d" % port
+        import urllib.request
+        t0 = time.time()
+        while time.time() - t0 < wait:
+            if self.ml_proc.poll() is not None:
+                raise RuntimeError("the kit's Mod Loader exited (rc %s): see modloader.out" % self.ml_proc.returncode)
+            try:
+                rq = urllib.request.Request(self.ml_url + "/api/state", headers={"X-HoD-Loader": "1"})
+                json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
+                self.log("kit Mod Loader pid %d at %s; no game started by the set-up" % (self.ml_proc.pid, self.ml_url))
+                return 0
+            except (OSError, ValueError):
+                time.sleep(1)
+        raise RuntimeError("the kit's Mod Loader did not answer within %d s" % wait)
+
+    def _own_pads_path(self):
+        return os.path.join(self.kit, "tools", "modloader", "loader_data", "instances.json")
+
+    def _own_pads_on(self):
+        """The kit Mod Loader's "own pads" setting on (instances.py: game n gets HOD_PAD=n); the old file is kept in
+        memory and put back by _own_pads_back() at stop."""
+        p = self._own_pads_path()
+        old = self._read_text(p) if os.path.isfile(p) else None
+        if not hasattr(self, "own_pads_old"):   # (a reuse launch: the first launch's original is the one put back)
+            self.own_pads_old = old
+        try:
+            cur = json.loads(old) if old else {}
+        except ValueError:
+            cur = {}
+        cur = cur if isinstance(cur, dict) else {}
+        cur["own_pads"] = True
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(cur, f, indent=1)
+        self.log("ml_pads: %s own_pads on (game n reads XInput pad n)" % p)
+
+    def _own_pads_back(self):
+        if not hasattr(self, "own_pads_old"):
+            return
+        p, old = self._own_pads_path(), self.own_pads_old
+        del self.own_pads_old
+        try:
+            if old is None:
+                os.remove(p)
+            else:
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(old)
+            self.log("ml_pads: %s put back" % p)
+        except OSError as e:
+            self.log("ml_pads: %s not put back: %s" % (p, e))
+
+    def ml_game_pids(self):
+        """This copy's games started since the kit's Mod Loader came up, oldest first."""
+        exe = os.path.join(self.copy, "harmonyrecomp.exe")
+        before = getattr(self, "ml_before", set())
+        return [p for p in _pids_of(exe, by_start=True) if p not in before]
+
+    def ml_game_pid(self):
+        """The first game the kit's Mod Loader started (instance 1), once it shows; None before."""
+        if not self.pid:
+            new = self.ml_game_pids()
+            if new:
+                self.pid = new[0]
+                self.log("game pid %d (started by the kit's Mod Loader)" % self.pid)
+        return self.pid
+
+    def _stop_modloader(self):
+        for pid in self.ml_game_pids():   # (only this copy's games started since the loader came up: instances too)
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+            self.log("stopped game pid %d (started by the kit's Mod Loader)" % pid)
+        t0 = time.time()
+        while self.ml_game_pids() and time.time() - t0 < 15:
+            time.sleep(0.5)
+        if self.ml_proc.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(self.ml_proc.pid), "/F"], capture_output=True)
+            self.log("kit Mod Loader pid %d stopped" % self.ml_proc.pid)
+        self.ml_proc = None
+        self.ml_out.close()
+        self.pid = None
+
     def _mod_session(self, pid, wait=60):
         """The Mod Loader's hodmod.Session on this game (attached by self.attacher as the process showed, as Play's
         after_start does), then each early-code mod's result in the run log. A mod whose early writes did not go in,
@@ -997,6 +1118,15 @@ class Setup:
             self.log("early mod %s" % ln)
         if bad or pending:
             raise RuntimeError("game mods with early code writes not in effect: %s" % "; ".join(bad + pending))
+
+    @staticmethod
+    def _read_text(path):
+        """A small text file as text ('' when it can't be read: the game may still be writing it)."""
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read() if path else ""
+        except OSError:
+            return ""
 
     def _mod_session_status(self):
         sess = getattr(self, "sess", None)
@@ -1043,6 +1173,16 @@ class Setup:
 
     def stop(self, pads=True):
         """The game by its own PID; the pad daemon too unless the next launch reuses this copy (pads=False)."""
+        try:
+            if getattr(self, "ml_proc", None):   # (launch_by modloader: its games, then the loader)
+                self._stop_modloader()
+            self._own_pads_back()
+        finally:
+            if getattr(self, "mlpads", None):   # (setup ml_pads: this launch's games are gone; padd.py and the bridges
+                self.mlpads.pids = {}           #  stay for a reuse launch, else stop)
+                if pads:
+                    self.mlpads.stop()
+                    self.mlpads = None
         if self.pid:
             self._mod_session_status()
             subprocess.run(["taskkill", "/PID", str(self.pid), "/F"], capture_output=True)
@@ -1099,7 +1239,8 @@ class Setup:
 
     def keep_logs(self):
         """Copies the copy's logs (hodmods/*.log, the proxy's; logs/*, the game's newest LOG_KEEP) into
-        <launch run folder>/logs before the copy is removed. The copied names, relative to the copy."""
+        <launch run folder>/logs before the copy is removed, and the kit Mod Loader's game logs (kit_game_logs_<n>_*,
+        kit_instances_<n>_*). The copied names: relative to the copy, absolute for the kit's."""
         dest = os.path.join(self.run, "logs")
         found = []
         for sub in ("hodmods", ""):
@@ -1112,15 +1253,29 @@ class Setup:
             gl = [f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
             gl.sort(key=lambda f: os.path.getmtime(os.path.join(d, f)), reverse=True)
             found += [os.path.join("logs", f) for f in gl[:LOG_KEEP]]
+        # (the kit Mod Loader's game logs: an instance it starts logs into loader_data\instances\<n>, inside the kit,
+        # which goes too)
+        ld = os.path.join(self.kit, "tools", "modloader", "loader_data")
+        for sub in ("game_logs", "instances"):
+            d = os.path.join(ld, sub)
+            try:
+                for n in (sorted(os.listdir(d)) if os.path.isdir(d) else ()):
+                    dn = os.path.join(d, n)
+                    if os.path.isdir(dn):
+                        found += [os.path.join(ld, sub, n, f) for f in sorted(os.listdir(dn))
+                                  if f.lower().endswith(".log") and os.path.isfile(os.path.join(dn, f))]
+            except OSError as e:   # (the copy's own logs are still kept)
+                self.log("kit logs not listed: %s: %s" % (d, e))
         kept = []
         for r in found:
-            src = os.path.join(self.copy, r)
+            src = os.path.join(self.copy, r)   # (an absolute r, a kit log, stays itself)
             try:
                 if os.path.getsize(src) > LOG_MAX:
                     self.log("log not kept (over %d MB): %s" % (LOG_MAX >> 20, r))
                     continue
                 os.makedirs(dest, exist_ok=True)
-                shutil.copyfile(src, os.path.join(dest, r.replace(os.sep, "_")))
+                name = "kit_" + os.path.relpath(r, ld) if os.path.isabs(r) else r
+                shutil.copyfile(src, os.path.join(dest, name.replace(os.sep, "_")))
                 kept.append(r)
             except OSError as e:
                 self.log("log not kept: %s: %s" % (r, e))
@@ -1372,17 +1527,18 @@ def pad_probe(addr=("127.0.0.1", 47615), timeout=2.0):
             pass
 
 
-def _pids_of(exe):
-    """PIDs of harmonyrecomp.exe running from exactly this path."""
+def _pids_of(exe, by_start=False):
+    """PIDs of harmonyrecomp.exe running from exactly this path (by_start: oldest first)."""
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-Process harmonyrecomp -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id)|$($_.Path)\" }"],
+                        "Get-Process harmonyrecomp -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id)|$($_.StartTime.Ticks)|$($_.Path)\" }"],
                        capture_output=True, text=True)
     out = []
     for ln in r.stdout.splitlines():
-        pid, _, path = ln.partition("|")
+        pid, _, rest = ln.partition("|")
+        ticks, _, path = rest.partition("|")
         if pid.strip().isdigit() and path.strip() and                 os.path.normcase(os.path.abspath(path.strip())) == os.path.normcase(os.path.abspath(exe)):
-            out.append(int(pid))
-    return out
+            out.append((int(ticks) if ticks.strip().isdigit() else 0, int(pid)))
+    return [p for _, p in (sorted(out) if by_start else out)]
 
 
 # ------------------------------------------------------------------------------------------------- selftest
@@ -1411,6 +1567,13 @@ def selftest():
         return rm, calls
 
     print("hs_setup selftest")
+    def _fails(fn):
+        try:
+            fn()
+        except RuntimeError:
+            return True
+        return False
+
     sleeps = []
     rm, calls = busy(3)
     ok("rmtree_retry: a file in use (WinError 32) is tried again until it lets go",

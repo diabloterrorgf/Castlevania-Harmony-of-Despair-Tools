@@ -281,3 +281,21 @@ dialog menu { display: flex; gap: 8px; justify-content: flex-end; padding: 0; ma
 .split-menu button:hover, .split-menu button:focus { background: var(--border); }
 .inst-row label { min-width: 9em; }
 .inst-row select { flex: 1; min-width: 0; }
+
+/* Overlaps (conflict view) and mod profiles (loader.js openOverlaps, openProfiles) */
+#dlg-overlaps, #dlg-profiles { width: min(680px, 94vw); }
+.items.ov li .t, .items.pf li .t { white-space: normal; }
+.items.ov li ul { grid-column: 1 / -1; margin: 2px 0; padding-left: 18px; font-size: 12px; }
+.items.ov li ul .win { color: var(--muted); }
+.items.ov li.refused .t { color: var(--danger); }
+.items.pf li { cursor: pointer; }
+.items.pf li.sel { background: var(--sel); }
+.items.pf li .acts { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.items.pf li .acts button { padding: 1px 8px; font-size: 12px; }
+#pf-detail ul { margin: 4px 0; padding-left: 18px; }
+#pf-detail li.missing, #pf-detail li.cant { color: var(--danger); }
+#btn-overlaps.has { color: var(--warn); border-color: var(--warn); }
+/* Check for updates (loader.js updLine) */
+#mods .meta.upd.update { color: var(--warn); }
+#mods .meta.upd.error { color: var(--danger); }
+#mods .upd-btn { padding: 0 8px; font-size: 11px; margin-left: 4px; }

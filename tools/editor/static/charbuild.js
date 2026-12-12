@@ -51,7 +51,7 @@ function parts() {
   if ($('cb-windex').value) w.index = parseInt($('cb-windex').value, 10);
   if (Object.keys(w).length) p.weapon = w;
   if (CB.uuids) p.uuids = CB.uuids;
-  const mv = CharMoves.value();
+  const mv = CharMoves.value().concat(CharCustom.value());
   if (mv.length) p.moves = mv;
   return p;
 }
@@ -115,6 +115,7 @@ async function replan(keepPick) {
   opts($('cb-pv-motion'), (rows.length ? rows.map(r => r[0]) : Object.keys(await motionsOf(f.key)).map(Number)).map(m => [m, 'motion ' + m]), $('cb-pv-motion').value || 0);
   if (!$('cb-pv-motion').value && $('cb-pv-motion').options.length) $('cb-pv-motion').selectedIndex = 0;
   CharMoves.refresh();   // (the body's animation names for the moves' pickers)
+  CharCustom.refresh();
   await preview();
 }
 
@@ -146,6 +147,7 @@ async function preview() {
   else if (pick) anim = parseInt(pick.value, 10);
   else if (CB.plan) { const r = CB.plan.remaps.find(r => r[0] === m); anim = r ? r[1] : null; }
   const fv = await view(f.key).catch(() => null), bv = await view(donor).catch(() => null);
+  CB.bodyView = bv;   // (the move editor's preview draws the body's animations from it)
   CB.pv = {frame: fv && own[m] !== undefined ? {v: fv, a: fv.d.anims[own[m]]} : null,
            body: bv && anim !== null && anim !== undefined ? {v: bv, a: bv.d.anims[anim]} : null, t0: performance.now()};
   $('cb-pv-frame-cap').textContent = f.name + "'s own" + (CB.pv.frame ? ': ' + CB.pv.frame.a.name : ' (none)');
@@ -166,6 +168,12 @@ function drawOne(cv, p, t) {
   g.imageSmoothingEnabled = false;
   const z = 1.5;
   g.drawImage(p.v.img, fr.x, fr.y, fr.w, fr.h, cv.width / 2 + fr.ox * z, cv.height * 0.8 + fr.oy * z, fr.w * z, fr.h * z);
+}
+function drawAnim(cv, anim, t) {   // the move editor's preview: the body's animation `anim` at t seconds; false when not drawn
+  const v = CB.bodyView, a = v && v.d.anims[anim];
+  if (!a || !a.keys.length || !v.img.complete) return false;
+  drawOne(cv, {v, a}, t);
+  return true;
 }
 function tick(now) {
   const t = (now - (CB.pv.t0 || now)) / 1000;
@@ -214,6 +222,7 @@ async function load(file) {
   if (typeof p.body.pick !== 'object' || Array.isArray(p.body.pick)) p.body.pick = undefined;
   fillFrame(p);
   CharMoves.set(Array.isArray(p.moves) ? p.moves : []);
+  CharCustom.set(Array.isArray(p.moves) ? p.moves.filter(m => m && m.custom) : []);
   $('cb-body').value = (p.body && p.body.from) || p.frame;
   msg('');
   await replan(p.body && p.body.pick);
@@ -229,7 +238,9 @@ async function init() {
   opts($('cb-body'), CB.chars.map(c => [c.key, c.name]), 'jonathan');
   opts($('cb-stats-from'), CB.chars.map(c => [c.key, c.name]), 'jonathan');
   fillFrame(null);
+  CharCustom.mount($('cb-custom'), {anims: () => (CB.plan ? CB.plan.anims : []), change: () => CharMoves.refresh(), drawAnim});
   await CharMoves.mount($('cb-moves-lib'), {frame: () => frame().key, anims: () => (CB.plan ? CB.plan.anims : []),
+                                         extra: () => CharCustom.states(),
                                          names: () => Object.fromEntries(CB.chars.map(c => [c.key, c.name]))});
   $('cb-frame').onchange = () => { fillFrame(null); CharMoves.refresh(); replan(); };
   $('cb-body').onchange = () => replan();

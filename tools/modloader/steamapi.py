@@ -3,7 +3,9 @@ C API. No native code of ours. Callbacks by manual dispatch; interfaces through 
 vtables).
 
 Only what the tunnel needs: an invisible lobby (the room), its data (the stand-in address table), and
-ISteamNetworkingMessages over Valve's relays only (ICE off before any session: peers never learn each other's IP).
+ISteamNetworkingMessages over Valve's relays only (ICE off before any session: peers never learn each other's IP),
+unless the player opts in to a direct route ("Allow direct connection": ICE on, used only with players who allow it
+too). Game packets on channel 0, the Mod Loaders' own messages on channel 1 (CH_CONTROL) where the other side reads it.
 
 The DLL is a download (the Steamworks SDK, redistributable/win64/steam_api64.dll): never committed. The loader looks
 for it in loader_data/steam/ (see find_dll).
@@ -30,9 +32,22 @@ SEND_RELIABLE = 8                     # k_nSteamNetworkingSend_Reliable
 SEND_AUTO_RESTART = 32                # k_nSteamNetworkingSend_AutoRestartBrokenSession
 CFG_P2P_ICE_ENABLE = 104      # k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable
 ICE_DISABLE = 0               # k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Disable
+ICE_ALL = 0x7FFFFFFF          # k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All (direct when both allow it)
+CFG_SEND_RATE_MIN = 10        # k_ESteamNetworkingConfig_SendRateMin (bytes/s)
+CFG_SEND_RATE_MAX = 11        # k_ESteamNetworkingConfig_SendRateMax
+# Steam's own default floor is 128 KB/s, and its bandwidth estimate starts there: a game packet then waits in Steam's
+# queue behind anything bigger (a room-share chunk, a burst of copies). A cap, not a fill target: nothing more is sent.
+SEND_RATE_MIN, SEND_RATE_MAX = 256 * 1024, 2 * 1024 * 1024
+RESULT_OK = 1                 # k_EResultOK
+STATE_CONNECTED = 3           # k_ESteamNetworkingConnectionState_Connected
+INFO_FLAG_RELAYED = 16        # k_nSteamNetworkConnectionInfoFlags_Relayed
 IDENTITY_STEAMID = 16         # k_ESteamNetworkingIdentityType_SteamID
 IDENTITY_BYTES = 136          # SteamNetworkingIdentity: type, size, 128-byte union
-CHANNEL = 0
+CH_GAME = 0                   # the game's packets (and everything to an older Mod Loader, which reads only this one)
+CH_CONTROL = 1                # heartbeat, desync check, room share: to a Mod Loader that says it reads it (member data)
+CHANNEL = CH_GAME
+QUEUE_SLOW_MS, QUEUE_OK_MS = 50, 10   # "Steadier connection": past this much of Steam's queue a peer's game packets
+#   go NoDelay (dropped, not late) until the queue is back under QUEUE_OK_MS (see Steam.send)
 ROOM_ENTER_SUCCESS = 1        # k_EChatRoomEnterResponseSuccess
 INIT_RESULTS = {1: "Steam's library failed to start", 2: "Steam is not running (start Steam and sign in)",
                 3: "Steam is too old for this library (update Steam)"}
@@ -112,7 +127,12 @@ class Steam:
     """One Steam session for this process. Thread use: poll() and the lobby calls on one thread (steamtunnel.Online
     holds its lock); send/receive/ping (ISteamNetworkingMessages, thread-safe) also from the bridge's thread."""
 
-    def __init__(self, dll_path, app_id):
+    channels = True   # (send(channel=) and receive(channel=): steamtunnel's control channel)
+
+    def __init__(self, dll_path, app_id, direct=False):
+        """direct: allow a direct route (ICE) to players who allow it too; off: Valve's relays only (nobody learns
+        anyone's IP). set_direct changes it for sessions made afterwards."""
+        self.direct = bool(direct)
         if sys.platform != "win32":
             raise RuntimeError("the Steam tunnel runs on Windows")
         if not dll_path or not os.path.isfile(dll_path):
@@ -202,19 +222,40 @@ class Steam:
         self._relay = f("SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess", None, P)
         self._cfg_int = f("SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32", B, P, I, ctypes.c_int32)
         self._shutdown = f("SteamAPI_Shutdown", None)
-        # Relay only, before any session (no ICE: no direct route, no IP learned by anyone).
-        if not self._cfg_int(self.utils, CFG_P2P_ICE_ENABLE, ICE_DISABLE):
+        self._now_us = f("SteamAPI_ISteamNetworkingUtils_GetLocalTimestamp", ctypes.c_int64, P) \
+            if "SteamAPI_ISteamNetworkingUtils_GetLocalTimestamp" in self.exports else None   # (else no wait times)
+        # Relay only unless the player allowed a direct route, before any session (no ICE: no direct route, no IP
+        # learned by anyone).
+        if not self._cfg_int(self.utils, CFG_P2P_ICE_ENABLE, ICE_ALL if self.direct else ICE_DISABLE):
             self._shutdown()
             raise RuntimeError("Steam would not turn direct connections off, so the tunnel does not start "
                                "(it never shows your IP to other players)")
+        for cfg, v in ((CFG_SEND_RATE_MIN, SEND_RATE_MIN), (CFG_SEND_RATE_MAX, SEND_RATE_MAX)):
+            self._cfg_int(self.utils, cfg, v)   # (Steam's own defaults stay when it refuses: slower, still works)
         self._relay(self.utils)
         self.calls = {}   # SteamAPICall_t -> what it was
         self.joining = None
+        self._ids = {}       # peer -> its SteamNetworkingIdentity buffer (made once: every send needs one)
+        self._slow = set()   # peers whose Steam queue was long at the last look (link): game packets go NoDelay
+        self._msg_layout_ok = None   # (SteamNetworkingMessage_t's channel field read back as asked: times usable)
+
+    def set_direct(self, on):
+        """Allow (or not) a direct route for sessions made from now on. Off: relays only again (refused: raises)."""
+        on = bool(on)
+        if not self._cfg_int(self.utils, CFG_P2P_ICE_ENABLE, ICE_ALL if on else ICE_DISABLE):
+            if not on:
+                raise RuntimeError("Steam would not turn direct connections off")
+            return
+        self.direct = on
 
     # ---- helpers
     def _identity(self, steam_id):
-        buf = ctypes.create_string_buffer(IDENTITY_BYTES)
-        self._set_id(buf, steam_id)
+        buf = self._ids.get(steam_id)
+        if buf is None:
+            buf = ctypes.create_string_buffer(IDENTITY_BYTES)
+            self._set_id(buf, steam_id)
+            if len(self._ids) < 256:   # (read-only to Steam once made: shared by every thread's sends)
+                self._ids[steam_id] = buf
         return buf
 
     # ---- events: [{"kind": "created"|"entered", ...}]
@@ -325,37 +366,62 @@ class Steam:
             self._pending -= now
             if not self._allowed:
                 self._pending.clear()
+            self._slow &= self._allowed
         for sid in gone:
             self._close(self.msgs, self._identity(sid))
+            self._ids.pop(sid, None)
         for sid in now:
             self._accept(self.msgs, self._identity(sid))
 
     # ---- transport (steamtunnel.Bridge)
     gentle = True   # (the Online dialog's "Steadier connection": NoNagle; off: NoDelay, as before 2026-11-29)
 
-    def send(self, peer, data, reliable):
+    def send(self, peer, data, reliable, channel=CH_GAME):
+        """Unreliable game packets: "Steadier connection" on, NoNagle (Steam sends at once when it can, and holds a
+        packet it can't send yet instead of dropping it: the route being set up), except to a peer whose Steam queue
+        was long at the last look (link()): there NoDelay, so a late packet is dropped rather than queued behind
+        others (a packet that comes late is worth less to the game than none). Off: NoDelay always."""
         with self._lock:
             if peer not in self._allowed:
                 return False
-        flags = (SEND_RELIABLE if reliable else SEND_UNRELIABLE_NONAGLE if self.gentle else SEND_UNRELIABLE_NODELAY) \
+            slow = peer in self._slow
+        nodelay = not self.gentle or slow
+        flags = (SEND_RELIABLE if reliable else SEND_UNRELIABLE_NODELAY if nodelay else SEND_UNRELIABLE_NONAGLE) \
             | SEND_AUTO_RESTART
-        return self._send(self.msgs, self._identity(peer), data, len(data), flags, CHANNEL) == 1   # k_EResultOK
+        return self._send(self.msgs, self._identity(peer), data, len(data), flags, channel) == RESULT_OK
 
-    def receive(self, limit=64):
+    def receive(self, limit=64, channel=CH_GAME):
+        return [(sid, data) for sid, data, _age in self.receive_timed(limit, channel)]
+
+    def receive_timed(self, limit=64, channel=CH_GAME):
+        """[(peer, data, age_us)]: age_us = how long the message waited in Steam's queue here since it arrived
+        (None when Steam's message layout can't be confirmed)."""
         arr = (ctypes.c_void_p * limit)()
-        n = self._recv(self.msgs, CHANNEL, arr, limit)
+        n = self._recv(self.msgs, channel, arr, limit)
         out = []
+        now = self._now_us(self.utils) if n > 0 and self._now_us is not None else 0
+        if self._now_us is None:
+            self._msg_layout_ok = False
         for i in range(max(n, 0)):
             p = arr[i]
             try:
-                # SteamNetworkingMessage_t: m_pData @0, m_cbSize @8, m_conn @12, m_identityPeer @16 (type, size, id)
-                head = ctypes.string_at(p, 32)
+                # SteamNetworkingMessage_t: m_pData @0, m_cbSize @8, m_conn @12, m_identityPeer @16 (type, size, id),
+                # m_usecTimeReceived @160, m_nChannel @192
+                head = ctypes.string_at(p, 196)
                 data_p, size = struct.unpack_from("<Qi", head)
                 t, sid = struct.unpack_from("<i", head, 16)[0], struct.unpack_from("<Q", head, 24)[0]
+                got_at, ch = struct.unpack_from("<q", head, 160)[0], struct.unpack_from("<i", head, 192)[0]
+                if self._msg_layout_ok is None:   # (True on the first message that reads back right; a channel that
+                    #   doesn't match says the layout is wrong: no times for good; an odd time: look at the next one)
+                    if ch != channel:
+                        self._msg_layout_ok = False
+                    elif 0 < got_at <= now:
+                        self._msg_layout_ok = True
+                age = now - got_at if self._msg_layout_ok and 0 < got_at <= now else None
                 with self._lock:
                     ok = t == IDENTITY_STEAMID and sid in self._allowed
                 if ok and size >= 0:
-                    out.append((sid, ctypes.string_at(data_p, size)))
+                    out.append((sid, ctypes.string_at(data_p, size), age))
             finally:
                 self._release(p)
         return out
@@ -363,7 +429,7 @@ class Steam:
     def ping(self, peer):
         status = ctypes.create_string_buffer(512)   # SteamNetConnectionRealTimeStatus_t: m_eState @0, m_nPing @4
         state = self._info(self.msgs, self._identity(peer), None, status)
-        if state != 3:   # k_ESteamNetworkingConnectionState_Connected
+        if state != STATE_CONNECTED:
             return None
         ms = struct.unpack_from("<i", status.raw, 4)[0]
         return ms if ms >= 0 else None
@@ -371,13 +437,42 @@ class Steam:
     def quality(self, peer):
         """{"ping": ms, "local": 0..1, "remote": 0..1} for a connected peer, else None. The qualities are Steam's
         estimate of the share of packets that arrive (here from them, and there from us)."""
-        status = ctypes.create_string_buffer(512)   # m_eState @0, m_nPing @4, m_flConnectionQualityLocal @8, Remote @12
-        state = self._info(self.msgs, self._identity(peer), None, status)
-        if state != 3:
+        got = self.link(peer)
+        return None if got is None else {k: got[k] for k in ("ping", "local", "remote")}
+
+    def link(self, peer):
+        """Steam's view of a connected peer, else None: ping, local/remote quality (0..1), route ("relay" | "direct" |
+        None when not known), out_kbs (KB/s sent), rate_kbs (Steam's send rate), queue_ms (how long a message sent now
+        would wait), pending (bytes waiting). Also decides whether that peer's game packets go NoDelay (see send)."""
+        info = ctypes.create_string_buffer(1024)    # SteamNetConnectionInfo_t: m_eState @176, m_nFlags @440 (the
+        #   peer's address in it is never read: the page shows only "relay" or "direct")
+        status = ctypes.create_string_buffer(512)   # SteamNetConnectionRealTimeStatus_t (see below)
+        state = self._info(self.msgs, self._identity(peer), info, status)
+        if state != STATE_CONNECTED:
+            with self._lock:
+                self._slow.discard(peer)
             return None
-        ms, ql, qr = struct.unpack_from("<iff", status.raw, 4)
+        # m_eState @0, m_nPing @4, m_flConnectionQualityLocal @8, Remote @12, m_flOutPacketsPerSec @16,
+        # m_flOutBytesPerSec @20, m_flIn.. @24/28, m_nSendRateBytesPerSecond @32, m_cbPendingUnreliable @36,
+        # m_cbPendingReliable @40, m_cbSentUnackedReliable @44, m_usecQueueTime @48
+        ms, ql, qr, _opk, obs = struct.unpack_from("<iffff", status.raw, 4)
+        rate, pend_u, pend_r = struct.unpack_from("<iii", status.raw, 32)
+        queue_us = struct.unpack_from("<q", status.raw, 48)[0]
+        route = None
+        if struct.unpack_from("<i", info.raw, 176)[0] == state:   # (the layout reads back right: flags usable)
+            route = "relay" if struct.unpack_from("<i", info.raw, 440)[0] & INFO_FLAG_RELAYED else "direct"
+        queue_ms = queue_us / 1000.0 if 0 <= queue_us < 60_000_000 else None
+        with self._lock:
+            if queue_ms is not None and queue_ms > QUEUE_SLOW_MS:
+                self._slow.add(peer)
+            elif queue_ms is None or queue_ms < QUEUE_OK_MS:
+                self._slow.discard(peer)
+            slow = peer in self._slow
         return {"ping": ms if ms >= 0 else None, "local": ql if 0 <= ql <= 1 else None,
-                "remote": qr if 0 <= qr <= 1 else None}
+                "remote": qr if 0 <= qr <= 1 else None, "route": route,
+                "out_kbs": round(obs / 1024.0, 1) if obs >= 0 else None,
+                "rate_kbs": rate // 1024 if rate > 0 else None, "queue_ms": queue_ms,
+                "pending": max(pend_u, 0) + max(pend_r, 0), "nodelay": slow or not self.gentle}
 
     def shutdown(self):
         self._shutdown()

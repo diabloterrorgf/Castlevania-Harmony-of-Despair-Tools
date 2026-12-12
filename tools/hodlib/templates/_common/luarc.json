@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.4",
+  "workspace.library": ["luals"],
+  "workspace.checkThirdParty": false,
+  "diagnostics.globals": [],
+  "diagnostics.disable": ["lowercase-global"],
+  "completion.callSnippet": "Replace",
+  "hint.enable": true
+}

@@ -57,7 +57,11 @@ saved` can be expected; not with `"proxy": "none"` or `instances`; best kit-wide
 "stage", "character" (play_chapter's index: Soma 0, Alucard 1, Jonathan 2, Julius 3, Richter 4, Shanoa 5, Charlotte
 6, Yoko 7, Maria 8, Simon 9, Fuma 10, seat 12 = 11, seat 13 = 12)}), `reuse` (true: keep the launch before's copy
 and kit, restart the game; re-apply only the `level`/`mods`/`env`/`keep_alive` this launch names), `cleanup` (default true: only
-what this run made is removed), `attach` (true: steps against a running game, `--pid`).
+what this run made is removed), `attach` (true: steps against a running game, `--pid`), `launch_by` (`"modloader"`:
+no game at the set-up; the kit's own Mod Loader starts on a free port (run log `kit Mod Loader pid N at URL`, its
+output in `<launch>/modloader.out`) and the kit's `ml` steps go to it, so the loader's own starts are checked (Play,
+Start Instance); reads, shots and `hs` steps use the first game of the copy it started, found when a
+step first needs it; the launch's end stops every game of the copy started since, then the loader, by PID).
 
 **case_mod** (a test mod whose cases are picked with one button and run with another): `pick_re` (optional, the
 line the mod logs when a case is picked) makes the runner press `run` only once the wanted case is picked; without it
@@ -96,6 +100,8 @@ and the value comes back as JSON). `read text` + `what` lists where a string sit
 C:/share/out/audio/NAME.wav --detach"` (forward slashes: the agent splits the line POSIX-style); `box_wav(NAME)` is
 that file on the host side. The box's kit must hold this HEAD's `tools/hodsense` (`stage.py box` after a commit).
 
+`hs close` (+ `--timeout` s) posts WM_CLOSE (the game's own normal exit, which saves its runtime settings) and waits for the process to end; never a kill.
+
 **Expects:** `{"log": proxy|game|box_proxy|box_game|path:REL, "text": "literal words" or "re": "regex", "min",
 "max", "absent", "since": MARK|launch|case, "as"}` (`text` is the hand-written form: the words as they appear, any
 spacing); `{"expr": "...", "what": "...", "show": "..."}` (Python over the vars; `show` is a second expression whose value is
@@ -104,6 +110,13 @@ owned, equipped, worn, item, hurt, size, enemies, player_in, n, first, matches; 
 snap, bosses, hooks_ran; sound: voice, voices, vscores, heard, loud,
 find_in, crush_start, crush_stage, CRUSH_START_IDS, CRUSH_STAGE_IDS, box_wav, kit_file, at_state); `{"eyes": "...", "shot": NAME}` (a LOOK: never judged).
 `since: "launch"` covers the whole log of this game start.
+
+LOOK shots are full size (user, 2026-12-12: "100% for all LOOK shots"). A shot that an `eyes` expect names anywhere
+in the kit is taken at scale 1, the full window: a `shot` step, and an `overlay` / `burst` (also a play `--at` hook)
+that gives no `--scale`. A burst frame `NAME_KK_II` counts for its burst `NAME`. Shots that no `eyes` expect names
+keep their old size (`shot` step 0.5; `{"shot": N, "scale": S}` sets it). An explicit `--scale` or `scale` is kept
+as written, but `run --check` prints `WARN look scale` when it is below 1 for a cited shot. It also warns when an
+`eyes` expect names no shot, or names one that no step takes. The warnings never fail the check.
 
 ## Folded kits: feature checks ride an autoplay run (rule since 2026-12-06)
 
@@ -192,7 +205,10 @@ case; `run --record PATH` the same into a folder or `F.mp4`) films each case: on
 `.json` (frames, fresh/repeated/dropped, audio) and `.frames.csv` (per-frame times) beside it; the case's evidence gets
 one `video:` line. Only the game window (Windows Graphics Capture, works covered, never focused) and only the game's
 own sound (process loopback); encoded live (NVENC when present, else x264). A recorder that can't start is logged and
-the case still runs. Outside kits: `hodsense.py record --window harmonyrecomp --seconds 60` (hs_record.py).
+the case still runs. **Size:** before a case is filmed, each game window's client area is set to 1920x1080 without
+focusing, raising or moving it (SetWindowPos NOACTIVATE|NOZORDER|NOMOVE, hs_record.set_client_size), so LOOK clips are
+1920x1080 every run; `"size": [w, h]` on the kit, launch or case (nearest wins) picks another, `"size": "native"` leaves
+the window as it is (the clip's size is logged: `video ...: window client WxH`). Outside kits: `hodsense.py record --window harmonyrecomp --seconds 60` (hs_record.py).
 
 ### Review clips (`"clips"` on a recorded case)
 Only the pieces a person must watch or hear, not the whole case video. A case key

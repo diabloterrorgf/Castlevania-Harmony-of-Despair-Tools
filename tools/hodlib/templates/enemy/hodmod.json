@@ -1,0 +1,49 @@
+{
+ "_about": "Top-level keys that start with an underscore are ignored by the Mod Loader: these are notes. Reference: docs/HODMOD_REFERENCE_FOR_AI.md section 9.0 and 9.0a (and examples/mod_enemies).",
+ "_enemy": "enemy_kit.enemies: the enemy's module name is DLL_ plus 5 letters or digits, unique across all mods. 'slot' is a clone slot (1 MB steps), none twice; if the Mod Loader says another mod uses yours, pick another (0x86000000-0x87500000). It is a clone of the Bat (DLL_FCbat, needs DLC 04): art 'template' copies the Bat's sheets.",
+ "_files": "enemy_kit.files: the Compendium picture (needed). packages: the package the kit is made in (it needs at least one file under files/packages/<id>/data/). built_package/max_package: package numbers the game builds it at.",
+ "_behaviour": "behaviour.enemies: ties the script to the enemy. think 'beside': the script runs next to the Bat's own code (an 'think' event with filter enemy = the id).",
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "{{id}}",
+ "uuid": "{{uuid}}",
+ "version": 1,
+ "title": "{{title}}",
+ "summary": "An enemy mod made with hodtools new: one new enemy, a clone of the Bat, that the Level Editor lists and levels can place.",
+ "author": "",
+ "online": "same-set",
+ "needs": ["packages", "behaviour"],
+ "touches": [],
+ "groups": [],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "packages": [
+  {"id": "kit", "title": "{{title}}", "built_package": 10, "max_package": 63, "uuid": "{{uuid2}}", "make": {}}
+ ],
+ "enemy_kit": {
+  "package": "kit",
+  "recipes": [
+   {"kind": "module-clone", "params": {
+    "template": "DLL_FCbat", "name": "{{dll}}", "slot": "{{slot}}", "what": "{{title}}", "art": "template",
+    "strings": {"sprite": "data/enemy/{name}/p_FCbat.opd", "common_sprite": "data/enemy/{name}/p_{{dll5}}c.opd",
+                "module_name": "{name}"}}}
+  ],
+  "enemies": {
+   "{{dll}}": {"title": "{{title}}", "desc": "A new enemy.\nWrite its Compendium text here.", "boss": false,
+               "template": "DLL_FCbat", "slot": "{{slot}}", "voice": null,
+               "stats": {"hp": 24, "attack": 6, "defense": 0, "points": 12}, "kit_shots": []}
+  },
+  "shots": {},
+  "items": [],
+  "templates": [4],
+  "files": {"{{dll}}/portrait.png": "files/kit/portrait.png"}
+ },
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+  "enemies": [{"id": "enemy1", "slot": "auto", "module": "{{dll}}", "think": "beside", "base": "bat"}]
+ }
+}

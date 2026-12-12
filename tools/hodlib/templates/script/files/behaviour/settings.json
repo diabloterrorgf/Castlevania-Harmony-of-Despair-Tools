@@ -1,0 +1,4 @@
+{
+  "heal_per_stage": 20,
+  "message": "Hello from {{id}}"
+}

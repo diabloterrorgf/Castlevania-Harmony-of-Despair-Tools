@@ -1,0 +1,39 @@
+{
+ "_about": "Top-level keys that start with an underscore are ignored by the Mod Loader: these are notes. Reference: docs/HODMOD_REFERENCE_FOR_AI.md 9.1 (host characters), spec v0.23 (docs/research/CHARACTER_HOST_DESIGN.md).",
+ "_host": "A new character runs on a character host: a clone of an official player module built on the player's PC ('simon' needs DLC 15). The mod carries data and scripts only. characters: the character's identity ('uuid'), its name, its preferred seat (12-15) and its package; the package's def-clone makes the character's record from the host with 'fields' (hp and so on; the host's fields are in tools/charhost/templates/simon.json).",
+ "_behaviour": "behaviour.characters: names the character with 'host' and its scripts. native_off turns off native moves of the host (subweapon, weapon_y, whip, action_53); move tunes walking and jumping. All of the character's own logic is in the scripts.",
+ "_todo": "Not in this skeleton: art, voice and menu pictures (seat_names), a weapon table and the equipment overlays (without a weapon table the character has no weapon): see 9.1 'A host character's equipment'. Until then it plays as the host with the numbers below.",
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "{{id}}",
+ "uuid": "{{uuid}}",
+ "version": 1,
+ "title": "{{title}}",
+ "summary": "A character mod made with hodtools new: a new playable character on Simon's character host, with its own script. Needs Simon's DLC (package 15).",
+ "author": "",
+ "online": "same-set",
+ "needs": ["packages", "behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "characters": [
+  {"uuid": "{{uuid3}}", "name": "{{title}}", "seat": 13, "package": "char", "def": "data/player/player_test13.def"}
+ ],
+ "packages": [
+  {"id": "char", "title": "{{title}}", "built_package": 17, "max_package": 63, "uuid": "{{uuid2}}",
+   "make": {
+    "data/player/player_test13.def": {"kind": "def-clone",
+     "params": {"from": {"host": "simon"}, "seat": 13, "fields": {"hp": 400}}}
+   }}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+  "characters": {
+   "hero": {"character": "{{uuid3}}", "host": "simon", "scripts": ["main"],
+            "move": {"walk_speed": 1.1, "air_jumps_max": 1}}
+  }
+ }
+}

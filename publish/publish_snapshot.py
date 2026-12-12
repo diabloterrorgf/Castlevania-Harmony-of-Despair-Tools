@@ -37,10 +37,37 @@ EXCLUDE = {
 # nathanmodule and cotmmodule sources): never on the user's GitHub (coordinator 13, 2026-12-03; they no longer ship either).
 # Whole folders, so a file added under one later is left out too.
 EXCLUDE_PREFIXES = ("tools/dana_mods/", "tools/nathanmodule/", "tools/cotmmodule/")
+# The user's private recomp fork: no public repo or release until the user says otherwise (2026-12-12). Its folders
+# are left out, and fork_left() refuses a snapshot that still names it anywhere: publish a release branch with the
+# fork taken out (as release/0.9.1-superalpha did), never main. (The names are joined at run time so this file,
+# which is published too, doesn't spell them.)
+_FORK_WORDS = ("hod" + "fork", "open" + "hod", "recomp" + "fork")
+FORK_PREFIXES = ("tools/%s/" % _FORK_WORDS[2], "work/%s" % _FORK_WORDS[2], "recomps/")
+FORK_RE = re.compile("|".join(_FORK_WORDS).encode(), re.I)
 
 
 def excluded(name):
-    return name in EXCLUDE or (name.replace("\\", "/").rstrip("/") + "/").startswith(EXCLUDE_PREFIXES)
+    n = name.replace("\\", "/").rstrip("/") + "/"
+    return name in EXCLUDE or n.startswith(EXCLUDE_PREFIXES) or n.startswith(FORK_PREFIXES)
+
+
+def fork_left():
+    """Files of the exported snapshot that name the private fork in their path or content: [path]."""
+    left = []
+    for base, dirs, files in os.walk(PUB):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        for f in files:
+            p = os.path.join(base, f)
+            rel = os.path.relpath(p, PUB)
+            try:
+                with open(p, "rb") as fh:
+                    hit = FORK_RE.search(rel.encode("utf-8", "replace")) or FORK_RE.search(fh.read())
+            except OSError:
+                continue
+            if hit:
+                left.append(rel)
+    return left
 
 
 def dana_left():
@@ -108,6 +135,10 @@ def export_head(ref):
     left = dana_left()
     if left:   # (never published: the check does not trust the filter above)
         raise SystemExit("Dana's mods are in the snapshot, not committed:\n  " + "\n  ".join(left[:20]))
+    left = fork_left()
+    if left:   # (the private fork never goes public: use a release branch it was taken out of)
+        raise SystemExit("the private fork is named in the snapshot, not committed (%d files):\n  " % len(left)
+                         + "\n  ".join(sorted(left)[:20]))
     add_ai_notice()
 
 

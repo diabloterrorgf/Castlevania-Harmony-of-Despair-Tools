@@ -77,7 +77,7 @@ Do NOT expose: owner+0xA64 (remote guard slot), owner+0x9CC (item lists).
 | player.speed_penalty | f32 % | stats+392 dec (0x188) | r, w (scoped) | Speed penalty percent | nc:296-309 | same |
 | player.dead_flag | u32 | stats+308 dec (0x134) | r (R only) | Nonzero in some non-dying states | R:92 | **Not a death flag.** Do not expose. |
 | player.attack / strength / intelligence / luck / defense | f32 | **no field**: computed by getter functions | - | Totals are functions: STR 82452658 (and 836D3670 for Nathan), INT 824526D0, weapon ATK 824519C8, physical DEF 82451AA8, LCK 836D3790 | A:415, S:1230-1244, 1331, nd:291-311 | There is no stat storage to write. Scripts declare `stat_bonus` records (add or multiply, optional condition); the engine chains them into the getters. Reading `player.int_total` etc. = calling the getter. |
-| player.mastery_points | table | save model + 0x98E*4 + (char*50+n)*4 | r, w via game fn | Subweapon / glyph mastery | npr, R:497 | Awarded through game function 8245D008 (applies Master Ring); never write the table. Expose `add_mastery(kind, index)` only. |
+| player.mastery_points | table | save model + 0x98E*4 + (char*50+n)*4 | r, w via game fn | Subweapon / glyph mastery | npr, R:497 | Awarded through game function 8245D008 (applies Master Ring); never write the table: writes go through `add_mastery(kind, index)`. Read by `hod.mastery(who, kind, index)` (spec v0.69; char here is the character id - 1). |
 | player.status_active(n) | bool | controller vtable+328 query (status 0..2 = poison / curse / stone) | r | | F:1386 | A method call, not a field: `player.has_status("poison")`. Cure = `cure_status()` (F:1472 via 8244DCA0). |
 
 ---------------------------------------------------------------------------
@@ -236,7 +236,7 @@ Enemy/actor sprites (Catacombs): per-layer `frame` (+0x00), `apply` (+0x1C), `sh
 | equipment[slot] and save inventory byte (ncs EquipCard, GrantOwned; nt:48) | Save corruption risk, replicates wrongly online | `equip(slot, item)`, `modify_item(item)` (engine copies to the save model) |
 | collider fields (everything in section 7) | Native object lifecycle, tags, generations | `attack{...}` action only |
 | sprite copy fields (section 8) and packet vertices | Renderer internals | `draw_sprite{...}`, `draw_quad{...}` |
-| mastery table (npr:34, 261-306) and 8245D008 use | Needs Master Ring factor | `add_mastery(kind, index)` |
+| mastery table (npr:34, 261-306) and 8245D008 use | Needs Master Ring factor | `add_mastery(kind, index)`; read: `hod.mastery` (v0.69) |
 | sound queue / bank load (82239218, 82590680/878, CB cue vector +0xFC) | Thread/queue state | `play_sound(cue, at)` + bank declared in package |
 | Net announce 8244CA98 with hand-built stack (S:524-534, F:929, nd:27) | Needs a guest stack frame | Automatic: tag a cast `sync` and the engine announces/replays |
 | heap / allocations (825FC4B0, SystemHeapAlloc, module allocator 8BF31564) | Memory ownership | Engine only |

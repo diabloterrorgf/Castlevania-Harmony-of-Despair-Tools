@@ -539,7 +539,11 @@ static bool stack_headroom_ok() {
 }
 
 static void lm_fail_closed(LuaMod* lm, const char* why) {
-  if (!lm->mod->off.exchange(true)) mod_log_must(*lm->mod, "turned off for the rest of this start: %s", why);
+  if (lm->mod->off.exchange(true)) return;
+  if (lm->mod->reloading)   // (bh_reload.h: the failed version goes; the last good one loads again, spec v0.70)
+    mod_log_must(*lm->mod, "stopped during a reload: %s", why);
+  else
+    mod_log_must(*lm->mod, "turned off for the rest of this start: %s", why);
 }
 
 // The instructions run since the count hook last fired (or was armed): the hook charges whole steps when it fires,

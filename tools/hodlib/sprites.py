@@ -126,19 +126,21 @@ class Opd:
     # game loads by, listed so a rename can keep it matching the file.
     LABEL_AT = 0xA2
 
+    NAME_MAX = 16   # (Medusa Head's and the White Dragon's c_FCmeduhead.col / f_FCwhitedra.csr: 16 characters)
+
     def _name_fields(self, d):
         """[(offset of the length byte, kind "palette" / "page" / "label", text)] of the names in this opd."""
         out = []
         o1, s1 = self.sections[1]
-        if s1 > 6 and 0 < d[o1 + 5] <= 15:
+        if s1 > 6 and 0 < d[o1 + 5] <= self.NAME_MAX:
             out.append((o1 + 5, "palette", d[o1 + 6:o1 + 6 + d[o1 + 5]].decode("latin-1")))
-        if s1 > self.LABEL_AT + 1 and 0 < d[o1 + self.LABEL_AT] <= 15:
+        if s1 > self.LABEL_AT + 1 and 0 < d[o1 + self.LABEL_AT] <= self.NAME_MAX:
             a = o1 + self.LABEL_AT
             out.append((a, "label", d[a + 1:a + 1 + d[a]].decode("latin-1")))
         o2, _ = self.sections[2]
         for i in range(struct.unpack_from(">H", d, o2)[0]):
             p = o2 + 16 + 38 * i
-            if 0 < d[p] <= 15:
+            if 0 < d[p] <= self.NAME_MAX:
                 out.append((p, "page", d[p + 1:p + 1 + d[p]].decode("latin-1")))
         return out
 

@@ -712,8 +712,10 @@ def test_bridges():
         big = bytes(1300)
         games[(ga, gp)].sendto(big, ("127.66.0.2", gp))
         data, _ = recv(games[(gb, gp)])
-        check(data == big and a.stats["big"] == 1 and any("reliable" in m for m in log),
-              "an oversized game packet goes reliable and is logged, not dropped")
+        big_sent = [r for s, _p, n, r in hub.sent if s == "A" and n == len(big) + st.HEADER_BYTES]
+        check(data == big and a.stats["big"] == 1 and a.stats["max_bytes"] >= len(big) and big_sent == [False]
+              and any("in pieces" in m for m in log),
+              "an oversized game packet goes unreliable (Steam sends it in pieces), counted and logged, not dropped")
         lobby_big = bytes(1400)
         games[(ga, lp)].sendto(lobby_big, ("127.66.0.2", lp))
         data, _ = recv(games[(gb, lp)])
@@ -1129,6 +1131,168 @@ def test_room_share_owner_change(tmp):
     c.leave()
 
 
+# ---------------------------------------------------------------- lag work (T-online-steam-lag)
+def test_lag_bridge():
+    """Control messages on CH_CONTROL to a Mod Loader that reads it (else on the game channel, as before), handled
+    off the game's path; arriving game packets wait well under Windows' 15.6 ms select() tick."""
+    lp, gp = free_port(), free_port()
+    ports = (lp, gp)
+    hub = st.FakeHub()
+    ta, tb = hub.transport("A"), hub.transport("B")
+    ga, gb = "127.0.0.21", "127.0.0.22"
+    games = {}
+    for host in (ga, gb):
+        for p in ports:
+            k = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            k.bind((host, p))
+            games[(host, p)] = k
+    a = st.Bridge(ta, 1, game_host=ga, ports=ports, lobby_port=lp, slots=(1, 2))
+    b = st.Bridge(tb, 2, game_host=gb, ports=ports, lobby_port=lp, slots=(1, 2))
+    got, main_thread = [], threading.current_thread()
+    b.on_control = lambda peer, data: got.append((peer, data, threading.current_thread().name))
+    a.set_peers({2: "B"}, ch1={"B"})
+    b.set_peers({1: "A"})
+    old_switch = sys.getswitchinterval()
+    a.start()
+    b.start()
+    try:
+        check(sys.getswitchinterval() <= 0.001, "a running bridge: the GIL is handed over every 1 ms")
+        a.send_control(b"Xnew")
+        b.send_control(b"Xold")   # (A isn't in B's ch1: the game channel, as to an older Mod Loader)
+        time.sleep(0.3)
+        check(("A", "B", 7, True, st.CH_CONTROL) in hub.sent and ("B", "A", 7, True) in hub.sent,
+              "control: CH_CONTROL to a Mod Loader that reads it, the game channel to one that doesn't")
+        check([(p, d) for p, d, _n in got] == [("A", b"Xnew")] and got[0][2] == "steam-bridge-ctl",
+              "a control message is handled on the bridge's own control thread")
+        a.set_peers({2: "B"})   # (now A sends on the game channel: B's in thread queues it for the control thread)
+        a.send_control(b"Xch0")
+        time.sleep(0.3)
+        check(got[-1][:2] == ("A", b"Xch0") and got[-1][2] == "steam-bridge-ctl",
+              "a control message on the game channel: also handled on the control thread")
+        for i in range(150):
+            games[(ga, gp)].sendto(b"p%d" % i, ("127.66.0.2", gp))
+            time.sleep(0.004)
+        n = 0
+        while recv(games[(gb, gp)], 0.5)[0] is not None:
+            n += 1
+            if n >= 150:
+                break
+        li, lo = b.lat["in"].snapshot(), a.lat["out"].snapshot()
+        print("     (bridge latency: in %s, out %s)" % ({k: li.get(k) for k in ("n", "avg", "p50", "p95", "max")},
+                                                       {k: lo.get(k) for k in ("n", "avg", "p50", "p95", "max")}))
+        check(n == 150 and li["n"] >= 150 and li["p50"] <= 8 and lo["n"] >= 150,
+              "arriving game packets wait a few ms at most (p50 %s ms; one 2 ms select() waited 15.6)" % li.get("p50"))
+    finally:
+        a.stop()
+        b.stop()
+        for k in games.values():
+            k.close()
+    check(sys.getswitchinterval() == old_switch, "bridges stopped: the GIL hand-over interval is back")
+    h = st.Hist()
+    for ms in (0.2, 0.7, 3, 3, 100):
+        h.add(ms)
+    s = h.snapshot()
+    check(s["n"] == 5 and s["p50"] == 4 and s["p95"] == 100 and s["max"] == 100 and s["buckets"][">64"] == 1,
+          "latency histogram: buckets, p50/p95 by bucket, max")
+
+
+def test_lag_steamapi():
+    """steamapi.Steam without its DLL: send flags per channel and queue, link()'s route and queue, receive's times."""
+    import ctypes
+    import struct
+    from modloader import steamapi as sa
+    s = object.__new__(sa.Steam)
+    calls = []
+    s._lock, s._allowed, s._slow, s._ids, s.msgs, s.utils, s.gentle = threading.Lock(), {7}, set(), {}, 1, 2, True
+    s._identity = lambda peer: peer
+    s._send = lambda msgs, ident, data, n, flags, ch: calls.append((ident, flags, ch)) or sa.RESULT_OK
+    s.send(7, b"x", False)
+    s.send(7, b"x", True, channel=sa.CH_CONTROL)
+    s._slow.add(7)
+    s.send(7, b"x", False)
+    s._slow.clear()
+    s.gentle = False
+    s.send(7, b"x", False)
+    check(calls == [(7, 1 | 32, 0), (7, 8 | 32, 1), (7, 5 | 32, 0), (7, 5 | 32, 0)] and not s.send(8, b"x", False),
+          "flags: NoNagle (steady), Reliable on CH_CONTROL, NoDelay to a peer with a long queue or steady off")
+    s.gentle = True
+    look = {"queue_us": 0, "state": 3, "flags": sa.INFO_FLAG_RELAYED, "info_state": 3}
+
+    def info(msgs, ident, inf, status):
+        struct.pack_into("<iiffffffiiii", status, 0, look["state"], 42, 0.9, 1.0, 50.0, 30720.0, 0, 0, 262144,
+                         0, 100, 0)
+        struct.pack_into("<q", status, 48, look["queue_us"])
+        struct.pack_into("<i", inf, 176, look["info_state"])
+        struct.pack_into("<i", inf, 440, look["flags"])
+        return look["state"]
+    s._info = info
+    q = s.link(7)
+    check(q["ping"] == 42 and q["route"] == "relay" and q["out_kbs"] == 30.0 and q["rate_kbs"] == 256 and
+          q["queue_ms"] == 0 and q["pending"] == 100 and not q["nodelay"], "link: ping, relay route, rate, queue")
+    look.update(flags=0, queue_us=80_000)
+    q = s.link(7)
+    check(q["route"] == "direct" and q["nodelay"] and 7 in s._slow, "link: direct route; a long queue -> NoDelay")
+    look.update(queue_us=20_000)
+    check(s.link(7)["nodelay"], "a queue between 10 and 50 ms: stays NoDelay (no flapping)")
+    look.update(queue_us=5_000, info_state=0)
+    q = s.link(7)
+    check(not q["nodelay"] and q["route"] is None, "queue short again: NoNagle; a layout that reads wrong: no route")
+    look.update(state=1)
+    check(s.link(7) is None and s.quality(7) is None, "not connected: no link")
+    # receive_timed: SteamNetworkingMessage_t read at its offsets; the channel read back confirms the layout
+    payload = ctypes.create_string_buffer(b"hello", 5)
+    msg = ctypes.create_string_buffer(216)
+    struct.pack_into("<Qi", msg, 0, ctypes.addressof(payload), 5)
+    struct.pack_into("<iiQ", msg, 16, sa.IDENTITY_STEAMID, 8, 7)
+    struct.pack_into("<q", msg, 160, 1_000_000)
+    struct.pack_into("<i", msg, 192, 0)
+    released = []
+
+    def recv(msgs, ch, arr, limit):
+        arr[0] = ctypes.addressof(msg)
+        return 1
+    s._recv, s._release, s._now_us = recv, released.append, lambda u: 1_003_000
+    s._msg_layout_ok = None
+    out = s.receive_timed(8, 0)
+    check(out == [(7, b"hello", 3000)] and len(released) == 1 and s.receive(8) == [(7, b"hello")],
+          "receive_timed: data, sender and 3 ms waited in Steam's queue; every message released")
+    s._msg_layout_ok = None
+    check(s.receive_timed(8, 1) == [(7, b"hello", None)], "a channel that doesn't read back: no times (layout unsure)")
+
+
+class DirectSteam:
+    channels = True
+
+    def __init__(self):
+        self.direct, self.gentle = [], None
+
+    def set_direct(self, on):
+        self.direct.append(on)
+
+
+def test_lag_online(tmp):
+    d = os.path.join(tmp, "direct")
+    os.makedirs(d)
+    made = []
+
+    def factory():
+        made.append(DirectSteam())
+        return made[-1]
+    game = {"running": lambda: False, "exe": lambda: ""}
+    o = st.Online(d, factory, game)
+    check(o.direct_on is False and o.state({})["direct"] is False, "direct connection: off by default")
+    o.set_direct(True)
+    o2 = st.Online(d, factory, game)
+    check(o2.direct_on is True and o2.state({})["direct"] is True, "direct connection: on is remembered")
+    o2._stop.set()
+    o2._thread = object()   # (no tick thread for this check)
+    o2._ensure_steam()
+    check(made and made[-1].direct == [True], "Steam starts with direct allowed when the switch is on")
+    o2.set_direct(False)
+    check(made[-1].direct == [True, False] and st.Online(d, factory, game).direct_on is False,
+          "switched off: Steam told at once (sessions from then on), and remembered")
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hodtunnel_")
     try:
@@ -1150,6 +1314,9 @@ def main():
         test_print_log()
         test_room_share(tmp)
         test_room_share_owner_change(tmp)
+        test_lag_bridge()
+        test_lag_steamapi()
+        test_lag_online(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%s" % ("all passed" if not FAILS else "%d FAILED" % len(FAILS)))

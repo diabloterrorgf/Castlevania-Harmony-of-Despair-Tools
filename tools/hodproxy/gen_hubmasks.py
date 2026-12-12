@@ -11,8 +11,9 @@ build whose data moves would change RIP-relative fields the same way. Masked her
   - absolute addresses the .reloc table covers (DIR64: 8 bytes),
 each as 4-byte fields; the proxy zeroes those bytes in a copy and hashes that (hubmasks::masked_fnv).
 
-usage: python -I tools/hodproxy/gen_hubmasks.py [--exe EXE --map MAP] [--check OTHER_EXE]
-  --check: compare another build of the same code (same function RVAs) with the table: masked fingerprints must match"""
+usage: python -I tools/hodproxy/gen_hubmasks.py [--exe EXE --map MAP] [--check OTHER_EXE [--check-map MAP]]
+  --check: compare another build of the same code with the table: masked fingerprints must match. Functions are read
+  at the RVAs of the other build's map (--check-map, default its .map next to it), else at the table's RVAs."""
 import argparse
 import hashlib
 import os
@@ -93,9 +94,17 @@ def mask_offsets(pe, rva, size):
         for ins in md.disasm(code[pos:], rva + pos):
             got = True
             start = ins.address - rva
-            for op in ins.operands:
-                if op.type == x86.X86_OP_MEM and op.mem.base == x86.X86_REG_RIP and ins.disp_size == 4:
-                    offs.add(start + ins.disp_offset)
+            # A RIP-relative operand always carries a disp32 at disp_offset. Capstone 5.0.7's disp_size is 2 for some
+            # SSE ones (e.g. paddq xmm0, [rip+x]), so it isn't used (B-proxy-hubmasks-sse-riprel); the field's bytes
+            # must read back as the operand's displacement instead.
+            rip = [op for op in ins.operands if op.type == x86.X86_OP_MEM and op.mem.base == x86.X86_REG_RIP]
+            if rip:
+                f = start + ins.disp_offset
+                assert ins.disp_offset and f + 4 <= start + ins.size and \
+                    struct.unpack_from("<i", code, f)[0] == rip[0].mem.disp, \
+                    "%X %s %s: RIP displacement not at disp_offset %d" % (ins.address, ins.mnemonic, ins.op_str,
+                                                                         ins.disp_offset)
+                offs.add(f)
             if ins.group(capstone.CS_GRP_JUMP) or ins.group(capstone.CS_GRP_CALL):
                 if ins.imm_size == 4 and any(op.type == x86.X86_OP_IMM for op in ins.operands):
                     offs.add(start + ins.imm_offset)
@@ -151,6 +160,7 @@ def main():
     ap.add_argument("--exe", default=DEF_EXE)
     ap.add_argument("--map", default=DEF_MAP)
     ap.add_argument("--check", default="")
+    ap.add_argument("--check-map", default="", help="the --check exe's map (default: its .map next to it, if any)")
     a = ap.parse_args()
     pe = Pe(a.exe)
     funcs = map_rvas(a.map, pe.base)
@@ -166,8 +176,16 @@ def main():
     guest = guest_code(sorted(want))
     if a.check:
         other = Pe(a.check)
+        # Each function at its own RVA in the other build (from its map, if it has one): a build may place all game
+        # code a few bytes further (e.g. a longer version string, +0x20).
+        assert not a.check_map or os.path.isfile(a.check_map), "--check-map: no file %s" % a.check_map
+        cmap = a.check_map or os.path.splitext(a.check)[0] + ".map"
+        ofuncs = map_rvas(cmap, other.base) if os.path.isfile(cmap) else None
         bad = 0
         for g, rva, size, mf, offs in table:
+            if ofuncs is not None:
+                assert g in ofuncs and ofuncs[g][1] == size, "sub_%08X: not in %s at 0x%X bytes" % (g, cmap, size)
+                rva = ofuncs[g][0]
             o = other.off(rva)
             code = other.data[o:o + size]
             raw_ok = fnv(code) == want[g][1]

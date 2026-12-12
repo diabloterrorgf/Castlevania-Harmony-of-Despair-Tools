@@ -45,12 +45,38 @@ def main():
     check(resrecipes.CAPABILITY["debug-font-art"] in m["needs"], "manifest: names the recipe's capability")
     with open(os.path.join(HERE, "builtin", "hitbox-overlay", "hitbox_overlay.lua"), encoding="utf-8") as f:
         lua = f.read()
+    # (B-overlay-hodmod-stale, 2026-12-12: e7c45697 changed the source but not the shipped package, so the game ran
+    # the old sprite-only overlay and the proxy's Overlay text styles never drew)
+    import zipfile
+    with zipfile.ZipFile(os.path.join(HERE, "mods", "hitbox-overlay.hodmod")) as z:
+        packed = {n: z.read(n) for n in z.namelist()}
+    with open(os.path.join(HERE, "builtin", "hitbox-overlay", "hitbox_overlay.lua"), "rb") as f:
+        src_lua = f.read()
+    with open(os.path.join(HERE, "builtin", "hitbox-overlay", "overlay.json"), "rb") as f:
+        src_cfg = f.read()
+    check(packed.get("files/behaviour/hitbox_overlay.lua") == src_lua and packed.get("files/behaviour/overlay.json") == src_cfg,
+          "package: the shipped .hodmod holds the source's hitbox_overlay.lua and overlay.json as they are "
+          "(after a change: py -3 -I tools/make_hodmods.py --only hitbox-overlay)")
+    with open(os.path.join(HERE, "mods", "shipped.json"), encoding="utf-8") as f:
+        shipped = json.load(f)
+    check(shipped.get("mods", {}).get("hitbox-overlay", {}).get("version") == m["version"],
+          "package: shipped.json lists the package's version (%s)" % m["version"])
     adv = re.search(r'^local B_ADV = "([^"]*)"$', lua, re.M)
     check(adv and adv.group(1) == debug_font_art.bold_advances(),
           "lua: B_ADV holds the art's bold font advances (debug_font_art.bold_advances)")
     check('hod.sprite("data/opd/skill/dbg/p_%s.opd")' % debug_font_art.BOLD_NAME in lua and
           "hod.draw(BOLD, b," in lua, "lua: the legend's text draws the bold outlined font's frames (the ASCII code)")
-    check(lua.count('space = "screen"') == 2, "lua: the legend's quads and text are screen-space (spec v0.66)")
+    check("local CELLS_CALL = 16384" in lua and "local bands = cell_bands(x0, y0, x1, y1)" in lua and
+          "hod.cell_runs(x0, bands[b], x1, bands[b + 1], CLASS_BYTES)" in lua and lua.count("hod.cell_runs(") == 1,
+          "lua: the cells are read in bands of at most 16384 cells (hod.cell_runs cuts a larger area's bottom rows: "
+          "zoomed out, the floor's cells were lost)")
+    check(lua.count('space = "screen"') == 3, "lua: the legend's quads and text are screen-space (spec v0.66; the layer's too)")
+    check('type(rawget(hod, "overlay")) == "table"' in lua and "OVL.ready() == true" in lua and
+          "OVL.quads(V)" in lua and "OVL.quads(LV, {space = LOPT.space})" in lua and
+          'style = "ai"' in lua and 'style = "collision"' in lua and "OVL.text_width(" in lua,
+          "lua: on a proxy whose overlay layer draws (hod.overlay.ready), the quads and texts go there (styles ai, collision)")
+    check("if not use_ovl and (not hod.sprite_ready(ART)" in lua,
+          "lua: the layer's route doesn't wait for the art (the sprite route still does)")
     b5 = re.search(r"^local BOLD5_ADV = (\d+)$", lua, re.M)
     check(b5 and int(b5.group(1)) > debug_font_art.BOLD5_W and
           "hod.draw(ART, b + %d," % debug_font_art.BOLD5_BASE in lua and "AA_ADV" not in lua,

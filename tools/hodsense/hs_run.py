@@ -48,11 +48,11 @@ EXPECT KINDS: {"log": proxy|game|box_proxy|box_game|path:REL, "re": .. or "text"
   "as": NAME} | {"expr": "python over the case's vars + helpers", "what": "..", "show": "a value to write down"} | {"eyes": "what to look at",
   "shot": NAME} (a LOOK row: the runner never judges a picture).
 Helpers in expr: approx(a, b, tol), bursts(meter, thr=None) -> [(start_s, length_s)], values(watch, field),
-  owned(save, item) -> copies, equipped(save, char, slot), item(name) -> global id, n(log_as) -> match count,
+  owned(save, item) -> copies, equipped(save, char, slot), mastery(save, char, index) -> points (None: the read
+  had no mastery words), item(name) -> global id, n(log_as) -> match count,
   first(log_as) -> first match's groups, enemies(frame[, alive_only]) -> living enemies of a read frame,
   player_in(frame, slot) -> that player's entity, alive_at_end(play) -> the game still read at the play's end (the
   "no crash" check), end_snap(play) -> that end snapshot, None if the game was gone (a play step whose game was
-  gone also FAILS by itself), plus len abs min max all any sorted round set list int float str sum range dict zip enumerate tuple.
   gone also FAILS by itself), flight(act_cast_line) -> the thrown box's last frame, the collision cells under and
   ahead of it and whether it ended early (hs_act.parse_flight), plus len abs min max all any sorted round set list int float str sum range dict zip enumerate tuple.
 Results: PASS / FAIL / SKIP (a skip_if line, e.g. "SKIP/ERR" for a call not in the build) / LOOK (every read and
@@ -121,18 +121,19 @@ STEP_KEYS = {"as", "timeout", "fields", "seconds", "every_ms", "hz", "ms", "addr
              "ok_rc", "times", "gap", "player", "what", "char", "items", "on", "with_pad", "with_box_pad", "with_hs", "with_box_hs", "box_as",
              "box_ok_rc", "box_wait", "tag", "name", "parts", "side", "size",
              "near"}   # (near: read dlc / shots picks the enemy nearest a game x, a copy beside its control for clips)
-READ_KINDS = {"dlc", "shots", "status", "save", "ctrl", "scene", "ui", "drops", "frame", "mem", "file", "banks", "music", "text", "prompt", "handles",
+READ_KINDS = {"dlc", "shots", "enemies", "status", "save", "ctrl", "scene", "ui", "drops", "frame", "mem", "file", "banks", "music", "text", "prompt", "handles",
               "files", "cues"}   # (cues: the game's cue slots, which name each play asked for: hs_sound.cues)
 EXPECT_KINDS = {"log", "expr", "eyes"}
 EXPECT_KEYS = {"re", "text", "min", "absent", "since", "as", "what", "shot", "max", "show"}
 LOG_SOURCES = {"proxy", "game", "box_proxy", "box_game"}
-CASE_KEYS = {"id", "title", "steps", "expect", "skip_if", "needs", "note", "record", "clips"}   # (clips: hs_clips.py)
+CASE_KEYS = {"id", "title", "steps", "expect", "skip_if", "needs", "note", "record", "clips", "size"}   # (clips: hs_clips.py; size: [w, h] | "native")
 NEEDS = {"user", "two-pc", "eyes", "build", "learn"}   # (learn: a menu edge or field the first live run must find)
 
 # end_stage: the stage's own time-up [game TIME_LIMIT.md 2.2-3, 2026-11-29: limit = elapsed + 6 -> HUD 0:00.00 6 s later,
 # manager flags + 0x400, result +0x4C = -1]. The only guest write hodsense makes: one float, the manager's limit.
 STAGE_MGR, MGR_STATE, MGR_ELAPSED, MGR_LIMIT, MGR_RUNNING = 0x8291D9C8, 0x04, 0x50, 0x64, 3
 END_STAGE_DEFAULT, END_STAGE_MAX = 5, 600
+
 # multi-instance kits (N game copies on this PC, setup.instances): inst_hs / inst_pad / windows, with_inst_hs, logs
 # inst<n>_proxy / inst<n>_game [hs_mi.py, docs/research/MULTI_INSTANCE_GAMESENSE.md]
 INST_VERBS = {"inst_hs", "inst_pad", "windows", "inst_stop", "netem"}
@@ -390,6 +391,9 @@ def validate(k):
                         errs.append("%s: kitcase needs a case_mod block" % where)
                     elif st["kitcase"] not in cm.get("order", []):
                         errs.append("%s: kitcase %r is not in case_mod.order" % (where, st["kitcase"]))
+                if "scale" in st and (v != "shot" or isinstance(st["scale"], bool) or not isinstance(
+                        st["scale"], (int, float)) or not 0.05 <= st["scale"] <= 1.0):
+                    errs.append("%s: scale (0.05-1.0) goes only on a shot step" % where)
                 if v == "mark":
                     marks.add(st["mark"])
                 if "with_box_hs" in st and v not in ("hs", "watch"):
@@ -461,6 +465,141 @@ def validate(k):
             if cid not in ids:
                 errs.append("status_rows %r names unknown case %r" % (feat[:40], cid))
     return errs
+
+
+# LOOK shots (user, 2026-12-12: "100% for all LOOK shots"): a shot an eyes expect cites is taken at the full window
+# (scale 1); a shot no eyes expect cites keeps its navigation/state size (a shot step 0.5, overlay's own 0.5).
+LOOK_SCALE, NAV_SCALE = 1.0, 0.5
+SHOT_CMDS = ("overlay", "burst")
+STEP_KEYS |= {"scale"}   # (a shot step's own scale: {"shot": NAME, "scale": 0.5})
+STEP_KEYS |= {"names"}   # (read enemies: only these enemy names)
+_BURST_FRAME_RE = re.compile(r"(.+)_\d{2}_\d{2}")
+
+
+def look_names(k):
+    """The shot names the kit's eyes expects cite (a burst frame NAME_KK_II also names its burst NAME)."""
+    out = set()
+    for ln in k.get("launches") or []:
+        for c in ln.get("cases") or []:
+            for e in c.get("expect") or []:
+                n = e.get("shot") if "eyes" in e else None
+                if isinstance(n, str) and n:
+                    out.add(n)
+                    m = _BURST_FRAME_RE.fullmatch(n)
+                    if m:
+                        out.add(m.group(1))
+    return out
+
+
+def _shot_cmds(argv):
+    """The overlay / burst commands in one hodsense argv: [(index or None, its argv)]; index None = the argv itself,
+    else a play hook token EVENT=COMMAND (`--at "boss=overlay NAME"`)."""
+    out = [(None, argv)] if argv[:1] and argv[0] in SHOT_CMDS else []
+    for i, x in enumerate(argv[1:], 1):
+        if "=" in x and not x.startswith("-"):
+            try:
+                sub = shlex.split(x.split("=", 1)[1])
+            except ValueError:
+                continue
+            if sub[:1] and sub[0] in SHOT_CMDS:
+                out.append((i, sub))
+    return out
+
+
+def _cmd_scale(sub):
+    """A shot command's --scale (float), or None when it gives none."""
+    for j, x in enumerate(sub):
+        if x == "--scale" and j + 1 < len(sub):
+            try:
+                return float(sub[j + 1])
+            except ValueError:
+                return None
+        if x.startswith("--scale="):
+            try:
+                return float(x[8:])
+            except ValueError:
+                return None
+    return None
+
+
+def look_cmd(s, names):
+    """An hs command string with `--scale 1` added to each overlay / burst that names a LOOK shot and gives no --scale
+    (an explicit --scale is kept: run --check warns about it). Unchanged (the same string) when nothing applies."""
+    if not names or not isinstance(s, str) or not any(c in s for c in SHOT_CMDS):
+        return s
+    try:
+        argv = shlex.split(s)
+    except ValueError:
+        return s
+    changed = False
+    for i, sub in _shot_cmds(argv):
+        if len(sub) > 1 and sub[1] in names and _cmd_scale(sub) is None:
+            if i is None:
+                argv += ["--scale", "1"]
+            else:
+                argv[i] += " --scale 1"
+            changed = True
+    return shlex.join(argv) if changed else s
+
+
+LOOK_CMD_KEYS = ("hs", "box_hs", "inst_hs", "with_hs", "with_box_hs")
+
+
+def look_step(st, names):
+    """A step with its LOOK shot commands at full scale (look_cmd), or the same step when nothing changes."""
+    new = dict(st)
+    for key in LOOK_CMD_KEYS:
+        if key in st:
+            new[key] = look_cmd(st[key], names)
+    if isinstance(st.get("with_inst_hs"), dict):
+        new["with_inst_hs"] = {n: look_cmd(v, names) for n, v in st["with_inst_hs"].items()}
+    return new if new != st else st
+
+
+def look_scale_warnings(k):
+    """`run --check` WARN lines (never a failure): an eyes expect that names no shot, or cites one that a step takes
+    at a scale below 1 (an explicit {"shot", "scale"} or `--scale`), or one no step of the kit takes."""
+    taken = {}   # name -> [scale or None (the default: LOOK_SCALE once cited)]
+    for ln in k.get("launches") or []:
+        for c in ln.get("cases") or []:
+            for st in c.get("steps") or []:
+                if isinstance(st.get("shot"), str):
+                    taken.setdefault(st["shot"], []).append(st.get("scale"))
+                if isinstance(st.get("sheet"), str):   # (hs_mi's windows sheet: mictl's own full-size grabs)
+                    taken.setdefault(st["sheet"], []).append(None)
+                strs = [st[x] for x in LOOK_CMD_KEYS if isinstance(st.get(x), str)]
+                strs += [v for v in (st.get("with_inst_hs") or {}).values() if isinstance(v, str)] \
+                    if isinstance(st.get("with_inst_hs"), dict) else []
+                for s in strs:
+                    try:
+                        argv = shlex.split(s)
+                    except ValueError:
+                        continue
+                    for _, sub in _shot_cmds(argv):
+                        if len(sub) > 1:
+                            taken.setdefault(sub[1], []).append(_cmd_scale(sub))
+    out = []
+    for ln in k.get("launches") or []:
+        for c in ln.get("cases") or []:
+            where = "%s/%s" % (ln.get("id"), c.get("id"))
+            for e in c.get("expect") or []:
+                if "eyes" not in e:
+                    continue
+                n = e.get("shot")
+                if not n:
+                    out.append("%s: eyes %r names no shot (a LOOK needs a named full-scale shot)" % (
+                        where, str(e["eyes"])[:60]))
+                    continue
+                m = _BURST_FRAME_RE.fullmatch(n)
+                sc = taken.get(n, []) + (taken.get(m.group(1), []) if m else [])
+                if not sc:
+                    out.append("%s: eyes shot %r is taken by no step of this kit (its scale can't be checked)" % (
+                        where, n))
+                low = sorted({x for x in sc if x is not None and float(x) < 1.0})
+                if low:
+                    out.append("%s: eyes shot %r is taken at scale %s (a LOOK shot is scale 1: drop the scale)" % (
+                        where, n, ", ".join("%g" % x for x in low)))
+    return out
 
 
 def kit_files(paths):
@@ -568,6 +707,16 @@ def equipped(save, char, slot):
     e = (save or {}).get("equipped", {})
     ids = e.get(char) or e.get(str(char)) or []
     return ids[slot] if slot < len(ids) else None
+
+
+def mastery(save, char, index):
+    """A character's mastery points for skill index 0-49 (its index within the item kind: sub-weapon, glyph, spirit,
+    beast) in a `read save`; 0 for a character with none; None when the save read had no mastery words."""
+    m = (save or {}).get("mastery")
+    if m is None:
+        return None
+    pts = m.get(char) or m.get(str(char)) or []
+    return pts[index] if 0 <= index < len(pts) else 0
 
 
 def hurt(frame, tag="P1"):
@@ -787,7 +936,7 @@ def _int_keys(d):
     return {int(k) if isinstance(k, str) and k.lstrip("-").isdigit() else k: v for k, v in d.items()}
 
 
-READ_STEP_KEYS = ("read", "fields", "addr", "type", "player", "size")
+READ_STEP_KEYS = ("read", "fields", "addr", "type", "player", "size", "names")
 
 
 def box_read_value(box_hs, st):
@@ -855,9 +1004,23 @@ class LiveBackend:
 
     def __init__(self, pid, logs, player=1, pad="127.0.0.1:47615", base="100000000"):
         import hodsense as hs
+        self.find_pid = None   # (setup launch_by modloader: the game shows only after a kit step starts it)
+        self.ml_url = None     # (and `ml` steps for the host go to the kit's own Mod Loader)
         self.hs_mod, self.pid, self.logs, self.player, self.pad_s, self.base = hs, pid, logs, player, pad, base
         self._pad = None
         self.meter = None
+
+    @property
+    def pid(self):
+        if not self._pid and self.find_pid:
+            self._pid = self.find_pid()
+            if not self._pid:
+                raise RuntimeError("no game yet: the kit's Mod Loader has not started one (a step before this must)")
+        return self._pid
+
+    @pid.setter
+    def pid(self, v):
+        self._pid = v
 
     def sense(self):
         import ctrlmem as cm
@@ -934,8 +1097,8 @@ class LiveBackend:
             raise KitError("listen stop %s: no capture started" % name)
         return c.stop()
 
-    def shot(self, name, run_dir):
-        rc, out = self.hs(["overlay", name, "--scale", "0.5"])
+    def shot(self, name, run_dir, scale=NAV_SCALE):
+        rc, out = self.hs(["overlay", name, "--scale", "%g" % scale])
         return " ".join(out[-1:]) if rc == 0 else "shot failed: %s" % " ".join(out[-2:])
 
     def _ctl(self):
@@ -960,6 +1123,17 @@ class LiveBackend:
     def ml(self, loader, path, body):
         if loader == "box":
             return json.loads(self.box("ml %s %s" % (path, json.dumps(body or {}))))
+        if self.ml_url:   # (the kit's own Mod Loader, setup launch_by modloader)
+            import urllib.error
+            import urllib.request
+            rq = urllib.request.Request(self.ml_url + path, data=json.dumps(body or {}).encode("utf-8"),
+                                        headers={"Content-Type": "application/json", "X-HoD-Loader": "1"})
+            try:
+                return json.loads(urllib.request.urlopen(rq, timeout=180).read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return {"http": e.code, "error": e.read().decode("utf-8", "replace")[:400]}
+            except (OSError, ValueError) as e:
+                return {"http": 0, "error": str(e)}
         return self._ctl().post(path, json.dumps(body or {}))
 
     def run(self, argv):
@@ -990,6 +1164,7 @@ class Runner:
         self.cur_case = 1          # (the kit mod's selected case: it starts on the first)
         self.results = []          # [(case, result, evidence list)]
         self.vars, self.logs = {}, {}   # (kept across the launch's cases: a later case can use an earlier read)
+        self.look = look_names(kit)     # (shots an eyes expect cites: taken at LOOK_SCALE)
 
     # -- logs
     def size(self, src):
@@ -1128,7 +1303,14 @@ class Runner:
             import hs_menu
             return hs_menu.find_text(sn.mem.m, st["what"])
         if kind == "prompt":   # (the on-screen button prompts: [{addr, text, reply, state, sender}], hs_menu.prompts)
+            import hs_menu
             return hs_menu.prompts(sn.mem)
+        if kind == "enemies":   # (every live net enemy of this machine, keyed by its net id as a string: {name, x, y,
+            # hp, dead}; hs_multi.snapshot's table walk. "names": only those names; for host-vs-guest checks online)
+            import hs_multi
+            want = set(st.get("names") or [])
+            return {str(n): {k: e[k] for k in ("name", "x", "y", "hp", "dead")}
+                    for n, e in hs_multi.snapshot(sn)["enemies"].items() if not want or e["name"] in want}
         if kind in ("dlc", "shots"):   # (an Enemy Maker clone's parts / its shot count: hs_clone)
             import hs_clone
             return hs_clone.read(sn, st)
@@ -1311,7 +1493,7 @@ class Runner:
     def step(self, st, vars_, marks, run_dir):
         """(ok, text) for one step; values go into vars_ under "as"."""
         v = next(x for x in st if x in STEP_VERBS)
-        st = subst(st, vars_)
+        st = look_step(subst(st, vars_), getattr(self, "look", ()))   # (LOOK shots at full scale)
         if v in INST_VERBS or st.get("with_inst_hs") or st.get("with_inst_pad") or (v in ("watch", "poison_kill", "boss_hp", "remove_enemy") and "inst" in st):   # (another instance of a multi-instance launch: hs_mi.py)
             import hs_mi
             return hs_mi.step(self, v if v in INST_VERBS else None, st, vars_, marks, run_dir)
@@ -1329,7 +1511,22 @@ class Runner:
                         res.append((1, ["box play failed: %s" % e]))
                 bth = threading.Thread(target=box_play, daemon=True)
                 bth.start()
-            rc, lines = self.b.hs(shlex.split(a))
+            mi = getattr(self.b, "mi", None)
+            keep = (getattr(self.b, "player", None), self.player)
+            if mi is not None and "player" not in st:
+                # (online the host's slot is not 1 [live 12-07: p9 host, p10 guest; mi_widemap WM1 12-12: "player 1 not
+                # found"]: instance 1's own slot for this step only, as hs_mi.step does for a step with with_inst_hs)
+                pl = mi.player_of(1)
+                if hasattr(self.b, "player"):
+                    self.b.player = pl
+                self.player = pl
+            try:
+                rc, lines = self.b.hs(shlex.split(a))
+            finally:
+                if mi is not None and "player" not in st:
+                    if hasattr(self.b, "player"):
+                        self.b.player = keep[0]
+                    self.player = keep[1]
             ok = rc in st.get("ok_rc", [0])
             val, txt = lines, (lines[-1] if lines else "rc %d" % rc)
             if bth:   # (join the box's play: it ends within its own --minutes; its lines go to the var box_as)
@@ -1384,8 +1581,8 @@ class Runner:
             txt = "%d samples, bursts %s" % (len(val["p"]), bursts(val)[:6])
         elif v == "mark":
             marks[a] = self.mark()
-        elif v == "shot":
-            txt = self.b.shot(a, run_dir)
+        elif v == "shot":   # (a LOOK shot, one an eyes expect cites: the full window unless the step gives a scale)
+            txt = self.b.shot(a, run_dir, float(st.get("scale", LOOK_SCALE if a in getattr(self, "look", ()) else NAV_SCALE)))
             vars_.setdefault("_shots", []).append(txt)
         elif v == "kitcase":
             ok, txt = self.kitcase(a)
@@ -1429,7 +1626,7 @@ class Runner:
     def env(self, vars_, logs):
         e = dict(EXPR_BUILTINS)
         import hs_audio as au
-        e.update(approx=approx, bursts=bursts, values=values, owned=owned, equipped=equipped, item=_item_id,
+        e.update(approx=approx, bursts=bursts, values=values, owned=owned, equipped=equipped, mastery=mastery, item=_item_id,
                  hurt=hurt, size=size, mean=mean, has_seq=has_seq, worn=worn, enemies=enemies,
                  player_in=player_in, snaps=snaps, snap=snap, end_snap=end_snap, alive_at_end=alive_at_end, hooks_ran=hooks_ran, hook_json=hook_json, meter_series=meter_series, bosses=bosses,
                  play_ok=play_ok, cue_starts=__import__("hs_sound").starts,
@@ -1441,8 +1638,8 @@ class Runner:
                  box_wav=box_wav,
                  heard=lambda cap, char, ids=None: [d["id"] for d in au.detect(cap, char, ids, self.refs())],
                  find_in=au.find_in,
-                 se_copies=au.se_copies, se_clusters=au.clusters, queued=au.queued_frames,
                  cap_time=cap_time, reached_at=reached_at, track_scores=track_scores, mean_rms=mean_rms,
+                 se_copies=au.se_copies, se_clusters=au.clusters, queued=au.queued_frames,
                  kit_file=lambda rel: os.path.join(REPO, (self.k.get("setup") or {}).get("kit", ""), rel),
                  at_state=at_state,
                  n=lambda name: len(logs.get(name) or []), matches=lambda name: list(logs.get(name) or []),
@@ -1583,6 +1780,13 @@ def case_videos(kit, ln, case, args, pid, mi, run_dir, log):
                 if not hwnd:
                     missed.add((ln["id"], p))
                     raise RuntimeError("no window for pid %s" % p)
+                sz = case.get("size") or ln.get("size") or kit.get("size")   # [w, h]; default 1920x1080, "native" = leave
+                if sz != "native":
+                    try:
+                        got = hs_record.set_client_size(hwnd, *(sz or hs_record.LOOK_SIZE))
+                        log("video %s: window client %dx%d" % (name, got[0], got[1]))
+                    except Exception as e:  # noqa: BLE001  (a window that won't size is filmed as it is)
+                        log("video %s: not resized: %s: %s" % (name, type(e).__name__, e))
                 recs.append((tag, hs_record.Recorder(hwnd, p, path).start()))
             except Exception as e:  # noqa: BLE001
                 log("video %s: not recorded: %s: %s" % (name, type(e).__name__, e))
@@ -1884,6 +2088,10 @@ def run_kit(kit, args, out=print):
             mi = su if getattr(su, "multi", False) and not attached else None   # (instance 1 plays on its bridge)
             be = LiveBackend(pid, logs, args.player, mi.pad_addr(1) if mi else args.pad, args.base)
             be.mi = mi
+            if su and not attached and getattr(su, "ml_url", None):   # (setup launch_by modloader)
+                be.ml_url, be.find_pid = su.ml_url, su.ml_game_pid
+                if getattr(su, "mlpads", None):   # (setup ml_pads: instance 1 on its bridge; inst steps via hs_mi.step)
+                    be.pad_s, be.mi = su.mlpads.pad_addr(1), su.mlpads
             r = Runner(kit, be, log, args.player)
             lm = r.mark()
             if not attached:      # (the game rewrote its logs at this start: the launch's lines start at 0)
@@ -1975,8 +2183,10 @@ def cmd(args):
             return 0
         if args.check:
             for p in kit_files(args.kits):
-                load_kit(p)
+                k = load_kit(p)
                 print("ok", p)
+                for w in look_scale_warnings(k):   # (LOOK shots below scale 1: a warning, never a failure)
+                    print("  WARN look scale: " + w)
             return 0
         if len(args.kits) != 1:
             raise SystemExit("run: give one kit file (or --check / --coverage)")
@@ -2088,7 +2298,8 @@ class SimBackend:
         x[8000:8000 + len(v)] += v
         return 16000, (x * 32767).astype("<i2").tobytes()
 
-    def shot(self, name, run_dir):
+    def shot(self, name, run_dir, scale=NAV_SCALE):
+        self.shot_scales = dict(getattr(self, "shot_scales", {}), **{name: scale})
         return "shots/%s.png" % name
 
     def box(self, line):
@@ -2153,6 +2364,40 @@ SIM_KIT = {
         {"id": "K5", "title": "fails on a wrong value", "steps": [{"read": "status", "as": "p"}],
          "expect": [{"expr": "p['hp'] == 1", "what": "HP 1"}]},
         {"id": "K6", "title": "two PCs", "needs": "two-pc", "note": "the box side"}]}]}
+
+
+def look_selftest(r, be, tmp):
+    """LOOK shots (user, 2026-12-12): a shot an eyes expect cites is taken at scale 1, other shots keep their size;
+    run --check warns (never fails) about a cited shot taken below 1, a cited one no step takes, an unnamed one."""
+    assert be.shot_scales.get("hurt") == LOOK_SCALE, be.shot_scales   # (SIM_KIT K2: {"shot": "hurt"} + eyes "hurt")
+    r.step({"shot": "nav1"}, {}, {}, tmp)
+    r.step({"shot": "hurt", "scale": 0.5}, {}, {}, tmp)
+    assert be.shot_scales["nav1"] == NAV_SCALE and be.shot_scales["hurt"] == 0.5, be.shot_scales
+    names = {"a", "b", "bur"}
+    assert look_cmd("overlay a", names) == "overlay a --scale 1"
+    assert look_cmd("overlay a --scale 0.5", names) == "overlay a --scale 0.5"     # (explicit: kept, warned)
+    assert look_cmd("overlay z", names) == "overlay z"                            # (not cited: untouched)
+    assert look_cmd("burst bur --n 4 --bg", names) == "burst bur --n 4 --bg --scale 1"
+    p = 'play --until clear --at "boss=overlay b" --at "end=overlay z --scale 0.5"'
+    assert shlex.split(look_cmd(p, names)) == ["play", "--until", "clear", "--at", "boss=overlay b --scale 1", "--at",
+                                               "end=overlay z --scale 0.5"], look_cmd(p, names)
+    st = {"hs": "overlay q"}
+    assert look_step(st, names) is st and look_step({"hs": "overlay a"}, names) == {"hs": "overlay a --scale 1"}
+    kit = {"kit": "t", "title": "t", "launches": [{"id": "L", "cases": [
+        {"id": "A", "steps": [{"shot": "a"}, {"shot": "n", "scale": 0.5}, {"hs": "overlay b --scale 0.75"},
+                              {"hs": "burst bur --n 3 --scale 0.5 --bg"}, {"hs": "play --at \"end=overlay e --scale 0.5\""}],
+         "expect": [{"eyes": "x", "shot": "a"}, {"eyes": "y", "shot": "b"}, {"eyes": "z", "shot": "bur_00_02"},
+                    {"eyes": "w", "shot": "e"}, {"eyes": "v"}, {"eyes": "u", "shot": "gone"}]}]}]}
+    assert look_names(kit) == {"a", "b", "bur_00_02", "bur", "e", "gone"}, look_names(kit)
+    assert not validate(kit), validate(kit)
+    w = look_scale_warnings(kit)
+    assert len(w) == 5 and not [x for x in w if "'a'" in x] and [x for x in w if "'b'" in x and "0.75" in x] and \
+        [x for x in w if "bur_00_02" in x and "0.5" in x] and [x for x in w if "'e'" in x] and \
+        [x for x in w if "names no shot" in x] and [x for x in w if "'gone'" in x and "no step" in x], w
+    assert not look_scale_warnings(SIM_KIT), look_scale_warnings(SIM_KIT)
+    bad = json.loads(json.dumps(kit))
+    bad["launches"][0]["cases"][0]["steps"] += [{"hs": "status", "scale": 0.5}, {"shot": "q", "scale": 2}]
+    assert len([e for e in validate(bad) if "scale" in e]) == 2, validate(bad)
 
 
 def selftest():
@@ -2263,6 +2508,7 @@ def selftest():
         ev = dict((c["id"], e) for c, _, e in r.results)
         assert any("HP 1: no" in x for x in ev["K5"]), ev["K5"]
         assert any("[round(bst['hp']) = 320]" in x for x in ev["K4"]), ev["K4"]
+        look_selftest(r, be, tmp)
         w2 = r.watch({"watch": "status", "player": [1, 2], "seconds": 0.1, "every_ms": 30, "with_pad": "X:40",
                       "with_box_pad": "RT"})   # (both players a tick)
         assert set(w2) == {1, 2} and w2[1] and w2[1][0]["slot"] == 1, w2
@@ -2350,6 +2596,9 @@ def selftest():
             {"ml": "/x", "body": {"code": "AB", "n": [6]}}
         assert worn({"equipped": {3: [0, 0x620]}}, 0x620) and not worn({"equipped": {3: [0]}}, 0x620)
         assert mean({"p": [0.1, 0.3]}) == 0.2
+        assert mastery({"mastery": {10: [0] * 5 + [40] + [0] * 44}}, 10, 5) == 40 and \
+            mastery({"mastery": {"10": [7] * 50}}, 10, 49) == 7 and mastery({"mastery": {}}, 3, 0) == 0 and \
+            mastery({"equipped": {}}, 10, 5) is None and mastery({"mastery": {10: [1] * 50}}, 10, 50) == 0
         # listen: a capture step writes the WAV; the expr helpers find the voice (references from a fake loader)
         import hs_audio
         vs = {}

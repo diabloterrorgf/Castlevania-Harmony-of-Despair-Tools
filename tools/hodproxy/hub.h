@@ -39,8 +39,13 @@
 //   - features may also list thunks (kThunks: a host function each): guest addresses made at boot through the
 //     runtime's FunctionDispatcher::AllocateThunk, for slots of vtables a feature copies (thunk()), as the base clones
 //     do; a thunk that can't be made turns its feature off;
+//   - a game module's own functions (ModSpec: a DLC enemy's host library, loaded only with its module) are hooked the
+//     same way when their module loads ("late hooks": late_install from a feature's module-load handler; boot only
+//     reserves their slots); a refused one logs "features: warning: <id>: <name> not hooked (<why>): the game's own
+//     code runs", a hooked one "features: <id>: <name> hooked in <module> (sub_X)";
 //   - before any game function is touched, a self-check hooks a synthetic function in scratch memory and checks the
-//     trampoline, the chain order, pass-through and consume. Fails: every feature off.
+//     trampoline, the chain order, pass-through and consume, and a late hook's install, keep and re-install. Fails:
+//     every feature off.
 // Log lines in hodproxy.log: "features: on (<id>: N hooks, ...; self-check passed)" (then "features: rows of <id>:
 // <row name> <guest>, ..." per feature) or "features: off (why)", one
 // "features: <id> off (why)" per refused feature.
@@ -74,6 +79,22 @@ struct Spec {
                                 // installed here (not a function of the exe, a prologue the hub does not move) turns
                                 // off that part's hooks only, not the whole feature; the feature asks part_on() and
                                 // leaves the game's own behaviour in place (B-proxy-feature-id-sharing)
+};
+// A function of a game module's own host library (a DLC enemy's harmonyrecomp_DLL_<name>.dll): the runtime loads and
+// registers it only when the game loads the module (rexglue kernel_state.cpp LoadUserModule), so boot can't hook it.
+// Boot reserves a hook slot and a trampoline slot for it ("late hooks"); a feature's handler on the game's module load
+// calls late_install right after the load that registered it (features.h wmap::module_load). Module image bases are
+// fixed (recompiled code can't move), so the guest address names the function; the host one is asked at install.
+struct ModSpec {
+  const char* feature;
+  const char* module;   // guest file name, lower case ("dll_fcdeath.dll"): only a load of that file installs it
+  uint32_t guest;       // the function
+  uint32_t gwords;      // guest check: code_sig over gwords words from guest (FNV-1a 64 over the big-endian words,
+  uint64_t gsig;        //   opcode-15 immediates masked: hodai_engine.cpp code_sig); mismatch -> not hooked; 0 words: none
+  int order;
+  Handler fn;
+  const char* name;
+  const char* part = nullptr;   // as Spec::part: a part boot turned off reserves none of its rows
 };
 
 // kMaxHooks: hooked game functions at once (2026-11-30: 64 -> 256; every spec in features.h names 64 distinct
@@ -338,6 +359,84 @@ static bool write_jumps(uint8_t* const* at, const void* const* to, int n) {
   return true;
 }
 
+// ---- late hooks (ModSpec): a hook slot each, and a 64-byte trampoline slot in their own 4 KB block, g_late_exec (kept
+// apart from g_exec, sealed at boot: a late trampoline is written after boot, while the game runs). The block stays
+// executable while a slot is written (PAGE_EXECUTE_READWRITE: another slot's trampoline on that page may be running)
+constexpr int kMaxLate = 48, kLateSlot = 64;   // (slot kMaxLate: the self-check's)
+static_assert((kMaxLate + 1) * kLateSlot <= 4096, "every late trampoline slot fits the late block");
+static uint8_t* g_late_exec;
+static uint8_t* late_block() {   // (made once: 0xCC-filled, execute and read only)
+  if (!g_late_exec) {
+    uint8_t* p = (uint8_t*)VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!p) return nullptr;
+    memset(p, 0xCC, 4096);
+    DWORD old;
+    if (!VirtualProtect(p, 4096, PAGE_EXECUTE_READ, &old)) {
+      VirtualFree(p, 0, MEM_RELEASE);
+      return nullptr;
+    }
+    g_late_exec = p;
+  }
+  return g_late_exec;
+}
+// n bytes written at `at` (code: its pages made writable and executable for the write, then given back their own
+// protection; the instruction cache flushed). False: not writable
+static bool patch_bytes(uint8_t* at, const void* src, size_t n) {
+  DWORD old, t;
+  if (!VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old)) return false;
+  memcpy(at, src, n);
+  VirtualProtect(at, n, old, &t);
+  FlushInstructionCache(GetCurrentProcess(), at, n);
+  return true;
+}
+// The late hook's install on host (its function of `size` bytes) for g_hooks[h], with its trampoline in `slot`
+// (kLateSlot bytes, executable): 1 hooked (a new trampoline), 2 kept (host already starts with the jump to h's entry:
+// the library stayed mapped since an earlier install, so its trampoline is still the one in r.original; never copy
+// the jump into a new trampoline, that would call itself forever), 0 refused (*why). The caller makes sure no thread
+// runs host (late_install: a function registered by the load that is returning). Usable on synthetic functions
+// (the self-check, test_hub.cpp)
+static int late_patch(int h, uint8_t* host, uint32_t size, uint8_t* slot, const char** why) {
+  *why = "";
+  if (h < 0 || h >= kMaxHooks || !host || !slot) return (*why = "no hook slot"), 0;
+  if (size < 14 || !readable(host, 14)) return (*why = "its host function is too short to hook"), 0;
+  HookRt& r = g_hooks[h];
+  uint8_t jmp[14];
+  abs_jmp(jmp, (const void*)kEntries[h]);
+  if (!memcmp(host, jmp, 14)) {   // (keep)
+    if (!r.original) return (*why = "its host function already jumps to the hub, with no trampoline"), 0;
+    r.host = host;
+    r.size = size;
+    return 2;
+  }
+  int n = prologue_len(host, size);
+  if (!n) return (*why = "its host function starts with an instruction the hub does not move"), 0;
+  if (n + 14 > kLateSlot) return (*why = "its prologue is too long for a trampoline slot"), 0;
+  uint8_t t[kLateSlot];
+  memset(t, 0xCC, sizeof t);
+  memcpy(t, host, n);
+  abs_jmp(t + n, host + n);
+  if (!patch_bytes(slot, t, sizeof t)) return (*why = "its trampoline could not be written"), 0;
+  r.host = host;
+  r.size = size;
+  r.original = (Fn)slot;
+  MemoryBarrier();
+  const void* to = (const void*)kEntries[h];
+  if (!write_jumps(&host, &to, 1)) return (*why = "the module's code could not be made writable"), 0;
+  return 1;
+}
+// FNV-1a 64 over n guest words at base + a as stored (big-endian), each lis/addis (opcode 15) with its immediate
+// masked: the clone engine's code_sig (hodai_engine.cpp) and enemyclone's signatures
+static uint64_t code_sig(const uint8_t* base, uint32_t a, uint32_t n) {
+  uint64_t h = 0xCBF29CE484222325ull;
+  for (uint32_t i = 0; i < n; i++) {
+    const uint8_t* p = base + a + 4 * i;
+    uint32_t w = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    if ((w >> 26) == 15) w &= 0xFFFF0000u;
+    for (int b = 24; b >= 0; b -= 8) h = (h ^ ((w >> b) & 0xFF)) * 1099511628211ull;
+  }
+  return h;
+}
+
 // ---- the self-check: a synthetic function (ctx[0] += 1, with a game-like prologue) hooked by three handlers
 static char g_st_log[16];
 static int g_st_n;
@@ -378,8 +477,10 @@ static bool self_check(char* why, size_t wn) {
     return false;
   };
   uint8_t* fn = exec_alloc(64);
-  if (!fn) return fail("no executable memory");
+  uint8_t* fn2 = exec_alloc(64);   // (the late round's function)
+  if (!fn || !fn2) return fail("no executable memory");
   memcpy(fn, kFn, sizeof kFn);
+  memcpy(fn2, kFn, sizeof kFn);
   if (prologue_len(fn, sizeof kFn) != 18) return fail("the decoder misread the test prologue");
   // decoder vectors: forms the game's prologues use, and forms that must be refused
   struct V {
@@ -430,6 +531,34 @@ static bool self_check(char* why, size_t wn) {
   g_hooks[h] = HookRt{};
   if (!pass) return fail("the chain did not run before, the game's function, after");
   if (!consume) return fail("a consuming handler did not stop the chain");
+  // the late round (late_patch, after the block is sealed, as a module's function after boot): hook, keep (the jump
+  // already there: no nested trampoline, one call still adds exactly 1), bytes restored and hooked again
+  uint8_t* lb = late_block();
+  if (!lb) return fail("no executable memory for late hooks");
+  uint8_t* slot = lb + kMaxLate * kLateSlot;
+  g_st_consume = false;
+  add_handler(r, &st_b, 30);
+  add_handler(r, &st_a, 10);
+  const char* lw = "";
+  auto late_call = [&](uint32_t want) {
+    g_st_n = 0;
+    ((Fn)fn2)(ctx, nullptr);
+    return ctx[0] == want && g_st_n == 2 && !memcmp(g_st_log, "AB", 2);
+  };
+  int p1 = late_patch(h, fn2, sizeof kFn, slot, &lw);
+  bool l1 = p1 == 1 && late_call(43);
+  int p2 = l1 ? late_patch(h, fn2, sizeof kFn, slot, &lw) : 0;
+  bool l2 = p2 == 2 && late_call(44);
+  bool restored = l2 && patch_bytes(fn2, kFn, 14);
+  int p3 = restored ? late_patch(h, fn2, sizeof kFn, slot, &lw) : 0;
+  bool l3 = p3 == 1 && late_call(45);
+  g_hooks[h] = HookRt{};
+  uint8_t cc[kLateSlot];
+  memset(cc, 0xCC, sizeof cc);
+  patch_bytes(slot, cc, sizeof cc);
+  if (!l1) return fail(p1 == 1 ? "a late hook did not run its chain and the function" : "a late hook was refused");
+  if (!l2) return fail(p2 == 2 ? "a kept late hook did not run the function once" : "a late hook already in was not kept");
+  if (!l3) return fail("a late hook did not go in again on restored bytes");
   return true;
 }
 
@@ -569,12 +698,84 @@ static bool add_handler(HookRt& r, Handler fn, int order) {
   return true;
 }
 
+// ---- late hooks at run time (ModSpec; reserved at the end of boot): a feature's handler on the game's module load asks
+// late_for(file) and late_registered before the load, and late_install after it, for each slot the load registered
+constexpr int kMaxLateRows = 4;
+struct LateRt {
+  const ModSpec* rows[kMaxLateRows];   // (the rows on its function; rows[0] gives the module and the guest check)
+  int nrows;
+  int h;                 // its g_hooks slot
+  uint8_t* tramp;        // its trampoline slot in g_late_exec
+  uint8_t* logged;       // the host its "hooked in" line was written for
+  bool warned;           // a refusal line written (once)
+};
+static LateRt g_late[kMaxLate];
+static int g_nlate;                           // (fixed at boot, before any guest thread)
+static GetFn g_late_get;
+static void* g_late_disp;
+static SRWLOCK g_late_lock = SRWLOCK_INIT;   // (every install; static init only: no dynamic init in DllMain)
+// The late slots whose module is that guest file (a file name, any case): up to max into out; their count
+static int late_for(const char* file, int* out, int max) {
+  int n = 0;
+  if (!file) return 0;
+  for (int k = 0; k < g_nlate && n < max; k++)
+    if (!_stricmp(g_late[k].rows[0]->module, file)) out[n++] = k;
+  return n;
+}
+// The runtime answers a host function for the slot's guest now (its module is registered)
+static bool late_registered(int k) {
+  return k >= 0 && k < g_nlate && g_late_get && g_late_get(g_late_disp, g_late[k].rows[0]->guest) != nullptr;
+}
+// Hook the slot's function, right after the module load that registered it (the caller's rule: only a slot that was
+// not registered before that load, so no thread runs it yet; one that was is never patched live). base: guest memory
+static void late_install(int k, uint8_t* base) {
+  if (k < 0 || k >= g_nlate || !g_late_get) return;
+  AcquireSRWLockExclusive(&g_late_lock);
+  LateRt& L = g_late[k];
+  const ModSpec& s = *L.rows[0];
+  uint8_t* host = (uint8_t*)g_late_get(g_late_disp, s.guest);
+  char why[160] = "";
+  int got = 0;
+  if (!host) {
+    ReleaseSRWLockExclusive(&g_late_lock);
+    return;
+  }
+  if (s.gwords && (!base || !readable(base + s.guest, 4 * (size_t)s.gwords) || code_sig(base, s.guest, s.gwords) != s.gsig)) {
+    snprintf(why, sizeof why, "sub_%08X in %s is not the code it was made for", (unsigned)s.guest, s.module);
+  } else {
+    DWORD64 ib = 0;
+    PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)host, &ib, nullptr);
+    if (!rf || ib + rf->BeginAddress != (DWORD64)host || rf->EndAddress <= rf->BeginAddress) {
+      snprintf(why, sizeof why, "sub_%08X's host function has no unwind entry of its own", (unsigned)s.guest);
+    } else {
+      uint32_t size = rf->EndAddress - rf->BeginAddress;
+      const char* w = "";
+      if (!readable(host, size)) w = "its host function can't be read";
+      else got = late_patch(L.h, host, size, L.tramp, &w);
+      if (!got) snprintf(why, sizeof why, "sub_%08X: %s", (unsigned)s.guest, w);
+    }
+  }
+  for (int j = 0; j < L.nrows; j++) {
+    const ModSpec& q = *L.rows[j];
+    if (!got && !L.warned)
+      logf("features: warning: %s: %s not hooked (%s): the game's own code runs", q.feature, q.name ? q.name : "?", why);
+    else if (got && L.logged != host)
+      logf("features: %s: %s hooked in %s (sub_%08X)", q.feature, q.name ? q.name : "?", q.module, (unsigned)q.guest);
+  }
+  if (!got) L.warned = true;
+  else L.logged = host;
+  ReleaseSRWLockExclusive(&g_late_lock);
+}
+
 // specs: the features' hooks (features.h's kSpecs); svc: the services handlers may use; thunks: the features'
 // thunks (features.h's kThunks), made with alloc_thunk (the runtime's AllocateThunk)
 // implied: feature ids that run without HOD_FEATURES naming them (comma separated, or null): the proxy's own need, such
 // as the collision guard whenever it registered a game mod's module (hodproxy.cpp).
+// mods: the features' module functions (features.h's kModSpecs): a hook slot and a trampoline slot reserved for each
+// row of a feature (and part) still on, at the end (after the exe's trampolines and jumps); installed by late_install
 static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int nspecs, Services svc,
-                 const ThunkSpec* thunks, int nthunks, AllocThunkFn alloc_thunk, const char* implied = nullptr) {
+                 const ThunkSpec* thunks, int nthunks, AllocThunkFn alloc_thunk, const char* implied = nullptr,
+                 const ModSpec* mods = nullptr, int nmods = 0) {
   std::vector<char> env(4096);
   DWORD n = GetEnvironmentVariableA("HOD_FEATURES", env.data(), (DWORD)env.size());
   if (!n && !implied) return;   // (not asked for: nothing runs, nothing is logged)
@@ -810,6 +1011,50 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
       rows += one;
     }
     if (!rows.empty()) logf("features: rows of %s: %s", f.id, rows.c_str());
+  }
+  // 4. the late hooks' slots (after 3: that loop never sees a slot without a host; never in g_gpairs, the exe's guest
+  // check: late_install checks each module function's own guest code)
+  g_late_get = get;
+  g_late_disp = disp;
+  for (auto& f : feats) {
+    if (!f.ok) continue;
+    std::string rows;
+    for (int i = 0; i < nmods; i++) {
+      const ModSpec& m = mods[i];
+      if (!m.feature || strcmp(m.feature, f.id) || !part_on(m.feature, m.part)) continue;
+      const char* refuse = nullptr;
+      int k = 0;
+      while (k < g_nlate && g_late[k].rows[0]->guest != m.guest) k++;
+      bool exe_slot = false;
+      for (int h = 0; h < g_nhooks && k == g_nlate; h++) exe_slot = exe_slot || g_hooks[h].guest == m.guest;
+      if (!m.fn || !m.module || !m.name) refuse = "its row has no handler, module or name";
+      else if (exe_slot) refuse = "its function is hooked as an exe function too";
+      else if (k < g_nlate && _stricmp(g_late[k].rows[0]->module, m.module)) refuse = "another row names its function in another module";
+      else if (k < g_nlate && g_late[k].nrows >= kMaxLateRows) refuse = "too many rows on its function";
+      else if (k == g_nlate && (g_nlate >= kMaxLate || g_nhooks >= kMaxHooks || !late_block())) refuse = "no hook slot left";
+      if (!refuse && k == g_nlate) {
+        int h = g_nhooks++;
+        g_hooks[h] = HookRt{};
+        g_hooks[h].guest = m.guest;   // (host null until late_install)
+        g_late[k] = LateRt{};
+        g_late[k].h = h;
+        g_late[k].tramp = g_late_exec + k * kLateSlot;
+        g_nlate++;
+      }
+      if (!refuse && !add_handler(g_hooks[g_late[k].h], m.fn, m.order)) refuse = "too many handlers on its function";
+      if (refuse) {
+        logf("features: warning: %s: %s not hooked (%s): the game's own code runs", f.id, m.name ? m.name : "?", refuse);
+        continue;
+      }
+      LateRt& L = g_late[k];
+      bool have = false;
+      for (int j = 0; j < L.nrows; j++) have = have || L.rows[j] == &m;
+      if (!have) L.rows[L.nrows++] = &m;
+      char one[128];
+      snprintf(one, sizeof one, "%s%s %s %08X", rows.empty() ? "" : ", ", m.name, m.module, (unsigned)m.guest);
+      rows += one;
+    }
+    if (!rows.empty()) logf("features: rows of %s (module functions, hooked when their module loads): %s", f.id, rows.c_str());
   }
 }
 

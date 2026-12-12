@@ -17,7 +17,9 @@ const READ_ONLY = new Set(['/api/chaptermusic/set', '/api/launch','/api/state', 
   '/api/list/current', '/api/list/export', '/api/hodmods/check', '/api/hodmods/resources/status', '/api/browse', '/api/chapter/rom', '/api/reveal',
   '/api/list/declined', '/api/stores/list', '/api/stores/view', '/api/stores/remove_note', '/api/stores/export',
   '/api/stores/import_plan', '/api/stores/import', '/api/stores/clear', '/api/stores/restore', '/api/stores/delete',
-  '/api/stores/prune', '/api/save_backups', '/api/romchar/list', '/api/romchar/detect', '/api/hodmods/reload']);
+  '/api/stores/prune', '/api/save_backups', '/api/overlay_style', '/api/romchar/list', '/api/romchar/detect', '/api/hodmods/reload',
+  '/api/profiles/list', '/api/profiles/save', '/api/profiles/rename', '/api/profiles/duplicate', '/api/profiles/delete',
+  '/api/profiles/export', '/api/profiles/import', '/api/modupdates/check']);   // (profiles: their own file; /api/profiles/switch is a change)
 async function api(path, body, raw) {
   if (body !== undefined && !READ_ONLY.has(path)) L.ownChange = true;
   const opts = { method: body === undefined ? 'GET' : 'POST', headers: { 'X-HoD-Loader': '1' } };
@@ -75,6 +77,8 @@ async function refresh(quiet) {
   if (editing()) { renderRest(); L.stale = true; } else render();   // (a chapter being typed keeps its box)
   if (!L.state.configured && !$('dlg-setup').open) openSetup();
   showCode();
+  renderOverlaps();
+  if ($('dlg-profiles').open) renderProfiles();
 }
 
 // ---------------------------------------------------------------- the plan
@@ -1091,7 +1095,8 @@ function renderMods(inPlan) {
       (m.budget && on ? budgetMeter(m.budget) : '') +
       (m.fallback && on ? fallbackLine(m) : '') +
       (m.stops && on ? stopsLine(m) : '') +
-      (m.needs_kit ? `<span class="meta"><a href="${esc(m.needs_kit.url)}" target="_blank" rel="noopener" title="Opens the level editor's Enemy Maker (start the level editor first)">${esc(m.needs_kit.text)}</a></span>` : '');
+      (m.needs_kit ? `<span class="meta"><a href="${esc(m.needs_kit.url)}" target="_blank" rel="noopener" title="Opens the level editor's Enemy Maker (start the level editor first)">${esc(m.needs_kit.text)}</a></span>` : '') +
+      updLine(g);
     // (a mod that takes files from the player's own games, or has settings: its gear opens them)
     const gear = !g.broken && (m.resources || (m.options || []).length) ? '<button type="button" class="hm-gear ghost" data-gear title="Settings and files">⚙</button>' : '';
     li.innerHTML = `<span class="title">${esc(g.title || '?')}</span><span>${g.broken ? '' : HM_VIEW}${gear}${fit}${where}</span><span class="meta">${meta}</span>${what}`;
@@ -1828,6 +1833,7 @@ function openSetup() {
   $('su-cancel').classList.toggle('hidden', !(L.state && L.state.configured));
   showWindowSetting();
   showKeepSetting();
+  showOverlaySetting();
   $('dlg-setup').showModal();
   if (c.exe) detect();
 }
@@ -1877,6 +1883,30 @@ $('su-keep').onchange = async () => {
     await refresh();
   } catch (e) { $('su-keep-msg').textContent = e.message; }
 };
+// Overlay text: the font and size of the proxy's debug panel, collision and AI labels (config.json overlay_style;
+// the game gets HOD_OVERLAY_STYLE at its next start: overlaystyle.py)
+function showOverlaySetting() {
+  const o = (L.state && L.state.overlay_style) || { style: {}, fonts: [], defaults: {} };
+  for (const k of ['panel', 'collision', 'ai']) {
+    const sel = $('su-ov-' + k + '-font'), s = o.style[k] || o.defaults[k] || { font: '', pct: 100 };
+    sel.innerHTML = o.fonts.map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('');
+    sel.value = s.font; $('su-ov-' + k + '-pct').value = s.pct;
+  }
+  $('su-ov-msg').textContent = '';
+}
+async function saveOverlaySetting() {
+  const style = {};
+  for (const k of ['panel', 'collision', 'ai']) style[k] = { font: $('su-ov-' + k + '-font').value, pct: Number($('su-ov-' + k + '-pct').value) };
+  $('su-ov-msg').textContent = 'saving…';
+  try {
+    const r = await api('/api/overlay_style', { style });
+    for (const k of ['panel', 'collision', 'ai']) { $('su-ov-' + k + '-font').value = r.overlay_style[k].font; $('su-ov-' + k + '-pct').value = r.overlay_style[k].pct; }
+    $('su-ov-msg').textContent = 'saved: it applies from the next start';
+    L.stateText = null;
+    await refresh();
+  } catch (e) { $('su-ov-msg').textContent = e.message; }
+}
+document.querySelectorAll('[data-ov]').forEach((el) => { el.onchange = saveOverlaySetting; });
 async function detect() {
   $('su-msg').textContent = '';
   try {
@@ -2503,11 +2533,13 @@ async function onlineCall(path, body) {
   else if (j.error) $('on-msg').innerHTML = `<span class="warn">${esc(j.error)}</span>`;
   return j;
 }
-// The Route column: always Steam's relay, plus how the connection is doing (the bridges' heartbeat once a second;
+// The Route column: Steam's relay (or direct, when both players allow it), plus how the connection is doing (the bridges' heartbeat once a second;
 // an older Mod Loader sends none, so its row stays plain).
 function onlineLink(p) {
-  const q = p.quality != null ? ` (Steam: ${esc(p.quality)}% arrives)` : '';
-  const tip = 'title="Heartbeats between the Mod Loaders once a second, over the same relay as the game' + q + '"';
+  const q = (p.quality != null ? ` Steam: ${esc(p.quality)}% arrives.` : '') +
+    (p.queue_ms != null ? ` Steam's queue: ${esc(p.queue_ms)} ms.` : '') +
+    (p.out_kbs != null ? ` Sending ${esc(p.out_kbs)} KB/s${p.rate_kbs != null ? ' of ' + esc(p.rate_kbs) : ''}.` : '');
+  const tip = 'title="Heartbeats between the Mod Loaders once a second, over the same route as the game.' + q + '"';
   if (p.me || !p.link) return `<span class="muted">${esc(p.route)}</span>`;
   if (p.link === 'no answer') return `<span class="warn" ${tip}>${esc(p.route)} · no answer for ${esc(p.silent)} s</span>`;
   if (p.link === 'unstable') return `<span class="warn" ${tip}>${esc(p.route)} · unstable, ${esc(p.loss)}% lost</span>`;
@@ -2553,7 +2585,7 @@ function renderOnline(s) {
     : !st.running ? '<span class="warn">Steam is not running: start Steam and sign in.</span>'
       : !st.signed_in ? '<span class="warn">Steam runs, but nobody is signed in.</span>'
         : st.error ? `<span class="warn">${esc(st.error)}</span>`
-          : `Steam: running and signed in${st.connected ? ' (connected, relays only)' : ''}.`;
+          : `Steam: running and signed in${st.connected ? (s.direct ? ' (connected, direct where the other player allows it too)' : ' (connected, relays only)') : ''}.`;
   $('on-steam').innerHTML = steamLine;
   const inRoom = ['hosting', 'joined', 'launching', 'playing'].includes(s.phase);
   const pending = ['creating', 'joining'].includes(s.phase);
@@ -2584,6 +2616,13 @@ function renderOnline(s) {
   const errs = Object.entries(s.bridge_errors || {}).map(([n, e]) => `127.66.0.${n}: ${e}`);
   renderRoomShare(s);
   if (!ON.steadyBusy) $('on-steady').checked = s.steady !== false;
+  if (!ON.directBusy) $('on-direct').checked = s.direct === true;
+  // (while the game runs online: the bridge's own measurement, also in the log every 30 s as "net:")
+  const b = s.bridge, li = b && b.lat_in, lo = b && b.lat_out;
+  $('on-net').classList.toggle('hidden', !b);
+  $('on-net').textContent = !b ? '' : `Bridge: ${b.out} out, ${b.in} in, ${b.dropped} dropped, ${b.big} over 1100 bytes (largest ${b.max_bytes}).` +
+    (li && li.n ? ` Arriving packets wait ${li.p50} ms (95%: ${li.p95} ms).` : '') +
+    (lo && lo.n ? ` Leaving: ${lo.p50} ms (95%: ${lo.p95} ms).` : '');
   const d = s.desync || {};
   if (!ON.desyncBusy) $('on-desync').checked = !!d.on;   // (not while a click's change is on its way)
   const warns = (d.warnings || []).slice(-5).reverse();
@@ -2623,6 +2662,10 @@ $('on-leave').onclick = () => onlineAct('/api/online/leave');
 $('on-steady').onchange = async () => {
   ON.steadyBusy = true;
   try { await onlineAct('/api/online/steady', { on: $('on-steady').checked }); } finally { ON.steadyBusy = false; }
+};
+$('on-direct').onchange = async () => {
+  ON.directBusy = true;
+  try { await onlineAct('/api/online/direct', { on: $('on-direct').checked }); } finally { ON.directBusy = false; }
 };
 $('on-share').onchange = async () => {
   ON.shareBusy = true;
@@ -2735,3 +2778,187 @@ $('lg-copy').onclick = async () => {
 };
 $('lg-close').onclick = () => $('dlg-log').close();
 $('dlg-log').onclose = () => { clearInterval(LG.timer); LG.timer = null; };
+
+
+// ---------------------------------------------------------------- overlaps (the conflict view: modloader/conflicts.py)
+// What the game mods that are on, and the installed music packs, both change, pair by pair, with who wins where the
+// Mod Loader decides it. Informational only: nothing here stops Start or touches online play.
+function renderOverlaps() {
+  const o = (L.state && L.state.overlaps) || { pairs: [], count: 0, refused: 0, notes: [] };
+  const b = $('btn-overlaps');
+  b.textContent = o.count ? `Overlaps (${o.count})…` : 'Overlaps…';
+  b.classList.toggle('has', !!o.count);
+  if (!$('dlg-overlaps').open) return;
+  $('ov-head').textContent = o.count ? `${plural(o.count, 'pair')} of mods change the same things` +
+    (o.refused ? ` (${o.refused} of them refused by the Mod Loader's own checks)` : '') + '.' :
+    'No two game mods that are on (or installed music packs) change the same thing.';
+  $('ov-items').innerHTML = o.pairs.map((p) => `<li class="${p.refused ? 'refused' : ''}"><span class="t">${esc(p.titles[0])} <span class="muted">and</span> ${esc(p.titles[1])}</span>` +
+    `<span>${p.refused ? '<span class="badge bad">refused</span>' : ''}</span><ul>` +
+    p.items.map((i) => `<li><span class="badge">${esc(i.label)}</span> ${esc(i.what)}` +
+      `<br><span class="win">${i.winner ? 'Who wins: ' + esc(i.winner) : 'Who wins: not decided by the Mod Loader'}</span></li>`).join('') +
+    '</ul></li>').join('');
+  $('ov-notes').innerHTML = notesHtml(o.notes || []);
+}
+$('btn-overlaps').onclick = () => { $('dlg-overlaps').showModal(); renderOverlaps(); };
+$('ov-close').onclick = () => $('dlg-overlaps').close();
+
+// ---------------------------------------------------------------- mod profiles (modloader/profiles.py)
+const PF = { sel: null };
+const PF_STATE = { here: ['ok', 'here'], missing: ['bad', 'missing'], cant: ['bad', "can't be on"] };
+function pfData() { return (L.state && L.state.profiles) || { profiles: [], current: null, ext: '.hodprofile' }; }
+function renderProfiles() {
+  const d = pfData(), ps = d.profiles || [];
+  if (PF.sel && !ps.some((p) => p.name === PF.sel)) PF.sel = null;
+  if (!PF.sel && ps.length) PF.sel = (ps.find((p) => p.name === d.current) || ps[0]).name;
+  $('pf-list').innerHTML = ps.map((p) => {
+    const tags = [p.matches ? '<span class="badge ok">matches now</span>' : '',
+      p.missing ? `<span class="badge bad">${p.missing} missing</span>` : '',
+      p.cant ? `<span class="badge bad">${p.cant} can't be on</span>` : ''].join(' ');
+    const sel = p.name === PF.sel;
+    return `<li class="${sel ? 'sel' : ''}" data-name="${esc(p.name)}"><span class="t"><b>${esc(p.name)}</b> <span class="muted">· ${plural(p.mods.length, 'game mod')}</span></span><span>${tags}</span>` +
+      (sel ? `<span class="acts"><button type="button" class="primary" data-act="switch" title="Turn this profile's game mods on, in its order with its options, and the other game mods off">Switch to it</button>` +
+        `<button type="button" class="ghost" data-act="update" title="Save the game mods on now into this profile">Save current into it</button>` +
+        `<button type="button" class="ghost" data-act="rename">Rename…</button><button type="button" class="ghost" data-act="duplicate">Duplicate</button>` +
+        `<button type="button" class="ghost" data-act="export">Export…</button><button type="button" class="danger" data-act="delete">Delete</button></span>` : '') + '</li>';
+  }).join('') || '';
+  const p = ps.find((x) => x.name === PF.sel);
+  $('pf-detail').innerHTML = !ps.length ? '<span class="muted">No profiles yet: name the game mods on now and click Save current.</span>' :
+    !p ? '' : !p.mods.length ? `<b>${esc(p.name)}</b>: no game mods (switching turns them all off).` :
+      `<b>${esc(p.name)}</b>, in its order:<ul>` + p.mods.map((m) => {
+        const [cls, label] = PF_STATE[m.state] || ['', m.state];
+        const opts = Object.entries(m.options || {}).map(([k, v]) => `${k}=${v}`).join(', ');
+        return `<li class="${esc(m.state)}">${esc(m.title)} <span class="badge ${cls}">${esc(label)}</span>` +
+          (opts ? ` <span class="muted">(${esc(opts)})</span>` : '') + (m.why ? `<br><span class="muted">${esc(m.why)}</span>` : '') + '</li>';
+      }).join('') + '</ul>';
+}
+async function pfDo(path, body, done) {
+  $('pf-msg').textContent = '';
+  try {
+    const r = await api(path, body);
+    await refresh();
+    if (done) $('pf-msg').textContent = done(r);
+    renderProfiles();
+    return r;
+  } catch (e) { $('pf-msg').textContent = e.message; return null; }
+}
+$('btn-profiles').onclick = () => {
+  if (!L.state || !L.state.configured) { openSetup(); return; }
+  $('pf-msg').textContent = '';
+  $('dlg-profiles').showModal();
+  renderProfiles();
+};
+$('pf-close').onclick = () => $('dlg-profiles').close();
+$('pf-save').onclick = async () => {
+  const name = $('pf-name').value.trim();
+  if (!name) { $('pf-msg').textContent = 'Give the profile a name first.'; return; }
+  const exists = pfData().profiles.some((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (exists && !confirm(`Replace the profile "${name}" with the game mods on now?`)) return;
+  const r = await pfDo('/api/profiles/save', { name, replace: exists }, () => `Saved "${name}"` +
+    (hmChanges().length ? ' (as installed: your planned game mod changes count once you click Install)' : '') + '.');
+  if (r) { PF.sel = pfData().profiles.find((p) => p.name.toLowerCase() === name.toLowerCase())?.name || name; $('pf-name').value = ''; renderProfiles(); }
+};
+$('pf-list').onclick = async (ev) => {
+  const li = ev.target.closest('li[data-name]');
+  if (!li) return;
+  const name = li.dataset.name, act = ev.target.closest('button[data-act]')?.dataset.act;
+  if (!act) { PF.sel = name; renderProfiles(); return; }
+  if (act === 'switch') {
+    if (hmChanges().length && !confirm('Switching replaces the game mod changes you planned (nothing of them is installed yet). Go on?')) return;
+    $('pf-msg').textContent = 'Switching…';
+    status(`Switching to the profile ${name}…`);
+    try {
+      const r = await api('/api/profiles/switch', { name });
+      L.hm = null; L.hmBase = null; L.hmView = null; hmTok++;   // (the game mods' plan starts again from what is stored)
+      await refresh();
+      const msg = `Switched to "${name}"` + (r.notes.length ? '. Note: ' + r.notes.join(' ') : '');
+      $('pf-msg').textContent = msg; status(msg);
+      renderProfiles();
+    } catch (e) { $('pf-msg').textContent = 'Not switched: ' + e.message; status('Not switched: ' + e.message, true); }
+  } else if (act === 'update') {
+    if (!confirm(`Replace the profile "${name}" with the game mods on now?`)) return;
+    await pfDo('/api/profiles/save', { name, replace: true }, () => `Saved the game mods on now into "${name}".`);
+  } else if (act === 'rename') {
+    const nn = prompt('New name for the profile', name);
+    if (!nn || nn.trim() === name) return;
+    const r = await pfDo('/api/profiles/rename', { name, new: nn.trim() }, () => `Renamed to "${nn.trim()}".`);
+    if (r) { PF.sel = nn.trim(); renderProfiles(); }
+  } else if (act === 'duplicate') {
+    await pfDo('/api/profiles/duplicate', { name }, () => `Duplicated "${name}".`);
+  } else if (act === 'delete') {
+    if (!confirm(`Delete the profile "${name}"? (The game mods themselves stay as they are.)`)) return;
+    await pfDo('/api/profiles/delete', { name }, () => `Deleted "${name}".`);
+  } else if (act === 'export') {
+    try {
+      const { path } = await api('/api/browse', { kind: 'save-profile', initial: name.replace(/[<>:"/\\|?*]/g, '_') + pfData().ext });
+      if (!path) return;
+      const x = (await api('/api/profiles/export', { name, path })).result;
+      $('pf-msg').textContent = `Exported "${x.name}" (${plural(x.mods, 'game mod')}) to ${x.path}`;
+    } catch (e) { $('pf-msg').textContent = 'Not exported: ' + e.message; }
+  }
+};
+$('pf-import').onclick = async () => {
+  try {
+    const { path } = await api('/api/browse', { kind: 'profile' });
+    if (!path) return;
+    const r = await pfDo('/api/profiles/import', { path }, (x) => {
+      const miss = x.mods.filter((m) => m.state === 'missing').map((m) => m.title);
+      return `Imported "${x.name}"` + (miss.length ? `; not in your Mod Loader: ${miss.join(', ')}` : '') + '.';
+    });
+    if (r) { PF.sel = r.name; renderProfiles(); }
+  } catch (e) { $('pf-msg').textContent = 'Not imported: ' + e.message; }
+};
+
+
+// ---------------------------------------------------------------- Check for updates (modloader/modupdates.py)
+// Only when the player clicks: GitHub's latest release of each mod that says where it is published ("published" in
+// its manifest). Update downloads and adds it (the copy in use backed up first); Roll back puts that copy back.
+const UPD = { res: {}, busy: '' };
+function updLine(g) {
+  if (g.broken || !g.published) return '';
+  const r = UPD.res[g.id];
+  if (UPD.busy === g.id) return '<span class="meta">Updating…</span>';
+  if (!r) return '';
+  const link = r.url && /^https:\/\/github\.com\//.test(r.url) ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener">release page</a>` : '';
+  const can = r.state === 'update' && r.asset && r.asset.api;
+  const rb = r.rollback && (r.rollback.backups || r.rollback.shipped) ? ` <button type="button" class="ghost upd-btn" data-upd-rollback="${esc(g.id)}" title="${r.rollback.backups ? 'Put back the copy that was in use before the last Update' : 'Take the added update away: the version that comes with the tools is used again'}">Roll back</button>` : '';
+  return `<span class="meta upd ${esc(r.state)}">${r.state === 'update' ? '⬆ ' : r.state === 'error' ? '⚠ ' : ''}${esc(r.message)}${link}` +
+    (can ? ` <button type="button" class="primary upd-btn" data-upd-install="${esc(g.id)}">Update to ${esc(r.latest)}</button>` : '') + rb + '</span>';
+}
+$('btn-updates').onclick = async () => {
+  if (!L.state || !L.state.configured) { openSetup(); return; }
+  const pub = hmList().filter((g) => !g.broken && g.published);
+  if (!pub.length) { status('None of your game mods says where it is published, so there is nothing to check'); return; }
+  $('btn-updates').disabled = true;
+  status(`Checking ${plural(pub.length, 'game mod')} for updates on GitHub…`);
+  try {
+    const r = await api('/api/modupdates/check', {});
+    UPD.res = r.results || {};
+    const vals = Object.values(UPD.res), n = vals.filter((x) => x.state === 'update').length, bad = vals.filter((x) => x.state === 'error');
+    status(n ? `${plural(n, 'update')} available (see the Mods list)` : bad.length ? 'Not checked: ' + bad[0].message : 'Your published game mods are up to date', !!bad.length && !n);
+    render();
+  } catch (e) { status('Check for updates: ' + e.message, true); } finally { $('btn-updates').disabled = false; }
+};
+$('mods').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button[data-upd-install], button[data-upd-rollback]');
+  if (!b) return;
+  ev.stopPropagation();
+  const id = b.dataset.updInstall || b.dataset.updRollback, title = hmTitle(id), r = UPD.res[id] || {};
+  if (b.dataset.updInstall) {
+    if (!confirm(`Download ${title} ${r.latest} from GitHub and add it in place of the version you have? (Your copy is backed up first, so Roll back can put it back.)`)) return;
+    UPD.busy = id; render();
+    try {
+      const x = await api('/api/modupdates/install', { id });
+      UPD.res[id] = Object.assign({}, r, { state: 'current', message: `updated to version ${x.version}`, rollback: { backups: x.backup ? 1 : 0, shipped: !x.backup } });
+      status(`${title} updated to version ${x.version}` + (x.hodmod && x.hodmod.name_warnings && x.hodmod.name_warnings.length ? '. Note: ' + x.hodmod.name_warnings.join(' ') : ''));
+    } catch (e) { status(`${title} not updated: ${e.message}`, true); }
+    finally { UPD.busy = ''; await refresh().catch(() => {}); }
+  } else {
+    if (!confirm(`Put back the copy of ${title} that was in use before?`)) return;
+    try {
+      const x = await api('/api/modupdates/rollback', { id });
+      delete UPD.res[id];
+      status(`${title}: rolled back` + (x.version ? ` to version ${x.version}` : ' to the version that comes with the tools') + (x.notes && x.notes.length ? '. Note: ' + x.notes.join(' ') : ''));
+    } catch (e) { status(`${title} not rolled back: ${e.message}`, true); }
+    finally { await refresh().catch(() => {}); }
+  }
+}, true);

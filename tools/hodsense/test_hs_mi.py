@@ -433,6 +433,174 @@ class Validate(unittest.TestCase):
         self.assertTrue(any("log source" in e for e in errs), errs)
 
 
+class MlPads(unittest.TestCase):
+    """setup.ml_pads: the kit Mod Loader's own games on padd.py's pads 1..N (MlPads), offline."""
+    ML = {"launch_by": "modloader", "ml_pads": 2}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="hs_mi_ml_")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_validate(self):
+        good = [{"ml": "/api/launch_instance", "body": {"n": 2}}, {"inst_hs": "lobby quick --mode coop", "inst": 2},
+                {"inst_pad": "A:100", "inst": 2},
+                {"hs": "play --minutes 1", "with_inst_hs": {"2": "play --minutes 1 --no-learn"}},
+                {"watch": "status", "seconds": 2, "inst": 2}]
+        self.assertEqual(hs_run.validate(kit(dict(self.ML), good)), [])
+        cases = [
+            (dict(self.ML, ml_pads=4), [{"press": "A"}], "ml_pads must be 2-3"),
+            (dict(self.ML, ml_pads=True), [{"press": "A"}], "ml_pads must be 2-3"),
+            ({"ml_pads": 2}, [{"press": "A"}], "launch_by \"modloader\""),
+            (dict(self.ML, instances={"n": 2}), [{"windows": 1}], "does not go with setup.instances"),
+            (dict(self.ML), [{"inst_hs": "status", "inst": 3}], "\"inst\": 1-2"),
+            (dict(self.ML), [{"windows": 1}], "not ml_pads"),
+            (dict(self.ML), [{"inst_stop": 2}], "not ml_pads"),
+            (dict(self.ML), [{"netem": {}}], "not ml_pads"),
+            ({"launch_by": "modloader"}, [{"inst_hs": "status", "inst": 2}], "or setup.ml_pads"),
+        ]
+        for setup, steps, want in cases:
+            errs = hs_run.validate(kit(setup, steps))
+            self.assertTrue(any(want in e for e in errs), (setup, steps, errs))
+
+    def make(self, slots_before=(), xinput="slots 1,2", up_after=1):
+        made = {}
+
+        class Proc:
+            pid = 4242
+
+            def __init__(self):
+                self.rc = None
+
+            def poll(self):
+                return self.rc
+
+        class Link(FakePadd):
+            def __init__(self, port):
+                super().__init__()
+                self.port, self.pings = port, 0
+                made["link"] = self
+
+            def cmd(self, line):
+                self.lines.append(line)
+                if line == "ping":
+                    self.pings += 1
+                    return "ok" if self.pings >= up_after else "error refused"
+                if line == "xinput":
+                    return xinput
+                if line == "quit":
+                    made["proc"].rc = 0
+                    return "bye"
+                return "ok"
+
+        def popen(argv, **kw):
+            made["argv"] = argv
+            made["proc"] = Proc()
+            return made["proc"]
+        pids = []
+        mp = hs_mi.MlPads(2, lambda: list(pids), self.tmp, lambda m: None, popen=popen,
+                          slots=lambda: list(slots_before), link=Link, sleep=lambda s: None)
+        return mp, made, pids
+
+    def test_start_bridges_and_steps(self):
+        mp, made, pids = self.make(up_after=3)
+        mp.start()
+        try:
+            a = made["argv"]
+            self.assertEqual(a[a.index("--x360") + 1], "2")
+            self.assertEqual(a[a.index("--ds4") + 1], "0")
+            self.assertEqual(int(a[a.index("--port") + 1]), mp.port)
+            self.assertEqual(sorted(mp.bridges), [1, 2])
+            mp.drive(2, "A+R:50,_:10")
+            self.assertIn("set 2 A,R", made["link"].lines)
+            self.assertIn("reset 2", made["link"].lines)
+            with self.assertRaises(RuntimeError):     # (no game started yet)
+                mp.pid_of(1)
+            self.assertEqual(mp.player_of(2), 2)       # (no game: the start order)
+            pids += [11, 22]
+            self.assertEqual((mp.pid_of(1), mp.pid_of(2)), (11, 22))
+            pids[:] = [22, 33]                         # (game 1 ended, a third started: no shift)
+            self.assertEqual((mp.pid_of(2), mp.pid_of(3), mp.pid_of(1)), (22, 33, 11))
+            # hs_mi.step routes inst_hs / with_inst_hs to MlPads.hs
+            ran = []
+            mp.hs = lambda n, argv, timeout=1800, player=None: (ran.append((n, argv)), (0, ["PASS"]))[1]
+
+            class B:
+                pass
+            b = B()
+            b.mi = mp
+            r = hs_run.Runner({"kit": "k", "title": "t", "launches": []}, b, lambda m: None)
+            ok, txt = hs_mi.step(r, "inst_hs", {"inst_hs": "lobby quick --mode coop", "inst": 2}, {}, {}, self.tmp)
+            self.assertTrue(ok, txt)
+            self.assertEqual(ran, [(2, ["lobby", "quick", "--mode", "coop"])])
+            mp.check()
+        finally:
+            mp.stop()
+        self.assertIn("quit", made["link"].lines)
+        self.assertEqual(mp.bridges, {})
+
+    def test_refusals(self):
+        mp, made, _ = self.make(slots_before=[1])
+        with self.assertRaises(RuntimeError) as e:
+            mp.start()
+        self.assertIn("slot(s) 1", str(e.exception))
+        self.assertNotIn("argv", made)                 # (padd.py never started beside another pad)
+        mp, made, _ = self.make(xinput="slots 2,3")
+        with self.assertRaises(RuntimeError) as e:
+            mp.start()
+        self.assertIn("not 1-2", str(e.exception))
+        self.assertIsNone(mp.proc)                     # (stopped again)
+        mp, made, _ = self.make(up_after=10 ** 6)
+        with self.assertRaises(RuntimeError) as e:
+            mp.start()
+        self.assertIn("did not come up", str(e.exception))
+
+    def test_setup_own_pads(self):
+        import hs_setup
+        su = hs_setup.Setup({"copy": "game_mltest", "launch_by": "modloader", "ml_pads": 2},
+                            os.path.join(self.tmp, "run"), lambda m: None)
+        su.kit = os.path.join(self.tmp, "kit")
+        p = su._own_pads_path()
+        su._own_pads_on()
+        self.assertTrue(json.load(open(p))["own_pads"])
+        su._own_pads_back()
+        self.assertFalse(os.path.exists(p))            # (there was none: removed again)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        old = '{"devices": {"1": ""}, "own_pads": false}'
+        with open(p, "w") as f:
+            f.write(old)
+        su._own_pads_on()
+        d = json.load(open(p))
+        self.assertTrue(d["own_pads"])
+        self.assertEqual(d["devices"], {"1": ""})
+        stopped = []
+
+        class Mp:
+            pids = {1: 11, 2: 22}
+
+            def stop(self):
+                stopped.append(1)
+        su.mlpads = Mp()
+        su.stop(pads=False)                            # (a reuse launch next: pads kept, the old games forgotten)
+        self.assertEqual(open(p).read(), old)          # (stop puts it back)
+        self.assertEqual((su.mlpads.pids, stopped), ({}, []))
+        su.stop()
+        self.assertEqual((su.mlpads, stopped), (None, [1]))
+        su.copy = os.path.join(self.tmp, "copy")       # (the kit Mod Loader's game logs are kept before the kit goes)
+        ld = os.path.join(su.kit, "tools", "modloader", "loader_data")
+        for sub in ("game_logs/1", "instances/2"):
+            os.makedirs(os.path.join(ld, sub), exist_ok=True)
+            with open(os.path.join(ld, sub, "harmonyrecomp.log"), "w") as f:
+                f.write("[online] game messages: 1 sent\n")
+        su.keep_logs()
+        self.assertEqual(sorted(os.listdir(os.path.join(su.run, "logs"))),
+                         ["kit_game_logs_1_harmonyrecomp.log", "kit_instances_2_harmonyrecomp.log"])
+        plan = hs_setup.plan({"copy": "game_mltest", "source": "game_x", "launch_by": "modloader", "ml_pads": 2,
+                              "env": {"HOD_R1_TYPES": "3"}})
+        self.assertTrue(any("ml_pads" in x for x in plan) and any("HOD_R1_TYPES" in x for x in plan), plan)
+
+
 class Tunnel(unittest.TestCase):
     """setup.instances.tunnel / env and the netem step (work/mi_harness.py --tunnel's set-up, offline)."""
 
@@ -550,6 +718,58 @@ class Tunnel(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             su2.set_netem({})                                             # (no tunnel: nothing reads the file)
 
+    def test_plain_hs_step_uses_host_slot(self):
+        """A plain hs step of a multi-instance launch runs as instance 1's own slot (online p9), then puts it back."""
+        class Be:
+            player = 1
+
+            def __init__(self):
+                self.seen = []
+
+            def hs(self, argv):
+                self.seen.append(self.player)
+                return 0, ["PASS"]
+
+        class Mi:
+            def player_of(self, n):
+                return 9 if n == 1 else None
+        be = Be()
+        be.mi = Mi()
+        r = hs_run.Runner({"kit": "k", "title": "t", "launches": []}, be, lambda m: None)
+        ok, _txt = r.step({"hs": "walk --to 10"}, {}, {}, self.tmp)
+        self.assertTrue(ok)
+        self.assertEqual(be.seen, [9])
+        self.assertEqual((be.player, r.player), (1, 1))                   # (put back after the step)
+        r.step({"hs": "status", "player": 2}, {}, {}, self.tmp)
+        self.assertEqual(be.seen[-1], 1)                                  # (an explicit player: left as it is)
+        be.mi = None
+        r.step({"hs": "status"}, {}, {}, self.tmp)
+        self.assertEqual(be.seen[-1], 1)                                  # (one game: as before)
+
+    def test_wide_maps_kit_check(self):
+        """Enhanced Level Editor Features in instances.mods: a kit Mod Loader from before wide-maps is refused."""
+        def kit_ml(h, text):
+            h.m.KIT = os.path.join(self.tmp, "kitw")
+            d = os.path.join(h.m.KIT, "tools", "modloader")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "modloader.py"), "w") as f:
+                f.write(text)
+        mods = {"collision-shapes": {"enabled": True}}
+        su, h, win, ran = make_setup(self.tmp, n=2, mods=mods)
+        kit_ml(h, "# an older Mod Loader\n")
+        su.prepare()
+        with self.assertRaises(RuntimeError) as e:
+            su.pads()
+        self.assertIn("wide-maps", str(e.exception))
+        su, h, win, ran = make_setup(self.tmp, n=2, mods=mods)
+        kit_ml(h, 'WIDE_MAPS_ID = "wide-maps"\n')
+        su.prepare()
+        su.pads()                                                         # (a current kit: no refusal)
+        su, h, win, ran = make_setup(self.tmp, n=2, mods={"collision-shapes": {"enabled": False}})
+        kit_ml(h, "# an older Mod Loader\n")
+        su.prepare()
+        su.pads()                                                         # (the mod off: not checked)
+
     def test_netem_step_through_runner(self):
         su, h, win, ran = make_setup(self.tmp, n=2, tunnel=True)
         self._kit_netem(h)
@@ -587,6 +807,50 @@ class Setup(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_keep_alive(self):
+        """setup.keep_alive with instances: packed into the kit's store, enabled for every instance, counted per
+        instance at stop, taken out at remove; a dead run's leftover of that name is replaced."""
+        import zipfile
+        import hs_setup
+        su, h, win, ran = make_setup(self.tmp, n=2)
+        logs = []
+        su.log = logs.append
+        su.s["keep_alive"] = {"every_s": 0.5}
+        store = os.path.join(h.m.LDATA, "hodmods")
+        os.makedirs(store)
+        dst = os.path.join(store, hs_mi.KEEP_ALIVE_FILE)
+        with open(dst, "wb") as f:
+            f.write(b"old")
+        self.assertTrue(any("keep_alive" in x for x in hs_mi.plan(su.s)))
+        su.prepare()
+        self.assertIn(dst, su.hodmods_in)
+        with zipfile.ZipFile(dst) as z:
+            names = z.namelist()
+            man = json.loads(z.read("hodmod.json"))
+            lua = [z.read(x).decode() for x in names if x.endswith("main.lua")]
+        self.assertEqual(man["id"], hs_setup.KEEP_ALIVE_ID)
+        self.assertTrue(lua and "local EVERY_S = 0.5" in lua[0], names)
+        self.assertTrue(any("replaced" in x for x in logs), logs)
+        su.pads()
+        su.start()
+        self.assertEqual(h.mods, {"charlotte-jump-kick": {"enabled": True}, hs_setup.KEEP_ALIVE_ID: {"enabled": True}})
+        with open(h.log_path(1, "proxy"), "w") as f:
+            f.write("keep_alive on: heal every 30 ticks\nkeep_alive heal +5 (1 of 6)\nkeep_alive saved: hit 9\n")
+        su.stop()
+        self.assertIn("keep_alive instance 1: on, 1 heals, 1 killing hits cut", logs)
+        self.assertTrue(any(x.startswith("keep_alive instance 2: NOT SEEN") for x in logs), logs)
+        su.remove()
+        self.assertFalse(os.path.exists(dst))
+
+    def test_keep_alive_off(self):
+        su, h, win, ran = make_setup(self.tmp, n=2)
+        su.s["keep_alive"] = False
+        su.prepare()
+        su.pads()
+        su.start()
+        self.assertEqual(h.mods, {"charlotte-jump-kick": {"enabled": True}})
+        self.assertFalse(os.path.exists(os.path.join(h.m.LDATA, "hodmods", hs_mi.KEEP_ALIVE_FILE)))
 
     def test_flow(self):
         su, h, win, ran = make_setup(self.tmp, n=4)

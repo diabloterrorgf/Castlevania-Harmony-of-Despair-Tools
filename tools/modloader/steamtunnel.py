@@ -9,7 +9,8 @@ and a bridge here binds UDP 127.66.0.M:47658 and :49000 for every other player M
 - a packet from M tagged P -> the bridge sends it to the game at 127.0.0.1:P from its socket 127.66.0.M:P, so the
   game sees M's stand-in address as the source.
 
-Traffic goes through Valve's relays only (ICE off: nobody learns anyone's IP). The game, its runtime, the exe and the
+Traffic goes through Valve's relays only (ICE off: nobody learns anyone's IP), unless players opt in to a direct
+route ("Allow direct connection": used only between two players who both allow it). The game, its runtime, the exe and the
 proxy are not changed. Steam itself is in steamapi.py (ctypes on the flat API); everything here also runs with
 FakeTransport (tests).
 """
@@ -79,7 +80,71 @@ def is_lobby_id(n):
 PACKET_VERSION = 1
 _HEAD = struct.Struct(">BH")
 HEADER_BYTES = _HEAD.size
-UNRELIABLE_MAX = 1100   # whole message; larger game packets go reliable (logged), never dropped for their size
+BIG_BYTES = 1100   # whole message: past this Steam sends an unreliable message in pieces (lost if any piece is), as
+#   UDP over the internet does with a datagram past the path's MTU (the game's own online sends these as they are).
+#   Counted ("big") and logged once. Before 2026-12-12 these went reliable, and waited for any lost packet before them.
+MESSAGE_MAX = 512 * 1024   # k_cbMaxSteamNetworkingSocketsMessageSizeSend (a game datagram is at most 64 KB)
+CH_GAME, CH_CONTROL = 0, 1   # (steamapi.CH_GAME / CH_CONTROL: Steam's message channels)
+CH_KEY, CH_VERSION = "ch", "1"   # (member data: this Mod Loader reads control messages on CH_CONTROL)
+IN_IDLE_S = 0.0005   # s the bridge waits between looks at Steam's queue when nothing came (Steam has no wake-up
+#   for messages; time.sleep is precise on Windows, unlike select()'s timeout, which waits a whole 15.6 ms tick)
+CTL_EVERY_S = 0.005
+
+
+class Hist:
+    """A latency histogram in ms (the bridge's own measurement: Online's state and log)."""
+    EDGES = (0.5, 1, 2, 4, 8, 16, 32, 64)
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.counts = [0] * (len(self.EDGES) + 1)
+        self.n, self.total, self.max = 0, 0.0, 0.0
+
+    def add(self, ms):
+        i = next((k for k, e in enumerate(self.EDGES) if ms <= e), len(self.EDGES))
+        with self.lock:
+            self.counts[i] += 1
+            self.n += 1
+            self.total += ms
+            self.max = max(self.max, ms)
+
+    def _pct(self, q):
+        want, run = q * self.n, 0
+        for k, c in enumerate(self.counts):
+            run += c
+            if run >= want:
+                return self.EDGES[k] if k < len(self.EDGES) else round(self.max, 1)
+        return None
+
+    def snapshot(self):
+        """{"n", "avg", "p50", "p95", "max" (ms; p50/p95 as the bucket's upper edge), "buckets": {"<=0.5": n, ...}}."""
+        with self.lock:
+            if not self.n:
+                return {"n": 0}
+            return {"n": self.n, "avg": round(self.total / self.n, 2), "p50": self._pct(0.5), "p95": self._pct(0.95),
+                    "max": round(self.max, 1),
+                    "buckets": dict(zip(["<=%g" % e for e in self.EDGES] + [">%g" % self.EDGES[-1]], self.counts))}
+
+
+_SWITCH = {"n": 0, "old": None, "lock": threading.Lock()}
+SWITCH_S = 0.0005
+
+
+def _fast_switch(on):
+    """While a bridge runs: Python hands its lock (the GIL) to a waiting thread after 0.5 ms instead of 5, so a bridge
+    thread that wakes for a packet never waits long for a busy one (the page's server, the desync check, a build).
+    Measured 2026-12-12 (Python 3.12 and 3.15, Windows 11): at 1 ms or more the hand-over waits a whole 15.6 ms
+    timer tick (its timed wait is rounded up to one); under 1 ms it takes ~0.5 ms."""
+    with _SWITCH["lock"]:
+        if on:
+            if _SWITCH["n"] == 0:
+                _SWITCH["old"] = sys.getswitchinterval()
+                sys.setswitchinterval(min(_SWITCH["old"], SWITCH_S))
+            _SWITCH["n"] += 1
+        elif _SWITCH["n"] > 0:
+            _SWITCH["n"] -= 1
+            if _SWITCH["n"] == 0 and _SWITCH["old"] is not None:
+                sys.setswitchinterval(_SWITCH["old"])
 
 
 def pack(port, data):
@@ -367,22 +432,30 @@ class FakeHub:
 
 
 class FakeTransport:
+    channels = True
+
     def __init__(self, hub, me):
         self.hub, self.me = hub, me
 
-    def send(self, peer, data, reliable):
+    def send(self, peer, data, reliable, channel=CH_GAME):
         with self.hub.lock:
-            self.hub.sent.append((self.me, peer, len(data), reliable))
-            q = self.hub.queues.get(peer)
+            self.hub.sent.append((self.me, peer, len(data), reliable) + ((channel,) if channel else ()))
+            q = self.hub.queues.get(peer if not channel else (peer, channel))
+            if q is None and channel:
+                q = self.hub.queues.setdefault((peer, channel), []) if peer in self.hub.queues else None
             if q is not None:
-                q.append((self.me, bytes(data)))
+                q.append((self.me, bytes(data), time.perf_counter()))
         return True
 
-    def receive(self, limit=64):
+    def receive(self, limit=64, channel=CH_GAME):
+        return [(p, d) for p, d, _age in self.receive_timed(limit, channel)]
+
+    def receive_timed(self, limit=64, channel=CH_GAME):
         with self.hub.lock:
-            q = self.hub.queues.get(self.me, [])
+            q = self.hub.queues.get(self.me if not channel else (self.me, channel), [])
             out, q[:] = q[:limit], q[limit:]
-        return out
+        now = time.perf_counter()
+        return [(p, d, (now - t) * 1e6) for p, d, t in out]
 
     def ping(self, peer):
         return 0
@@ -410,10 +483,17 @@ class Bridge:
         self.peers, self.slots, self.socks = {}, {}, {}   # slot -> peer, peer -> its instance-1 slot, (slot, port) -> socket
         self.v2 = set()   # (peers that read version-2 packets)
         self.local = {own_slot: {p: p for p in self.ports}}   # (this PC's copies: slot -> {wire port: real port})
-        self.stats = {"out": 0, "in": 0, "dropped": 0, "big": 0, "local": 0, "unknown_source": 0}
+        self.stats = {"out": 0, "in": 0, "dropped": 0, "big": 0, "max_bytes": 0, "local": 0, "unknown_source": 0}
         self.errors = {}   # slot -> why its sockets could not be bound
+        # Latency (ms): "in" = from Steam's arrival here to the game's socket (Steam's queue + the bridge), "out" =
+        # from the game's datagram read to Steam taking it.
+        self.lat = {"in": Hist(), "out": Hist()}
+        self.ch1 = set()   # (peers whose Mod Loader reads control messages on CH_CONTROL)
+        self._ctl_q, self._ctl_lock = [], threading.Lock()   # (control messages from CH_GAME: older Mod Loaders)
+        self._netem_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
+        self._threads = []
         self._big_logged = False
         self.on_control = None   # on_control(peer, data): a control-channel message from a player in the room
         self.netem = netem.from_env(self.log)   # (fake network conditions: tests only, HOD_TUNNEL_NETEM; else None)
@@ -424,9 +504,10 @@ class Bridge:
         return list(self.all_slots) if len(self.local) > 1 else [n for n in self.all_slots if n not in self.local]
 
     # -- players
-    def set_peers(self, mapping, first=None, v2=None):
+    def set_peers(self, mapping, first=None, v2=None, ch1=None):
         """mapping {slot: peer} (slots on this PC are left out); first {peer: its instance-1 slot} (default: each
-        peer's lowest slot); v2: the peers that read version-2 packets."""
+        peer's lowest slot); v2: the peers that read version-2 packets; ch1: the peers that read control messages on
+        CH_CONTROL (default: none, all on CH_GAME as before)."""
         mapping = {int(s): p for s, p in mapping.items() if p is not None}
         if first is None:
             first = {}
@@ -437,6 +518,7 @@ class Bridge:
             self.peers = dict(mapping)
             self.slots = {p: n for p, n in first.items() if mapping.get(n) == p}
             self.v2 = set(v2 or ())
+            self.ch1 = set(ch1 or ())
 
     def set_local(self, mapping):
         """{slot: {wire port: real port}}: this PC's copies (instance 1 always among them). Binds what that needs."""
@@ -475,31 +557,66 @@ class Bridge:
 
     # -- running
     def start(self):
+        """Three threads: "out" waits on the game's sockets (wakes as a datagram comes), "in" looks at Steam's game
+        channel every IN_IDLE_S while nothing comes (at once again while something does), "ctl" handles the Mod
+        Loaders' own messages (room share writes files, the desync check compares) so they never hold up a game
+        packet. Before 2026-12-12 one thread did all three with a 2 ms select(), which on Windows waits 15.6 ms."""
+        if self._threads:   # (started already: once only, so the switch interval's count stays right)
+            return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="steam-bridge", daemon=True)
         self._bind()
-        self._thread.start()
+        _fast_switch(True)
+        self._threads = [threading.Thread(target=self._run, args=(fn,), name="steam-bridge-" + name, daemon=True)
+                         for name, fn in (("out", self._run_out), ("in", self._run_in), ("ctl", self._run_ctl))]
+        self._thread = self._threads[0]
+        for t in self._threads:
+            t.start()
 
     def stop(self):
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(2.0)
-        self._thread = None
+        for t in self._threads:
+            t.join(2.0)
+        if self._threads:
+            _fast_switch(False)
+        self._threads, self._thread = [], None
         with self.lock:
             for k in self.socks.values():
                 k.close()
             self.socks, self.peers, self.slots = {}, {}, {}
 
     def running(self):
-        return self._thread is not None and self._thread.is_alive()
+        return bool(self._threads) and all(t.is_alive() for t in self._threads)
 
-    def _run(self):
+    def _run(self, fn):
         while not self._stop.is_set():
             try:
-                self.pump(0.002)
+                fn()
             except Exception as e:  # noqa: BLE001  (one bad packet never stops the bridge)
                 self.log("bridge: %s: %s" % (type(e).__name__, e))
                 time.sleep(0.01)
+
+    def _run_out(self):
+        if not self._pump_out(0.01):   # (sockets bound meanwhile are watched from the next round)
+            self._stop.wait(0.05)
+
+    def _netem_due(self):
+        """The test conditions' datagrams whose time has come (netem is one-thread code: out submits, in runs)."""
+        with self._netem_lock:
+            self.netem.run_due()
+
+    def _netem_submit(self, *args):
+        with self._netem_lock:
+            self.netem.submit(*args)
+
+    def _run_in(self):
+        if self.netem is not None:
+            self._netem_due()
+        if not self._pump_in():
+            time.sleep(IN_IDLE_S)
+
+    def _run_ctl(self):
+        self._pump_ctl()
+        self._stop.wait(CTL_EVERY_S)
 
     def _source(self, port, src_port):
         """The local copy that sent a datagram from src_port to a bridge socket on `port` (lobby or game), or None.
@@ -510,43 +627,74 @@ class Bridge:
             return next((n for n, m in self.local.items() if m.get(port) == src_port), None)
 
     def pump(self, wait=0.0):
-        """One round: datagrams from the game out to the transport, messages from the transport in to the game."""
+        """One round of all three (tests): datagrams from the game out to the transport, messages from the transport
+        in to the game, then the control messages."""
         if self.netem is not None:   # (the test conditions' datagrams whose time has come)
-            self.netem.run_due()
+            self._netem_due()
+        if not self._pump_out(wait) and wait:
+            time.sleep(wait)
+        self._pump_in()
+        self._pump_ctl()
+
+    def _pump_out(self, wait):
+        """The game's datagrams out to the transport, waiting up to `wait` s for one. False: no sockets."""
         with self.lock:
             socks = dict(self.socks)
-        if socks:
-            try:
-                ready, _, _ = select.select(list(socks.values()), [], [], wait)
-            except (OSError, ValueError):   # (a socket closed by set_peers meanwhile)
-                ready = []
-            back = {k: key for key, k in socks.items()}
-            for k in ready:
-                slot, port = back[k]
-                for _ in range(64):
-                    try:
-                        data, src = k.recvfrom(65535)
-                    except BlockingIOError:
-                        break
-                    except ConnectionResetError:   # (Windows: an earlier send to a closed port; not this packet)
-                        continue
-                    except OSError:
-                        break
-                    if not src[0].startswith("127."):
-                        self.stats["dropped"] += 1
-                        continue
-                    sender = self._source(port, src[1])
-                    if sender is None:   # (two copies here, and not from either's port: spec 8.2)
-                        self.stats["unknown_source"] += 1
-                        self.stats["dropped"] += 1
-                        continue
-                    self._out(sender, slot, port, data)
-        elif wait:
-            time.sleep(wait)
-        for peer, msg in self.transport.receive():
-            self._in(peer, msg)
+        if not socks:
+            return False
+        try:
+            ready, _, _ = select.select(list(socks.values()), [], [], wait)
+        except (OSError, ValueError):   # (a socket closed by set_peers meanwhile)
+            ready = []
+        back = {k: key for key, k in socks.items()}
+        for k in ready:
+            slot, port = back[k]
+            for _ in range(64):
+                try:
+                    data, src = k.recvfrom(65535)
+                except BlockingIOError:
+                    break
+                except ConnectionResetError:   # (Windows: an earlier send to a closed port; not this packet)
+                    continue
+                except OSError:
+                    break
+                t0 = time.perf_counter()
+                if not src[0].startswith("127."):
+                    self.stats["dropped"] += 1
+                    continue
+                sender = self._source(port, src[1])
+                if sender is None:   # (two copies here, and not from either's port: spec 8.2)
+                    self.stats["unknown_source"] += 1
+                    self.stats["dropped"] += 1
+                    continue
+                self._out(sender, slot, port, data, t0)
+        return True
 
-    def _out(self, src, slot, port, data):
+    def _pump_in(self):
+        """Steam's game channel in to the game. The number of messages taken."""
+        timed = getattr(self.transport, "receive_timed", None)
+        got = timed() if timed is not None else [(p, m, None) for p, m in self.transport.receive()]
+        for peer, msg, age_us in got:
+            self._in(peer, msg, age_us)
+        return len(got)
+
+    def _pump_ctl(self):
+        """The Mod Loaders' own messages: those that came on the game channel (older Mod Loaders), then CH_CONTROL."""
+        with self._ctl_lock:
+            q, self._ctl_q = self._ctl_q, []
+        if getattr(self.transport, "channels", False):
+            for peer, msg in self.transport.receive(64, channel=CH_CONTROL):
+                got = unpack(msg, (CONTROL_PORT,))
+                if got is not None:
+                    q.append((peer, got[1]))
+        for peer, data in q:
+            with self.lock:
+                known = peer in self.slots
+                handler = self.on_control
+            if known and handler is not None:
+                handler(peer, data)
+
+    def _out(self, src, slot, port, data, t0=None):
         with self.lock:
             here = self.local.get(slot)
             k = self.socks.get((src, port))
@@ -568,7 +716,7 @@ class Bridge:
             if self.netem is None:
                 deliver()
             else:   # (as if the copies were apart: the lobby port reliable, the game port as the transport sends it)
-                self.netem.submit((src, slot), port == self.lobby_port, bool(getattr(self.transport, "gentle", False)),
+                self._netem_submit((src, slot), port == self.lobby_port, bool(getattr(self.transport, "gentle", False)),
                                   deliver)
             return
         if peer is None:   # (a slot nobody has yet: a search to it just gets no answer)
@@ -581,34 +729,46 @@ class Bridge:
         else:
             self.stats["dropped"] += 1
             return
-        reliable = port == self.lobby_port
-        if not reliable and len(msg) > UNRELIABLE_MAX:
-            reliable = True
+        reliable = port == self.lobby_port   # (the game's lobby port: searches and joins; small and rare)
+        if len(msg) > MESSAGE_MAX:   # (can't happen: a datagram is at most 64 KB)
+            self.stats["dropped"] += 1
+            return
+        if len(msg) > self.stats["max_bytes"]:
+            self.stats["max_bytes"] = len(msg)
+        if not reliable and len(msg) > BIG_BYTES:
             self.stats["big"] += 1
             if not self._big_logged:
                 self._big_logged = True
-                self.log("bridge: a %d-byte game packet goes reliable (over %d bytes)" % (len(msg), UNRELIABLE_MAX))
+                self.log("bridge: a %d-byte game packet (over %d bytes: Steam sends it in pieces, unreliable as the "
+                         "game sent it)" % (len(msg), BIG_BYTES))
 
         def send():
             if self.transport.send(peer, msg, reliable):
                 self.stats["out"] += 1
+                if t0 is not None:
+                    self.lat["out"].add((time.perf_counter() - t0) * 1000.0)
             else:
                 self.stats["dropped"] += 1
         if self.netem is None:
             send()
         else:
-            self.netem.submit((src, slot), reliable, bool(getattr(self.transport, "gentle", False)), send)
+            self._netem_submit((src, slot), reliable, bool(getattr(self.transport, "gentle", False)), send)
 
     def send_control(self, data):
         """A message for every other player's bridge (reliable; their game never sees it). Version 1: every Mod
-        Loader reads it. Once per player, however many copies it runs."""
+        Loader reads it. Once per player, however many copies it runs. On CH_CONTROL to a Mod Loader that reads it."""
         with self.lock:
             peers = list(dict.fromkeys(self.peers.values()))
+            ch1 = set(self.ch1) if getattr(self.transport, "channels", False) else set()
         msg = pack(CONTROL_PORT, data)
         for peer in peers:
-            self.transport.send(peer, msg, True)
+            if peer in ch1:
+                self.transport.send(peer, msg, True, channel=CH_CONTROL)
+            else:
+                self.transport.send(peer, msg, True)
 
-    def _in(self, peer, msg):
+    def _in(self, peer, msg, age_us=None):
+        t0 = time.perf_counter()
         got = unpack_any(msg, self.ports + (CONTROL_PORT,))
         with self.lock:
             first = self.slots.get(peer)
@@ -624,7 +784,9 @@ class Bridge:
                 k = self.socks.get((src, port)) if src is not None and here is not None else None
         if got is not None and got[0] == CONTROL_PORT:
             if first is not None and got[2] is None and handler is not None:
-                handler(peer, got[1])
+                with self._ctl_lock:   # (handled on the "ctl" thread: never holds up the game's packets)
+                    if len(self._ctl_q) < 4096:
+                        self._ctl_q.append((peer, got[1]))
             return
         if k is None:   # (not a player in the room, an unknown port, or a slot not on this PC)
             self.stats["dropped"] += 1
@@ -632,6 +794,8 @@ class Bridge:
         try:
             k.sendto(got[1], (self.game_host, here.get(got[0], got[0])))
             self.stats["in"] += 1
+            if age_us is not None:
+                self.lat["in"].add(age_us / 1000.0 + (time.perf_counter() - t0) * 1000.0)
         except OSError:
             self.stats["dropped"] += 1
 
@@ -988,6 +1152,9 @@ class Online:
         self._list_asked_at = float("-inf")
         self.desync_on = bool(self._settings().get("desync_check"))
         self.steady_on = self._settings().get("steady", True) is not False   # (on unless switched off)
+        self.direct_on = self._settings().get("direct") is True   # (off unless the player turns it on)
+        self.ch1 = set()   # (members whose Mod Loader reads control messages on CH_CONTROL: member data ch = 1)
+        self._links, self._links_at, self._netlog_at = {}, float("-inf"), float("-inf")
 
     # -- the dialog's switches
     def _settings(self):
@@ -1015,6 +1182,18 @@ class Online:
                 self.steam.gentle = self.steady_on
             if not self.steady_on:
                 self.heartbeat.keep_only(set())
+
+    def set_direct(self, on):
+        """The "Allow direct connection" switch (off by default): Steam may then connect straight to another player
+        who allows it too, which shows each of you the other's IP address; else Valve's relays only. Remembered; for
+        connections made from then on (a room joined or hosted afterwards)."""
+        with self.lock:
+            if self.steam is not None:
+                setter = getattr(self.steam, "set_direct", None)
+                if setter is not None:
+                    setter(bool(on))   # (raises when Steam won't go back to relays only: the switch stays on)
+            self._save_setting("direct", bool(on))
+            self.direct_on = bool(on)
 
     def set_desync(self, on):
         """The "Check for desyncs" switch: remembered, and takes effect at once in a running online game."""
@@ -1106,7 +1285,13 @@ class Online:
     def _share_send(self, peer, data):
         """True when Steam took it (False: its send buffer is full for now, or no Steam)."""
         steam = self.steam
-        return bool(steam is not None and steam.send(peer, pack(CONTROL_PORT, data), True))
+        return bool(steam is not None and self._ctl_send(steam, peer, pack(CONTROL_PORT, data), True))
+
+    def _ctl_send(self, steam, peer, msg, reliable):
+        """A control message: on CH_CONTROL to a Mod Loader that reads it, else on the game channel (older ones)."""
+        if peer in self.ch1 and getattr(steam, "channels", False):
+            return steam.send(peer, msg, reliable, channel=CH_CONTROL)
+        return steam.send(peer, msg, reliable)
 
     def _ensure_share(self):
         if self.share is None and "share_dir" in self.game:
@@ -1379,12 +1564,15 @@ class Online:
         msg = self.heartbeat.due(time.monotonic()) if self.steady_on else None
         if msg is not None:
             for m in others:
-                self.steam.send(m, pack(CONTROL_PORT, msg), False)
+                self._ctl_send(self.steam, m, pack(CONTROL_PORT, msg), False)
         if self.bridge is None:
             # (a game packet now comes from a player who already started; our game isn't running to take it, so it
             # goes, as it did when it waited in Steam's queue until a bridge started ahead of the game; the game
             # searches again while its search page is open)
-            for peer, raw in self.steam.receive():
+            got_all = list(self.steam.receive())
+            if getattr(self.steam, "channels", False):
+                got_all += self.steam.receive(64, channel=CH_CONTROL)
+            for peer, raw in got_all:
                 got = unpack(raw, (CONTROL_PORT,))
                 if got is not None and peer in others:
                     self._control(peer, got[1])
@@ -1393,9 +1581,14 @@ class Online:
     def _ensure_steam(self):
         if self.steam is None:
             try:
-                self.steam = self.factory()
-                self.steam_error = ""
-                self.steam.gentle = self.steady_on
+                steam = self.factory()
+                steam.gentle = self.steady_on
+                if self.direct_on and hasattr(steam, "set_direct"):   # (before any session: Steam reads it then)
+                    try:
+                        steam.set_direct(True)
+                    except Exception as e:  # noqa: BLE001  (relays only, as without the switch)
+                        self.log("direct connection could not be allowed: %s" % e)
+                self.steam, self.steam_error = steam, ""
             except Exception as e:  # noqa: BLE001  (no DLL, Steam not running, not signed in: shown on the page)
                 self.steam_error = str(e)
                 raise RuntimeError(self.steam_error) from None
@@ -1422,6 +1615,7 @@ class Online:
             if self.lobby is not None:
                 self._refresh()
                 self._beat()
+                self._look_links(time.monotonic())
                 if self.phase in ("hosting", "joined"):
                     self._look_setup(time.monotonic())
             if self.phase == "playing":
@@ -1467,6 +1661,8 @@ class Online:
         """This Mod Loader's member data: it runs copies (tun = 2), and which of its instances want a slot."""
         self.steam.set_member_data(self.lobby, TUN_KEY, TUN_VERSION)
         self.steam.set_member_data(self.lobby, COPIES_KEY, ",".join(str(n) for n in sorted(self.copies)))
+        if getattr(self.steam, "channels", False):
+            self.steam.set_member_data(self.lobby, CH_KEY, CH_VERSION)
 
     def _own_room_keys(self, data, me):
         """On the owner, each tick: the room keys that speak for the owner say what THIS owner chose. Steam keeps lobby
@@ -1495,6 +1691,7 @@ class Online:
             return
         data = self.steam.lobby_data(self.lobby)
         self.v2 = {m for m in members if self.steam.get_member_data(self.lobby, m, TUN_KEY) == TUN_VERSION} | {me}
+        self.ch1 = {m for m in members if m != me and self.steam.get_member_data(self.lobby, m, CH_KEY) == CH_VERSION}
         if self.steam.owner(self.lobby) == me:   # (its own wants from memory: never waits on Steam's copy of them)
             wants = {m: sorted(self.copies) if m == me else
                      parse_copies(self.steam.get_member_data(self.lobby, m, COPIES_KEY)) if m in self.v2 else [1]
@@ -1566,7 +1763,7 @@ class Online:
     def _bridge_tables(self, me):
         """The bridge's peers (every slot of the others) and this PC's copies (instance 1 always)."""
         self.bridge.set_peers({n: m for (m, i), n in self.table.items() if m != me},
-                              {m: n for m, n in self.slots.items() if m != me}, self.v2)
+                              {m: n for m, n in self.slots.items() if m != me}, self.v2, self.ch1)
         local = {n: instance_ports(i, self.main_lobby) for (m, i), n in self.table.items()
                  if m == me and i in self.copies and n != self.bridge.own}
         local[self.bridge.own] = instance_ports(1, self.main_lobby)
@@ -1855,15 +2052,53 @@ class Online:
             except Exception:  # noqa: BLE001
                 pass
 
+    LINKS_EVERY, NETLOG_EVERY = 1.0, 30.0   # s
+
+    def _look_links(self, now):
+        """Once a second, under self.lock: Steam's view of each other player (steamapi.Steam.link: ping, route, queue,
+        rate; it also moves a peer with a long queue to NoDelay). Every NETLOG_EVERY s while playing: one log line of
+        it with the bridge's counters and latency (the before/after measurement of the lag work, T-online-steam-lag)."""
+        if now - self._links_at < self.LINKS_EVERY:
+            return
+        self._links_at = now
+        look = getattr(self.steam, "link", None) or getattr(self.steam, "quality", None)
+        me = self.steam.my_id()
+        self._links = {m: look(m) for m in self.names if m != me} if look is not None else {}
+        if self.phase == "playing" and self.bridge is not None and now - self._netlog_at >= self.NETLOG_EVERY:
+            self._netlog_at = now
+            self.log("net: " + self.net_summary())
+
+    def net_summary(self):
+        """One line: each player's ping, route, Steam queue and send rate; the bridge's packets and latency."""
+        parts = []
+        for m, q in sorted(self._links.items()):
+            who = self.names.get(m) or "a player"
+            if not q:
+                parts.append("%s not connected" % who)
+                continue
+            parts.append("%s %s ms %s, queue %s ms, out %s KB/s of %s%s" % (
+                who, q.get("ping"), q.get("route") or "?", q.get("queue_ms"), q.get("out_kbs"), q.get("rate_kbs"),
+                ", nodelay" if q.get("nodelay") else ""))
+        b = self.bridge
+        if b is not None:
+            s, li, lo = b.stats, b.lat["in"].snapshot(), b.lat["out"].snapshot()
+            parts.append("bridge out %d in %d dropped %d big %d (max %d B); in %s; out %s" % (
+                s["out"], s["in"], s["dropped"], s["big"], s["max_bytes"],
+                "p50 %s p95 %s max %s ms" % (li["p50"], li["p95"], li["max"]) if li["n"] else "-",
+                "p50 %s p95 %s max %s ms" % (lo["p50"], lo["p95"], lo["max"]) if lo["n"] else "-"))
+        return "; ".join(parts) or "nobody else"
+
     def _link(self, m):
         """A player's connection for the table: the heartbeat's state and loss, and Steam's own quality."""
+        q = self._links.get(m) or {}
+        out = {"route": q.get("route") or "relay", "queue_ms": None if q.get("queue_ms") is None
+               else round(q["queue_ms"], 1), "rate_kbs": q.get("rate_kbs"), "out_kbs": q.get("out_kbs")}
         if not self.steady_on:
-            return {}
+            return out
         hb = self.heartbeat.status(m, time.monotonic(), self.names.get(m) or "a player")
-        q = getattr(self.steam, "quality", lambda peer: None)(m) or {}
         worst = min([x for x in (q.get("local"), q.get("remote")) if x is not None], default=None)
-        return {"link": hb["state"], "loss": None if hb["loss"] is None else round(hb["loss"] * 100),
-                "silent": round(hb["silent"]), "quality": None if worst is None else round(worst * 100)}
+        return dict(out, link=hb["state"], loss=None if hb["loss"] is None else round(hb["loss"] * 100),
+                    silent=round(hb["silent"]), quality=None if worst is None else round(worst * 100))
 
     # -- for the page
     def state(self, steam_status):
@@ -1904,7 +2139,9 @@ class Online:
                     "players": players, "own_address": next((p["address"] for p in players if p["me"]), ""),
                     "version_mismatch": bool(ver and mine and ver != mine),
                     "setups": setups, "my_set": self.my_setup[0] if self.my_setup else "", "room": room,
-                    "bridge": self.bridge.stats if self.bridge is not None else None,
+                    "bridge": dict(self.bridge.stats, lat_in=self.bridge.lat["in"].snapshot(),
+                                   lat_out=self.bridge.lat["out"].snapshot()) if self.bridge is not None else None,
+                    "direct": self.direct_on,
                     "bridge_errors": dict(self.bridge.errors) if self.bridge is not None else {},
                     "netem": dict(self.bridge.netem.stats, waiting=self.bridge.netem.waiting())
                     if self.bridge is not None and self.bridge.netem is not None else None,   # (tests only)

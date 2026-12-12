@@ -19,6 +19,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace hodgame {
 
@@ -313,6 +314,55 @@ constexpr RoomXKind kRoomX[1] = {
 };
 inline float room_x_kind_word(const RoomXKind& k, int i, float l, float r) {
   return room_x_word(k.stock[i], k.room_l, k.room_r, l, r, (k.scale >> i) & 1);
+}
+
+// Wide stages (B-online-wide-map-host-points, ONLINE_SYNC_AND_DESYNC.md §1.7.1): a DLC boss's own code unpacks the
+// points its host packed with 8243F648 (u16 tenths of a pixel each, x in the high half), so past 6553.6 px (409.6 tiles)
+// a point arrives as point mod 6553.6. A clone's module (hodai_engine.cpp HODAI_WIDE_SPOT / HODAI_WIDE_MOVE,
+// enemyclone.WIDE_POINTS) unwraps each to the period nearest the boss's own position. The same rule as the HoD proxy's
+// tools/hodproxy/widemap.h (max_k, unwrap) for the exe's receivers; widepoint_test.cpp checks that they agree.
+constexpr double kWidePeriod = 6553.6;   // 65536 tenths of a pixel
+// The period count an axis of `extent` px can hold: 0 = one period (nothing to unwrap)
+inline int wide_max_k(double extent) {
+  if (!(extent > kWidePeriod) || !std::isfinite(extent)) return 0;
+  return (int)std::floor((extent - 1e-3) / kWidePeriod);
+}
+// The true value nearest `ref` among wire + k * kWidePeriod, k in [-1, kmax]; kmax 0 or a value that isn't a wrapped one:
+// wire unchanged
+inline double wide_unwrap(double wire, double ref, int kmax) {
+  if (kmax <= 0 || !std::isfinite(wire) || !std::isfinite(ref) || wire < -0.05 || wire >= kWidePeriod) return wire;
+  double k = std::floor((ref - wire) / kWidePeriod + 0.5);
+  if (k < 0) k = wire >= kWidePeriod - 256.0 ? -1 : 0;   // (-1 only for a value just under the top: -1 px is 6552.6)
+  if (k > kmax) k = kmax;
+  return wire + k * kWidePeriod;
+}
+inline uint32_t wide_bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+inline float wide_float(uint32_t u) {
+  float f;
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+// A point as two float words in one register (x the high word, y the low one: as the Grim Reaper's sickle fire passes
+// its unpacked spot to its shot request), each axis unwrapped against (rx, ry)
+inline uint64_t wide_pair(uint64_t xy, double rx, double ry, int kx, int ky) {
+  const float x = wide_float(uint32_t(xy >> 32)), y = wide_float(uint32_t(xy));
+  const double nx = wide_unwrap(x, rx, kx), ny = wide_unwrap(y, ry, ky);
+  const uint32_t bx = nx != x ? wide_bits(float(nx)) : uint32_t(xy >> 32), by = ny != y ? wide_bits(float(ny)) : uint32_t(xy);
+  return uint64_t(bx) << 32 | by;
+}
+// A float field a call may have written: its bits before and after. Unchanged: false (left as it is, so a value
+// unwrapped earlier is never shifted again); changed: true, *out the new value unwrapped against ref
+inline bool wide_written(uint32_t before, uint32_t after, double ref, int kmax, float* out) {
+  if (before == after) return false;
+  const float v = wide_float(after);
+  const double n = wide_unwrap(v, ref, kmax);
+  if (n == v) return false;
+  *out = float(n);
+  return true;
 }
 
 }  // namespace hodgame

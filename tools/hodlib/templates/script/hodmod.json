@@ -1,0 +1,28 @@
+{
+ "_about": "Top-level keys that start with an underscore are ignored by the Mod Loader: these are notes. What each key does: docs/HODMOD_REFERENCE_FOR_AI.md section 2.",
+ "_id": "id: the file and folder name (lower case letters, digits, dashes, up to 40). uuid: the mod's identity, never change it between versions; raise version instead.",
+ "_needs": "needs lists the capabilities the mod uses. A script mod needs 'behaviour' (section 10.3).",
+ "_online": "online: 'same-set' (everyone in a room needs the mod), 'local-only' or 'safe' (harmless for others without it). A script that changes the game for you is not 'safe'.",
+ "_behaviour": "behaviour: api 1; families: the builds' family; scripts: Lua files (or .wasm) loaded in this order; data: JSON files a script reads with hod.data(name).",
+ "_builds": "builds: the game builds the mod runs on. 'tested' is false until you have played it on that build.",
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "{{id}}",
+ "uuid": "{{uuid}}",
+ "version": 1,
+ "title": "{{title}}",
+ "summary": "A script mod made with hodtools new. Say here, in one or two sentences, what it does.",
+ "author": "",
+ "online": "same-set",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+  "data": {"settings": "files/behaviour/settings.json"}
+ }
+}
