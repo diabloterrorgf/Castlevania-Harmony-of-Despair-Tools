@@ -48,6 +48,7 @@ overlay file must match its `sha256` (section 6) or the mod is refused.
 | `summary` | string | no | `""` | at most 600 characters |
 | `author` | string | no | `""` | at most 80 |
 | `made_with` | object | no | | `{tool, version, level_format}`, written by the tools that made it; informational (anything else is ignored) |
+| `published` | object | no | | tools after 0.9.0: where new versions are released, for the Mod Loader's **Check for updates**. `{"github": "owner/repo", "asset": "my-mod.hodmod"}`: a **public** GitHub repository (`owner` 1-39 letters, digits and `-`; `repo` letters, digits, `.`, `_`, `-`); `asset` (optional) the release file's name, ending `.hodmod`, needed only when a release carries more than one `.hodmod`. Tag each release with the mod's `version`: `v3` or `3` (a tag that isn't a number can't be compared, and the player gets only the release page). The loader asks GitHub's API for the latest release only when the player clicks Check for updates; Update downloads that release's file, which must be the same mod (`uuid` and `id`) with a higher `version`, backs up the copy in use and adds it with the same checks as Add. Anything else in the block is refused; a mod without it shows nothing. An older Mod Loader ignores it |
 | `online` | string | no | `"same-set"` | `same-set`, `local-only` or `safe` (2.2) |
 | `backup` | list | no | `[]` | only `"saves"`: the loader backs up the saves each time the mod is turned on |
 | `warning` | string | no | `""` | at most 600; shown before the mod is turned on |
@@ -1056,6 +1057,23 @@ this PC's Mod Loader does not have: add its .hodmod in Game mods and turn it on 
 refuses a chapter that needs a mod which is off or not added, and names it. An enemy that is only in the level's list
 and not placed does not block a build.
 
+**What a mod must carry so the Level Editor lists its enemies:** an `enemy_kit` block in `hodmod.json` whose
+`enemies` names each enemy (module name as key, with `title`, `boss` and `slot`). Nothing else is read for the list:
+enemies that only exist after a build step of the author's own, or only in `behaviour.enemies`, or in another file or
+layout (a native mod's `mod.json`, say) are not listed and can't be placed. From the moment the mod is added, each
+enemy it names is in the palette by its `title` (tagged "game mod" or "added game mod"); until the Mod Loader has made its kit on that
+PC (the mod turned on, its files read from the player's games, its build done) it is greyed out and says so ("... needs
+the game mod <title> made on this PC: turn it on in the Mod Loader's Game mods ..."). If the mod can't be turned on, the
+Mod Loader's Game mods says why. Keep each enemy's module name and the mod's `uuid` across versions: levels name an
+enemy by them, and an update that renames or drops one leaves levels placing it refused at build.
+
+**Updates of mods the tools used to ship (Dana's `cotm-enemies` and the other CVHDmods ports):** an added `.hodmod` with
+the shipped mod's `id` and `uuid` and a higher `version` keeps the tools' own mods' rules for that mod (the CotM art
+recipes, the reserved CotM slots and module names), as long as it uses no power the last version the tools shipped
+lacked (`shippedmods.FORMER`); its enemies are listed and placed as above, and a level needs it by id. A copy with a
+new power is an ordinary added mod: the Mod Loader then refuses what only the tools' own mods may do, and its enemies
+are named by UUID. Example check: `tools/hodlib/test_thirdparty_enemy_mods.py`.
+
 **Limits:** at most 16 enemies and 16 shot modules per kit; added mods use `module-clone` recipes only (no other
 resource recipe kinds); templates are the Bat and Legion only (no base-game enemy can be a kit template); a level may
 have at most 10 custom enemies, 5 of them made from one kit enemy; shot modules go through the HoD proxy's shot pool (above).
@@ -1213,8 +1231,11 @@ entry's `commands` is refused) and no voice (his module names no bank). His swor
 Research: `docs/research/charhost/FUMA_TEMPLATE_RE.md`.
 
 **Remote mirror (`mirror = true`, `hod.mirror`, `hod.mirrored`; Behaviour API v0.59, proxy after 0.8.1; not yet
+checked in game).** By default a script state on another machine's copy of your character runs only `display(p, a, b)`,
 once. With `hod.state{..., mirror = true}` (WASM: `"mirror": true` in `hod_state`'s options) the copy also runs the
+state's `update(p, dt)` every frame and its `exit(p, next)` once, as replays (`hod.is_replay()` true, display's rules:
 draw, sound and read; the owner-only calls on p answer false, store writes and `hod.mirror` are refused; guard your own
+side effects such as `hod.net.send` with `hod.is_replay()`). The game still syncs the state, position, facing and HP;
 hits only count on the attacker's machine. To send numbers PAMA doesn't carry, the owner calls `hod.mirror(p, a [, b])`
 (0-255 each; true kept) in a mirror state: they go out on the state record (8 a second per character, latest value
 wins). `hod.mirrored(p)` -> a, b | nil reads them on any machine (the owner's own, or the last record on a copy); they
@@ -1248,6 +1269,20 @@ donor's DLC missing, a donor state using the ctrl tail (≥0x348: Jonathan, Juli
 plays the character (Simon, Yoko: their DLC). Donor attacks read a held Down or sideways direction and turn into its
 crouch or walk: bind them to Up+X or RB, not Down+Jump or forward tapped twice. The builder writes these entries
 (`tools/charhost/nativemoves.py`); its motions come from the host's motion table, so map them in `motions`.
+
+**Your own moves as a graph and tracks (Character Builder, tools after 0.9.0; `EM_TIMELINE_EDITOR_PLAN.md` §12).** The
+Character Builder's "Make your own move" panel edits a move as a graph of nodes (each one script state, at most 12)
+joined by input arrows, and each node as tracks on a seconds ruler (0.05 s grid, a node at most 10 s): `anim`, `hit`
+(hit boxes, each its own strike key 1-127), `move` (velocity), `invuln`, cancel windows of the arrows leaving it, and
+events (`sound`, `voice`, `reset_attack`). An arrow from the start fires on its input (a button, direction + button, or
+a button held for a time) from the game's own ground or air states; an arrow from a node is a cancel, only inside its
+window. A node may cost MP and have a cooldown, and ends in idle / fall or the node its end names. Nothing new reaches
+the mod format: the builder compiles the model (`tools/hodlib/bhmodel.py`, `tools/hodlib/charmoves.py`) into an
+ordinary move-library Lua part with script states `cm-<move>-<n>-<node>`, using only calls the behaviour API already
+has (`hod.state`, `hod.play_motion`, `hod.strike`, `hod.set` velocity, `hod.get` / `hod.spend_mp`, `hod.sound`,
+`hod.reset_attack`, `hod.set_state`, the hurt event's `{cancel = true}`). The saved parts keep the model as a move
+entry `{"custom": {"id", "model", "layout"}, "anims": {node: animation}}`; `POST /api/charbuild/custom_check` checks
+one and returns the Lua. The Enemy Maker's Timeline tab has the same graph view of its lanes (A.11b of the AI annex).
 
 **Hurt reactions (`hurt`, `hod.hurt_rule`, `hurt_react`; proxy after 0.8.1, `BEHAVIOUR_API_SPEC.md` v0.44).** A host
 character can send a hit to one of its own states in place of the native flinch or knockback (26-30), on this machine's
@@ -1431,6 +1466,7 @@ proof `tools/hodproxy/behaviour/proof/proof-familiars/main.lua`. All are generic
 | `hod.owned(p, item)` / `hod.owned(p, kind, index)` -> count or nil | Copies in this machine's save inventory (the byte >> 4). p must be this machine's player, or nil (proxy after 0.7.3): this machine's save with no player, e.g. in a `menu` handler before a stage (the inventory is one for every character). nil for a remote player, an item that doesn't exist, or before the save is there. Use the `items` data file's `id`. WASM `owned(p, kind, index) -> i32` (p 0: this machine's save; kind -1: index is the item id; -1 nil) |
 | `hod.modify_item(p, item, change)` / `hod.modify_item(p, kind, index, change)` -> bool (proxy after 0.8.1, spec v0.41) | Gives (change 1-9) or takes (-1 to -9; -9 every copy) copies of an item this mod lists in its `behaviour.items`: its own or another mod's (`{"item": ...}`), or one of the game's own, base game or official DLC (`{"official": <index>, "kind": "consumable"}`, index below the kind's official count; a DLC item needs that DLC installed or the mod is incompatible) (use the `items` data file's `id`, or its `type` and `index`), through the game's own chest give and consumable take: clamped to 0..the item's maximum (9; 1 for kind 15), a give adds the stage score as a chest does, an item taken to 0 copies is unequipped from p. Runs at p's next drain: true queued (this machine's live player), false for a remote copy, dead player, stale handle or a change of 0; read `hod.owned` on the next update. Raises for an undeclared item, money / hearts (kinds 1-2), or out-of-range arguments. Permanent in the save (the Mod Loader says so and backs the saves up before the mod goes on). WASM `modify_item(p, kind, index, change) -> i32` (kind -1: index is the item id) |
 | `hod.saved_equip(character, slot)` -> item or nil (proxy after 0.7.3) | The item in character 1-16's equipment slot 0-14 as this machine's save holds it (0: an empty slot): the loadout the equipment screens edit and the stage start loads, so a change on the menus before a stage reads back at once. No player needed: for the menus, where the `menu` event names none (a host character's number is its `characters` data file's `id`). nil before the save is there; a bad character or slot raises. A live player's own slots stay `hod.get(p, "equip.N")`. WASM `saved_equip(character, slot) -> i32` (-1 nil) |
+| `hod.mastery(who, kind, index)` -> points or nil (proxy after 0.9.0; not yet checked in game) | The mastery points this machine's save holds for skill `index` (0-49, its index within the item kind) of `kind` (`subweapon`, `glyph`, `spirit`, `beast`; another kind raises). `who`: this machine's player (its character) or a character number 1-16 (no player needed). nil for a remote player (its points are on its own PC), index 50 or more, or before the save is there. Turn points into levels yourself (the game's thresholds: 16, 64, 256, 1024, 4096, 16384, 32768, 99999). An `add_mastery` award shows after the player's update. WASM `mastery(p, character, kind, index) -> i32` (p 0: use character; -1 nil) |
 | `hod.item_name(item, name)` -> bool (proxy after 0.8.1, spec v0.33; WASM `item_name(item, text_id)`, `item_name_text(item, name*, len)`) | Item 0-8330's name wherever the game shows one on this machine (menus, shops, the pickup popup): `name` a game text id as `hod.item_text`'s (follows the language), or a string of 1-63 characters 0x20-0x7E (the same in every language: other characters raise, the Japanese fonts lack them), nil the game's own. Retained, the latest mod in load order wins, false when the 256-row menu table (`item_text`, `menu_footer`, `item_name`) is full. Nothing is sent or saved: other players see their own names. Rename by tier: `hod.on("mastery", function(p, kind, index, points) ... hod.item_name(ITEM, "Chain Whip") end)` |
 | `hod.menu_value(name, value [, character])` -> bool (proxy after 0.8.1, spec v0.38; WASM `menu_value(name*, len, mode, value, character)`, mode 0 set / 1 add / -1 withdraw, character 0 every one) | A number on the status pages of this machine's menus: `name` `hp`, `mp`, `hp_max`, `mp_max`, `atk` (both hands), `atk1`, `atk2`, `def`, `str`, `int`, `con`, `mnd`, `lck`, `resist.slash` / `strike` / `pierce` / `fire` / `ice` / `lightning` / `holy` / `dark` / `poison` / `curse` / `stone`; `value` a whole number or `{set = n}`, `{add = n}` (the game's number + n), nil withdraws; n -99999..99999; `character` 1-16 or nil (every character). Only the shown number changes (stats, damage and the save don't: use `hod.modifier` for real changes); the game's clamps still apply (stats 999). Rows stack in load order (a later `set` wins, adds add up). Retained, nothing sent, false when the shared 256-row menu table is full. Use `add` for bonuses: `hod.menu_value("str", {add = 5})` |
 | `hod.menu_draw(sprite, frame, x, y, {screen, name, ...})` -> bool; `hod.menu_draw(nil, {screen, name})`; `hod.menu_draw_clear([screen])` -> count (proxy after 0.8.1, spec v0.42 and menu_draw part 2; WASM `menu_draw(screen, name*, len, sprite, frame, f64 x, f64 y, flags, tint, f64 sx, f64 sy, f64 angle, f64 opacity, palette, f64 depth)`, `menu_draw_clear(screen)`) | The mod's own `hod.sprite` frame drawn on a menu screen every frame until withdrawn (retained, keyed by screen and `name`, default "1"; the same key replaces). `screen`: any `hod.menu_screens` screen: `"select"` (Character Select), `"equip"` and the other footer screens, `"martial"` (the Martial Arts page); `"select-confirm"` raises. A row shows while its page is on screen. x, y: the menu's pixels (1920 x 1080, top left, not game-checked yet). Options as `hod.draw` (scale, angle, opacity, flip, tint, blend, palette, pivot); `depth` is relative to the menu's own sprites; `list`, `relative`, `palette_of` raise; body sprites raise. 64 rows over all mods (false when full). Any mod; this machine only. Animate: `hod.on("menu", function(s) hod.menu_draw(S, f, 960, 540, {screen = "select"}) end)` |
@@ -1537,6 +1573,19 @@ bad arguments). The others work in any mode. Watch the output in the Mod Loader'
 `hodproxy.4.log`). Log lines carry the tick and the owner (`t=1234 p1`, `-` for none). Examples:
 `examples/script_features/debug_tools`, `input_tools`, `offline_test`, `debug_inspect`.
 
+**Script debug panel (spec v0.71; proxy builds after 2026-12-12).** The engine's own text panel for **Debug** mods
+only: **CTRL + INSERT** (the game's window in front) or **both stick clicks held 1 s** on the pad steps closed → the
+first Debug mod → the next → ... → closed. It shows, for the selected mod, at the right of the screen (x 972-1272,
+from y 64, 5x7 capitals on a dark backing, screen space: still while the view scrolls): a header (id, `lua` / `wasm`,
+the mods' order, the handlers' CPU in the last complete frame, on / OFF), the newest 6 engine lines about the mod
+(errors red, stops and turn-offs yellow, reload results cyan; kept from the start even with the panel closed, so an
+error before you open it still shows), the newest 4 handler entries (`t=<frame> <event> x<n>`, recorded only while the
+panel shows that mod), the 5 costliest handlers of the last frame (`<event>[#n] <ms> ms max <ms> x<calls>`) and up to 8
+watch rows (`hod.watch` / `hod.debug.watch`; dimmed when not set in the last 60 frames). It works while the mod is off
+(after an error). No globals browser: name the values you want with `hod.watch`. Nothing is sent online. With no Debug
+mod in the start it costs one atomic read a frame; the pad hold also presses the right stick click (the camera zoom,
+once) and toggles a hitbox overlay set to its pad hold.
+
 | Call | Rule |
 | --- | --- |
 | `hod.debug.box(box [, color [, opts]])` or `hod.debug.box(x, y, w, h [, color [, opts]])` -> bool *debug* | A rectangle's outline this frame; `box` `{x0, y0, x1, y1}` (`hod.collision_boxes`' boxes), `{x = , y = , w = , h = }` or a list `{x, y, w, h}`. `opts.fill` 0-255 (a see-through fill of that alpha), `opts.width` 1-16 px. WASM `debug_box(f64 x, y, w, h, i32 color, i32 flags, f64 width) -> i32` |
@@ -1544,6 +1593,7 @@ bad arguments). The others work in any mode. Watch the output in the Mod Loader'
 | `hod.debug.point(x, y [, color [, opts]])` -> bool *debug* | A 3x3 square; `opts.size` 1-32 px. WASM `debug_point(f64 x, y, i32 color, i32 flags, f64 size) -> i32` |
 | `hod.debug.text(x, y, str [, opts])` -> bool *debug* | Printable ASCII, at most 128 characters (lower case drawn as upper case), top-left at x, y; `opts.color`, `opts.scale` 0.25-8 (1: 5x7 letters, 6 px apart). WASM `debug_text(f64 x, y, ptr, len, i32 color, i32 flags, f64 scale) -> i32` |
 | `hod.debug.watch(name, value)` -> bool *debug* | "name: value" in the mod's column of an on-screen table (top-left; up to 32 names, first watched first; a value prints as `hod.log` prints it, at most 48 characters). Lasts one frame: call it each frame. WASM `debug_watch(name, len, text, len) -> i32` |
+| `hod.watch(name, value)` -> bool *debug* | Keep `value` as the script debug panel's row `name` (no draw; spec v0.71): any handler may call it. `name` 1-23 bytes (else an error); rows shared with `hod.debug.watch` (32 a mod); `value` formatted as `hod.log` does, cut to 48 characters. true when kept; false (no work past the name check) unless the mod is in debug mode and the panel shows it now, so call it every frame. Cost 8 instructions + 4 a character when kept. WASM `watch(name, len, text, len) -> i32` (1 kept; a name outside 1-23 bytes or a text over 4 KB traps) |
 | Draws' common rules | `color` 0xRRGGBB (opaque) or 0xAARRGGBB, default white (WASM 0: white). `opts.space` "world" (default: stage pixels, as `p.x` / `p.y`) or "screen" (1280x720 of this machine's camera, 0, 0 top-left). WASM `flags` bit 0 screen space, bits 8-15 box's fill alpha; width / size / scale 0 = default; bad lengths trap. Only from a player's own update (elsewhere false), drawn over the game, this frame only; at most 256 a frame per player (each text one), within the draw list's 512 draws and 2048 quad corners (past them false and one limit line). Needs the debug font art, which the Mod Loader serves when a script mod with Debug on is enabled; false until the stage has it loaded |
 | `hod.debug.fields(h)` -> `{{name, value, writable}, ...}` | Every catalogue field of h's kind that `hod.get` reads, in catalogue order, its value now (nil: not readable now) and whether `hod.set` may write it for this mod now. A player: the player fields and `equip.0`-`14`, plus for the mod's own host character its template's fields, `velocity.x/y`, `grounded`, `crouching`, `seat`, `move.*`. An enemy or shot: the engine's names, then its base's and declaration template's catalogued fields. An actor: `{}`. At most 128. A non-handle raises. WASM `debug_fields(h, dst, cap) -> i32` (JSON `[{"name":"hp","value":100,"writable":false},...]`, at most 4 KB, a cut list ends "..."; written only when it fits; returns its full size; a non-handle traps) |
 | `hod.debug.hooks(base)` -> `{base, module, entries = {{name, status}, ...}}` or nil | A character module's fingerprinted functions (`constructor`, `try_hurt`, `no_floor`, `martial_query`, `voice_silent`, `start_motion`, `slot_accept`; one the template lacks is left out): "ok" / "missing" / "unchecked". Checked in a host seat's clone first (`module` "seat 13"), else a base-game player's module met this start ("player module"): met by an `air_jumps` / `can_kick` / `air_backdash` modifier, a template field read (`hod.trace` of `state`, `grounded`...; `hod.input.hold_for`'s `when`) or base-module `motions` on a player of it (other modifiers, `jump` included, don't); "unchecked" with "not in memory". On a title-update base module (Soma, Charlotte, Shanoa, Jonathan, Alucard, Axe Armor) only `constructor` and `try_hurt` have fingerprints: the others read "unchecked". `base`: "host:<template>", "<template>" or "dll<Name>.dll" (any case). nil: no such base. `hod.debug.hooks()` -> the list of bases. WASM `debug_hooks(base, len, dst, cap) -> i32` (JSON; len 0: the bases `["host:simon",...]`; -1: no such base) |
@@ -1612,9 +1662,38 @@ stage start, or at once (the next global frame) when the block says `"reload": "
 start declared stay. The game answers in the log (`<mod>: reload <n>: done / refused / failed ...`), shown in the
 dialog. Refused, old scripts running on: online, Debug off, a changed manifest (new scripts or data files, rows, items,
 enemies, characters, motions, pure functions, the Debug switch: the message names it), host characters, pure
-functions. `"now"` with base-module `motions` waits for the next stage start. New scripts that need a game hook the
-start didn't install (e.g. a first use of `hod.strike` or a new `hod.sprite` path) fail and leave the mod off until a
-new start.
+functions. `"now"` with base-module `motions` waits for the next stage start.
+
+**Hot reload (spec v0.70; proxy after 0.9.0).** The same Reload, made safe to use in a loop while the game runs:
+- **From the command line:** `hodtools reload <mod id>` asks the running Mod Loader for the Reload and prints the
+  game's answer; `hodtools reload <mod id> --watch <the mod's .hodmod or folder>` does it 0.5 s after each save (at most
+  once a second) and prints every answer until Ctrl+C. For changes to show during a stage, give the block
+  `"reload": "now"`; a `"stage"` mod changes at the next stage start.
+- **A broken version never stops the running one.** Before anything is swapped, the new Lua scripts are compiled, the
+  JSON data parsed and the WASM modules checked: a syntax error, bad JSON or a broken module is *refused* and the old
+  version keeps running, globals and all. An error while the new version starts (its top level, `hod_init`,
+  `on_reload`), or a new script that needs a game hook the start didn't install (a first use of `hod.strike`, a new
+  `hod.sprite` path), is undone, store writes included, and the **last good version starts again** (log: `reload <n>:
+  failed: ...: the last good version runs again`). The result also shows for 5 s on the yellow line at the bottom left
+  of the game screen (Debug on).
+- **Keeping state across a reload (Lua):** globals start again from the new top level unless the mod carries them:
+  ```lua
+  function on_unload()            -- old version, just before it goes
+    return {kills = kills, phase = phase}
+  end
+  function on_reload(old_state)   -- new version, after its top level (old_state nil if nothing carried)
+    if old_state then kills, phase = old_state.kills, old_state.phase end
+  end
+  ```
+  Only plain data carries: nil, booleans, numbers, strings and tables of those (nested ≤32 deep, ≤65,536 entries,
+  ≤1 MB, no metatables). A function, handle or cycle in it, or an error in `on_unload`, gives `old_state = nil` and a
+  log line; the reload still happens. `on_reload` never runs at a normal start. WASM modules reload by the same rules
+  but carry nothing: keep what must survive in the store.
+- **What a reload clears:** every handler, timer, draw, modifier, claim, held rule, handle, menu row, `hod.shared`
+  value and live sound of the mod. Players, enemies, the store, rows, items, sprites and textures stay. A `"stage"`
+  reload is followed by `stage_start`, so set-up done there runs again; after a `"now"` reload nothing is re-sent, so
+  re-apply what the mod needs (modifiers on players: `hod.players()`) from the top level or `on_reload`.
+- **Never online:** a reload is refused on any machine playing online (host or client); the running scripts stay.
 
 **`hodtools test`: run a mod offline.** `hodtools test <mod folder | file.hodmod> [--tests DIR] [--test NAME] [-v]`
 runs every `tests/*.json` (in the mod's folder; for a `.hodmod` the `tests` folder beside it, or `--tests`) in the real
@@ -1637,7 +1716,8 @@ stats), and exits 1 when a test fails. Net messages loop back as received. A tes
 - Top level: `name`; `fields` (player 1 at the start: catalogue player fields such as `hp`, `hp_max`, `mp`, `x`, `y`,
   `facing`, `character`, `is_local`; template or host fields such as `state`, `next_state`, `grounded`; the mock's
   own `floor_push`, `wall_left`, `wall_right`, `ceiling_push`, `atk`, `int`, `skill_power`, `status.0`-`2`,
-  `stage_w`, `stage_h`; values a number, true / false or null); `data` (a data file replaced for this test);
+  `stage_w`, `stage_h`, `mastery.N` (`hod.mastery`'s points of skill index N, default 0), `owned.T.I` (`hod.owned` of
+  item kind T index I); values a number, true / false or null); `data` (a data file replaced for this test);
   `stage_start` (a stage_start before the first step, default true); `steps`. Other keys are refused (`"store"`
   too: no store offline).
 - A step: `"event"` one of `update` (`dt` seconds, default 1/60; `repeat`, default 1), `input` (`held`; `pressed`,
@@ -1807,6 +1887,15 @@ collision_shapes on (stage <name>: N shapes from <mods>)`; `hod.debug`'s cell vi
    every top-level `local`), 255 upvalues, nesting past the engine's 64, the `<close>` attribute, a string literal past
    64 KB.
 
+7. **Overlaps view** (tools after 0.9.0, `tools/modloader/conflicts.py`): the Mod Loader's **Overlaps…** lists every
+   pair of mods that are on which touch the same thing, from what the checks above already read: files in
+   `Stack.by` (the lowest mod's version is what the game reads), the guest-module writes of the mods' plans to
+   overlapping bytes (the upper goes in first; the lower's guard then fails), shared `touches` /
+   `conflicts_with` (refused), item indexes from `declared_tables`, behaviour rows / enemy slots / motions, enemy kit
+   modules, feature settings, engine kinds, preferred character seats and host templates. It informs only and never
+   blocks a start: to avoid a pair, give your mod its own rows, slots and indexes, and declare real exclusions with
+   `conflicts_with`.
+
 ### 11.0 Checking a mod and making its hashes: `hodtools check` / `hodtools build-hashes` (tools after 0.6.1)
 
 A modder doesn't have to work out the result hashes: the tools make them on your own game. In the tools folder
@@ -1832,6 +1921,34 @@ hodtools build-hashes my-mod.hodmod [--out new.hodmod | --in-place] [same option
   and `resources` block). Until then those overlays are listed as "not made" and keep their old hashes.
 - A table recipe's own `from_sha256` (the source file it reads) is part of its params: `check` names a mismatch in its
   status reason, `build-hashes` never changes params.
+
+### 11.0a Starting a mod and editor autocomplete: `hodtools new`, `hodtools pack`, `luals/hod_api.lua`
+
+```
+hodtools new <script|item|enemy|character|level-feature> <name> [--out FOLDER] [--title TEXT]
+hodtools pack <mod folder> [-o out.hodmod]
+hodtools check <mod folder>/<name>.hodmod
+```
+
+- `new` makes a folder that is a working mod: `hodmod.json` with notes (top-level keys starting with `_` are ignored by
+  the Mod Loader, 2), `files/` (a commented Lua script, settings, and for an enemy a placeholder portrait), `README.md`,
+  `.luarc.json` and `luals/hod_api.lua` (the autocomplete). `<name>` is the mod's `id`; the mod's, item's, package's and
+  character's UUIDs are new. The kinds are based on the shipped examples: `script` (a plain behaviour mod), `item` (one
+  armour item, `examples/silly_soma_item`: another kind means another `from`/`row`, 2.4), `enemy` (a Bat clone,
+  `examples/mod_enemies`, 9.0a), `character` (a Simon-host character, 9.1: no art, weapon table or voice yet) and
+  `level-feature` (`collision_shapes`, 10.5). The enemy's module name and slot are made from the new UUID; change them
+  if the Mod Loader reports a clash.
+- `pack` makes the `.hodmod`: `hodmod.json` and every file under `files/` (the manifest names each by its `files/...`
+  path), the same bytes on every run. It reads the result as the Mod Loader reads a mod you add, checks every Lua script
+  loads, refuses native code, runs the enemy-kit checks, and prints the `hod.*` names the engine lacks. A manifest
+  with a `behaviour` block and no `builds` gets both wrexxial-v0.6.0 builds, untested. Files outside `files/` (the
+  README, `luals/`) are not packed.
+- **Autocomplete:** `luals/hod_api.lua` holds LuaLS / EmmyLua annotations for every `hod.*` call, the option tables, each
+  `hod.on` event with its handler arguments and answer, the player / enemy / shot fields and the constants. It is made
+  from the ```hodapi blocks of the spec's "API index" (end of `BEHAVIOUR_API_SPEC.md`) by `tools/hodlib/luals_gen.py`; the
+  index is the only place the definitions are written, and `luals_gen.py --check` fails when it and the engine's
+  `hod_names.json` disagree. A new call = one line in the index, then run the generator. How to use it in VS Code
+  (sumneko Lua) and other LuaLS editors: `docs/HOD_AUTOCOMPLETE.md` (the package has `docs\luals\` too).
 
 ### 11.1 Shipping an update to a built-in mod (0.6.1)
 

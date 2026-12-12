@@ -201,9 +201,10 @@ def prepare(data_dir, n, exe, content_root, own_pads):
     main = os.path.join(os.path.dirname(exe), "harmonyrecomp.toml")
     if not os.path.isfile(main):
         raise InstanceError("the game's settings file (%s) is not there: start the game once with Play first" % main)
-    text = open(main, encoding="utf-8", errors="replace").read()
+    text = open(main, encoding="utf-8-sig", errors="replace").read()
+    body = instance_toml(text, n, folder, own_pads)
     with open(os.path.join(folder, "harmonyrecomp.toml"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(instance_toml(text, n, folder, own_pads))
+        f.write(body)
     shared, link = os.path.join(content_root, SHARED), os.path.join(user, SHARED)
     if os.path.isdir(shared):
         if os.path.lexists(link) and not _is_junction(link):

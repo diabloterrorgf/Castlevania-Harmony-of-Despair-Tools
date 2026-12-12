@@ -1,6 +1,7 @@
 """Headless Edge suite for Build a Character (/charbuild): starts the Mod Loader on a spare port (its own PID, stopped
 at the end), checks the page, its link on the Characters page and its API, and runs editor/static/tests/charbuild.js
-(the build call is caught in the page: nothing is added to the Mod Loader). Needs the game's files (paths.json).
+and tests/charmoves.js (the move editor), each on a fresh page (the build call is caught in the page: nothing is added
+to the Mod Loader). Needs the game's files (paths.json).
 
   .venv/Scripts/python.exe -I tools/modloader/test_charbuild_page.py
 """
@@ -89,25 +90,27 @@ def main():
         ws.call("Page.addScriptToEvaluateOnNewDocument", source="window.__errs = []; addEventListener('error', e => "
                 "window.__errs.push(e.message)); addEventListener('unhandledrejection', e => window.__errs.push("
                 "String(e.reason)));")
-        ws.call("Page.navigate", url=base + "/charbuild")
-        for _ in range(200):
-            r = ws.call("Runtime.evaluate", expression="!!(window.CB !== undefined || (typeof CB !== 'undefined' && "
-                        "CB.plan))", returnByValue=True)
-            if r.get("result", {}).get("value"):
-                break
-            time.sleep(0.2)
-        src = open(os.path.join(TOOLS, "editor", "static", "tests", "charbuild.js"), encoding="utf-8").read()
-        r = ws.call("Runtime.evaluate", expression=src, awaitPromise=True, returnByValue=True, timeout=120000)
-        val = r.get("result", {}).get("value")
-        if not isinstance(val, list):
-            check(False, "the in-page suite gave no result: %s" % str(r)[:400])
-        else:
-            bad = [v for v in val if not v[1]]
-            print("page: %d/%d passed" % (len(val) - len(bad), len(val)))
-            for b in val:
-                print("  %s %s %s" % ("ok  " if b[1] else "FAIL", b[0], ("(" + b[2][:200] + ")") if not b[1] else ""))
-            for b in bad:
-                fails.append(b[0])
+        for suite in ("charbuild.js", "charmoves.js"):   # (each on a fresh page: charmoves.js is the move editor's)
+            ws.call("Page.navigate", url=base + "/charbuild")
+            time.sleep(0.5)
+            for _ in range(200):
+                r = ws.call("Runtime.evaluate", expression="!!(window.CB !== undefined || (typeof CB !== 'undefined' && "
+                            "CB.plan))", returnByValue=True)
+                if r.get("result", {}).get("value"):
+                    break
+                time.sleep(0.2)
+            src = open(os.path.join(TOOLS, "editor", "static", "tests", suite), encoding="utf-8").read()
+            r = ws.call("Runtime.evaluate", expression=src, awaitPromise=True, returnByValue=True, timeout=120000)
+            val = r.get("result", {}).get("value")
+            if not isinstance(val, list):
+                check(False, "the in-page suite %s gave no result: %s" % (suite, str(r)[:400]))
+            else:
+                bad = [v for v in val if not v[1]]
+                print("page %s: %d/%d passed" % (suite, len(val) - len(bad), len(val)))
+                for b in val:
+                    print("  %s %s %s" % ("ok  " if b[1] else "FAIL", b[0], ("(" + b[2][:200] + ")") if not b[1] else ""))
+                for b in bad:
+                    fails.append(suite + ": " + b[0])
     finally:
         if edge:
             edge.terminate()

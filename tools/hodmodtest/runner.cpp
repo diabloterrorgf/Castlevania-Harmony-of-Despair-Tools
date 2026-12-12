@@ -11,7 +11,9 @@
 //   mod <id>
 //   field <name> <n|b|i|nil> <value>   a mock field of the test player (catalogue player fields, the module template's
 //                            fields, the host character's fields, and the mock's own: floor_push, wall_left,
-//                            wall_right, ceiling_push, atk, int, status.0-2): set before the next step
+//                            wall_right, ceiling_push, atk, int, status.0-2, mastery.N (hod.mastery's points of
+//                            skill index N, any character, default 0), owned.T.I (hod.owned of item kind T index I,
+//                            over the fake inventory)): set before the next step
 //   step <k> <event> [key=value ...]   events: stage_start, stage_end, update (dt, repeat), input (held, pressed,
 //                            released), hurt (amount, elements, status), spawn (a host character's spawn), state
 //                            (phase 0 enter / 1 update / 2 exit, base, other)
@@ -159,10 +161,18 @@ static bool mock_call(void*, uint8_t*, GameFn fn, const uint64_t* a, int n, cons
   }
 }
 static int mock_owned(uint8_t*, int type, int index) {
+  double v = 0;
+  if (type >= 1 && fget("owned." + std::to_string(type) + "." + std::to_string(index), &v)) return (int)v;
   if (type == -1) return index >= 1 && index <= 0x208A ? g_inv[index] : -1;
   for (int i = 0; g_mod && i < g_mod->mod.ngrants; i++)
     if (g_mod->mod.grants[i].type == type && g_mod->mod.grants[i].index == index) return g_inv[g_mod->mod.grants[i].id];
   return type >= 1 && type <= 15 && index >= 0 ? 0 : -1;
+}
+// hod.mastery (v0.69): the field mastery.<index> for every character (one fake save), 0 when not set; no word past 49
+static int64_t mock_saved_mastery(uint8_t*, int character, int index) {
+  double v = 0;
+  if (character < 1 || character > 16 || index < 0 || index >= 50) return -1;
+  return fget("mastery." + std::to_string(index), &v) && v >= 0 ? (int64_t)v : 0;
 }
 static bool mock_field(uint8_t*, uint32_t g, int field, double* out) {
   if (g != kGuest) return false;
@@ -266,6 +276,7 @@ int main(int argc, char** argv) {
   g_game.call = &mock_call;
   g_game.field = &mock_field;
   g_game.owned = &mock_owned;
+  g_game.saved_mastery = &mock_saved_mastery;
   g_game.player_tmpl = &mock_tmpl;
   g_game.set_mp = &mock_set_mp;
   g_game.players = &mock_players;

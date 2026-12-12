@@ -1,10 +1,12 @@
 # Releases and release fixes: start here
 
-**Status 2026-12-06 ~04:40 KST: latest published release is 0.8.1-SUPERALPHA** (GitHub `v0.8.1-SUPERALPHA`, prerelease;
-snapshot dcfeae1; assets zip, 7z and `HoD-Editor-0.8.1-SUPERALPHA-update-over-0.8.0.zip`). Branch
-`release/0.8.1-superalpha` 3d6a9678 (worktree `work/release081`, junctions inside). Proxy md5 909112a7 (game-checked by
-the gabriel session, unchanged since 5101c434). Owed: two players on two PCs online. The instance roster-rows fix
-(2319b365) passed its game check (3e73242a); notes on GitHub updated. v0.7.2 stays on GitHub.
+**Status 2026-12-10 ~15:45 KST: latest published release is 0.9.0-SUPERALPHA** (GitHub `v0.9.0-SUPERALPHA`,
+prerelease; snapshot a923b3f; assets zip (sha256 772dbc6f...4318), 7z (sha256 19369a66...eecd), HODMOD_REFERENCE_FOR_AI,
+MARKUP_AND_BUILD). Branch `release/0.9.0-superalpha` (worktree `work/release090`, junctions inside: unlink before
+removing) = main 2c939d73 + 5b3f1819 (version, CHANGELOG, PDFs) + 2636fe65 (recorder source not packaged) + the
+game-test-results scrub (f45d50cb on main). Proxy md5 8715d0dc boot-checked by GTC 6 (b4533744). Opus max review
+0794697f..4a022ab4: 5 MAJOR fixed (1a15913b, 388a26e4, 2c939d73). Dana PRs #2-#6 got release comments.
+Main's CHANGELOG has the 0.9.0 section under a new `## Unreleased` (9d562523). v0.7.2 stays on GitHub.
 Open: `docs/start_here/TASKS.md` ## release; checks: `C-release-*` and the `C-online-*` rows; bugs: `KNOWN_BUGS.md`. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
 A new release needs a new OK from the user.
 Test status of every feature once called untested: `docs/research/TEST_STATUS_INDEX.md` (check it before re-testing).

@@ -47,7 +47,7 @@ ctrlmem format), `--save FILE`.
 | `lobby start [--presses N]` | the team lobby (page 14): presses row 1 (Finalize Team, then Ready, then Start the Game; never row 2 = Disband) until the stage loads; PASS/FAIL with the last screen |
 | `scene [--watch S]`, `scene tree` | title / menu / loading / stage / result, stage manager state, clock, FROZEN (clock stopped), room, message box |
 | `wait COND [--timeout S]` | stage, loading, title, menu, page:N, presence:N, room-settled, running, frozen, result, msgbox, no-msgbox, `expr:...`; PASS/FAIL |
-| `save [--char N] [--items NAME..] [--out F]`, `save --diff F [G]` | gold, equipped slots and owned copies by item name; before/after diff |
+| `save [--char N] [--items NAME..] [--out F]`, `save --diff F [G]` | gold, equipped slots, owned copies by item name and mastery points (per character, by skill index); before/after diff |
 | `status [--watch S]` | HP/max, MP, state, hurt kind, hit lock (i-frames), invulnerability bits, local/remote, dead; gold and clock; died/respawned events |
 | `drops`, `pickup [SEL]` | field items on the floor (name, kind, x/y); walk onto one: PASS when it is gone |
 | `hits [--seconds S] [--sound] [--jsonl F]` | one line per event on the stage clock (frame = elapsed * 60): hit (damage, attacker), heal, mp, hurt, kill, gone, spawn, death, respawn, pending, sound on/off |

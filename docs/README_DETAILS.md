@@ -122,6 +122,15 @@ Its Packages list is a plan: ◀ (or a drag) puts a mod in the next free package
 ▲ ▼ move it to another number, its Chapter box takes any chapter 12–31, and **Install** applies the whole plan at
 once (`/api/apply`: checked first, then take-outs, moves and installs) once no two mods share a chapter or a package.
 
+**Overlaps…** (`tools/modloader/conflicts.py`, the state's `overlaps`) lists the pairs of game mods that are on (and
+installed music packs) that change the same things, with who wins where the loader decides it; informational only, it
+never blocks Start. **Profiles…** (`tools/modloader/profiles.py`, `/api/profiles/*`, stored in
+`tools/modloader/loader_data/profiles.json`) saves named sets of game mods with their order and options, switches
+between them as Install does, and exports / imports them as `.hodprofile` files; missing mods are shown, not dropped.
+**Check for updates** (`tools/modloader/modupdates.py`, `/api/modupdates/*`) asks the GitHub API, only on that click,
+for the latest release of each mod whose manifest has `published`; Update downloads and adds it (the copy in use backed
+up to `loader_data/hodmod_update_backups/`), Roll back puts the backup back.
+
 ## Running or switching the game
 
 Run the game with `run-game.ps1` (release build) or `run-game.ps1 -Exe build\runtime\harmonyrecomp.exe`

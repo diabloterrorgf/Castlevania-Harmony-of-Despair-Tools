@@ -1,0 +1,42 @@
+{
+ "_about": "Top-level keys that start with an underscore are ignored by the Mod Loader: these are notes. Reference: docs/HODMOD_REFERENCE_FOR_AI.md section 2.4 (item_slots) and docs/research/ITEM_SLOTS_SPEC.md.",
+ "_item": "item_slots: one new item. 'from' + 'row' copy a row of the game's own table, made on the player's PC from their own file ('from_sha256' says which file; 'check' says what the row must look like). 'set' changes fields of the copy. 'tested_index' is the table index the item was made with; the Mod Loader numbers it at each start. The text goes under 'text'. 'shop' sells it in the lobby.",
+ "_kinds": "kind: armor (this skeleton: a copy of the Sandals), or weapon, subweapon, soul, darkmagic, spell, glyph, spirit, beast, martial, consumable, special. Another kind copies a row of that kind's table: see README.md.",
+ "_behaviour": "behaviour.items: names the item for the scripts: hod.data('items').<name>.id is the item's game id at this start.",
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "{{id}}",
+ "uuid": "{{uuid}}",
+ "version": 1,
+ "title": "{{title}}",
+ "summary": "An item mod made with hodtools new: a pair of boots (a copy of the Sandals) that raise ATK by a number in settings.json while worn. Sold in the lobby shop.",
+ "author": "",
+ "online": "same-set",
+ "needs": ["item-slots", "behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "item_slots": [
+  {
+   "uuid": "{{uuid2}}",
+   "id": "{{id}}-boots",
+   "kind": "armor",
+   "tested_index": 250,
+   "from": "data/player/guardset.dat",
+   "from_sha256": "e00ba6c3ec5caa1380858296be9e2baa33a43014d3d1d1a98611df8d6c6a9050",
+   "row": 24,
+   "check": [[16, "u16", 4], [18, "u16", 0], [20, "u32", 2047]],
+   "set": [],
+   "shop": {"price": 100, "unlock": "always"},
+   "text": {"en": ["{{title}}", "A starter item.\nChange me."]}
+  }
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+  "data": {"settings": "files/behaviour/settings.json"},
+  "items": {"boots": {"item": "{{uuid2}}"}}
+ }
+}

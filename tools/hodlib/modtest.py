@@ -23,7 +23,8 @@ A test file (JSON):
   fields: the test player's fields at the start (player 1, this machine's; the catalogue's player fields such as hp,
     hp_max, mp, x, y, facing, character; a module template's or the mod's host character's fields such as state,
     next_state, grounded; the mock's own: floor_push, wall_left, wall_right, ceiling_push, atk, int, skill_power,
-    status.0-2, stage_w, stage_h). A value is a number, true / false or null (not readable).
+    status.0-2, stage_w, stage_h, mastery.N (hod.mastery's points of skill index N), owned.T.I (hod.owned of item kind
+    T index I)). A value is a number, true / false or null (not readable).
   data: a data file of the mod replaced for this test (and the value of one the Mod Loader makes at Start).
   stage_start: a stage_start before the first step (default true).
   A step: {"event": "update" | "input" | "hurt" | "stage_start" | "stage_end" | "spawn" | "state", ...,

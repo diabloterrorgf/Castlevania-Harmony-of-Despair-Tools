@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/editor.css">
 <link rel="stylesheet" href="/static/enemies.css">
 <link rel="stylesheet" href="/static/enemies_own.css">
+<link rel="stylesheet" href="/static/enemies_timeline.css">
 </head>
 <body class="em">
 <header class="em-top">
@@ -24,6 +25,7 @@
     <select id="em-base" title="The enemy (a DLC enemy, or a base-game one) whose code (movement and attacks) the new enemy uses"></select>
   </label>
   <button id="em-new">New enemy</button>
+  <button id="em-variant" title="A new enemy from an existing one in one step: its own name, colours and stats, the same moves, animations and sounds">Make variant…</button>
   <label class="btn-like" title="Add an enemy someone shared (.hodenemy)">Import…<input type="file" id="em-import" accept=".hodenemy,.zip" hidden></label>
   <button id="em-kit" class="hidden" title="Get what building cloned enemies' modules needs for the game in use (Wrexxial's release build tools), with a question before each download">Set up clone building…</button>
   <button id="em-cleanup" title="Remove built modules that no enemy in your library, no level and no installed package uses (each one holds one of the 64 guest addresses for cloned enemies)">Clean up builds</button>
@@ -130,6 +132,7 @@
             <button type="button" data-level="rules" title="Simple rules: when something is true, do something">Rules</button>
             <button type="button" data-level="graph" title="States (patrol, chase, attack…) and the arrows between them">State machine</button>
             <button type="button" data-level="script" title="HoD Script, the full language">Script</button>
+            <button type="button" data-level="timeline" title="Attack patterns as blocks on a time line (wind-up, attack, cooldown, move...), in phases">Timeline</button>
           </span>
           <select id="ai-preset" title="Start from a ready-made AI (replaces this one)"><option value="">Start from…</option></select>
         </div>
@@ -149,6 +152,7 @@
         </div>
         <div id="ai-rules" class="hidden"></div>
         <div id="ai-graph" class="hidden"></div>
+        <div id="ai-timeline" class="hidden"></div>
         <div id="ai-script" class="hidden">
           <textarea id="ai-text" spellcheck="false" rows="16" placeholder="state idle:&#10;    move stop"></textarea>
           <details class="small"><summary>HoD Script reference</summary><pre id="ai-ref"></pre></details>
@@ -406,6 +410,49 @@
   </div>
   <menu><span class="grow"></span><button type="button" id="rom-close">Close</button></menu>
 </dialog>
+<dialog id="var-dlg" class="em-kitdlg em-vardlg">
+  <h3>Make a variant</h3>
+  <p class="muted small">A new enemy that moves, attacks, animates and sounds like the one you pick, with its own name,
+    colours and stats. It goes into your enemies like any other, so the Level Editor can place it.</p>
+  <div class="em-row">
+    <label>Of <select id="var-src" title="The enemy it is made from: one of yours, a DLC enemy or a base-game one"></select></label>
+    <label id="var-kind-l" class="hidden">as <select id="var-kind">
+      <option value="variant">a variant (no module)</option>
+      <option value="clone">an own module (clone)</option>
+    </select></label>
+  </div>
+  <p class="muted small" id="var-kind-note"></p>
+  <div class="em-row"><label>Name <input id="var-name" maxlength="40"></label></div>
+  <div class="em-vargrid">
+    <div>
+      <div class="em-h">Colours <span class="muted small" id="var-art-note"></span></div>
+      <div class="em-preview"><canvas id="var-pv" width="200" height="160"></canvas></div>
+      <div class="em-sliders">
+        <label>Hue <input type="range" id="var-hue" min="-360" max="360" step="5"><span id="var-hue-v"></span></label>
+        <label>Saturation <input type="range" id="var-sat" min="0" max="300" step="5"><span id="var-sat-v"></span></label>
+        <label>Light <input type="range" id="var-light" min="0" max="300" step="5"><span id="var-light-v"></span></label>
+        <label title="Every colour moved toward this one, keeping its shading"><input type="checkbox" id="var-tint-on"> Tint
+          <input type="color" id="var-tint" value="#ff0000"></label>
+        <label>Tint amount <input type="range" id="var-tint-amt" min="0" max="100" step="5"><span id="var-tint-amt-v"></span></label>
+      </div>
+      <div class="em-h">Palette swaps <span class="muted small">(a row drawn with another row's colours)</span></div>
+      <div id="var-swaps" class="em-varswaps"></div>
+    </div>
+    <div>
+      <div class="em-h">Stats <span class="muted small">(× multiplies, = sets)</span></div>
+      <div id="var-stats" class="em-varstats"></div>
+      <div class="em-h">Drops</div>
+      <div id="var-drops" class="em-varstats"></div>
+      <div class="em-h">Resistances <span class="muted small">(−100 weak … 100 immune)</span></div>
+      <div class="em-grid em-resist" id="var-resist"></div>
+      <p class="muted small" id="var-locked" hidden></p>
+    </div>
+  </div>
+  <p class="muted small">Size can't be changed: the game draws a bigger picture, but its hit boxes and the walls it bumps
+    into stay its base's (Enemy Maker docs, "Quick variants").</p>
+  <p class="small" id="var-msg"></p>
+  <menu><span class="grow"></span><button type="button" id="var-cancel">Cancel</button><button type="button" class="primary" id="var-make">Make it</button></menu>
+</dialog>
 <dialog id="kit-dlg" class="em-kitdlg">
   <h3>Clone building for <span id="kit-game"></span></h3>
   <p class="muted small">A cloned enemy's module is compiled with the same tools as the game. Wrexxial's setup removes
@@ -452,7 +499,10 @@
 </dialog>
 <script src="/static/spriteanim.js"></script>
 <script src="/static/enemies.js"></script>
+<script src="/static/enemies_variant.js"></script>
 <script src="/static/enemies_ai.js"></script>
+<script src="/static/bh_graph.js"></script>
+<script src="/static/enemies_timeline.js"></script>
 <script src="/static/enemies_preview.js"></script>
 <script src="/static/enemies_own.js"></script>
 </body>

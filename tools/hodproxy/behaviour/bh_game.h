@@ -314,6 +314,10 @@ struct GameBridge {
   // hod.hurtbox (bh_hurtbox.h): the player hurt box registration's call site (the guest words at 8244ADEC / 8244ADF0)
   // is the known code (checked once, then remembered); false: the row leaves box 0 alone and the call gives nil
   bool (*hurtbox_site)(uint8_t* base);
+  // hod.mastery (v0.69): character 1..16's mastery word for skill index 0..49 in this machine's save model (the block
+  // 8245D008 raises: save + 0x98E x 4 + (character - 1) x 200 + 4 x index; the index within the skill's item kind);
+  // -1 when there is no game object yet. A plain read, as saved_equip
+  int64_t (*saved_mastery)(uint8_t* base, int character, int index);
 };
 // SOLID_ROOM (the AI view overlay, AI_VIEW_OVERLAY_DESIGN.md): the grid word's room byte (its high byte, as the game's
 // room of a point sub_823C3150 reads it): 0 off the grid or no grid, -1 no stage map; no write

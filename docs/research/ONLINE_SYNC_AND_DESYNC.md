@@ -60,7 +60,9 @@ game run to settle). Background: `NETPLAY_WREXXIAL_VS_DOJUTSU.md`, `STEAM_TUNNEL
 
 - **Send.** `82441518(type, data, len, dest)` writes a u16 header, `(type << 10) | len`, and then the payload. It sends
   through the session object (`[82613970()]+4`, vtable +100 = `826137E8` -> `82614870`).
-  - `dest = -1` loops over every remote player.
+  - `dest` with its low 16 bits 0xFFFF loops over every remote player (`82614870`: `clrlwi r11,dest,16` /
+    `cmplwi r11,65535`). The game passes both -1 (`li r6,-1`) and 0xFFFF (types 0/1 at `82479998`, 3/9 at `8224DCE8`,
+    10 at `822AD018`, 15 at `82355E58`).
   - Any other value is one player's small id.
   - Every send uses flags 3 (INFERRED reliable + sequential).
 - **Receive.** `82441618(handler, type < 60, ctx)` registers a handler; the handlers get (sender id, data, len, ctx).
@@ -160,6 +162,114 @@ Answers the behaviour spec's E.2 / v0.4 open item. Sources: the generated code a
 - **Scripted `instead` enemies:** the script runs on every machine. A guest steers its copy to the host's position
   record (spec "Scripted enemies online"), paths included (`hod.enemy_path`). Unchanged.
 - **Patrol paths:** they run on every machine, as `ENEMY_PATROL_PATHS.md` §6.1 explains.
+
+### 1.7 Positions on the wire are u16 tenths of a pixel: the 6553.6 px limit (2026-12-12, CONFIRMED by static reading; Opus, B-online-wide-map-x-wrap)
+
+Player report: on custom maps wider than ~410 tiles, other players' x wraps back to the left online, and projectile
+enemies stop shooting past that mark.
+
+- **The packer `8243F648(out, in)`** (a leaf): `out = ((int)(x * 10) & 0xFFFF) << 16 | ((int)(y * 10) & 0xFFFF)`
+  (vector constant 10 at `0x821F89D0`, `fctidz`, `rlwimi r10,r11,16,0,15`). It wraps, it does not clamp. About 30
+  call sites use it: the player record's own sender `8243F738`, boss (type 10) and enemy AI command (type 15) points,
+  and others in recomp files 1-11.
+- **Unpacking** is inlined at each receiver: `clrlwi ..,16` / `rlwinm ..,16,16,31`, `fcfid`, times **0.1**
+  (`0x821037D8`). So any x or y of **6553.6 px or more (409.6 tiles of 16 px)** arrives as `x mod 6553.6`. Height is
+  limited the same way as width.
+- **The player record parser `82440108(member id, player, data)`** (called by the type 0/1 handlers `8247C840` /
+  `8247C8C8`; the player comes from `8247BD18(ctx, member)`): record type byte 0 (PAMA) packs the position (packet
+  +4/+8 after decoding) and a second pair (+56/+60, given to char vt+552); type 3 (PASH) packs the sender's position in
+  its header (packet +12/+16, written to player +2260/+2264 by the replay). Type 1 decodes a signed pair (`extsh`,
+  +4/+8, ±3276.7 px; meaning not traced). The decoded floats go to the queue (`824638F8`) and the replay `824626F0`.
+- **The AI's position history:** the parser also calls `82441280(member, &{x, y}, time)` with the decoded (wrapped)
+  pair, and the sender `8243F738` does the same for the local member. The ring that `82440B70(out, member, time)` reads
+  holds packed u16 words (`82371960`, then the same 0.1 unpack). Online, every enemy's target pick (`8224BB40`,
+  `822438F0`, §1.6) therefore sees a player past 6553.6 px at `x mod 6553.6`, on every machine, the local player
+  included. Offline (`82448730`, live position) is not affected.
+- **Effect:** remote players are drawn at the wrapped x (their own machine applies their hits at the true place, so
+  only the look is wrong); enemies online aim at and chase wrapped positions; host-decided enemy and boss points
+  (types 10 and 15) wrap on guests.
+- **Fix route:** the bits are gone on the wire, so a proxy-route fix can only unwrap on receive (pick the period
+  nearest a known true position) and, for jumps, send the period itself on a side channel.
+
+#### 1.7.1 Every packed position on the wire, and where it lands (2026-12-12, CONFIRMED by static reading; Opus, B-online-wide-map-host-points)
+
+`8243F648` has 27 callers in 21 senders. Each receiver unpacks inline (the `rlwinm ..,16,16,31` / `clrlwi ..,16`,
+`fcfid`, x 0.1 pattern; none splits the word with `lhz`). Type-10/11/12/13/16 handlers are called through
+`82613B68` as `handler(r3 sender, r4 payload, r5 len, r6 this)`. For type 15, `8224B838` calls vt+0x80
+`(r3 obj, r4 sender, r5 payload, r6 len)`. The fix column is the proxy's "wide-maps" row (`features.h`
+`wmap::kSites`, the replay and history hooks): after the function runs, each listed field it changed is unwrapped
+against the object's own +88/+92 from before the call (a spawner: its box centre).
+
+| Type | Object | Sender (bl return) -> payload | Decoded in (hook) | Lands at | Fix |
+| --- | --- | --- | --- | --- | --- |
+| 0/1 PAMA | remote player | `8243F738` (8243F84C) rec +4/+8 own position | replay `824626F0` | copy +2260/+2264 | unwrap vs copy / hint (7649aec8) |
+| 0/1 PAMA | remote player | `8243F738` (8243FB68) rec +56/+60 = ctrl+548/+552, the magnet Shanoa holds; others (-1,-1), which arrives as 6552.6 | replay `824626F0` -> ctrl vt+552 | Shanoa's held magnet | unwrap vs the fixed rec +4/+8 |
+| 0/1 PASH | remote player | `8243F738` (8243FF00) rec +12/+16 | replay | +2260/+2264 | unwrap (7649aec8) |
+| 0/1 tail | every member | `82479998` (8247AB48): the local player's position history, one word per 64 ms or more, at the message tail | `82441158` -> deque; read by `82440B70` (23 callers: every enemy's online target pick) | out +0/+4 | post-hook 82440B70 (7649aec8) |
+| 10 | asyu | `82261D20` (82261D74) +8 own | decoder `82260908` (r3) | obj +88/+92 (a snap) | site |
+| 10 | brau | `82269360` (82269480, 822694B8) +12 own, +28 = obj+62764 (AI point) | decoder `82270958` (r3) | +62816, +62764 | site |
+| 10 | fafni (Gergoth) | `82290B58` (82290D08), `82290F48` (82291040) +12 own | handler `8229C698` (r6) | +65892 | site |
+| 10 | last (Menace) | `8229E548` (8229E6C8, 8229E760) +12 own (dropped by the receiver), +20 = obj+62484 | decoder `822AAA68` (r3) | +62484 | site |
+| 10 | puppet | `822B8218` (822B8274, 822B82B8), `822B82E8` (822B839C), `822AF140` (822AF204), `822AEEA8` (822AF068; ignored) | handler `822B8958` (r6), by action | +64624, +64636, +64800, +64924 | site |
+| 10 | death | `822BC028` (822BC1F0), `822BA9A0` (822BACD0), `822BB2A8` (822BB3A0), own | handler `822C5AC8` (r6) | [obj+64596] +24/+28 (the think eases +88/+92 to it) | site |
+| 11 | Dracula form 1 (x1dr00) | `822796E0` (822797C0) up to 6 fire-pillar targets (players in his room) | handler `82279878` (r6) | +0xF434 + 8i | site |
+| 12 | Dracula form 2 (x1dr01) | `82280340` (8228040C) own | handler `822804A0` (r6) | kind 1: +0xF460, and +0xF458 = it - own position; kind 3: +88/+92 via `82280728` | site (+ the difference again) |
+| 13 | Dracula form 3 (DRA3) | `8228C970` (8228CA10 kind 4, ignored; 8228CA84 kind 1) own | handler `8228CAC0` (r6) | kind 1: x only, +0xF784, and +0xF77C = it - own | site (+ the difference again) |
+| 15 | succ | `82359878` (823598C8) a child's spawn point near it; `82356AE0` (82357CE4) own | decoder `82359910` (r3) | +0xF4F8, +0xF500 | site |
+| 15 | final | `823109B0` (82310A7C) a point record (waypoint, INFERRED) | decoder `8230EBE0` (r3) | +0xF434 | site |
+| 15 | frank | `82317B68` (82317BD0), `82317C58` (82317CA4) own, or target (nibble 7) | decoder `823162D0` (r3) | +0xF454 or +0xF43C | site |
+| 15 | dula00 (Dullahan) | `82309240` (82309308) a point record | decoder `82302000` (r3) | +0xF4E8 | site |
+| 16 | enemy spawner | `82249EF8` (8224AB8C), `822C6C00` (822C707C): the respawn point the host drew in the spawn box | vt+0x4C `82249C80` / `822C7760` (from `8224B730`) | slot [[obj+240] + 4 idx] +12/+16; the child respawns there | site, vs the box centre |
+
+- Not on the wire as packed words: type 14 (gimmick events: raw 32-bit args, events 517/527/534 carry raw f32; no
+  gimmick calls the packer, and moving gimmicks send no positions at all), and the other 8 type-15 classes (YA_SK7,
+  imp, pros, maze, sakyu, frdm, thdm, sedm: times, actions, member slots, random picks only).
+- Inline-packed, signed: PAMA +12/+16 and PAAT +4/+8 (`extsh` x 0.1, ±3276.7). PAAT +4/+8 is used only for Axe Armor
+  (ctrl vt+464; a vector or offset, not a position, INFERRED). Neither wraps with the stage size.
+- **Fixed for the official DLC modules too (proxy route, late hub hooks: `hub.h` ModSpec / late_install, `features.h`
+  wmap::module_load with `kModSites` / `kModSpecs`, triggered from the exe module-load wrappers 826565F0 / 826565A8;
+  feature wide-maps part dlc-modules; game check C-online-wide-map-dlc-official, machine checks passed, user look
+  verdicts pending; T-proxy-wide-maps-dlc-official).** The text below is why the exe hub alone missed them. Limit
+  unchanged: the unwrap is right only within +-3276.8 px of the boss; the decide's ease flag comes from the wrapped
+  point (harmless). Ryukotsuki official teleports to x 3724-4160, so his case only verifies the hook line.
+  Before that fix, DLC bosses decode their type-10 points in their own module code (`dll_fcdeath`
+  88392C98, `dll_fudokugan` 89192C68; the stand-in `822510C8` registers `822546D8` as type 10 or 15 for DLC and
+  clone bosses), which the exe hub does not hook. `822546D8` only forwards: obj = [stand-in +0xF3D8], then its vt+332
+  (s83) with (sender, payload, len); the points are unpacked later, in the module's own code (2026-12-12, Reserve 335,
+  CONFIRMED by static reading of the Wrexxial generated code):
+  - Grim Reaper (`dll_fcdeath`): his sickle record (+17712: +17716 its time, +17720 the spot packed inline, x in the high
+    half) is queued (+17740) on every machine, the host's own draws too, and sent; the sickle fire 88392C98 unpacks the
+    queued word and passes the spot as two floats in r4 (x the high word) to the shot request `88393018`. So his
+    sickles wrap past the line on the host and offline as well, not only on guests. His hop command (sent by
+    88392308: his own +164/+168 packed into +17720) is unpacked on a guest by his decide state 883923E8 as two
+    halfwords (`lhz` +17720 / +17722, x 0.1) into +17768 / +17772, where his pause state 88392118 eases him and then puts
+    him (found by game run 2026-12-12 15:55, GTC 9: the guest's clone stood 6553.6 px left of the host's and fell
+    through the floor, never inside his room's edges to land). So exe-style "no `lhz`" does not hold for the modules.
+  - Decapiclops (`dll_fudokugan`): his wait state 89192C68 unpacks a received move into +17896 (x) / +17900 (y), the
+    target he eases to from +17904/+17908 (= +17640/+17644); his host's own move goes through his send 89193070 (called
+    only from 89192C68), which packs the target into +17868 and unpacks it again (`lhz` +17868 / +17870) into the same
+    fields, so his host's target wraps too.
+    (+17896/+17900 is a sync point, not a flight target: the host's position when his move command arrives, eased to by
+    state 7 (89192B88) once before each fly; the fly state 89192378 turns at +17772/+17776, wall probes from setup
+    89191D20. Test level: without walls his room is the whole map and he flies out of it, 60 px/s; 2026-12-12 WD1.)
+  - **Fixed for Enemy Maker clones** of these two (their module is built by the tools): the clone engine overrides
+    `88393018` (the spot in r4), `883923E8` and `89192C68` (the target fields after the call) in the clone's own code
+    (`enemyclone.WIDE_POINTS`, `hodai_engine.cpp` HODAI_WIDE_SPOT / HODAI_WIDE_MOVE, `hodai_game.h` wide_unwrap: the
+    same rule as `widemap.h`, against the boss's own +164/+168). The official modules are covered by the proxy's late hooks.
+    Limit (Opus max review, 2026-12-12): the nearest-period rule is right only within +-3276.8 px of the boss; the Reaper's
+    random-point sickle branch (+17640) in a room wider than about 205 tiles can land one period off.
+  - Same guest-only hop as the Reaper's (found by sweeps of all 42 official modules, 2026-12-12, Opus, static reading, not
+    game-tested; the other modules pack no position; Dracula's far-spell target is whole pixels, wrapping only past 2048 cells):
+    the host's send packs its own +164/+168 x10, a guest's decide state unpacks it (`lhz` x 0.1) into a target pair that
+    the pause state moves him to: Phantom Bat (`dll_fcbigbat` 88A922B0 -> +17728), Queen Medusa (88B12088 -> +17712),
+    Mummy Man (88B922F0 -> +17708), Hunchback (`dll_fcnomi` 888933D0 -> +17744), The Creature (`dll_fcfranc` 88A12350 ->
+    +17704) and Ryukotsuki (`dll_ryukotsu` 8BF11800 writes his own +164/+168 on a guest). Enemy Maker clones of all six are
+    fixed by `enemyclone.WIDE_POINTS` ("move"); the official modules are fixed by the late hub hooks (see above).
+- Corrections to §1.2 and §2 R2: type-10 handlers sit in a map keyed by type (`82441618` inserts only when the type
+  is not there yet; `82441690` removes it), and `82613B68` calls the ONE handler of the type. So only the first
+  registered boss gets type-10 messages until it unregisters. x1dr01 registers type 12 and DRA3 type 13. Type 16 is
+  the spawner's respawn point: the sender appends one entry per slot, and the receiver reads only the first (a vanilla
+  bug, unrelated to wrapping).
 
 ## 2. Desync risks
 

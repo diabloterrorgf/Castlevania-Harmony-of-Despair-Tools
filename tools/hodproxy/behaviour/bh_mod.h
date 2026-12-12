@@ -208,6 +208,7 @@ struct Mod {
   BinSet* bins;                 // hod.bytes's files (bh_bytes.h; null without any), freed by the loader
   bool debug;                   // debug mode (the Mod Loader's per-mod switch: a `debug 1` manifest line, v0.20 A)
   bool loading;                 // the loader is loading the mod (its scripts, hod_init): timers made now last the start
+  bool reloading;               // a reload is starting a version (bh_reload.h): a stop now undoes the reload, not the start
   bool rec_args_said;           // (bh_character.h: the bad state-record args line, once per start)
   TimerSet timers;              // hod.after / hod.every (bh_timers.h)
   int nhandlers;                // event registrations, Lua and WASM together (≤64, spec §5.1)
@@ -278,6 +279,7 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.data = nullptr;
   m.bins = nullptr;
   m.loading = false;
+  m.reloading = false;
   m.rec_args_said = false;
   m.debug = false;
   timers_init(m.timers);
@@ -447,6 +449,11 @@ static void log_cols(char* out, size_t n) {
 
 static void mod_log(Mod& m, const char* fmt, ...) {
   va_list ap;
+  if (m.debug) {   // (the script debug panel's log ring, v0.71: Debug mods only, kept for the start)
+    va_start(ap, fmt);
+    panel_log_line(m.dstats, fmt, ap);
+    va_end(ap);
+  }
   va_start(ap, fmt);
   mod_log_v(m, false, fmt, ap);
   va_end(ap);
@@ -457,8 +464,13 @@ static void mod_log(Mod& m, const char* fmt, ...) {
 // 64 KB) nor a full engine cap hides why a mod stopped.
 static const size_t kModMustLogCap = 8u << 10;
 static void mod_log_must(Mod& m, const char* fmt, ...) {
-  if (!m.sink) return;
   va_list ap;
+  if (m.debug) {   // (the script debug panel's log ring, v0.71)
+    va_start(ap, fmt);
+    panel_log_line(m.dstats, fmt, ap);
+    va_end(ap);
+  }
+  if (!m.sink) return;
   va_start(ap, fmt);
   if (!m.engine_capped) {
     mod_log_v(m, false, fmt, ap);

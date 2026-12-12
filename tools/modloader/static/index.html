@@ -18,6 +18,8 @@
     <div id="play-menu" class="split-menu hidden" role="menu" aria-label="Start another instance"></div>
   </span>
   <button id="btn-wait-cancel" class="ghost hidden" type="button" title="Start is waiting for a build on this PC and then starts the game by itself: Cancel calls it off">Cancel the waiting start</button>
+  <button id="btn-overlaps" class="ghost" type="button" title="Which game mods that are on change the same things, and who wins: for your information, it never stops a start">Overlaps…</button>
+  <button id="btn-profiles" class="ghost" type="button" title="Named sets of game mods (with their order and options): save the ones on now, switch in one click, export and import">Profiles…</button>
   <button id="btn-export" class="ghost" title="Save the chapters (with their package and chapter numbers) and the game mods that are on, so others can set up the same">Export list…</button>
   <button id="btn-import" class="ghost" title="Set up the chapters and game mods of someone else's mod list (.hodlist)">Import list…</button>
   <button id="btn-online" class="ghost" title="Play online with a room code over Steam (nobody sees anyone's IP)">Online…</button>
@@ -52,7 +54,7 @@
   </div>
 
   <section id="mods-pane" class="pane">
-    <div class="pane-head"><h2>Mods</h2><span class="muted small">game mods (.hodmod) and chapters made with the level editor (.hodchapter)</span><span class="grow"></span><button id="btn-add" class="ghost">Add…</button></div>
+    <div class="pane-head"><h2>Mods</h2><span class="muted small">game mods (.hodmod) and chapters made with the level editor (.hodchapter)</span><span class="grow"></span><button id="btn-updates" class="ghost" type="button" title="Ask GitHub, now and only now, for newer versions of the game mods that say where they are published (no login, nothing about you is sent)">Check for updates</button><button id="btn-add" class="ghost">Add…</button></div>
     <ul id="mods" class="list"></ul>
     <div id="drop-hint">Drop <b>.hodchapter</b> or <b>.hodmod</b> files here, a <b>.hodlist</b> mod list, or a <b>.hodmusic</b> music pack</div>
   </section>
@@ -96,6 +98,12 @@
     <h3>Save backups</h3>
     <div class="row"><label for="su-keep">Keep the last</label><input id="su-keep" type="number" min="1" max="100" step="1" style="width:5em" title="How many save backups made before starts are kept (1-100)"><span>backups made before starts</span><span id="su-keep-msg" class="small"></span></div>
     <p id="su-keep-note" class="muted small"></p>
+    <h3>Overlay text</h3>
+    <p class="muted small">The font and size of the game's debug overlays. Applies from the next game start.</p>
+    <div class="row"><label for="su-ov-panel-font" style="min-width:9em">Debug panel</label><select id="su-ov-panel-font" data-ov="panel" title="The script debug panel's text"></select><input id="su-ov-panel-pct" data-ov="panel" type="number" min="50" max="400" step="25" value="100" style="width:5em" title="Size in percent (50-400)"><span>%</span></div>
+    <div class="row"><label for="su-ov-collision-font" style="min-width:9em">Collision overlay</label><select id="su-ov-collision-font" data-ov="collision" title="The Hitbox overlay's legend and collision labels"></select><input id="su-ov-collision-pct" data-ov="collision" type="number" min="50" max="400" step="25" value="100" style="width:5em" title="Size in percent (50-400)"><span>%</span></div>
+    <div class="row"><label for="su-ov-ai-font" style="min-width:9em">AI overlay</label><select id="su-ov-ai-font" data-ov="ai" title="The Hitbox overlay's AI labels"></select><input id="su-ov-ai-pct" data-ov="ai" type="number" min="50" max="400" step="25" value="100" style="width:5em" title="Size in percent (50-400)"><span>%</span></div>
+    <p id="su-ov-msg" class="muted small"></p>
     <h3>Instances</h3>
     <p class="muted small">Play starts instance 1; the arrow next to it starts instances 2-6, each in its own window with its own saves and logs (loader_data\instances). They meet in an online room: host in one, join by the room code in the others (F6 &gt; Online).</p>
     <label class="small opt"><input type="checkbox" id="su-own-pads"> Each instance plays with its own pad (instance n: the pad with player light n; uses the game's XInput pad mode)</label>
@@ -247,7 +255,7 @@
   <form method="dialog" onsubmit="return false">
     <h3>Online</h3>
     <p class="muted small">Play together with a room code. The game's traffic goes through Steam's relay servers
-      only, so nobody sees anyone's IP address. Everyone needs Steam running and signed in, and the same game
+      only, so nobody sees anyone's IP address (unless you and another player both allow a direct connection below). Everyone needs Steam running and signed in, and the same game
       version and mods (<b>Export list…</b> / <b>Import list…</b>). From your first Host or Join until the Mod Loader
       closes, Steam shows you as "Playing Spacewar". No firewall rule or port forwarding is needed.</p>
     <p id="on-steam" class="small"></p>
@@ -256,6 +264,9 @@
     <div id="on-desync-box" class="small hidden"></div>
     <label class="small opt" title="On: the Mod Loaders in a room send each other a small heartbeat once a second, so Steam's relay route is ready before the game starts and the Route column can say how each connection is doing; game packets wait a moment when Steam can't send them at once instead of being dropped. Off: as before (no heartbeat, packets that can't go at once are dropped).">
       <input type="checkbox" id="on-steady"> Steadier connection <span class="muted">(heartbeat and gentler sending; on by default)</span></label>
+    <label class="small opt" title="Off (the default): everything goes through Steam's relay servers, so no player sees another's IP address. On: Steam may connect you straight to a player who has this on too, which is usually faster (as the game's own online is) but shows each of you the other's IP address. While it is on, Steam may pass your IP address to the other players in the room as it tries, even to one who has it off (with them the relay is still used). Takes effect for the next room you host or join.">
+      <input type="checkbox" id="on-direct"> Allow direct connection <span class="muted">(shows your IP to other players; off by default)</span></label>
+    <div id="on-net" class="small muted hidden"></div>
     <div id="on-idle">
       <div class="row"><button id="on-host" type="button" class="primary" title="Make a room and get its code">Host a room</button></div>
       <div class="row"><input id="on-code" placeholder="room code, e.g. 0Z8KG-1234-ABCD" maxlength="20" spellcheck="false" autocomplete="off">
@@ -278,6 +289,36 @@
     <menu><button id="on-launch" type="button" class="primary hidden" title="Write the online settings, start the Steam bridge, then start the game">▶ Start the game online</button>
       <button id="on-leave" type="button" class="danger hidden">Leave the room</button>
       <button id="on-close" type="button" class="ghost">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-overlaps">
+  <form method="dialog" onsubmit="return false">
+    <h3>Overlaps between your mods</h3>
+    <p class="muted small">The game mods that are on (as installed: planned changes count after Install) and the
+      installed music packs that change the same things, pair by pair, with who wins where the Mod Loader decides it.
+      Only for your information: it never stops a start and has nothing to do with online play. Pairs marked
+      <span class="badge bad">refused</span> are ones the Mod Loader's own checks don't let both be on.</p>
+    <div id="ov-head" class="small"></div>
+    <ul id="ov-items" class="items ov"></ul>
+    <p id="ov-notes" class="small muted"></p>
+    <menu><button id="ov-close" type="button" class="primary">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-profiles">
+  <form method="dialog" onsubmit="return false">
+    <h3>Mod profiles</h3>
+    <p class="muted small">A profile is a named set of game mods with their order and options. Switching turns its mods
+      on, in its order with its options, and the other game mods off, as Install would. Chapters stay as they are
+      (Export list… carries those). Profiles are kept with the Mod Loader's other data, in its own folder.</p>
+    <div class="row"><input id="pf-name" placeholder="name for the game mods on now" maxlength="60">
+      <button id="pf-save" type="button" class="primary" title="Save the game mods that are on now, with their order and options, under this name">Save current</button></div>
+    <ul id="pf-list" class="items pf"></ul>
+    <div id="pf-detail" class="small"></div>
+    <p id="pf-msg" class="small"></p>
+    <menu><button id="pf-import" type="button" class="ghost" title="Add a profile from a .hodprofile file">Import…</button>
+      <button id="pf-close" type="button" class="ghost">Close</button></menu>
   </form>
 </dialog>
 

@@ -370,6 +370,26 @@
       for 39 of them (the page says which keep some parts in the stock colours). Not all of them are tried in the game yet.
       A chapter package with one that has its own AI, colours or gravity is format 5: the Mod Loader of 0.1.1-ALPHA and
       older says it needs newer tools.</li>
+    <li><b>Quick variants</b>: <b class="ui">Make variant…</b> makes a new enemy from an existing one in one step: one of
+      yours, a DLC enemy or a base-game one (a red skeleton with double HP, say). It keeps the source's moves, AI,
+      animations and sounds, and gets its own name, colours and stats:
+      <ul>
+        <li><b>Colours</b>: hue, saturation and light; a <b>tint</b> (every colour moved toward the one you pick, keeping
+          its shading, by the tint amount); and <b>palette swaps</b> (a palette row drawn with another row's colours).
+          The preview shows them as you change them.</li>
+        <li><b>Stats</b>: HP, attack, defence, magic defence, points and the drop chances, each <b>×</b> (times the
+          source's, rounded) or <b>=</b> (that value), kept within the game's limits; drops picked or kept; resistances
+          as values. A copy of Dracula keeps his own stats: only its name and look change.</li>
+        <li><b>Kind</b>: a variant of one of yours is the same kind (a clone gets its own game name and guest address, so
+          build its modules after). From a DLC enemy pick <b>a variant</b> (no module; its colours are shared with other
+          variants of that base in a level) or <b>an own module</b> (colours of its own; build it after). From a base-game
+          enemy it is a base-game copy. Enemies made from scratch have no quick variants.</li>
+        <li><b>Size</b> can't be changed. The game can draw an enemy bigger (the AI's <code>scale</code>), but the boxes it
+          is hit with and hurts with, and the box it bumps into walls with, stay its base's, so a bigger enemy would be
+          hit only in its old size.</li>
+      </ul>
+      The variant is an ordinary enemy of your library: edit it further, place it in the Level Editor's Custom enemies
+      dialog, and share or package it like any other.</li>
     <li><b>Building clones with Wrexxial's HarmonyRecomp</b>: click <b class="ui">Set up clone building…</b> once. It
       gets the build tools of your game's own release from Wrexxial's GitHub (about 170 MB, kept for a Repair; or the
       files Wrexxial's setup kept), asking before each download, and Microsoft's C++ files from Visual Studio, or
@@ -964,6 +984,23 @@ state spit:
     boxes are the game's own, read as it runs, one frame behind the sprites. It is for testing levels, enemies and mods;
     online, only you see it.</p>
 
+  <h3>Practice mode</h3>
+  <p>The built-in game mod <b>Practice mode</b> is for learning bosses and testing levels. It keeps HP and MP full (or
+    refills them only on a key), makes you invincible, can make your weapon hits one-hit kills, and shows a status line
+    at the bottom left with the last hit's damage you dealt and took and the room you are in. It turns the Hitbox overlay
+    on too (its keys above still work). Keys in the game (the game window must be in front; the options change them):</p>
+  <table class="tight">
+    <tr><th>Key</th><th>Does</th></tr>
+    <tr><td><kbd>Home</kbd></td><td>refill HP and MP now</td></tr>
+    <tr><td><kbd>Page Up</kbd></td><td>invincibility on or off</td></tr>
+    <tr><td><kbd>Page Down</kbd></td><td>one-hit kills on or off (weapon hits; spells and sub-weapons hit as usual)</td></tr>
+    <tr><td><kbd>Delete</kbd></td><td>the status line on or off</td></tr>
+  </table>
+  <p>The mod itself saves nothing, but <b>what you gain is saved as usual:</b> the experience, gold, drops and chapter
+    clears of what you kill and finish (sooner with invincibility and one-hit kills) are kept (the Mod Loader backs up your saves before every start). To start in a room of your
+    own level, move Player start 1 into it in the Level Editor and press Play. Practice mode does nothing online: in an
+    online session it turns itself off until the session ends.</p>
+
   <h3>Game mods (.hodmod)</h3>
   <p>A game mod changes the game while it runs: a few numbers in a game module, and for some a game file such as a
     character's sprite. It takes no package or chapter. The loader makes every change itself (a mod only lists which of
@@ -1120,6 +1157,45 @@ state spit:
     the tools) that are not in the list are taken out only when you tick that box: it starts unticked, and chapters the
     list names are never offered. The editor's Play copy (chapter 32) is never part of a list, and neither
     is official DLC: the game itself handles players with different DLC.</div>
+
+  <h3>Which mods change the same things: Overlaps…</h3>
+  <p><b class="ui">Overlaps…</b> in the top bar (it shows a count, such as <b class="ui">Overlaps (2)…</b>, when there
+    are some) lists, pair by pair, the game mods that are on, and the installed music packs, that change the same
+    things: a game file, the same bytes of a game module, an item index, a skill row, an enemy slot or kit module, a
+    character's motion, a HoD proxy feature's settings, an engine kind (collision code, warp mirror tag, menu icon or
+    header), a preferred character id, a character host, or a music track. For each it says who wins where the Mod
+    Loader decides it: game files are made in the list's order, top first, so the game reads the version the lowest mod
+    leaves; for most other things the mod higher in the list keeps it. Pairs marked <b>refused</b> are ones the Mod
+    Loader's own checks don't let both be on (Install or Start says so). It is only for your information: it never stops
+    a start and has nothing to do with online play. It shows what is installed: planned changes count after
+    <b class="ui">Install</b>. Chapters never share a number, so they have no pairs.</p>
+
+  <h3>Mod profiles: sets of game mods to switch between</h3>
+  <p><b class="ui">Profiles…</b> keeps named sets of game mods, each with their order and options, for example one for
+    co-op and one for testing a new mod.</p>
+  <table class="tight">
+    <tr><th>To…</th><th>Do this</th></tr>
+    <tr><td>Save the mods on now</td><td>Type a name and click <b class="ui">Save current</b> (or pick a profile and
+      <b>Save current into it</b>).</td></tr>
+    <tr><td>Switch</td><td>Pick a profile and click <b class="ui">Switch to it</b>: its game mods go on, in its order with its
+      options, and the other game mods off, as Install would. Chapters stay as they are.</td></tr>
+    <tr><td>Manage</td><td><b>Rename…</b>, <b>Duplicate</b>, <b>Delete</b> (the mods themselves stay).</td></tr>
+    <tr><td>Share</td><td><b>Export…</b> saves a <code>.hodprofile</code> file; <b class="ui">Import…</b> adds one under a
+      free name.</td></tr>
+  </table>
+  <div class="box">A mod a profile names that isn't in your Mod Loader is shown as <b>missing</b> and left out when you
+    switch; the profile keeps it, so once you add the mod again it is on at the next switch. A mod that can't be on in
+    your game is shown as <b>can't be on</b>, with why. Profiles are kept in the Mod Loader's own folder
+    (<code>tools\modloader\loader_data\profiles.json</code>). To share chapters too, use <b>Export list…</b>.</div>
+
+  <h3>Newer versions of your game mods: Check for updates</h3>
+  <p>A game mod can say where its author publishes new versions (a GitHub repository). <b class="ui">Check for
+    updates</b> above the Mods list asks GitHub, only when you click it, for the newest release of each such mod: a
+    newer one shows <b>update available: v3</b> with a link to its release page. <b class="ui">Update to v3</b> downloads
+    it and adds it with the same checks as <b>Add…</b>, after backing up the copy you have; <b>Roll back</b> puts that
+    copy back. Nothing is checked or downloaded on its own, no login is needed and nothing about you is sent. Offline,
+    or when GitHub's limit for checks without a login is reached, the Mods list says so. Mods that don't say where they
+    are published show nothing.</p>
 
   <h3>Checking a mod in the game automatically: Game-sense</h3>
   <p>Game-sense (the <code>hodsense</code> command of the tools program) reads the

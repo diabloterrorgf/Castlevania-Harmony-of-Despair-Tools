@@ -5,7 +5,7 @@
   hodsense.py wait COND [--timeout S]            PASS when COND holds (exit 0), FAIL on timeout. COND is one of:
       stage (in a stage, players present, clock running) | loading | title | menu | page:N | presence:N |
       room-settled (the player's room changed and nothing moved for 0.5 s) | running (clock advancing) |
-      frozen (clock stopped in a stage: paused, cutscene or a menu) | result | msgbox | no-msgbox |
+      frozen (clock stopped in a stage: paused, cutscene or a menu) | result | result-or-lobby | msgbox | no-msgbox |
       expr:PYTHON (a Python expression over the state dict s, e.g. "expr:s['elapsed'] > 5")
   hodsense.py scene tree                         the scene task tree under the root [guess root]
   hodsense.py scene --selftest
@@ -17,6 +17,13 @@ Facts:
   +0x0C stage index, +0x4C result (-1 while the time-up HUD shows 0:00, before the result page: `wait result` does not count -1; the result page is kind result), +0x50 elapsed s, +0x60 penalty shown, +0x64 limit [game TIME_LIMIT §3]
 - book page 34/35 = the loading page; 37 = the page after a stage [code FAST_PLAY 2.4-2.5]
 - message box: *(0x8291D8EC)+40 == -2 [code+proxy]
+- online, a stage's end skips the result page: at time-up the game goes straight back to the host lobby (presence 7,
+  page 12, manager state 0, stage index -1, clock left at the limit, result -1) [game 2026-12-12 19:49
+  mi_widemap_dlc_official WD2, both instances]. `wait result-or-lobby` is `result`, or the lobby with a stage behind it:
+  this wait saw the stage first, or (the wait began in the lobby) the manager is not running and still holds a clock
+  above 0 (only the game's first stage starts from 0: a lobby between two stages keeps the last clock, so start the
+  wait once the stage is up, as after `wait stage` / `end_stage`). Online kits wait on it where offline kits wait on
+  `result`.
 - frozen: elapsed not advancing for 0.25 s while the manager runs [guess: pause, cutscene and menus all stop it?]
 - room: the grid cell's room byte under the player's feet [code: cells high byte]
 - scene tree: node +4 parent, +8 next sibling, +12 first child [code sub_825FC388]; root = *(GameData+52) [guess]
@@ -68,10 +75,13 @@ class Watcher:
         self.sn, self.grid, self.sleep, self.now = sn, grid, sleep, now
         self.last_el, self.last_move, self.room0, self.pos, self.first = None, None, None, None, None
         self.room_changed_at = None
+        self.seen_stage = False    # (result-or-lobby: a stage or its loading was sampled during this wait)
 
     def sample(self):
         s = state(self.sn, self.grid)
         t = self.now()
+        self.seen_stage = self.seen_stage or s["presence"] in (4, 5)
+        s["seen_stage"] = self.seen_stage
         el = s["elapsed"]
         if el is not None and hs.fin(el):
             if self.last_el is None:            # (first sample: only remember it; running needs a change)
@@ -93,7 +103,19 @@ class Watcher:
         return s
 
 
-CONDS = ("stage", "loading", "title", "menu", "room-settled", "running", "frozen", "result", "msgbox", "no-msgbox")
+CONDS = ("stage", "loading", "title", "menu", "room-settled", "running", "frozen", "result", "result-or-lobby", "msgbox",
+         "no-msgbox")
+LOBBY = 7   # (presence: the online host/guest lobby)
+
+
+def lobby_after_stage(s):
+    """In the online lobby with a stage behind it (the online stage end: no result page, see the module facts)."""
+    if s["presence"] != LOBBY:
+        return False
+    if s.get("seen_stage"):
+        return True
+    el = s["elapsed"]
+    return s["mgr_state"] not in (None, 3) and el is not None and hs.fin(el) and el > 0
 
 
 def check(cond, s):
@@ -112,7 +134,9 @@ def check(cond, s):
     return {"stage": s["kind"] == "stage" and s.get("running"), "loading": s["kind"] == "loading",
             "title": s["kind"] == "title", "menu": s["kind"] == "menu" and s["book"] == "open",
             "room-settled": s.get("room_settled"), "running": s.get("running"), "frozen": s.get("frozen"),
-            "result": s["kind"] == "result" or (s["result"] not in (None, 0, -1)), "msgbox": s["msgbox"],
+            "result": s["kind"] == "result" or (s["result"] not in (None, 0, -1)),
+            "result-or-lobby": s["kind"] == "result" or (s["result"] not in (None, 0, -1)) or lobby_after_stage(s),
+            "msgbox": s["msgbox"],
             "no-msgbox": not s["msgbox"]}[c]
 
 
@@ -150,6 +174,8 @@ def fmt(s):
         out += " room %d" % s["room"]
     if s["msgbox"]:
         out += " MSGBOX"
+    if lobby_after_stage(s):
+        out += " LOBBY-AFTER-STAGE"
     return out
 
 
@@ -244,5 +270,33 @@ def selftest():
     m.put(root + 12, ">I", root + 0x40)
     m.put(root + 0x40, ">I", 0x821E9EF4)
     assert tree(sn.mem) == ["53000000 root", "  53000040 boot sequencer"], tree(sn.mem)
-    print("scene: ok (title, menu, loading, stage running, frozen, expr, room-settled, tree)")
+    # result-or-lobby: online time-up goes straight to the lobby (WD2 2026-12-12: presence 7, mgr 0, clock 67.62/68,
+    # result -1); plain `result` must stay FAIL there, result-or-lobby PASS
+    m.put(mg + 4, ">I", 3)
+    m.put(hs.GAME_STATE + 0x1013, ">B", 4)
+
+    def to_lobby(d):          # the stage runs 1 s, then the game is back in the lobby with the clock kept
+        t[0] += d
+        if t[0] >= 4.0:
+            m.put(hs.GAME_STATE + 0x1013, ">B", 7)
+            m.put(mg + 4, ">I", 0)
+            m.put(mg + 0x0C, ">I", 0xFFFFFFFF)
+            m.put(mg + 0x4C, ">i", -1)
+    t[0] = 3.0
+    ok, st = wait_until(sn, "result", 3, sleep=to_lobby, now=lambda: t[0])
+    assert not ok and st["presence"] == 7, st
+    m.put(hs.GAME_STATE + 0x1013, ">B", 4)
+    m.put(mg + 4, ">I", 3)
+    t[0] = 3.0
+    ok, st = wait_until(sn, "result-or-lobby", 3, sleep=to_lobby, now=lambda: t[0])
+    assert ok and st["presence"] == 7 and st["seen_stage"] and 4.0 <= t[0] < 4.2, (t[0], st)
+    assert "LOBBY-AFTER-STAGE" in fmt(st), fmt(st)
+    # begun in that lobby (the stage already over): the kept clock counts; a lobby before any stage (clock 0) does not
+    ok, st = wait_until(sn, "result-or-lobby", 0.2, sleep=to_lobby, now=lambda: t[0])
+    assert ok and not st["seen_stage"], st
+    m.put(mg + 0x50, ">f", 0.0)
+    ok, st = wait_until(sn, "result-or-lobby", 0.2, sleep=to_lobby, now=lambda: t[0])
+    assert not ok, st
+    m.put(mg + 0x4C, ">i", 0)
+    print("scene: ok (title, menu, loading, stage running, frozen, expr, room-settled, result-or-lobby, tree)")
     return 0

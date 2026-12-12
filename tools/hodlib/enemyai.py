@@ -874,6 +874,7 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
     code = bytearray()
     strings, variables, everys = [], [], [0]
     fixups = []   # (code offset of a u16 state index, state name, line)
+    line_at = []   # ((code offset, script line) as each statement starts: the preview maps its pc to a line)
     own = []      # (the `attack own` lines: (N, line))
     path_lines = []   # (the `move path` lines)
     form_lines = []   # (the `form N` lines)
@@ -983,6 +984,7 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
 
     def stmt(st):
         k, ln = st[0], st[1]
+        line_at.append((len(code), ln))   # (the preview's pc -> line: meta "lines"; the bytecode is unchanged)
         if k == "if":
             ends = []
             for cond, b in st[2]:
@@ -1111,6 +1113,7 @@ def _compile_script(src, shots, enemies, base=None, sounds=None, own_shots=None)
         raise ScriptError("the script is too long for the AI area (%d bytes with its texts, at most %d)"
                           % (len(head) + len(code), MAX_BLOB))
     return bytes(head + code), {"states": names, "variables": variables, "strings": strings, "code_bytes": len(code),
+                                "lines": line_at,
                                 "attack_own": own, "path": path_lines, "form": form_lines, "hitbox": hitbox_lines,
                                 "own_state": own_state_lines, "format": FORMAT2 if fmt2[0] else FORMAT}
 
@@ -1344,6 +1347,9 @@ def graph_to_script(graph):
 def to_script(ai):
     """The HoD Script of an enemy's AI description ({"level": "rules"|"graph"|"script", ...})."""
     level = ai.get("level")
+    if level == "timeline":   # (the Timeline tab: hodlib/enemytimeline.py, docs/research/EM_TIMELINE_EDITOR_PLAN.md)
+        from .enemytimeline import timeline_to_script
+        return timeline_to_script(ai.get("timeline") or {})
     if level == "rules":
         return rules_to_script(ai.get("rules") or {})
     if level == "graph":
@@ -1355,7 +1361,7 @@ def to_script(ai):
 
 # ------------------------------------------------------------------------------------------------ an enemy's AI
 MODES = ("original", "extend", "replace")   # its base's own AI / the base's AI plus this one / only this one
-LEVELS = ("rules", "graph", "script")
+LEVELS = ("rules", "graph", "script", "timeline")
 MAX_SCRIPT = 20000
 
 # Shoots the engine's caps would cut (SHOTS_PER_FRAME / SHOTS_PER_SECOND): warnings, not refusals. The Enemy Maker's
@@ -2248,7 +2254,7 @@ def _check(ai, base=None, sounds=None, own_shots=None):
             import json
             data = json.loads(json.dumps(ai.get(level) or {}, allow_nan=False))
         except (TypeError, ValueError):
-            raise ScriptError("the %s are damaged" % ("rules" if level == "rules" else "state machine"))
+            raise ScriptError("the %s damaged" % {"rules": "rules are", "graph": "state machine is"}.get(level, "timeline is"))
         if len(json.dumps(data)) > MAX_SCRIPT * 2:
             raise ScriptError("the AI is too large")
         clean[level] = data
@@ -3605,6 +3611,7 @@ def simulate(blob, seconds=10.0, every=6, detail=False, **world):
         host.physics()
         if f % every == 0 or host.events:
             row = (round(vm.time, 2), round(host.x, 1), round(host.y, 1), vm.state, host.events)
-            out.append(row + (host.row(),) if detail else row)
+            # (detail: "pc", where the AI stands in its code, for the Timeline tab's playhead with meta "lines")
+            out.append(row + (dict(host.row(), pc=vm.pc),) if detail else row)
             host.events = []
     return out

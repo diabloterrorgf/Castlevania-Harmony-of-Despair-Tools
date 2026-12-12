@@ -1,0 +1,179 @@
+// In-page suite for "Make your own move" in Build a Character (/charbuild; charbuild_custom.js, bh_graph.js,
+// bh_tracks.js), run by tools/modloader/test_charbuild_page.py after tests/charbuild.js on a fresh page. Adds a move,
+// connects nodes in the graph, drags spans on the tracks, sees the Mod Loader's check and Lua, picks an animation,
+// previews, and keeps everything through the parts file (save and reload). The build call is caught (nothing added).
+(async () => {
+  const out = [], wait = ms => new Promise(r => setTimeout(r, ms));
+  const ok = (name, cond, info) => out.push([name, !!cond, info === undefined ? '' : String(info)]);
+  const until = async (f, ms = 20000) => { for (let t = 0; t < ms; t += 100) { if (f()) return true; await wait(100); } return false; };
+  const P = (el, type, x, y, extra) => el.dispatchEvent(new PointerEvent(type, Object.assign({bubbles: true, cancelable: true,
+    clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse'}, extra || {})));
+  const mid = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const box = $('cb-custom'), M = CharCustom._M;
+  const res = () => M.result;
+  const checked = () => until(() => M.result && !M.result.pending);
+  const click = sel => box.querySelector(sel).click();
+  const svg = () => box.querySelector('.bh-graph-svg');
+  const nodeEl = id => box.querySelector('.bh-node[data-node="' + id + '"]');
+  const fire = (el, v) => { el.value = v; el.dispatchEvent(new Event('change', {bubbles: true})); };
+  try {
+    await until(() => CB.plan && $('cb-moves-lib').textContent.includes('script slots'));
+    ok('the panel is on the page with its New move button', !!box.querySelector('[data-cc-new]'));
+    const slots0 = +(/(\d+) of \d+ script slots/.exec($('cb-moves-lib').textContent) || [])[1];
+    click('[data-cc-new]');
+    ok('New move: one custom entry', CharCustom.value().length === 1 && CharCustom.value()[0].custom.id === 'move1',
+       JSON.stringify(CharCustom.value()).slice(0, 200));
+    ok('the slot meter counts its node', new RegExp((slots0 + 1) + ' of \\d+ script slots').test($('cb-moves-lib').textContent),
+       $('cb-moves-lib').textContent.slice(0, 60));
+    ok('the Mod Loader checks it: OK, one state', await until(() => res() && res().states === 1), JSON.stringify(res()).slice(0, 300));
+    ok('the Lua it makes is shown', box.querySelector('.cc-lua') && box.querySelector('.cc-lua').textContent.includes('"cm-move1-1-attack"'));
+    ok('the graph: the start node, the node and the arrow', nodeEl('*') && nodeEl('attack') &&
+       box.querySelector('.bh-edge[data-edge="e0"]'));
+
+    // a second node, connected from the first by dragging from its port: a cancel arrow with a window
+    click('[data-cc-addnode]');
+    ok('Add node: node1', M.list[0].model.nodes.length === 2 && M.list[0].model.nodes[1].name === 'node1');
+    const port = box.querySelector('.bh-port[data-port="attack"]');
+    const [px, py] = mid(port), [tx, ty] = mid(nodeEl('node1'));
+    P(port, 'pointerdown', px, py);
+    P(svg(), 'pointermove', (px + tx) / 2, (py + ty) / 2);
+    P(svg(), 'pointerup', tx, ty);
+    const e1 = M.list[0].model.edges[1];
+    ok('dragging from a port onto a node adds a cancel arrow', e1 && e1.from === 'attack' && e1.to === 'node1' &&
+       Array.isArray(e1.window) && e1.window[0] + e1.window[1] <= 0.5 + 1e-9, JSON.stringify(e1));
+    ok('the arrow\'s inspector shows its window', !!box.querySelector('[data-ef="wat"]') && !!box.querySelector('[data-ef="button"]'));
+    ok('the check takes both nodes', await until(() => res() && res().states === 2), JSON.stringify(res()).slice(0, 300));
+    const p2 = box.querySelector('.bh-port[data-port="attack"]'), [qx, qy] = mid(p2), nE = M.list[0].model.edges.length;
+    P(p2, 'pointerdown', qx, qy);
+    P(svg(), 'pointermove', qx + 1, qy);
+    P(svg(), 'pointerup', qx + 1, qy);
+    ok('a plain click on a port adds no arrow (no self arrow)', M.list[0].model.edges.length === nE,
+       JSON.stringify(M.list[0].model.edges));
+
+    // a refusal shown where it is: an air start into a ground node
+    const hit0 = box.querySelector('.bh-edge[data-edge="e0"] .bh-hit');
+    P(hit0, 'pointerdown', ...mid(hit0));
+    await wait(50);
+    let where = box.querySelector('[data-ef="where"]');
+    ok('clicking the start arrow opens its inspector', !!where);
+    if (where) fire(where, 'air');
+    ok('an air start into a ground node: refused, the node marked', await until(() => res() && res().error &&
+       res().error.includes('air node')) && await until(() => nodeEl('attack').classList.contains('bad')), JSON.stringify(res()));
+    where = box.querySelector('[data-ef="where"]');
+    fire(where, 'ground');
+    ok('back to ground: OK again', await until(() => res() && res().states === 2));
+
+    // the tracks: pick the node, drag the hit span, resize it, add an invulnerable span by double-click
+    const [ax, ay] = mid(nodeEl('attack'));
+    P(nodeEl('attack'), 'pointerdown', ax, ay);
+    P(svg(), 'pointerup', ax, ay);
+    ok('clicking a node: its inspector and tracks', !!box.querySelector('[data-nf="length"]') &&
+       box.querySelector('[data-cc-tracks-title]').textContent.includes('attack'));
+    const node = M.list[0].model.nodes[0], hit = node.tracks.hit[0], z = CharCustom._M.tracks._T.z;
+    let sp = box.querySelector('.bh-span.k-hit');
+    let [sx, sy] = mid(sp);
+    P(sp, 'pointerdown', sx, sy);
+    P(box.querySelector('.bh-tracks'), 'pointermove', sx + 0.1 * z + 2, sy);
+    P(box.querySelector('.bh-tracks'), 'pointerup', sx + 0.1 * z + 2, sy);
+    ok('dragging a span moves it on the 0.05 s grid', Math.abs(hit.at - 0.25) < 1e-9 && hit.len === 0.15, JSON.stringify(hit));
+    ok('the span inspector shows it', box.querySelector('[data-cc-span] [data-f="ahead"]') !== null);
+    sp = box.querySelector('.bh-span.k-hit');
+    const grip = sp.querySelector('.bh-grip.r'), gr = grip.getBoundingClientRect();
+    P(grip, 'pointerdown', gr.left + 2, gr.top + 4);
+    P(box.querySelector('.bh-tracks'), 'pointermove', gr.left + 2 + 0.1 * z, gr.top + 4);
+    P(box.querySelector('.bh-tracks'), 'pointerup', gr.left + 2 + 0.1 * z, gr.top + 4);
+    ok('dragging its end resizes it', Math.abs(hit.len - 0.25) < 1e-9 && Math.abs(hit.at - 0.25) < 1e-9, JSON.stringify(hit));
+    P(box.querySelector('.bh-tracks'), 'pointermove', 0, 0);
+    sp = box.querySelector('.bh-span.k-hit');
+    [sx, sy] = mid(sp);
+    P(sp, 'pointerdown', sx, sy);
+    P(box.querySelector('.bh-tracks'), 'pointermove', sx + 2 * z, sy);
+    P(box.querySelector('.bh-tracks'), 'pointerup', sx + 2 * z, sy);
+    ok('a span stays inside its node', hit.at + hit.len <= node.length + 1e-9, JSON.stringify(hit));
+    const lane = box.querySelector('.bh-lane[data-key="invuln"]'), lr = lane.getBoundingClientRect();
+    lane.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, clientX: lr.left + 0.02 * z, clientY: lr.top + 5}));
+    ok('double-clicking an empty place adds a span there', node.tracks.invuln.length === 1 && node.tracks.invuln[0].at === 0,
+       JSON.stringify(node.tracks.invuln));
+    ok('the check still passes', await until(() => res() && res().states === 2), JSON.stringify(res()).slice(0, 300));
+
+    // animations and the preview
+    const pick = box.querySelector('select[data-cc-anim="attack"]');
+    ok('the animation picker lists the body\'s animations', pick && pick.options.length === CB.plan.anims.length + 1,
+       pick && pick.options.length);
+    fire(pick, '3');
+    ok('an animation pick shows in value()', CharCustom.value()[0].anims && CharCustom.value()[0].anims.attack === 3,
+       JSON.stringify(CharCustom.value()[0].anims));
+    const ruler = box.querySelector('.bh-lane[data-ruler]'), rr = ruler.getBoundingClientRect();
+    P(ruler, 'pointerdown', rr.left + 0.3 * z, rr.top + 4);
+    P(box.querySelector('.bh-tracks'), 'pointerup', rr.left + 0.3 * z, rr.top + 4);
+    ok('clicking the ruler moves the playhead', Math.abs(M.t - 0.3) < 1e-9, M.t);
+    P(box.querySelector('.bh-lane[data-ruler]'), 'pointerdown', rr.left + 0.1 * z, rr.top + 4);
+    P(box.querySelector('.bh-tracks'), 'pointermove', rr.left + 0.2 * z, rr.top + 4);
+    const tMid = M.t;
+    P(box.querySelector('.bh-tracks'), 'pointerup', rr.left + 0.2 * z, rr.top + 4);
+    ok('dragging along the ruler scrubs the playhead with the pointer', Math.abs(tMid - 0.2) < 1e-9, tMid);
+    await until(() => CB.bodyView && CB.bodyView.img.complete);
+    CharCustom._M.tracks.draw();
+    const cv = box.querySelector('[data-cc-cv]'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    let red = 0, any = 0;
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] > 0) any++; if (d[i] > 180 && d[i + 1] < 120 && d[i + 3] > 0) red++; }
+    ok('the preview draws the body and the hit box at that time', any > 200 && red > 20, any + ' / ' + red);
+
+    // a node's fields, a rename that follows its arrows, and the end arrow
+    fire(box.querySelector('[data-nf="name"]'), 'Slash');
+    ok('renaming a node renames its arrows', M.list[0].model.edges[0].to === 'Slash' && M.list[0].model.edges[1].from === 'Slash');
+    fire(box.querySelector('[data-nf="end"]'), 'node1');
+    ok('"when it ends" into node1: a dashed arrow', !!box.querySelector('.bh-edge.dashed[data-edge="end:Slash"]'));
+    ok('the check: OK, state ids lower case', await until(() => res() && res().lua && res().lua.includes('"cm-move1-1-slash"')),
+       JSON.stringify(res()).slice(0, 300));
+
+    // moving a node keeps its place; the parts file keeps it all
+    const [nx, ny] = mid(nodeEl('node1'));
+    P(nodeEl('node1'), 'pointerdown', nx, ny);
+    P(svg(), 'pointermove', nx + 40, ny + 30);
+    P(svg(), 'pointerup', nx + 40, ny + 30);
+    ok('dragging a node keeps its place in the layout', Array.isArray(M.list[0].layout.node1), JSON.stringify(M.list[0].layout));
+    const p = parts();
+    ok('the parts\' moves carry the custom entry', p.moves && p.moves.some(m => m.custom && m.custom.id === 'move1' &&
+       m.custom.layout && m.anims.attack === 3), JSON.stringify(p.moves).slice(0, 300));
+    const chk = await post('/api/charbuild/check', {parts: p});
+    const cm = chk.parts && chk.parts.moves && chk.parts.moves.find(m => m.custom);
+    ok('the server takes the parts with it', cm && cm.custom.model.nodes.length === 2 && cm.custom.layout.node1,
+       JSON.stringify(chk).slice(0, 300));
+    const saved = JSON.stringify(CharCustom.value());
+    CharCustom.set([]);
+    ok('cleared', CharCustom.value().length === 0 && !box.querySelector('.bh-node'));
+    CharCustom.set(JSON.parse(JSON.stringify(p.moves)));
+    ok('save and reload keep it', JSON.stringify(CharCustom.value()) === saved, JSON.stringify(CharCustom.value()).slice(0, 300));
+    ok('the reloaded move checks OK', await until(() => res() && res().states === 2));
+
+    // the build sends it (caught)
+    const real = window.fetch;
+    let sent = null;
+    window.fetch = async (u, o) => {
+      if (String(u).includes('/api/charbuild/make')) {
+        sent = JSON.parse(o.body);
+        return new Response(JSON.stringify({ok: true, id: 'charparts-x', title: 'X', bytes: 5000, notes: [],
+                                            parts: Object.assign({}, sent.parts, {uuids: ['a', 'b', 'c']})}), {status: 200});
+      }
+      return real(u, o);
+    };
+    await build();
+    window.fetch = real;
+    ok('Build sends the custom move', sent && sent.parts.moves.some(m => m.custom && m.custom.id === 'move1'));
+
+    // a parts file's text never reaches the page as markup
+    CharCustom.set([{custom: {id: 'evil', name: '<img id="cc-evil" src=x>', model: {nodes: [{name: '<b id="cc-evil2">', length: 0.3,
+      tracks: {anim: [{at: 0, len: 0.3, motion: '"><i id="cc-evil3">'}]}}], edges: []}}}]);
+    await wait(100);
+    ok('a parts file\'s names are not markup', !document.getElementById('cc-evil') && !document.getElementById('cc-evil2') &&
+       !document.getElementById('cc-evil3'));
+    ok('and its check is refused cleanly', await until(() => res() && res().error), JSON.stringify(res()));
+    click('[data-cc-del]');
+    ok('Delete move: none left', CharCustom.value().length === 0);
+    ok('no page errors', !(window.__errs || []).length, JSON.stringify(window.__errs || []));
+  } catch (e) {
+    ok('the suite ran', false, e && e.stack || e);
+  }
+  return out;
+})();

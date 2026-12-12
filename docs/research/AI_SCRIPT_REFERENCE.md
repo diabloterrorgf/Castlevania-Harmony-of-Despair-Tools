@@ -347,6 +347,51 @@ A condition is the sensor, a comparison and a number: "distance to the nearest p
 | go to state (state machine only) | `goto NAME` |
 | its own attack (number), base-game enemies only | `attack own 1` |
 
+## A.11b The Timeline tab
+
+A third way to write a script: the attack patterns as **lanes** of **blocks** played left to right (a block's width is its time), in **phases**. Each lane becomes one `state`; the blocks become the lines below, in order. "Edit as script" switches to the script it makes (the timeline is kept beside it). Back on the Timeline tab the script is read back: when the timeline would write exactly that script again (numbers, names and conditions may be changed by hand) it opens editable; otherwise it opens read-only with a note naming the first line it can't show, and the script stays what runs.
+
+- **Blocks**: Move (for a time, until a condition with an "at most", or as a setting that stays on), Wait (a fixed or random time), Wind-up and Attack (an animation for a time or until it ends; an attack can shoot, play a sound or a voice, show an effect or say something at times inside it), Cooldown, Jump (and wait for the landing), Face, Turn, Shoot, Sound, Voice, Effect, Say, a Setting, "If → lane" and "Chance → lane".
+- "Until" blocks wait for their condition but never longer than their "at most" (at most 60 s), using the variable `tl_t`; the lane end "pick at random" uses `tl_r`. Lane names follow state names (A.1).
+- **Phases**: a later phase starts when its condition holds, checked before each block and at each lane's end, so the running block always finishes first. A phase is never left for an earlier one, and lanes go only to lanes of their own phase.
+- Marker comments (`# timeline 1`, `# phase NAME`, `# block KIND`) say where each block's lines start: keep them if you want to edit the script and go back to the timeline.
+- **Graph** shows a phase's lanes as nodes: "If → lane" and "Chance → lane" blocks are solid arrows (click one to pick its block), lane ends dashed ones. Dragging from a lane's round port onto another lane adds an "If → lane" block at the end of the first. It only draws the lanes: the script is the same.
+
+A wind-up, an attack with a sound 0.2 s into it and a cooldown, then a second phase under half HP:
+
+```
+# timeline 1
+# phase calm
+state slash:
+    if hp_percent < 50:
+        goto fury
+    # block windup
+    face player
+    anim 2
+    wait 0.4
+    if hp_percent < 50:
+        goto fury
+    # block attack
+    attack 3
+    wait 0.2
+    sound 98
+    wait 0.8
+    if hp_percent < 50:
+        goto fury
+    # block cooldown
+    move stop
+    wait 0.8
+    if hp_percent < 50:
+        goto fury
+    # end loop
+# phase rage when hp_percent < 50
+state fury:
+    # block attack
+    attack 3
+    wait 0.6
+    # end loop
+```
+
 ## A.12 Ready-made AIs (Start from...)
 
 **Start from...** copies one of these into the enemy's AI, as rules or a state machine you can then change. The "like official" ones imitate official enemies with this language only (the game's own enemies are never touched); they hurt by touch, and play no animations (numbers differ per base): add `attack N` with your base's attack animation.

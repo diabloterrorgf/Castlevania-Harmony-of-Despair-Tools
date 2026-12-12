@@ -12,6 +12,13 @@ tools/build_exe.py; in this checkout `python tools/hodtools.py <command>` does t
   hodtools test <mod folder | file.hodmod> [-v]   the mod's behaviour scripts run offline (no game) against its
                                                    tests/*.json; --from-log <hodproxy.log> makes a test from a
                                                    hod.debug.record recording (hodlib/modtest.py has the details)
+  hodtools new <kind> <name> [--out F]            a working mod skeleton (kinds: script, item, enemy, character,
+                                                   level-feature) with notes, a README and hod.* autocomplete
+  hodtools pack <mod folder> [-o out.hodmod]      a mod folder (hodmod.json + files/) packed into a .hodmod, checked
+                                                   as the Mod Loader reads it (then: hodtools check)
+  hodtools reload <mod id> [--watch PATH ...]     hot reload: a Debug script mod's scripts and data swapped into the
+                                                   running game through the Mod Loader; --watch reloads after each
+                                                   save (hodlib/hotreload.py has the details)
 
   hodtools items [--type T] [--find TEXT] [--package N] [--json]   the item catalog: type, row, id, name
   hodtools hodsense [--selftest all | --help | COMMAND ...]   Game-sense: reads the running game (players, enemies,
@@ -73,6 +80,15 @@ def main():
     if cmd == "test":   # (follow-up B part 6: the offline runner, spec v0.20 F)
         from hodlib import modtest
         return modtest.main(rest)
+    if cmd == "new":   # (T-tools-mod-templates)
+        from hodlib import modnew
+        return modnew.main(rest)
+    if cmd == "pack":
+        from hodlib import modpack
+        return modpack.main(rest)
+    if cmd == "reload":   # (T-api-hot-reload, spec v0.70)
+        from hodlib import hotreload
+        return hotreload.main(rest)
     if cmd == "items":   # (T-loader-items-dump)
         from hodlib import itemsdump
         return itemsdump.main(rest)

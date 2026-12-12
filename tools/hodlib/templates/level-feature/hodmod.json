@@ -1,0 +1,29 @@
+{
+ "_about": "Top-level keys that start with an underscore are ignored by the Mod Loader: these are notes. Reference: docs/HODMOD_REFERENCE_FOR_AI.md 10.4 and 10.5 (collision_shapes).",
+ "_shapes": "behaviour.collision_shapes: new cell shapes for the Level Editor's collision list. Each has an id (lower case, dashes), a name, a kind (solid, platform, hazard, hazard-platform) and a body: rects ([x0, y0, x1, y1] in the 16x16 cell, ends exclusive) or a 16-line mask. The mod needs a proxy with hodkinds. Levels that use a shape need this mod (by uuid).",
+ "format": "hodmod",
+ "format_version": 1,
+ "id": "{{id}}",
+ "uuid": "{{uuid}}",
+ "version": 1,
+ "title": "{{title}}",
+ "summary": "A level feature mod made with hodtools new: new collision shapes for the Level Editor (a half-height block, a one-way ledge and a pool edge).",
+ "author": "",
+ "online": "same-set",
+ "needs": ["behaviour"],
+ "builds": [
+  {"name": "wrexxial-v0.6.0-2d977c2", "family": "wrexxial", "tested": false},
+  {"name": "wrexxial-v0.6.0", "family": "wrexxial", "tested": false}
+ ],
+ "behaviour": {
+  "api": 1,
+  "families": ["wrexxial"],
+  "scripts": [{"id": "main", "lua": "files/behaviour/main.lua"}],
+  "collision_shapes": [
+   {"id": "half-low", "name": "Half block, lower half", "kind": "solid", "rects": [[0, 8, 16, 16]]},
+   {"id": "ledge-low-left", "name": "One-way ledge, lower left", "kind": "platform", "rects": [[0, 8, 8, 16]]},
+   {"id": "pool-half", "name": "Pool edge (solid below, water above)", "kind": "solid", "water": true,
+    "rects": [[0, 8, 16, 16]]}
+  ]
+ }
+}

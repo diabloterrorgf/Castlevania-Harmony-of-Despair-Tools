@@ -1,0 +1,12 @@
+{
+ "name": "online: rules withdrawn, no refills, back on after the session",
+ "fields": {"hp": 200, "hp_max": 200, "mp": 50, "mp_max": 50, "is_local": true},
+ "data": {"options": {"onehit": "on"}},
+ "steps": [
+  {"event": "update", "expect": {"log": ["invincibility rule set", "one-hit kill rule set"]}},
+  {"event": "update", "fields": {"is_local": false, "hp": 100}, "expect": {"no_calls": ["recover"], "log": ["online session: off", "invincibility rule withdrawn", "one-hit kill rule withdrawn"]}},
+  {"event": "hurt", "amount": 40, "expect": {"amount": 40, "cancel": false}},
+  {"event": "update", "repeat": 10, "fields": {"is_local": false}, "expect": {"no_calls": ["recover"], "no_log": ["rule set"]}},
+  {"event": "update", "fields": {"is_local": true}, "expect": {"calls": ["recover"], "log": ["on again", "invincibility rule set", "one-hit kill rule set"]}}
+ ]
+}

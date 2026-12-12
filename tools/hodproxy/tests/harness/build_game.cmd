@@ -15,6 +15,8 @@ set /p W3FLAGS=<"%ROOT%tools\hodproxy\behaviour\vendor\flags.txt"
 "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--allow-undefined ^
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\boxes.c" -o "%~dp0out\boxes.wasm" || exit /b 1
 "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--allow-undefined ^
+  -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\mastery.c" -o "%~dp0out\mastery.wasm" || exit /b 1
+"%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--allow-undefined ^
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\enemyw.c" -o "%~dp0out\enemyw.wasm" || exit /b 1
 "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--allow-undefined ^
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\skills.c" -o "%~dp0out\skills.wasm" || exit /b 1

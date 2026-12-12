@@ -217,6 +217,13 @@ try:
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
+# A level over 409 cells on an axis needs Enhanced Level Editor Features (its wide-maps part, online past 6553.6 px)
+ok("wide levels: 409x48 is not wide", not build_package.wide_level({"width": 409, "height": 48}))
+ok("wide levels: 410 wide or tall is", build_package.wide_level({"width": 410, "height": 48}) and
+   build_package.wide_level({"width": 120, "height": 410}))
+ok("wide levels: missing or bad sizes are not", not build_package.wide_level({}) and
+   not build_package.wide_level({"width": "x", "height": None}))
+
 for what, good, detail in out:
     print(("PASS " if good else "FAIL ") + what + ("" if good or not detail else "  (%s)" % (detail,)))
 failed = [o for o in out if not o[1]]

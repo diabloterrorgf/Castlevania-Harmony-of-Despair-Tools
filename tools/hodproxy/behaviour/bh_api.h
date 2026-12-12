@@ -30,6 +30,7 @@
 #include "bh_aiview.h"    // (the AI view's capture table, namespace bhav)
 #include "bh_feed.h"      // (debug feeds from outside tools, namespace bhfeed)
 #include "../padmap.h"     // (padmap::reads: hod.key's pad buttons follow the copy's pad option)
+#include "../ovl_list.h"   // (hod.overlay's list for the proxy's overlay layer, namespace ovl: bh_overlay.h)
 
 namespace bh {
 
@@ -674,6 +675,7 @@ enum MpSource : uint8_t { MPS_OTHER = 0, MPS_HIT, MPS_CURSE, MPS_ITEM, MPS_HEART
 #include "bh_solid.h"   // (Dana's request 1: hod.solid_box, hod.solid_clear, hod.cell)
 #include "bh_debugview.h"   // (the debug view: hod.key, hod.collision_boxes, hod.cells, hod.cell_runs, hod.cell_mask)
 #include "bh_debugdraw.h"   // (debug mode's draws: hod.debug.box, line, point, text, watch)
+#include "bh_overlay.h"     // (hod.overlay: draws on the proxy's own overlay layer, ovl_list.h)
 #include "bh_trace.h"   // (hod.trace: fields of a player each update into the log)
 #include "bh_record.h"   // (hod.debug.record: events, arguments and reads of a player into the log)
 #include "bh_debugx.h"   // (hod.debug.fields, hooks, stats, mark / measure, net: follow-up B part 7)
@@ -1568,14 +1570,14 @@ static void api_open_lua(lua_State* L) {
                                   {"strike", api_strike}, {"strike_touched", api_strike_touched},
                                   {"guard_box", api_guard_box}, {"hurtbox", api_hurtbox}, {"nearest_enemy", api_nearest_enemy},
                                   {"body_history", api_body_history}, {"menu_text", api_menu_text}, {"weapon_clip", api_weapon_clip}, {"anchor", api_anchor}, {"item_text", api_item_text}, {"item_name", api_item_name}, {"menu_footer", api_menu_footer}, {"menu_value", api_menu_value}, {"menu_draw", api_menu_draw}, {"menu_draw_clear", api_menu_draw_clear}, {"menu_palette", api_menu_palette},
-                                  {"enemy_boxes", api_enemy_boxes}, {"owned", api_owned}, {"saved_equip", api_saved_equip}, {"enemy_move", api_enemy_move}, {"enemy_kill", api_enemy_kill}, {"enemy_path", api_enemy_path},
+                                  {"enemy_boxes", api_enemy_boxes}, {"owned", api_owned}, {"saved_equip", api_saved_equip}, {"mastery", api_mastery}, {"enemy_move", api_enemy_move}, {"enemy_kill", api_enemy_kill}, {"enemy_path", api_enemy_path},
                                   {"enemy_shot", api_enemy_shot}, {"shot_move", api_shot_move}, {"shot_end", api_shot_end},
                                   {"shot_place", api_shot_place}, {"shot_keep", api_shot_keep}, {"spawn_shot", api_spawn_shot},
                                   {"enemy_sprite", api_enemy_sprite}, {"shot_sprite", api_shot_sprite},
                                   {"enemy_boss_start", api_enemy_boss_start}, {"shot_mode", api_shot_mode},
                                   {"ceiling_push", api_ceiling_push}, {"solid_box", api_solid_box},
                                   {"solid_clear", api_solid_clear}, {"cell", api_cell},
-                                  {"key", api_key}, {"collision_boxes", api_collision_boxes}, {"cells", api_cells},
+                                  {"key", api_key}, {"watch", api_watch}, {"collision_boxes", api_collision_boxes}, {"cells", api_cells},
                                   {"cell_runs", api_cell_runs}, {"cell_mask", api_cell_mask}, {"ray_cell", api_ray_cell},
                                   {"rooms", api_rooms}, {"room_at", api_room_at}, {"ai_view", api_ai_view},
                                   {"debug_feed", api_debug_feed},
@@ -1651,6 +1653,7 @@ static void api_open_lua(lua_State* L) {
                                     {"net", api_debug_net},       {nullptr, nullptr}};
   luaL_newlib(L, kDebug);
   lua_setfield(L, -2, "debug");
+  overlay_api_register(L);   // (hod.overlay)
   g_lm_format_args = api_format_args;
   lua_pushinteger(L, kApiVersion);
   lua_setfield(L, -2, "api");
@@ -2173,7 +2176,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"debug_box", "i(FFFFiiF)", &wapi_debug_box}, {"debug_line", "i(FFFFiiF)", &wapi_debug_line},
                               {"debug_point", "i(FFiiF)", &wapi_debug_point},
                               {"debug_text", "i(FF*iiiF)", &wapi_debug_text},
-                              {"debug_watch", "i(*i*i)", &wapi_debug_watch},
+                              {"debug_watch", "i(*i*i)", &wapi_debug_watch}, {"watch", "i(*i*i)", &wapi_watch},
                               {"debug_record", "i(i*ii)", &wapi_debug_record},
                               {"debug_fields", "i(i*i)", &wapi_debug_fields},
                               {"debug_hooks", "i(*i*i)", &wapi_debug_hooks},
@@ -2265,7 +2268,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"shot_sprite", "i(iiiiiFFF)", &wapi_shot_sprite},
                               {"spawn_shot", "i(iiiFFii)", &wapi_spawn_shot}, {"shot_owner", "i(i)", &wapi_shot_owner},
                               {"is_host", "i()", &wapi_is_host}, {"decl_id", "i(i*i)", &wapi_decl_id}, {"kind", "i(i)", &wapi_kind}, {"net_on", "i(*iii)", &wapi_net_on}, {"answer", "i(*iF)", &wapi_answer},
-                              {"enemy_boxes", "i(FFFFi*i)", &wapi_enemy_boxes}, {"owned", "i(iii)", &wapi_owned}, {"saved_equip", "i(ii)", &wapi_saved_equip},
+                              {"enemy_boxes", "i(FFFFi*i)", &wapi_enemy_boxes}, {"owned", "i(iii)", &wapi_owned}, {"saved_equip", "i(ii)", &wapi_saved_equip}, {"mastery", "i(iiii)", &wapi_mastery},
                               {"has_status", "i(ii)", &wapi_has_status}, {"cure_status", "i(ii)", &wapi_cure_status},
                               {"add_status", "i(iiF)", &wapi_add_status},
                               {"cast_skill", "i(iiiiFFi)", &wapi_cast_skill}, {"soul_orb", "i(iiFF)", &wapi_soul_orb},

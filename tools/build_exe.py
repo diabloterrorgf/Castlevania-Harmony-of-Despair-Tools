@@ -56,6 +56,9 @@ DATA = [("editor/static", "editor/static"), ("modloader/static", "modloader/stat
         #                                        offline/ test bench is left out below)
         ("hodlib/rom_enemies", "hodlib/rom_enemies"),   # (the Enemy Maker's "From a ROM..." enemy tables, enemymaker.py)
         ("hodsense/data", "hodsense/data"),   # (Game-sense's learned menus and reach: tracked files only, NO_DATA)
+        ("hodlib/templates", "hodlib/templates"),   # (hodtools new: the mod skeletons, hodlib/modnew.py; _common/luarc.json
+        #                                           is written out as .luarc.json)
+        ("hodlib/luals", "hodlib/luals"),   # (hod.* editor autocomplete, made by hodlib/luals_gen.py; copied into new mods)
         ("enemyhost", "enemyhost")]   # (the enemy module template catalogue, read by hodlib/behaviourmod.py: spec v0.30)
 DATA_FILES = [("hodlib/game_sound_ids.txt", "hodlib/game_sound_ids.txt"),   # (single data files: gamesounds.IDS_FILE,
               ("hodlib/charviewer_states.json", "hodlib/charviewer_states.json"),   # charviewer.STATES_FILE,

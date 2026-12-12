@@ -186,6 +186,53 @@ def find_window(name=None, pid=None, hwnd=None):
     return best[0], best[1]
 
 
+LOOK_SIZE = (1920, 1080)   # (the client size LOOK stills and clips are taken at, unless a kit says "size")
+
+
+def client_size(hwnd):
+    r = wt.RECT()
+    _u32().GetClientRect(hwnd, ctypes.byref(r))
+    return r.right, r.bottom
+
+
+def set_client_size(hwnd, w=None, h=None):
+    """Size a window's CLIENT area to w*h without focusing, raising or moving it (SWP_NOACTIVATE | NOZORDER |
+    NOMOVE). Returns (w, h) as it is after. Does nothing for a maximized/minimized window or one already that size."""
+    w, h = w or LOOK_SIZE[0], h or LOOK_SIZE[1]
+    u = _u32()
+    u.IsZoomed.argtypes = u.IsIconic.argtypes = [wt.HWND]
+    u.AdjustWindowRectEx.argtypes = [ctypes.POINTER(wt.RECT), wt.DWORD, wt.BOOL, wt.DWORD]
+    u.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+    u.GetWindowLongW.restype = ctypes.c_long
+    u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    # physical pixels whatever the display scale: this thread acts as per-monitor-v2 DPI aware while it sizes
+    old = None
+    try:
+        u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        old = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    except (AttributeError, OSError):
+        pass
+    try:
+        cur = client_size(hwnd)
+        if cur == (w, h) or u.IsZoomed(hwnd) or u.IsIconic(hwnd):
+            return cur
+        style = u.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF
+        ex = u.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF
+        r = wt.RECT(0, 0, w, h)
+        u.AdjustWindowRectEx(ctypes.byref(r), style, False, ex)
+        # (+ SWP_ASYNCWINDOWPOS 0x4000: a loading or hung game window must not block the run)
+        u.SetWindowPos(hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top, 0x0002 | 0x0004 | 0x0010 | 0x4000)
+        for _ in range(20):                # (the game redraws at its new size within a few frames)
+            time.sleep(0.1)
+            if client_size(hwnd) == (w, h):
+                break
+        return client_size(hwnd)
+    finally:
+        if old:
+            u.SetThreadDpiAwarenessContext(old)
+
+
 # ----------------------------------------------------------------------------------------------------- recorder
 class Recorder:
     """One recording: hsrec.exe in the background. start() returns once it runs; stop() ends it and returns its
@@ -303,9 +350,34 @@ def stream_seconds(path, fps):
 
 
 # ------------------------------------------------------------------------------------------------------ selftest
+def _selftest_size():
+    """set_client_size on a throw-away window (STATIC class, hidden-from-focus: SW_SHOWNOACTIVATE)."""
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.CreateWindowExW.restype = wt.HWND
+    u.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, wt.HWND, wt.HANDLE, wt.HANDLE, ctypes.c_void_p]
+    u.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+    u.DestroyWindow.argtypes = [wt.HWND]
+    u.GetForegroundWindow.restype = wt.HWND
+    h = u.CreateWindowExW(0, "STATIC", "hs size selftest", 0x00CF0000, 50, 50, 640, 480, None, None, None, None)
+    assert h, ctypes.get_last_error()
+    try:
+        u.ShowWindow(h, 8)                                   # SW_SHOWNA: not activated
+        fg = u.GetForegroundWindow()
+        for want in ((1920, 1080), (1280, 720), (1920, 1080)):
+            got = set_client_size(h, *want)
+            assert got == want, (want, got)
+        assert set_client_size(h) == LOOK_SIZE
+        assert u.GetForegroundWindow() == fg and fg != h, "the resize took the focus"
+    finally:
+        u.DestroyWindow(h)
+    print("record: window sizing ok (1920x1080 client, focus untouched)")
+
+
 def selftest():
     import array
     import unittest
+    _selftest_size()
     why = unavailable()
     if why:
         raise unittest.SkipTest(why)

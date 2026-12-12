@@ -936,7 +936,7 @@ static void test_wasm_skills() {
 }
 
 
-// item_use / pickup (ITEM_EVENTS_RE.md §5): answers, result= / miss=, the filter, an added item row's default refuse
+// item_use / pickup (ITEM_EVENTS_RE.md Â§5): answers, result= / miss=, the filter, an added item row's default refuse
 static const char kLuaItems[] = R"(
   uses, picks, last_how, last_x, src_nil = 0, 0, nil, nil, nil
   hod.on('item_use', function(p, kind, index, how)
@@ -1167,26 +1167,51 @@ static void test_reload() {
   next_stage();
   CHECK(!logged("reload 7"), "reload: a request is done once");
 
-  // a script error: the mod goes off, its slots keep closed structs; a fixed script turns it on again
+  // a syntax error, a broken module and bad JSON: refused by the pre-check (spec v0.70), the running version untouched
+  LuaMod* keep_lua = rl->lua;
+  WasmMod* keep_wasm = rw->wasm[0];
   write_text(a + "\\main.lua", "this is not Lua");
   write_file(b + "\\ev.wasm", "\0asm\1\0\0\0\xff", 9);
   reload_ask("rl 8 stage\nrw 8 stage\n");
   g_log.clear();
   next_stage();
-  CHECK(logged("rl: reload 8: failed: a Lua script failed at load") && rl->mod.off.load(), "reload: a failed load: off");
-  CHECK(logged("rw: reload 8: failed: ev.wasm refused") && rw->mod.off.load(), "reload: a refused module: off");
+  CHECK(logged("rl: reload 8: refused: main.lua does not compile: main:1:") && !rl->mod.off.load() &&
+            rl->lua == keep_lua && gint(rl, "v") == 2 && gint(rl, "starts") == 3,
+        "reload: a syntax error is refused, the old version runs on (its globals too)");
+  CHECK(logged("rw: reload 8: refused: ev.wasm: ") && !rw->mod.off.load() && rw->wasm[0] == keep_wasm &&
+            wi(rw, "starts") == 3,
+        "reload: a broken module is refused, the old one runs on");
+  CHECK(rl->mod.stop_note_until && strstr(rl->mod.stop_note, "rl: reload 8 refused: main.lua does not compile"),
+        "reload: the refusal on the stop-overlay line");
+  write_text(a + "\\main.lua", kV1);
+  write_text(a + "\\cfg.json", "{\"n\": ");
+  reload_ask("rl 16 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("rl: reload 16: refused: cfg.json: ") && !rl->mod.off.load() && rl->lua == keep_lua &&
+            gint(rl, "n") == 5,
+        "reload: bad JSON is refused, the old data stays");
+  write_text(a + "\\cfg.json", "{\"n\": 5}");
+
+  // an error while the new version starts, with no last good copy: off, its slots keep closed structs; a fixed
+  // script turns it on again
+  src_free(rl->src_good);
+  rl->src_good = nullptr;
+  write_text(a + "\\main.lua", "error('boom')");
+  reload_ask("rl 17 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("rl: reload 17: failed: a Lua script failed at load") && rl->mod.off.load(), "reload: a failed load: off");
   CHECK(rl->lua && !rl->lua->L && !rl->lua->nhandlers, "reload: a failed load leaves a closed Lua struct, never null");
-  CHECK(rw->nwasm == 1 && rw->wasm[0] && !rw->wasm[0]->rt && !rw->wasm[0]->nhandlers,
-        "reload: a failed load leaves a closed module in the slot, never null");
   frame(1.0 / 60);
   next_stage();
-  CHECK(rl->mod.off.load() && rw->mod.off.load(), "reload: an off mod runs nothing (no crash)");
+  CHECK(rl->mod.off.load(), "reload: an off mod runs nothing (no crash)");
   write_text(a + "\\main.lua", kV1);
   write_file(b + "\\ev.wasm", w.data(), n);
   reload_ask("rl 9 stage\nrw 9 stage\n");
   next_stage();
-  CHECK(!rl->mod.off.load() && !rw->mod.off.load() && gint(rl, "v") == 1 && wi(rw, "starts") == 1,
-        "reload: a fixed script turns the mod on again");
+  CHECK(!rl->mod.off.load() && !rw->mod.off.load() && gint(rl, "v") == 1 && wi(rw, "starts") == 1 && rl->src_good,
+        "reload: a fixed script turns the mod on again (and is the last good version)");
 
   // a changed behaviour.txt: refused, the running scripts stay
   write_text(a + "\\behaviour.txt", "api 1\ndebug 1\nlua main\ndata cfg\ndata more\n");
@@ -1206,16 +1231,17 @@ static void test_reload() {
   g_log.clear();
   next_stage();
   CHECK(logged("rl: reload 11: failed: it now uses hod.strike, whose game hooks are installed only at a start") &&
-            rl->mod.off.load() && !g_wants_strikes.load(),
-        "reload: a new hook need is refused");
+            logged("the last good version runs again") && !rl->mod.off.load() && !g_wants_strikes.load() &&
+            gint(rl, "v") == 1,
+        "reload: a new hook need fails, the last good version runs again");
   // a sprite path the start did not have (the proxy sizes its art table once, at boot): refused the same way
   write_text(a + "\\main.lua", std::string(kV1) + "hod.sprite('data/opd/test/p_reloadnew.opd')\n");
   reload_ask("rl 14 stage\n");
   g_log.clear();
   next_stage();
   CHECK(logged("rl: reload 14: failed: it now uses hod.sprite with a sprite path the start did not have") &&
-            rl->mod.off.load(),
-        "reload: a new sprite is refused");
+            !rl->mod.off.load() && gint(rl, "v") == 1,
+        "reload: a new sprite fails, the last good version runs again");
 
   // "now": at the next global frame (the file looked at every 30 frames); a busy lock waits for a later frame
   write_text(a + "\\main.lua", std::string(kV1) + "v = 3\n");
@@ -1247,6 +1273,180 @@ static void test_reload() {
         "reload: a mod that failed at the start loads once fixed");
   reset();
   CHECK(g_graves == nullptr, "reload: the graves freed at the reset");
+  DeleteFileA((g_root + "\\behaviour\\reload.txt").c_str());
+}
+
+// Hot reload (spec v0.70): on_unload / on_reload carry state, a failed start rolls back to the last good version with
+// its store changes undone, on_unload's errors, and 100 reloads leaving nothing behind
+static const char kHotUuid[] = "0123456789abcdef0123456789abcdef";
+static std::string hot_src(int v, const char* extra = "") {
+  char head[96];
+  snprintf(head, sizeof head, "v = %d\n", v);
+  return std::string(head) +
+         "count = 0 got = nil reloaded = 0 ticks = 0\n"
+         "hod.on('frame', function() count = count + 1 if not stored then stored = hod.store.set('saved', 42) end end)\n"
+         "hod.every(1/60, function() ticks = ticks + 1 end)\n"
+         "function on_unload() return {count = count, nested = {a = {1, 2, 3}, s = 'x', f = 1.5}, flag = true, "
+         "[7] = 'seven'} end\n"
+         "function on_reload(old) got = old if old then count = old.count end reloaded = reloaded + 1 end\n" +
+         extra;
+}
+static bool lua_true(LoadedMod* m, const char* expr) {
+  std::string code = std::string("return ") + expr;
+  lua_State* L = m->lua->L;
+  if (luaL_dostring(L, code.c_str()) != LUA_OK) {
+    printf("  (%s)\n", lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return false;
+  }
+  bool r = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  return r;
+}
+static int live_timers(const Mod& m) {
+  int n = 0;
+  for (const Timer& t : m.timers.t) n += t.id != 0 && !t.dead;
+  return n;
+}
+static void test_hot_reload() {
+  std::string a = mod_dir("hr");
+  DeleteFileA((g_root + "\\behaviour\\reload.txt").c_str());
+  write_text(a + "\\behaviour.txt", std::string("api 1\ndebug 1\nuuid ") + kHotUuid + "\nlua main\n");
+  write_text(a + "\\main.lua", hot_src(1));
+  CHECK(run("hr") == 1, "hot: the mod loads");
+  LoadedMod* hr = find("hr");
+  CHECK(hr && hr->lua && hr->mod.store, "hot: Lua state and store made");
+  if (!hr || !hr->lua || !hr->mod.store) return;
+  int ok0 = g_ok;
+  CHECK(hr->src_good && hr->src_good->n == 1 && !strcmp(hr->src_good->f[0].ext, "lua"),
+        "hot: the start keeps a last good copy (Debug mod)");
+  // (the store as if loaded and its event delivered: writes are kept)
+  auto saved_store = g_store;
+  g_store.on = true;
+  g_store.late_off = false;
+  g_store.lock_state = 1;
+  ModStore* st = hr->mod.store;
+  st->loaded = st->ready = true;
+  st->status = SS_OK;
+  ev_stage_start();
+  for (int i = 0; i < 3; i++) frame(1.0 / 60);
+  CHECK(gint(hr, "count") == 3 && smap_find(st->live, "saved", 5) >= 0, "hot: version 1 runs and saves");
+
+  // a change shows; on_unload's table carries into on_reload
+  write_text(a + "\\main.lua", hot_src(2));
+  reload_ask("hr 1 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 1: done") && gint(hr, "v") == 2 && gint(hr, "reloaded") == 1 && gint(hr, "count") == 3,
+        "hot: the new version runs, on_reload got the count");
+  CHECK(lua_true(hr, "got.nested.a[3] == 3 and got.nested.s == 'x' and got.nested.f == 1.5 and got.flag == true "
+                     "and got[7] == 'seven' and math.type(got.count) == 'integer'"),
+        "hot: nested tables, numbers, strings, booleans and integer keys carry over");
+  CHECK(hr->mod.store == st && smap_find(st->live, "saved", 5) >= 0, "hot: the store and its values stay");
+  CHECK(strstr(hr->mod.stop_note, "hr: reload 1 done") != nullptr, "hot: done on the stop-overlay line");
+
+  // an error in the new top level: the last good version (2) starts again with the carried state
+  frame(1.0 / 60);   // (count 4)
+  write_text(a + "\\main.lua", hot_src(3, "error('top level boom')\n"));
+  reload_ask("hr 2 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 2: failed: a Lua script failed at load") && logged("the last good version runs again") &&
+            !hr->mod.off.load() && gint(hr, "v") == 2 && gint(hr, "count") == 4 && gint(hr, "reloaded") == 1,
+        "hot: a top-level error rolls back to the last good version, state carried");
+  CHECK(strstr(hr->mod.stop_note, "hr: reload 2 failed, old version runs") != nullptr,
+        "hot: the failure on the stop-overlay line");
+  frame(1.0 / 60);
+  CHECK(gint(hr, "count") == 5, "hot: the rolled-back version handles frames");
+
+  // an error in on_reload after a store write: rolled back, the write undone
+  write_text(a + "\\main.lua",
+             hot_src(4, "function on_reload(old) hod.store.set('bad', 1) error('on_reload boom') end\n"));
+  reload_ask("hr 3 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 3: failed: on_reload failed: ") && logged("on_reload boom") && !hr->mod.off.load() &&
+            gint(hr, "v") == 2 && gint(hr, "count") == 5,
+        "hot: an on_reload error rolls back");
+  CHECK(smap_find(st->live, "bad", 3) < 0 && smap_find(st->live, "saved", 5) >= 0,
+        "hot: the failed version's store write is undone, the saved value kept");
+
+  // a store write by a version refused after it loaded (a game hook the start didn't install): undone too
+  write_text(a + "\\main.lua", hot_src(9, "hod.store.set('bad2', 1)\nlocal s = hod.strike\n"));
+  reload_ask("hr 9 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 9: failed: it now uses hod.strike") && !hr->mod.off.load() && gint(hr, "v") == 2 &&
+            smap_find(st->live, "bad2", 4) < 0,
+        "hot: a version refused after loading keeps none of its store writes");
+
+  // on_unload returning what can't carry (a function, a cycle) or failing: old_state nil, the reload goes on
+  write_text(a + "\\main.lua", hot_src(5, "function on_unload() return {f = print} end\n"));
+  reload_ask("hr 4 stage\n");
+  next_stage();
+  write_text(a + "\\main.lua", hot_src(6, "function on_unload() local t = {} t.t = t return t end\n"));
+  reload_ask("hr 5 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 5: on_unload: a function (only nil, booleans, numbers, strings and tables carry over)") &&
+            logged("hr: reload 5: done") && gint(hr, "v") == 6 && lua_true(hr, "got == nil"),
+        "hot: a function in on_unload's result: old_state nil, reloaded");
+  write_text(a + "\\main.lua", hot_src(7, "function on_unload() error('unload boom') end\n"));
+  reload_ask("hr 6 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 6: on_unload: a table that holds itself (a cycle)") && gint(hr, "v") == 7 &&
+            lua_true(hr, "got == nil"),
+        "hot: a cycle: old_state nil, reloaded");
+  write_text(a + "\\main.lua", hot_src(8));
+  reload_ask("hr 7 stage\n");
+  g_log.clear();
+  next_stage();
+  CHECK(logged("hr: reload 7: on_unload: it failed: ") && logged("unload boom") && logged("hr: reload 7: done") &&
+            !hr->mod.off.load() && gint(hr, "v") == 8,
+        "hot: an error in on_unload: old_state nil, reloaded, the mod on");
+
+  // 100 reloads: handlers, timers, handles, memory and graves stay bounded
+  frame(1.0 / 60);
+  int nh0 = hr->mod.nhandlers, tm0 = live_timers(hr->mod);
+  size_t mem0 = 0;
+  for (int i = 0; i < 100; i++) {
+    write_text(a + "\\main.lua", hot_src(100 + i));
+    char line[64];
+    snprintf(line, sizeof line, "hr %d stage\n", 1000 + i);
+    reload_ask(line);
+    next_stage();
+    frame(1.0 / 60);
+    if (i == 9) mem0 = hr->mod.mem.total.load();
+  }
+  size_t mem1 = hr->mod.mem.total.load();
+  int graves = 0;
+  for (Grave* g = g_graves; g; g = g->next) graves++;
+  CHECK(gint(hr, "v") == 199 && hr->reloads >= 100 && !hr->mod.off.load(), "hot: 100 reloads done");
+  CHECK(hr->mod.nhandlers == nh0 && hr->lua->nhandlers == nh0 && live_timers(hr->mod) == tm0,
+        "hot: no handler or timer piles up over 100 reloads");
+  CHECK(handle_count(g_handles, hr->mod.index, -1, K_TIMER) <= 1, "hot: no handles pile up");
+  CHECK(mem1 <= mem0 + 64 * 1024, "hot: the mod's memory count stays flat over 100 reloads");
+  if (mem1 > mem0 + 64 * 1024) printf("  (memory %zu -> %zu)\n", mem0, mem1);
+  CHECK(graves >= 100 && graves <= 120, "hot: one grave per reload (two per rollback), freed later");
+  if (graves > 120) printf("  (%d graves)\n", graves);
+  graves_sweep(true);
+  CHECK(g_graves == nullptr && gint(hr, "count") >= 1, "hot: the graves free, the mod still runs");
+  CHECK(smap_find(st->live, "saved", 5) >= 0 && hr->mod.store == st, "hot: the saved value survives 100 reloads");
+
+  // online: refused on any machine (host or client): the running scripts stay
+  g_net_role.store(1);
+  write_text(a + "\\main.lua", hot_src(300));
+  reload_ask("hr 8 stage\n");
+  g_log.clear();
+  next_stage();
+  g_net_role.store(0);
+  CHECK(logged("hr: reload 8: refused: not while playing online") && gint(hr, "v") == 199, "hot: refused online (host)");
+  int ran = g_ok - ok0;   // (an early return above would skip checks without failing one)
+  CHECK(ran == 23, "hot: every check ran");
+  if (ran != 23) printf("  (%d checks)\n", ran);
+  g_store = saved_store;
+  reset();
   DeleteFileA((g_root + "\\behaviour\\reload.txt").c_str());
 }
 
@@ -1620,6 +1820,7 @@ int main() {
   test_items();
   test_voice_language();
   test_reload();
+  test_hot_reload();
   test_record();
   test_debugx();
   printf("%d ok, %d failed\n", g_ok, g_fail);

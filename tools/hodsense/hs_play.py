@@ -135,8 +135,8 @@ HUNT_END_WAIT = 30.0     # (s held once no enemy is left, for the stage's end [g
 # Respawning enemies (user 2026-12-08: "deprioritize killing respawning enemies"): an enemy first seen within
 # RESPAWN_NEAR px of where one of its name was killed in the same room came back, and so will the next one. It is
 # fought only when it closes in on the player within RESPAWN_FIGHT_DX (a standing one is passed: travel hops it),
-# never hunted for --until clear,
-# and its spot is kept in the stage memory (stages.json "respawns") for later runs.
+# never hunted for --until clear (--until time --hunt still hunts it),
+# and its spot is kept in the stage memory (stages.json "respawns") for later runs (not with --no-learn).
 RESPAWN_NEAR = 96.0
 RESPAWN_FIGHT_DX = 48.0
 RESPAWN_FIGHT_AFTER_FAIL = 30.0   # (s after a failed or stalled travel in which respawning enemies are fought as any
@@ -937,7 +937,7 @@ class Agent:
                for r, n, x, y in self.srec["respawns"] + self.kill_spots):
             if k not in self.respawning:
                 self.respawning.add(k)
-                if not any(r == room and n == e["name"] and abs(x - e["x"]) <= RESPAWN_NEAR and
+                if self.learn and not any(r == room and n == e["name"] and abs(x - e["x"]) <= RESPAWN_NEAR and
                            abs(y - e["y"]) <= RESPAWN_NEAR for r, n, x, y in self.srec["respawns"]):
                     self.srec["respawns"].append([room, e["name"], round(e["x"]), round(e["y"])])
                     self.log("  %s(%s) came back in room %s at x=%.0f y=%.0f: a respawning enemy, fought only when "
@@ -1154,10 +1154,12 @@ class Agent:
         return False
 
     def hunt_left(self, s):
-        """The live non-boss enemies --until clear still goes after (not given up after HUNT_TRIES)."""
+        """The live non-boss enemies the hunt still goes after (not given up after HUNT_TRIES). Respawning enemies
+        are left out for --until clear only (one can't be cleared: hunting it never ends); --until time --hunt goes
+        after them too (2026-12-12: a guest's learned respawn spots kept it from the zombies)."""
         return [e for e in s["enemies"] if not e.get("boss") and e["tag"] not in self.boss_tags and
                 fin(e["hp"]) and e["hp"] > 0 and self.hunt_fails.get(e["tag"], 0) < HUNT_TRIES and
-                not self.respawns(e)]   # (a respawning enemy can't be cleared: hunting it never ends)
+                not (self.until == "clear" and self.respawns(e))]
 
     def hunt(self, s, me, reach):
         """--until clear (or --until time: the two-PC kit's pen skeleton, 2026-12-10) with no boss to beat (none placed, or it fell and no result screen came) and nothing left
@@ -4096,9 +4098,34 @@ def _selftest():
     ok("a blocker killed and seen back at its spot is learned as respawning",
        rc == 0 and rep["kills"] == 1 and [2, "zombi", 480, 400] in rep["respawns"],
        "%s; kills %d respawns %s" % (rep["reason"], rep["kills"], rep["respawns"]))
+    w = demo_world(boss=None, enemies=[dict(name="zombi", room=2, x=480, hp=10, dmg=10, respawn=0.5)])
+    mem = hs_stage.Memory(None)
+    rc, rep, ag_nl, _ = play(w, until="room:5", mem=mem, learn=False)
+    ok("--no-learn: a blocker seen back at its spot is passed this run but its spot is not kept in the stage memory",
+       rc == 0 and rep["kills"] == 1 and rep["respawns"] == [] and mem.stage("sim#0")["respawns"] == [] and
+       ag_nl.respawning, "%s; respawns %s respawning %s" % (rep["reason"], rep["respawns"], ag_nl.respawning))
     e2 = dict(tag="E1", name="zombi", room=2, x=482.0, y=400.0, hp=10.0)
+    ag.until = "clear"
     ok("--until clear's hunt leaves a respawning enemy alone", ag.respawns(e2) and not ag.hunt_left(dict(enemies=[e2])),
        str(ag.respawning))
+    ag.until = "time"
+    ok("--until time --hunt's hunt still goes after a respawning enemy (2026-12-12)",
+       [x["tag"] for x in ag.hunt_left(dict(enemies=[e2]))] == ["E1"], str(ag.respawning))
+    ag.until = "room:5"
+    # 2026-12-12: the guest's stages.json knew respawn spots for the zombies, so `play --hunt` never went
+    # after them; --until time --hunt now hunts an enemy at a known respawn spot down (HUNT_TIME: global above)
+    mem = hs_stage.Memory(None)
+    mem.stage("sim#0").setdefault("respawns", []).append([6, "golem", 800, 200])
+    w = demo_world(boss=None, clear_all=True, enemies=[dict(name="golem", room=6, x=800, hp=300, dmg=5, chase=False)])
+    HUNT_TIME = True
+    try:
+        rc, rep, ag_t, _ = play(w, sim_stage(w, None), until="time", mem=mem)
+    finally:
+        HUNT_TIME = False
+    ok("--until time --hunt: an enemy at a known respawn spot is hunted down, not left alone",
+       rep["hunted"] >= 1 and all(e["hp"] <= 0 for e in w.ens) and len(ag_t.kill_spots) == 1 and
+       all(abs(a - b) <= RESPAWN_NEAR for a, b in zip(ag_t.kill_spots[0][2:], (800, 200))),   # (seen at that spot)
+       "%s; hunted %d kill spots %s" % (rep["reason"], rep["hunted"], ag_t.kill_spots))
     me2 = dict(x=400.0, y=400.0, room=2, hp=100.0, hpmax=100.0)
     ag.route_dir, ag.cool = 1, {}
     e3 = dict(e2, x=480.0, vx=0.0, hpmax=10.0)

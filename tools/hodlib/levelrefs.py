@@ -100,9 +100,8 @@ def kit_mods(builtin_dir=None):
     from . import customenemies
     out = dict(builtin_mods(builtin_dir))
     ids = {v["id"] for v in out.values()}
-    from . import shippedmods
     for mid, k in customenemies.kit_mods().items():
-        former = shippedmods.is_former(mid, k["uuid"])   # (one of Dana's mods the tools no longer ship: as the tools'
+        former = k.get("former") is True   # (one of Dana's mods the tools no longer ship, within FORMER: as the tools'
         if (not k["builtin"] or former) and k["uuid"] and k["uuid"] not in out and mid not in ids:   # own, by id)
             out[k["uuid"]] = dict({"id": mid, "title": k["title"], "features": []}, **({} if former else {"added": True}))
     return out

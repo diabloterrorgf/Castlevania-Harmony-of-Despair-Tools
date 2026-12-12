@@ -442,6 +442,44 @@ static int api_saved_equip(lua_State* L) {
   else lua_pushinteger(L, (lua_Integer)item);
   return 1;
 }
+// hod.mastery(who, kind, index) -> points or nil (v0.69): the mastery points this machine's save holds for skill
+// (kind, index). who: this machine's player (its character id, p.character) or a character number 1..16 (no player
+// needed, as hod.saved_equip). kind: a kind the game's mastery counts (subweapon, glyph, spirit, beast; they share the
+// character's 50 words, by the skill's index within its item kind). nil: a remote player (its save isn't here), an
+// unreadable character id, index 50 or more (no save word), or no game object yet. Plain reads, any time.
+static int64_t mastery_now(uint64_t ph, int character, int index) {
+  uint8_t* base = game_read_base();
+  if (!base || !g_game.saved_mastery) return -1;
+  if (ph) {
+    uint32_t g = player_guest(ph);
+    double local = 0, ch = 0;
+    if (!g || !game_field(g, PF_LOCAL, &local) || local != 1 || !game_field(g, PF_CHARACTER, &ch)) return -1;
+    if (!(ch >= 1 && ch <= 16)) return -1;
+    character = (int)ch;
+  }
+  return g_game.saved_mastery(base, character, index);
+}
+static int api_mastery(lua_State* L) {
+  const char* fn = "hod.mastery";
+  uint64_t ph = 0;
+  int character = 0;
+  if (lua_type(L, 1) == LUA_TNUMBER) {
+    int isint = 0;
+    lua_Integer c = lua_tointegerx(L, 1, &isint);
+    if (!isint || c < 1 || c > 16) return luaL_error(L, "%s: character must be 1..16", fn);
+    character = (int)c;
+  } else if (!(ph = lm_to_handle(L, 1, K_PLAYER))) {
+    return luaL_error(L, "%s: the first argument must be a player or a character number 1..16", fn);
+  }
+  int gk = skill_kind_arg(L, 2, fn);
+  if (!game_mastery_kind(gk)) return luaL_error(L, "%s: that kind earns no mastery (subweapon, glyph, spirit, beast)", fn);
+  int32_t index = int_arg(L, 3, 0, 65535, fn, "index");
+  lm_charge(L, kGetCost * 2);
+  int64_t v = mastery_now(ph, character, index);
+  if (v < 0) lua_pushnil(L);
+  else lua_pushinteger(L, (lua_Integer)v);
+  return 1;
+}
 
 // --- WebAssembly ----------------------------------------------------------------------------------------------------------
 m3ApiRawFunction(wapi_strike) {
@@ -598,4 +636,22 @@ m3ApiRawFunction(wapi_saved_equip) {
   uint8_t* base = game_read_base();
   int64_t item = base && g_game.saved_equip ? g_game.saved_equip(base, character, slot) : -1;
   m3ApiReturn(item < 0 || item > 0x7FFFFFFF ? -1 : (int32_t)item);
+}
+// mastery(p, character, kind, index) -> i32 (v0.69): p a player (this machine's; character ignored), or p 0 and
+// character 1..16; kind a cast kind that earns mastery (2, 6, 7, 8), index 0..65535; -1 nil (as Lua's)
+m3ApiRawFunction(wapi_mastery) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(int32_t, character);
+  m3ApiGetArg(int32_t, kind);
+  m3ApiGetArg(int32_t, index);
+  int gk = wg_kind(kind);
+  if (gk < 0 || !game_mastery_kind(gk)) m3ApiTrap("hod.mastery: kind must earn mastery (cast kind 2, 6, 7, 8)");
+  if (index < 0 || index > 65535) m3ApiTrap("hod.mastery: index 0-65535");
+  if (!wh && (character < 1 || character > 16)) m3ApiTrap("hod.mastery: p 0 needs a character 1..16");
+  if (!wm_pay(runtime, kGetCost * 2)) m3ApiTrap(wm_pay_trap(runtime));
+  uint64_t ph = wh ? wg_player(wh) : 0;
+  if (wh && !ph) m3ApiReturn(-1);   // (stale)
+  int64_t v = mastery_now(ph, character, index);
+  m3ApiReturn(v < 0 || v > 0x7FFFFFFF ? -1 : (int32_t)v);
 }

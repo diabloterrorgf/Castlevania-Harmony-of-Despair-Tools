@@ -518,6 +518,7 @@ class Mods:
             grants = behaviourmod.grants_items(p.m.get("behaviour"), getattr(p, "files", None) or {})
             out.append({"id": p.id, "title": p.m["title"], "summary": p.m["summary"], "author": p.m["author"],
                         "version": p.m["version"], "made_with": p.m.get("made_with"), "online": p.m["online"], "needs": p.m["needs"], "file": path,
+                        "published": p.m.get("published"),   # (where new versions are released: modupdates.py)
                         "builtin": builtin, "enabled": enabled, "options": p.m["options"], "chosen": chosen,
                         # (an update of a mod that comes with the tools: layout's entry, used or not, else None)
                         "update": dict(updates[p.id]) if builtin and p.id in updates else None,
@@ -706,10 +707,11 @@ class Mods:
         if slots.problem:   # (never numbered from an empty registry: the file is kept, and the start refused)
             for mid, _id, _items in wanted:
                 slots.mod_error(mid, "it adds items, and %s" % self.slots_problem(slots))
-        if wanted and not self.redirects_ready():   # (its tables are new files in official DLC packages)
+        if wanted and not self.redirects_ready():   # (its tables are new files in official DLC packages: the HoD
+            # proxy serves them)
             for mid, _id, _items in wanted:
                 slots.mod_error(mid, "it adds items, whose tables only the HoD proxy's file redirects can serve (not in "
-                                     "this tools' proxy yet)")
+                                "this tools' proxy yet)")
         for _ in range(3):   # (a mod that can't be on leaves its numbers as placeholders: the hosts again without it)
             itemslots.drop_errors(slots)
             before = set(slots.errors)

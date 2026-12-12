@@ -14,7 +14,9 @@ window.CharMoves = (function () {
 
   // (the picks in the order they were picked or loaded: the runner declares their states in this order)
   function chosen() { return M.order.map(id => M.cat.find(h => h.id === id)).filter(h => h && M.on[h.id]); }
-  function usedSlots() { return chosen().reduce((n, h) => n + h.states, 0) + M.natives.length; }
+  function usedSlots() {   // (with the moves of your own: opt.extra())
+    return chosen().reduce((n, h) => n + h.states, 0) + M.natives.length + ((M.opt && M.opt.extra) ? M.opt.extra() : 0);
+  }
   function freeSlots() { return M.slots[M.opt.frame()] || 0; }
   function trig(h) { return (M.cfg[h.id] && M.cfg[h.id].trigger) || h.trigger; }
   function natOf(n) { return M.nat.find(e => e.from === n.from && e.state === n.state); }

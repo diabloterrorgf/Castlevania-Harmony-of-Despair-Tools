@@ -22,6 +22,10 @@ Manifest, format 1:
    "needs": ["file-overlay", "table-edit", ...],     (the Mod Loader's functions it uses: CAPABILITIES and FEATURES;
                                                       every part below that needs one must name it here)
    "made_with": {"tool": "make_hodmods.py", "version": "0.0.2-ALPHA"},     (optional: the tool and its version)
+   "published": {"github": "owner/repo", "asset": "my-mod.hodmod"},     (optional: where new versions are released, for
+               the Mod Loader's Check for updates: a public GitHub repository; asset, the release file's name, needed
+               only when a release carries more than one .hodmod. The release's tag is the mod's version: "v3" or "3".
+               modloader/modupdates.py)
    "backup": ["saves"], "warning": "...",     (backed up each time it is turned on; shown before it is turned on)
    "touches": [...], "requires": [...], "conflicts": [...],     (requires, conflicts: mod ids, legacy: read only
                without depends / conflicts_with)
@@ -188,6 +192,32 @@ KNOWN_BUILDS = {
     "40b8b57890e9373a2a24be0860d3f6d0cd783885641f1b9677ae21293e836b6a": ("wrexxial-v0.5.1-f966936", "wrexxial"),
     "e0a7cbaecf0be595fea79a11615dd3c4b35d3e2e166cb1edc8e63c7664cf38da": ("wrexxial-v0.6.0-2d977c2", "wrexxial"),
 }
+# A known build named "<family>-v<X.Y.Z>-<commit>" was compiled from that release tag's own commit (checked
+# 2026-12-12 in HarmonyRecomp: v0.3.1 = 9255d5a, v0.5.1 = f966936, v0.6.0 = 2d977c2), so it is the same game as the
+# release's Setup build, which names itself "<family>-v<X.Y.Z>" by its tag (RELEASE_TAG_RE). A mod that lists either
+# name fits both (B-loader-release-build-alias). "-no-title-update" and other suffixes stay builds of their own.
+KNOWN_RELEASE_RE = re.compile(r"^([a-z]+-v\d{1,3}\.\d{1,3}\.\d{1,3})-[0-9a-f]{7}\Z")
+
+
+def release_alias(name):
+    """The other name of the same release build: "wrexxial-v0.6.0-2d977c2" <-> "wrexxial-v0.6.0" for a KNOWN_BUILDS
+    entry compiled from its release tag; None for any other build."""
+    for known, _fam in KNOWN_BUILDS.values():
+        m = KNOWN_RELEASE_RE.match(known)
+        if m and name == known:
+            return m.group(1)
+        if m and name == m.group(1):
+            return known
+    return None
+
+
+def named_build(named, build):
+    """The mod's builds entry ({name: entry}) for the game's build, by its own name or its release alias; None."""
+    if not build:
+        return None
+    return named.get(build) or named.get(release_alias(build))
+
+
 FAMILY_MARKERS = gamepaths.FAMILY_MARKERS   # (the strings that tell the two builds apart)
 # Wrexxial's setup compiles the game on each player's PC (its exe holds that PC's build folder, so no two players' exes
 # have the same hash), and such a build carries its release tag as a plain string: "wrexxial-v0.5.1" names it on every
@@ -293,7 +323,11 @@ CAPABILITIES = {
 FEATURES = {"collision-shapes": "HOD_COLLSHAPES", "nathan-dss": "HOD_FEATURES",
             "card-icon": "HOD_FEATURES", "hidden-warp": "HOD_FEATURES", "behaviour": "HOD_BEHAVIOUR",
             "kinds": "HOD_KINDS", "gimmick-tags": "HOD_FEATURES", "menu-icons": "HOD_FEATURES",
-            "boss-rules": "HOD_FEATURES", "enemy-paths": "HOD_FEATURES", "pad-message-box": "HOD_FEATURES"}
+            "boss-rules": "HOD_FEATURES", "enemy-paths": "HOD_FEATURES", "pad-message-box": "HOD_FEATURES",
+            "wide-maps": "HOD_FEATURES"}
+# (wide-maps: online positions past 6553.6 px on levels over 409 cells, B-online-wide-map-host-points: named by the
+# loader for every start Enhanced Level Editor Features is on in, modloader._kinds_tables; it does nothing on a stage up
+# to 409 cells, so it needs no rows)
 # (boss-rules: the engine kind boss_rules, hodlib/bossrules.py: named by the loader when an installed chapter has boss
 # tags or required enemies; its rows come from the chapters, not from a mod; enemy-paths the same for the engine kind
 # enemy_paths, hodlib/enemypaths.py: patrol paths of placed enemies)
@@ -302,7 +336,8 @@ FEATURES = {"collision-shapes": "HOD_COLLSHAPES", "nathan-dss": "HOD_FEATURES",
 # HOD_FEATURE_DATA\kinds\ whatever the variable); the hub rows gimmick-tags / menu-icons are named by the loader when
 # the start's merged table has rows. No .hodmod names any of them. collision-shapes / hidden-warp stay for the legacy
 # path only: a manifest naming them runs as kinds on a proxy with kinds.PROXY_MARK, for one release.)
-ENGINE_FEATURES = frozenset({"behaviour", "kinds", "gimmick-tags", "menu-icons", "boss-rules", "enemy-paths"})
+ENGINE_FEATURES = frozenset({"behaviour", "kinds", "gimmick-tags", "menu-icons", "boss-rules", "enemy-paths",
+                             "wide-maps"})
 KINDS_VAR = "HOD_KINDS"
 # Features a mod still runs without (a HoD proxy that lacks one, e.g. a proxy older than the mod): the mod's other
 # features run; a chapter that needs the missing one names it (needs_hodmods) and its start is refused as before.
@@ -1549,6 +1584,25 @@ def kit_builds(m):
             for r in (m.get("enemy_kit") or {}).get("recipes") or []]
 
 
+GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\Z")
+ASSET_RE = re.compile(r"^[^\x00-\x1f/\\]{1,200}\.hodmod\Z", re.I)
+
+
+def parse_published(v):
+    """A manifest's "published" block -> {"github": "owner/repo", "asset": name or None}, or None without one. Raises
+    PatchError for one that isn't right (modloader/modupdates.py reads it)."""
+    if v is None:
+        return None
+    if not isinstance(v, dict) or set(v) - {"github", "asset"} or not isinstance(v.get("github"), str) or \
+            not GITHUB_REPO_RE.match(v["github"]) or v["github"].split("/")[1] in (".", ".."):
+        raise PatchError('published: {"github": "owner/repo", "asset": "file.hodmod" (optional)}: a public GitHub '
+                         'repository whose releases carry the mod')
+    a = v.get("asset")
+    if a is not None and (not isinstance(a, str) or not ASSET_RE.match(a)):
+        raise PatchError("published.asset: the release file's name, ending in .hodmod")
+    return {"github": v["github"], "asset": a}
+
+
 def parse_manifest(m, names=(), frozen=None):
     """The manifest checked and normalised (bytes as bytes, numbers as ints); raises PatchError. frozen: {entry path:
     uuid}, the migration UUIDs the Mod Loader's catalog froze for an item or package without its own uuid (a mod
@@ -1583,6 +1637,7 @@ def parse_manifest(m, names=(), frozen=None):
                          "uuid the old rules gave it (the mod keeps its identity), `identity.py --mint` makes a new "
                          "one" % identity._show(p["id"]))
     p["made_with"] = version.read_made_with(m.get("made_with"))   # (None for mods from before it was written)
+    p["published"] = parse_published(m.get("published"))   # (None: no update check)
     p["online"] = m.get("online", "same-set")
     if p["online"] not in ("same-set", "local-only", "safe"):
         raise PatchError("online is same-set, local-only or safe")
@@ -3256,7 +3311,7 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
     if feats and not any(fam in f["families"] for f in feats):
         res["reason"] = "made for %s's build only" % " and ".join(sorted({x.capitalize() for f in feats for x in f["families"]}))
         return res
-    if feats and not exe_bound and build not in {b["name"] for b in patch.m["builds"]}:   # (the HoD proxy runs a feature on
+    if feats and not exe_bound and not named_build({b["name"]: b for b in patch.m["builds"]}, build):   # (the HoD proxy runs a feature on
         # the builds it knows only: on any other its feature stays off, so the mod can't be on there)
         res["reason"] = "made for %s only (the HoD proxy runs it on that build)" % " and ".join(dict.fromkeys(
             (lambda m: "%s v%s" % (m.group(1).capitalize(), m.group(2)) if m else b["name"])(re.match(r"([a-z]+)-v(\d[\d.]*)", b["name"]))
@@ -3426,24 +3481,27 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
                                                 "settings (the gear)")
         return res
     named = {b["name"]: b for b in patch.m["builds"]}
+    # (the mod's entry for this build; a proxy-run mod also by the release alias. A mod that writes the exe stays
+    # exact: a Setup build is compiled on each PC, so its code addresses are not the hash-known build's)
+    mine = named.get(build) if exe_bound else named_build(named, build)
     if (stt or sva) and not exe_bound and not feats and not notes:   # (game data every build of the family has: the
         # watcher checks the game's own value before it writes, hodlib/stagetime.py, hodlib/survivalarena.py)
         res["status"] = "compatible"
-        res["tested"] = bool(build in named and named[build]["tested"])
+        res["tested"] = bool(mine and mine["tested"])
         res["reason"] = "made for %s's builds" % fam.capitalize() + ("" if res["tested"] else " (not yet tested in the game)")
     elif not exe_bound and not feats and not notes:
         res["status"] = "compatible"
         res["reason"] = "made for the game's own files"
-    elif build and build in named and not notes:
+    elif mine and not notes:
         res["status"] = "compatible"
-        res["tested"] = bool(named[build]["tested"])
+        res["tested"] = bool(mine["tested"])
         res["reason"] = "made for this build" + ("" if res["tested"] else " (not yet tested in the game)")
     else:
         res["status"] = "potential"
         why = list(notes)
-        if exe_bound and not (build and build in named):
+        if exe_bound and not mine:
             why.insert(0, "a build of %s's family this mod was not made for: every pattern and guard checks" % fam.capitalize())
-        elif feats and not (build and build in named):
+        elif feats and not mine:
             why.insert(0, "a build of %s's family this mod was not made for" % fam.capitalize())
         # (Gunner feedback 2026-12-06: overlays stacked on another mod's version of one file read "it may still not
         #  work", which worried players when the stack was fine. When every reason is such a stack, say what was

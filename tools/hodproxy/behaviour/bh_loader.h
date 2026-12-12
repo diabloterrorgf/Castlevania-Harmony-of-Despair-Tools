@@ -65,6 +65,48 @@ static const int kMaxScripts = 16;                 // per mod (spec §1)
 static const size_t kLuaMaxBytes = 1u << 20;       // a .lua file (spec §1)
 static const size_t kManifestMaxBytes = 4096;
 
+// The scripts and JSON data of a Debug mod's last version that loaded (spec v0.70: a reload that fails while the new
+// version starts loads this one again; bh_reload.h). Binary files and .wasm.map files are not kept.
+struct SrcFile {
+  char name[48];
+  char ext[8];
+  uint8_t* bytes;
+  uint32_t len;
+};
+struct SrcSnap {
+  int n, cap;
+  bool broken;   // (a copy could not be made: never committed)
+  SrcFile* f;
+};
+static void src_free(SrcSnap* s) {
+  if (!s) return;
+  for (int i = 0; i < s->n; i++) free(s->f[i].bytes);
+  free(s->f);
+  free(s);
+}
+static void src_add(SrcSnap* s, const char* name, const char* ext, const uint8_t* b, size_t len) {
+  if (!s || s->broken) return;
+  if (s->n == s->cap) {
+    int cap = s->cap ? s->cap * 2 : 8;
+    SrcFile* f = (SrcFile*)realloc(s->f, sizeof(SrcFile) * (size_t)cap);
+    if (!f) return void(s->broken = true);
+    s->f = f, s->cap = cap;
+  }
+  uint8_t* c = (uint8_t*)malloc(len ? len : 1);
+  if (!c) return void(s->broken = true);
+  memcpy(c, b, len);
+  SrcFile& e = s->f[s->n++];
+  snprintf(e.name, sizeof e.name, "%s", name);
+  snprintf(e.ext, sizeof e.ext, "%s", ext);
+  e.bytes = c;
+  e.len = (uint32_t)len;
+}
+static const SrcFile* src_find(const SrcSnap* s, const char* name, const char* ext) {
+  for (int i = 0; s && i < s->n; i++)
+    if (!strcmp(s->f[i].name, name) && !strcmp(s->f[i].ext, ext)) return &s->f[i];
+  return nullptr;
+}
+
 struct LoadedMod {
   Mod mod;
   LuaMod* lua;                    // null when the mod has no Lua scripts (or failed)
@@ -82,6 +124,10 @@ struct LoadedMod {
   uint32_t reload_seq;            // the last request number read for it in reload.txt (0: none yet)
   uint8_t reload_want;            // 0 none, 1 at the next stage start, 2 now (bh_reload.h RW_*)
   uint32_t reloads;               // reloads done this start
+  // the last good version (spec v0.70; Debug mods only): kept at the start and after each reload that worked
+  SrcSnap* src_good;              // its scripts and JSON data (null: none yet)
+  SrcSnap* src_next;              // the copy the load in progress makes (src_commit keeps or drops it)
+  const SrcSnap* src_from;        // set by a rollback: load_runtimes reads these instead of the folder
 };
 
 static LoadedMod* g_mods[kMaxMods];
@@ -134,6 +180,41 @@ static ReadResult read_file(const wchar_t* path, size_t cap, uint8_t** out, size
   *out = buf;
   *out_len = got;
   return READ_OK;
+}
+
+// A load's read of one of the mod's scripts or data files (spec v0.70): from the last good copy during a rollback,
+// else from the folder; a Debug mod's load keeps a copy of what it read (lm->src_next)
+static ReadResult src_read(LoadedMod* lm, const wchar_t* path, const char* name, const char* ext, size_t cap,
+                           uint8_t** out, size_t* out_len) {
+  if (lm->src_from) {
+    *out = nullptr;
+    *out_len = 0;
+    const SrcFile* f = src_find(lm->src_from, name, ext);
+    if (!f) return READ_MISSING;
+    if (f->len > cap) return READ_TOO_BIG;
+    uint8_t* b = (uint8_t*)malloc((size_t)f->len + 1);
+    if (!b) return READ_FAILED;
+    memcpy(b, f->bytes, f->len);
+    b[f->len] = 0;
+    *out = b;
+    *out_len = f->len;
+    return READ_OK;
+  }
+  ReadResult r = read_file(path, cap, out, out_len);
+  if (r == READ_OK && lm->src_next) src_add(lm->src_next, name, ext, *out, *out_len);
+  return r;
+}
+// The load is over (ok: the mod's version runs): a Debug mod's new copy becomes the last good one, or goes
+static void src_commit(LoadedMod* lm, bool ok) {
+  SrcSnap* s = lm->src_next;
+  lm->src_next = nullptr;
+  if (!s) return;
+  if (ok && !s->broken) {
+    src_free(lm->src_good);
+    lm->src_good = s;
+  } else {
+    src_free(s);
+  }
 }
 
 // The Lua source names word w (a plain search: a mention in a comment counts too, which only installs a hook)
@@ -744,6 +825,8 @@ static void loaded_free(LoadedMod* lm) {
     for (DrawBuf*& b : d.buf)
       if (b) HeapFree(GetProcessHeap(), 0, b), b = nullptr;
   free(lm->manifest);
+  src_free(lm->src_good);
+  src_free(lm->src_next);
   free(lm);
 }
 
@@ -932,8 +1015,11 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
   if (lm->mod.debug) mod_log(lm->mod, "debug mode on (log cap 1 MB, hod.debug calls on)");
   lm->declared = true;   // (from here on only its runtimes and data load: what a reload makes again)
   if (!load_runtimes(lm, dir, man, why, sizeof why)) {
+    src_commit(lm, false);
     lm->motions_dropped = man.nmotions > 0;
     load_refuse(lm, why);
+  } else {
+    src_commit(lm, true);   // (a Debug mod's last good version: what a failed reload goes back to)
   }
   return lm;
 }
@@ -947,6 +1033,8 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
   size_t len = 0;
   ReadResult rr;
   bool ok = true;
+  src_free(lm->src_next);   // (a Debug mod's copy of what this load reads; never while a rollback reads the old one)
+  lm->src_next = lm->mod.debug && !lm->src_from ? (SrcSnap*)calloc(1, sizeof(SrcSnap)) : nullptr;
   // data: every file parsed before any script runs (≤4 MB in all, counted in the mod's 16 MB)
   if (man.ndata && !(lm->mod.data = data_new(&lm->mod))) {
     snprintf(why, whyn, "no memory for the data");
@@ -958,7 +1046,7 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       ok = false;
       break;
     }
-    rr = read_file(path, kDataMaxBytes - lm->mod.data->src_bytes, &buf, &len);
+    rr = src_read(lm, path, man.data[i], "json", kDataMaxBytes - lm->mod.data->src_bytes, &buf, &len);
     if (rr != READ_OK) {
       if (rr == READ_TOO_BIG) snprintf(why, whyn, "%s.json: the data is over 4 MB in all", man.data[i]);
       else snprintf(why, whyn, "%s.json %s", man.data[i], read_text(rr));
@@ -1009,7 +1097,7 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       ok = false;
       break;
     }
-    rr = read_file(path, kLuaMaxBytes, &buf, &len);
+    rr = src_read(lm, path, man.s[i].id, "lua", kLuaMaxBytes, &buf, &len);
     if (rr != READ_OK) {
       snprintf(why, whyn, "%s.lua %s", man.s[i].id, read_text(rr));
       ok = false;
@@ -1057,7 +1145,7 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       ok = false;
       break;
     }
-    rr = read_file(path, kWasmMaxBytes, &buf, &len);
+    rr = src_read(lm, path, man.s[i].id, "wasm", kWasmMaxBytes, &buf, &len);
     if (rr != READ_OK) {
       snprintf(why, whyn, "%s.wasm %s", man.s[i].id, read_text(rr));
       ok = false;
@@ -1078,8 +1166,8 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       break;
     }
     // its source map when the mod ships one (<id>.wasm.map, at most 1 MB: tracebacks' file:line, bh_wasmtrace.h);
-    // never a reason to refuse the mod
-    if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.wasm.map", dir, man.s[i].id) >= 0) {
+    // never a reason to refuse the mod; a rollback (spec v0.70) has none: the folder's map is the failed version's
+    if (!lm->src_from && _snwprintf_s(path, _countof(path), _TRUNCATE, L"%s\\%S.wasm.map", dir, man.s[i].id) >= 0) {
       uint8_t* mb = nullptr;
       size_t ml = 0;
       ReadResult mr = read_file(path, kSrcMapMaxBytes, &mb, &ml);

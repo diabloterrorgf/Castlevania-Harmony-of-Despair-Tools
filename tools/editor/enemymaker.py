@@ -4,6 +4,8 @@
   GET  /api/enemylib                 the library, the bases, which recomps can build modules here, free addresses
   POST /api/enemylib/new             {base, kind} -> a new enemy (not saved)
   POST /api/enemylib/save            {enemy} -> saved enemy (version + 1)
+  POST /api/enemylib/variant         {source: {id} | {base}, spec: {name, kind?, art?, stats?, resist?}, dry?}: a quick
+                                     variant (enemylib.make_variant) -> {enemy} (saved; dry: checked only)
   POST /api/enemylib/delete          {id}
   POST /api/enemylib/build           {id}: build a clone's modules, or an enemy made from scratch whole (art, XEX, store,
                                      host libraries; in the background); GET .../build_status
@@ -44,6 +46,8 @@
   POST /api/enemylib/preview_status  {}: its steps, error, and Play's own status once started
   POST /api/enemylib/ai_original     {base}: that base's own AI written down (hodlib/aioriginals.py; read-only) ->
                                      {found, kind, title, summary, states, script, fidelity, not_expressible}
+  POST /api/enemylib/ai_timeline     {script}: the script read back into a timeline (hodlib/enemytimeline.py) ->
+                                     {timeline} when nothing in it would be lost, else {readonly: a note, line}
   GET  /api/enemylib/kit_plan        clone building for the game in use (hodlib/clonekit.py): its steps, sizes, sources
                                      (read-only: it changes no file; zips older tools kept under the assets' own names
                                      are renamed per release by kit_start's setup and by kit_remove)
@@ -1723,6 +1727,9 @@ def handle_post(h, url, q):
                                          library.CONTENT, library.CONTENT)}
         elif op == "save":
             out = {"enemy": enemylib.save(req.get("enemy") or {})}
+        elif op == "variant":   # (a quick variant, T-em-quick-variants; dry: the dialog's live values, nothing saved)
+            out = {"enemy": enemylib.make_variant(req.get("source") or {}, req.get("spec") or {}, library.CONTENT,
+                                                  library.CONTENT, save_it=not req.get("dry"))}
         elif op == "duplicate":   # (a variant or base-game copy: a new id and a new uuid)
             out = {"enemy": enemylib.duplicate(str(req.get("id", "")))}
         elif op == "new_identity":   # (a copy made outside the tools: its own uuid, design 12 D3)
@@ -1865,12 +1872,16 @@ def handle_post(h, url, q):
                                               sounds=_sound_names(req), own_shots=own_sh or None)[1] if blob else {"states": []}
                 out = {"script": script, "bytes": len(blob or b""), "code_bytes": meta.get("code_bytes", 0),
                        "states": meta["states"], "trace": trace,
+                       "pc_lines": meta.get("lines", []),   # (the Timeline tab's playhead: a trace row's pc -> line)
                        "move_warnings": enemyai.move_warnings(script, str(req.get("base") or ""), req.get("gravity"),
                                                         clean.get("mode")) +
                        enemyai.turn_warnings(script, str(req.get("base") or "")) + sound_warnings(script)}
                 out.update(preview)   # (the room preview: room, character, box, anim lengths)
                 if str(req.get("base") or "") in customenemies.BASE_GAME:   # (what the proxy's engine does not do there)
                     out["basegame_warnings"] = enemyai.basegame_warnings(script, str(req.get("base")), clean.get("mode"))
+        elif op == "ai_timeline":   # a script read back into the Timeline tab, or why not (hodlib/enemytimeline.py)
+            from hodlib import enemytimeline
+            out = enemytimeline.read_back(str(req.get("script") or "")[:40000])
         elif op == "ai_presets":
             from hodlib import enemyai
             # (group: "basic", "enemy" or "boss"; name: the menu's name; imitates / base / needs: the official enemy,

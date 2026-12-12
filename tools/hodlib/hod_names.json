@@ -127,6 +127,7 @@
   "last_stop": "function",
   "lerp": "function",
   "log": "function",
+  "mastery": "function",
   "menu_draw": "function",
   "menu_draw_clear": "function",
   "menu_footer": "function",
@@ -162,6 +163,11 @@
   "net.on": "function",
   "net.send": "function",
   "on": "function",
+  "overlay": "table",
+  "overlay.quads": "function",
+  "overlay.ready": "function",
+  "overlay.text": "function",
+  "overlay.text_width": "function",
   "owned": "function",
   "play_motion": "function",
   "players": "function",
@@ -223,6 +229,7 @@
   "vars": "function",
   "voice_language": "function",
   "wall": "function",
+  "watch": "function",
   "weapon_clip": "function",
   "withdraw": "function"
  }

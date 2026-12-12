@@ -2339,11 +2339,15 @@ static void ev_obj_drain() {
 static bool ev_draws_wanted() {
   return g_nsprites.load(std::memory_order_relaxed) > 0 || g_wants_body_art.load(std::memory_order_relaxed);
 }
+#include "bh_panel.h"   // (the script debug panel, spec v0.71: its frame step and snapshot publish)
 // The end of player index's update: each mod's list of this frame becomes the one drawn (an empty one when nothing was
 // queued: nothing drawn), under the mod's lock (a busy lock keeps last frame's; the next draw restarts the buffer)
 static void ev_draws_publish(int index) {
-  if (index < 0 || index >= kDrawOwners || !ev_draws_wanted()) return;
+  if (index < 0 || index >= kDrawOwners) return;
   uint32_t frame = g_frame_no.load(std::memory_order_relaxed);
+  panel_publish(index, frame);   // (the script debug panel's snapshot: two relaxed loads while it is closed)
+  ovl::publish(frame);   // (hod.overlay's list of this frame becomes the drawn one: one relaxed load when empty)
+  if (!ev_draws_wanted()) return;
   uint64_t now = 0;
   for (int i = 0; i < g_nmods; i++) {
     Mod& md = g_mods[i]->mod;
@@ -2499,6 +2503,7 @@ static void ev_global_frame(double dt) {
     ReleaseSRWLockExclusive(&g_global_lk);
     return;
   }
+  panel_frame_step();   // (the script debug panel's keys: one relaxed load in a start with no Debug mod)
   ev_obj_drain();
   EmitArg fa[2] = {{EmitArg::NIL, {}}, {EmitArg::NUM, {}}};
   fa[1].d = dt;

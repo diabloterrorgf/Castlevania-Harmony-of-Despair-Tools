@@ -284,11 +284,19 @@ def rename_copy_sprites(folder, base, code):
     Renames the main .opd, its _idx.dds / _uv.uvb, the palette and the pages it names; patches those names inside the
     .opd. Other files (an unused .col, a jointed body .jnt2 the class loads from its fixed path) stay as they are.
     Returns the new main .opd name. Raises CustomEnemyError when a name the .opd holds has no file."""
+    return rename_sprite_set(folder, basegame_main_opd(base), lambda n: copy_sprite_name(n, code), base)
+
+
+def rename_sprite_set(folder, main_name, rename, label, need_palette=True):
+    """Rename the sprite set of `folder` whose main .opd is `main_name` with rename(old name) -> new name of the same
+    length: the .opd, its _idx.dds / _uv.uvb, the palette and the pages it names, those names patched inside the .opd
+    (rename_copy_sprites; a clone's own folder: clone_sprite_name). Returns the new main .opd name. Raises
+    CustomEnemyError when a name the .opd holds has no file, or two new names would be the same."""
     from .sprites import Opd
     files = {f.lower(): f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f))}
-    main = files.get(basegame_main_opd(base).lower())
+    main = files.get(main_name.lower())
     if not main:
-        raise CustomEnemyError("the sprite folder for %s has no %s" % (base, basegame_main_opd(base)))
+        raise CustomEnemyError("the sprite folder for %s has no %s" % (label, main_name))
     path = os.path.join(folder, main)
     try:
         opd = Opd(path)
@@ -297,30 +305,30 @@ def rename_copy_sprites(folder, base, code):
     with open(path, "rb") as f:
         data = bytearray(f.read())
     stem = main.rsplit(".", 1)[0]
-    plan = {main: copy_sprite_name(main, code)}   # current file name -> new
+    plan = {main: rename(main)}   # current file name -> new
     for ext in ("_idx.dds", "_uv.uvb"):
         f = files.get((stem + ext).lower())
         if f:
-            plan[f] = copy_sprite_name(f, code)
+            plan[f] = rename(f)
     kinds = set()
     for at, kind, text in opd.name_fields:
         if kind == "label":   # (the authoring label: kept matching the file when it was the opd's own stem)
             if text.lower() == stem.lower():
-                data[at + 1:at + 1 + len(text)] = copy_sprite_name(text, code).encode("ascii")
+                data[at + 1:at + 1 + len(text)] = rename(text).encode("ascii")
             continue
         low = text.lower()
         f = files.get(low) or (files.get(low + ".csr") if kind == "page" and "." not in low else None)
         if not f:
             raise CustomEnemyError("the sprite file %s names %s, which its folder lacks" % (main, text))
-        plan[f] = copy_sprite_name(f, code)
-        data[at + 1:at + 1 + len(text)] = copy_sprite_name(text, code).encode("ascii")
+        plan[f] = rename(f)
+        data[at + 1:at + 1 + len(text)] = rename(text).encode("ascii")
         kinds.add(kind)
-    if "palette" not in kinds:
+    if "palette" not in kinds and need_palette:   # (a clone: an .opd naming no palette is renamed all the same)
         raise CustomEnemyError("the sprite file %s names no palette" % main)
     new = list(plan.values())
     kept = {f.lower() for f in files.values() if f not in plan}
     if len(set(new)) != len(new) or kept & set(new):
-        raise CustomEnemyError("the sprite folder for %s cannot be given names of its own (two would be the same)" % base)
+        raise CustomEnemyError("the sprite folder for %s cannot be given names of its own (two would be the same)" % label)
     with open(path, "wb") as f:
         f.write(bytes(data))
     for old, nw in plan.items():
@@ -853,7 +861,9 @@ def mod_enemies(content_dir=None, store=None, builtin_dir=None):
     "values" (its row's values as bases() gives them: the template's own with the kit's stats, when the DLC is in
     content_dir; else the kit's stats alone), "picture" (its portrait's path or None), "sprites" ({folder: path}),
     "ready" (module and host library there and the mod on in the Mod Loader: it can be installed and played), "why"
-    (None, or what is missing)}], sorted."""
+    (None, or what is missing)}], sorted. An enemy a mod's enemy_kit names whose kit is not made on this PC yet (the
+    mod added but never turned on, or its build failed) is listed too, by its manifest title, with only "base",
+    "mod", "name", "title", "boss", "ready" False and "why" (what to do): the editor shows it as not usable."""
     from .gamepaths import OFFICIAL_NAMES
     folders = package_folders(content_dir) if content_dir else {}
     out = []
@@ -891,14 +901,42 @@ def mod_enemies(content_dir=None, store=None, builtin_dir=None):
                         "dlc": OFFICIAL_NAMES.get(BASES[k["template"]][0], ""), "values": values,
                         "picture": k["portrait"], "sprites": k["sprites"], "ready": why is None, "why": why,
                         "mod_uuid": k["mod_uuid"], "added": k["added"]})
+        made = {n.lower() for n in os.listdir(md)} if os.path.isdir(md) else set()
+        km = kits.get(mod) or {}
+        for name in sorted(km.get("names") or {}):   # (named by the manifest, no kit made here yet)
+            base = "%s%s/%s" % (MOD_PREFIX, mod, name)
+            if name.lower() in made or not MOD_BASE_RE.match(base):
+                continue
+            inf = (km.get("info") or {}).get(name) or {}
+            out.append({"base": base, "mod": mod, "name": name, "title": inf.get("title") or name,
+                        "boss": bool(inf.get("boss")), "ready": False,
+                        "why": "%s (%s) needs the game mod %s made on this PC: turn it on in the Mod Loader's Game mods "
+                               "(it makes the enemy from your own games' files, then builds it; if it can't be turned "
+                               "on, the Mod Loader says why)" % (inf.get("title") or name, name, km.get("title") or mod),
+                        "mod_uuid": km.get("uuid"), "added": not km.get("builtin", True)})
     return out
 
 
 # ------------------------------------------------------------------------------------------------ colours
+def _tint_of(art):
+    """(tint hue, tint saturation, share 0..1) of the art's tint ("tint": "#rrggbb", "tint_amount": percent, 50 when
+    absent), or None when it has none."""
+    t = art.get("tint")
+    amount = float(art.get("tint_amount", 50))
+    if not t or amount <= 0:
+        return None
+    c = str(t).lstrip("#")
+    th, _, ts = colorsys.rgb_to_hls(*(int(c[i:i + 2], 16) / 255.0 for i in (0, 2, 4)))
+    return th, ts, min(amount, 100.0) / 100.0
+
+
 def _hls_shift(rgb, art):
-    """rgb float array (..., 3) in 0..1 -> recoloured by the art's hue (degrees), saturation and light (percent)."""
+    """rgb float array (..., 3) in 0..1 -> recoloured by the art's hue (degrees), saturation and light (percent), then
+    its tint (quick variants: each colour moved toward the tint's hue and saturation at its own lightness, by
+    tint_amount percent, so the shading stays)."""
     hue, sat, light = float(art.get("hue") or 0), float(art.get("sat", 100)), float(art.get("light", 100))
-    if not hue and sat == 100 and light == 100:
+    tint = _tint_of(art)
+    if not hue and sat == 100 and light == 100 and not tint:
         return rgb
     flat = rgb.reshape(-1, 3)
     out = np.empty_like(flat)
@@ -907,7 +945,11 @@ def _hls_shift(rgb, art):
         h = (h + hue / 360.0) % 1.0
         s = min(1.0, max(0.0, s * sat / 100.0))
         l = min(1.0, max(0.0, l * light / 100.0))
-        out[i] = colorsys.hls_to_rgb(h, l, s)
+        o = colorsys.hls_to_rgb(h, l, s)
+        if tint:
+            tc = colorsys.hls_to_rgb(tint[0], l, tint[1])
+            o = tuple(a + (b2 - a) * tint[2] for a, b2 in zip(o, tc))
+        out[i] = o
     return out.reshape(rgb.shape)
 
 
@@ -944,17 +986,43 @@ def mirror_rows(colors, rows):
     return out
 
 
+def swap_rows(swap, mirror=None):
+    """[(row, from row)] of an art's palette-row swaps ({"row": from row}), with a swap of one of the `mirror` rows
+    made on the other as well (one set on both is kept as set)."""
+    out = {}
+    for k, v in sorted((swap or {}).items()):
+        try:
+            out[int(k)] = int(v)
+        except (TypeError, ValueError):
+            continue
+    if mirror:
+        a, b = mirror
+        for row, src in list(out.items()):
+            if row in mirror:
+                out.setdefault(b if row == a else a, src)
+    return sorted(out.items())
+
+
 def recolor_col(data, art, overrides=True, mirror=None):
     """A palette bank (c_*.col bytes: 0x20 header, then B, G, R, 0 in 5 bits per colour, 16 per palette) with the
-    art's colour shift and single-colour overrides ({"row:index": "#rrggbb"}) applied. The overrides belong to the
-    folder's main palette file (main_col), the one the editor shows: overrides=False for any other. `mirror`: a pair of rows the sprite alternates
-    between (BASE_GAME_PAL_MIRROR): an override on one is applied to the other as well."""
+    art's palette-row swaps ({"row": from row}: colours 1-15 of that row drawn with the other row's), colour shift and
+    tint, and single-colour overrides ({"row:index": "#rrggbb"}) applied, in that order. The swaps and overrides
+    belong to the folder's main palette file (main_col), the one the editor shows: overrides=False for any other.
+    `mirror`: a pair of rows the sprite alternates between (BASE_GAME_PAL_MIRROR): an override or swap on one is
+    applied to the other as well."""
     if not art:
         return data
     if mirror and overrides and art.get("colors"):
         art = dict(art, colors=mirror_rows(art["colors"], mirror))
     d = bytearray(data)
     n = (len(d) - 0x20) // 4
+    if overrides and art.get("swap"):
+        src = bytes(d)
+        for row, frm in swap_rows(art["swap"], mirror):
+            for idx in range(1, 16):
+                i, j = row * 16 + idx, frm * 16 + idx
+                if i < n and j < n:
+                    d[0x20 + 4 * i:0x20 + 4 * i + 3] = src[0x20 + 4 * j:0x20 + 4 * j + 3]
     top = bank_top(d)
     raw = np.frombuffer(bytes(d[0x20:0x20 + 4 * n]), np.uint8).reshape(n, 4).astype(np.float64)
     rgb = raw[:, [2, 1, 0]] / top
@@ -1253,7 +1321,7 @@ PAGE_RE = re.compile(r"^[A-Za-z0-9_]{1,40}\.csr\Z", re.I)
 
 
 def clean_art(label, a):
-    """A colour set ({hue, sat, light, colors, pages}) checked; raises CustomEnemyError. `pages`: repainted sprite
+    """A colour set ({hue, sat, light, tint, tint_amount, swap, colors, pages}) checked; raises CustomEnemyError. `pages`: repainted sprite
     pages, {csr file name: picture name (projects/assets, or data/enemy/custom/pages in a built package)}."""
     clean = {}
     for k, (lo, hi) in (("hue", (-360, 360)), ("sat", (0, 300)), ("light", (0, 300))):
@@ -1262,6 +1330,26 @@ def clean_art(label, a):
             if not lo <= v <= hi:
                 raise CustomEnemyError("colours of %s: %s must be %d-%d" % (label, k, lo, hi))
             clean[k] = v
+    if a.get("tint"):   # (quick variants: every colour moved toward this one, tint_amount percent; _hls_shift)
+        _hex5(str(a["tint"]))
+        clean["tint"] = "#" + str(a["tint"]).lstrip("#").lower()
+        if a.get("tint_amount") is not None:
+            v = float(a["tint_amount"])
+            if not (math.isfinite(v) and 0 <= v <= 100):
+                raise CustomEnemyError("colours of %s: tint_amount must be 0-100" % label)
+            clean["tint_amount"] = v
+    swap = a.get("swap") or {}   # (palette-row swaps: {"row": from row}, rows of its main palette; recolor_col)
+    if not isinstance(swap, dict):
+        raise CustomEnemyError("colours of %s: palette swaps must be an object" % label)
+    sw = {}
+    for row, frm in swap.items():
+        if not re.fullmatch(r"\d{1,3}", str(row)) or isinstance(frm, bool) or not isinstance(frm, int) \
+                or not 0 <= frm < 256 or int(row) > 255:
+            raise CustomEnemyError("colours of %s: bad palette swap %r" % (label, str(row)[:8]))
+        if int(row) != frm:
+            sw[str(int(row))] = frm
+    if sw:
+        clean["swap"] = sw
     cols = {}
     colors = a.get("colors") or {}
     if not isinstance(colors, dict):
@@ -1297,6 +1385,9 @@ def clone_image(base, game_name, image_base, src_dll, label=None, boss=None):
     try:
         xex = open(src_dll, "rb").read()
         img = bytearray(enemyclone.unpack(src_dll))
+        main = clone_main_opd(img, folder0)   # (its sprite set under names of its own: clone_sprite_name)
+        if main and clone_sprite_name(main, game_name):
+            renames["/" + main] = "/" + clone_sprite_name(main, game_name)
         enemyclone.clone_fixes(base, img, enemyclone.image_base(xex), boss)
         return enemyclone.clone(xex, bytes(img), image_base, dict(sorted(renames.items(), key=lambda kv: -len(kv[0]))),
                                 new_pe_name=game_name + ".dll")[0]
@@ -1305,6 +1396,40 @@ def clone_image(base, game_name, image_base, src_dll, label=None, boss=None):
 
 
 CLONE_NAME_RE = re.compile(r"^DLL_[A-Za-z0-9]{5}\Z")
+
+
+# A clone's own sprite names (C-em-quick-variants, 2026-12-12): its folder is its own (data/enemy/<clone name>), but
+# the game keys every sprite file by its bare name (ENEMY_DLLS.md "Per-copy sprite sets"), so with the stock names a
+# clone and its source (or two clones of one base) share whichever palette loaded first in the stage: a recoloured
+# clone placed after its plain source drew plain. So the main .opd the DLL names, its palette and its pages get names
+# of the same length made from the clone's name (lower-case, unique per clone and the same in every package; never a
+# '_' second character, so never a stock "x_..." name nor a base-game copy's code + stock name), and the DLL's path
+# string names the new .opd (clone_image). The guest data comes from the package's DLL, so built modules stay valid.
+def clone_main_opd(img, folder):
+    """The main .opd file name a DLC DLL's image loads from data/enemy/<folder>/, or None."""
+    m = re.search(rb"data/enemy/" + re.escape(folder.encode("ascii")) + rb"/([A-Za-z0-9_]+\.opd)\0", bytes(img))
+    return m.group(1).decode("ascii") if m else None
+
+
+def clone_sprite_name(name, game_name):
+    """A sprite file name (or a name inside the .opd) of a clone's own folder: its first character, the clone's five
+    letters, then the rest from the seventh character on, lower-case (same length). None when the name's stem is
+    shorter than six characters (the set then keeps the stock names)."""
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    code = game_name[4:].lower()
+    if not CLONE_NAME_RE.match(game_name) or len(stem) < 6 or not name[:1].isalnum():
+        return None
+    out = (name[0] + code + name[6:]).lower()
+    return out if len(out) == len(name) and "_arc" not in out else None
+
+
+def rename_clone_sprites(folder, game_name, main):
+    """A clone's own sprite folder (finalize) under its own names (clone_sprite_name): the .opd `main` the clone's DLL
+    names in its stock name, and the files it names. A name inside the .opd too short to rename keeps its stock name.
+    Returns the new .opd name, or None when `main` keeps its stock name (clone_image left the DLL's path alone)."""
+    if not clone_sprite_name(main, game_name):
+        return None
+    return rename_sprite_set(folder, main, lambda n: clone_sprite_name(n, game_name) or n, game_name, need_palette=False)
 
 
 OFFICIAL_SHORT = ("dll_fcaxe", "dll_fcbat", "dll_fcskl")   # (official enemy DLLs with 5-character names)
@@ -1566,19 +1691,29 @@ def _manifest_kit(path):
                         mid, m.get("author"))
                 except Exception:  # noqa: BLE001  (no uuid once legacy names are off)
                     u = None
-                names = {}
+                names, info = {}, {}
                 for nm, e in en.items():
                     if isinstance(nm, str) and isinstance(e, dict):
                         s = e.get("slot")
                         s = int(s, 16) if isinstance(s, str) and re.fullmatch(r"(0[xX])?[0-9A-Fa-f]{1,8}", s) else s
                         names[nm] = s if isinstance(s, int) and not isinstance(s, bool) else None
+                        info[nm] = {"title": _clean_text(e.get("title"), 40) or nm, "boss": e.get("boss") is True}
                 shots = {}
                 for nm, s in (kit.get("shots") if isinstance(kit.get("shots"), dict) else {}).items():
                     s = int(s, 16) if isinstance(s, str) and re.fullmatch(r"(0[xX])?[0-9A-Fa-f]{1,8}", s) else s
                     if isinstance(nm, str) and isinstance(s, int) and not isinstance(s, bool):
                         shots[nm] = s
+                from . import shippedmods
+                former = False
+                if shippedmods.is_former(mid, u):   # (an added copy of one of Dana's mods the tools no longer ship gets
+                    try:                            # the tools' own mods' rules only as the Mod Loader gives them:
+                        from . import hodmod        # nothing privileged its last shipped version lacked)
+                        former = shippedmods.former_problem(hodmod.Patch(path).m) is None
+                    except Exception:  # noqa: BLE001  (a file the Mod Loader can't read either)
+                        former = False
                 val = {"id": mid, "uuid": u, "title": str(m.get("title") or mid)[:80], "names": names, "shots": shots,
-                       "package": kit.get("package") if isinstance(kit.get("package"), str) else None}
+                       "package": kit.get("package") if isinstance(kit.get("package"), str) else None,
+                       "info": info, "former": former}
             if len(_KIT_CACHE) > 200:
                 _KIT_CACHE.clear()
             _KIT_CACHE[path] = (key, val)
@@ -1588,9 +1723,10 @@ def _manifest_kit(path):
 
 
 def kit_mods(builtin_dir=None):
-    """{mod id: {"uuid", "title", "builtin", "names": {module name: slot}}} of every game mod whose manifest has an
-    enemy_kit block: the tools' own (builtin_mod_ids) and the ones players added (ADDED_MODS_DIR). A built-in id wins
-    over an added mod of the same id."""
+    """{mod id: {"uuid", "title", "builtin", "former", "names": {module name: slot}, "info": {module name: {"title",
+    "boss"}}, "shots", "package"}} of every game mod whose manifest has an enemy_kit block: the tools' own
+    (builtin_mod_ids) and the ones players added (ADDED_MODS_DIR). A built-in id wins over an added mod of the same id.
+    "builtin" is also set for an added copy of one of Dana's mods within shippedmods.FORMER ("former")."""
     from . import library
     d = builtin_dir or BUILTIN_MODS_DIR or os.path.join(library.ROOT, "tools", "modloader", "mods")
     a = ADDED_MODS_DIR or os.path.join(library.ROOT, "tools", "modloader", "loader_data", "hodmods")
@@ -1605,8 +1741,8 @@ def kit_mods(builtin_dir=None):
                 continue
             k = _manifest_kit(os.path.join(folder, f))
             if k and k["id"] not in out:   # (an added copy of one of Dana's mods the tools no longer ship keeps the
-                from . import shippedmods  # tools' own mods' rules, as the Mod Loader gives it: shippedmods.FORMER)
-                out[k["id"]] = dict(k, builtin=builtin or shippedmods.is_former(k["id"], k.get("uuid")))
+                out[k["id"]] = dict(k, builtin=builtin or k["former"])   # tools' own mods' rules, as the Mod Loader
+                #                                                        gives it: shippedmods.FORMER, former_problem)
     return out
 
 
@@ -1687,7 +1823,8 @@ def _portrait(src_dds, art, custom_png):
         canvas.paste(img, ((w - img.width) // 2, (h - img.height) // 2), img)
         return dds.encode_argb(np.asarray(canvas), mips=1)   # (32-bit with alpha: the picture's own transparency)
     blob = open(src_dds, "rb").read()
-    if not art or (not art.get("hue") and art.get("sat", 100) == 100 and art.get("light", 100) == 100):
+    if not art or (not art.get("hue") and art.get("sat", 100) == 100 and art.get("light", 100) == 100
+                   and not _tint_of(art)):   # (a tint alone recolours it too; row swaps have no rows here)
         return blob
     return dds.encode_argb(recolor_rgba(dds.decode(blob), art), mips=1)
 
@@ -2224,7 +2361,17 @@ def _finalize(dst, pkg, content_dir, game_data=None):
                             spritepages.apply_pages(t, a["pages"], pages_dir)
                         except (spritepages.PageError, OSError) as ex:
                             raise CustomEnemyError("%s: a repainted page could not be used (%s)" % (e["name"], ex))
-                if not own:
+                if own:   # (its files under the names its DLL now loads: clone_image, clone_sprite_name)
+                    try:
+                        from . import enemyclone
+                        main = clone_main_opd(enemyclone.unpack(src), folder)
+                        if main:
+                            rename_clone_sprites(t, clone["name"], main)
+                    except (CustomEnemyError, OSError, UnicodeError, enemyclone.CloneError) as ex:
+                        shutil.rmtree(t, ignore_errors=True)
+                        raise CustomEnemyError("%s: its sprite files could not be renamed (%s)" % (e["name"], ex)
+                                               if not isinstance(ex, CustomEnemyError) else "%s: %s" % (e["name"], ex))
+                else:
                     copied.add(folder)
             # its voice (three bosses load their banks from their own package's data/sound)
             if base in VOICES and base not in voiced:

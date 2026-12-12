@@ -516,6 +516,7 @@ def make(parts, read):
 # GET  /api/charbuild/frames               {frames: frames(), characters: [{key, name, voiced}]}
 # POST /api/charbuild/plan   {frame, donor, pick}   plan() (needs the game)
 # POST /api/charbuild/check  {parts}                {parts: check()'s, without the portrait}
+# POST /api/charbuild/custom_check {custom, anims}  one move of your own checked and compiled: {states, motions, lua, model}
 # POST /api/charbuild/make   {parts, portrait: base64 PNG or null}   built and added to the Mod Loader (add(bytes, name))
 _READERS = {}
 
@@ -559,6 +560,9 @@ def handle_post(path, req, cfg, add):
             raise BuildError("not a builder request (parts and pick are JSON objects)")
         if path == "/api/charbuild/plan":
             return plan(str(req.get("frame")), str(req.get("donor")), _reader(cfg), req.get("pick") or {})
+        if path == "/api/charbuild/custom_check":   # (the move editor: one custom move, hodlib/charmoves.py)
+            from charhost import movelib
+            return movelib.custom_check({k: req[k] for k in ("custom", "anims") if k in req})
         parts = dict(req.get("parts") or {})
         if path == "/api/charbuild/check":
             parts.pop("portrait", None)

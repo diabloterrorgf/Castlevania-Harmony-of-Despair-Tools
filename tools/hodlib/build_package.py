@@ -97,6 +97,19 @@ def far_from_image(path, width, height, fit="tile", pixel_art=False):
 # built-in game mod that runs them.
 EXT_CODES = (0x11, 0x12, 0x13, 0x14, 0x15, 0x16)
 COLLISION_SHAPES_MOD = "collision-shapes"
+# (cells: online positions are u16 tenths of a pixel and wrap at 6553.6 px, 409.6 cells; a level longer than this on an
+# axis needs Enhanced Level Editor Features, which turns on the HoD proxy's wide-maps fix; editor.js WRAP_CELLS)
+WRAP_CELLS = 409
+
+
+def wide_level(project):
+    """Whether a level is longer than WRAP_CELLS cells on an axis (it needs Enhanced Level Editor Features online)."""
+    try:
+        return max(int(project.get("width") or 0), int(project.get("height") or 0)) > WRAP_CELLS
+    except (TypeError, ValueError):
+        return False
+
+
 # Hidden warp mirrors (the level editor's Behaviour setting on warpMirror): word 3 = HIDDEN_WARP_MAGIC ("HIDE"), _AUTO
 # ("AUTO": warps on entry, no RT, first end only) or _DOOR ("DOOR": the prompt reads "Enter"), which the game never
 # reads; Enhanced Level Editor Features declares these tags (gimmick_tags, spec v0.28 D) and its engine kind skips
@@ -638,9 +651,12 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
     # One-way stairs (the Slope line's Stairs option, ONE_WAY_COLLISION.md): an Enhanced Level Editor Features option,
     # so a level drawn with it needs that game mod (its cells are the game's own floor slopes)
     stairs = project.get("oneway_stairs") is True and project.get("collision_ext") is True
+    # A level over WRAP_CELLS cells on an axis: online, the game packs positions into 16 bits (tenths of a pixel) and
+    # they wrap past 6553.6 px; Enhanced Level Editor Features turns on the HoD proxy's wide-maps fix (ONLINE_SYNC §1.7)
+    wide = wide_level(project)
     # (enemy switches waiting for a group of enemies, ENEMY_GATES.md: gate rows, or a switch's group with no enemies)
     needs = shape_ids + ([COLLISION_SHAPES_MOD] if hidden_warps(project) or boss_rows or stairs or enemy_paths or
-                         bossrules.uses_gates(project) else []) + \
+                         bossrules.uses_gates(project) or wide else []) + \
         needed_game_mods(project) + ([stagetime.MOD_ID] if time_limit else []) + ([musiczones.MOD_ID] if zones else [])
     project["needs_hodmods"] = [h for i, h in enumerate(needs) if h not in needs[:i]]
     # A busy level (the level editor's object memory estimate, saved as object_memory_mib): more object memory from the

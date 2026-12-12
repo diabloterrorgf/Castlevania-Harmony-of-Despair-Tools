@@ -405,7 +405,11 @@ try:
     refused(lambda: ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old], lambda f: f in ("kinds", "gates")),
             "a kinds proxy without the gimmick-tags rows (K3 not in yet)", "gimmick-tags")
     out = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_new, pk_off], lambda f: True)
-    check(sorted(out["feats"]) == ["gimmick-tags", "kinds"], "tags rows: the hub id gimmick-tags is named")
+    check(sorted(out["feats"]) == ["gimmick-tags", "kinds", "wide-maps"],
+          "tags rows: the hub id gimmick-tags is named (and wide-maps: Enhanced Level Editor Features is on)")
+    out = ml._kinds_tables(cfg, copy.deepcopy(kd7), [pk_old, pk_new, pk_off], lambda f: f != "wide-maps")
+    check(sorted(out["feats"]) == ["gimmick-tags", "kinds"] and any(s.startswith("wide-maps: off") for s in out["summary"]),
+          "a proxy without wide-maps: not named, the summary says so")
     # (boss rules, hodlib/bossrules.py: a chapter's rows -> boss_rules.txt and the hub row boss-rules)
     pk_boss = {"kind": "mod", "name": "HoDMod_34", "title": "Boss level", "stages": [{"stage": "stage34_00"}],
                "mod": {"needs_hodmods": ["collision-shapes"], "boss_rules": [{"kind": "need", "x": 10, "y": 20, "name": "zomb"}]}}

@@ -4,6 +4,7 @@
 //   rules  - "When <condition> -> <actions>" (every N s, N % chance), checked top to bottom every frame
 //   graph  - a state machine: states with entry actions, actions each frame, timed actions and arrows to other states
 //   script - HoD Script (the rules and the state machine are turned into it; "Edit as script" switches to it)
+//   timeline - lanes of blocks on a time scale, in phases (enemies_timeline.js; hodlib/enemytimeline.py)
 const AI = { presets: [], ref: null, wait: 0, trace: null, raf: 0, t0: 0, tok: 0 };
 
 const CONDS = [
@@ -88,10 +89,11 @@ function aiRender() {
     (ai.mode === 'extend' && bg.own_cycle ? ` In the states where its own AI moves on only at the end of one of its animations they are ignored too (there, switching animations, or "attack (animation)" again and again, would keep it in that state for good).` : '') +
     (own ? ` "Play animation" of the animation it is already playing does nothing until that run ends (it is not started over; a finished one-shot plays again), so right after "attack (animation)" N, "play animation" N does not make N loop until it is said again after that run.` : '') +
     (own && (e.base === 'boosk' || e.base === 'ent') ? ` Its picture never turns: face and turn change only which way its AI moves, shoots and looks${e.base === 'ent' ? ' (it can visibly walk backwards)' : ''}.` : '');
-  for (const l of ['rules', 'graph', 'script']) $('ai-' + l).classList.toggle('hidden', !own || ai.level !== l);
+  for (const l of ['rules', 'graph', 'script', 'timeline']) $('ai-' + l).classList.toggle('hidden', !own || ai.level !== l);
   if (own && ai.level === 'rules') renderRules();
   if (own && ai.level === 'graph') renderGraph();
   if (own && ai.level === 'script') { if ($('ai-text').value !== (ai.script || '')) $('ai-text').value = ai.script || ''; }
+  if (typeof tlRender === 'function') tlRender(own);   // (the Timeline tab; also its read-only view of a script)
   ownRender();
   aiCheckSoon(true);
 }
@@ -296,6 +298,7 @@ $('ai-tabs').addEventListener('click', async (ev) => {
   const ai = aiOf(), to = b.dataset.level;
   if (to === ai.level) return;
   if (to === 'script' && ai.level !== 'script') return toScript();
+  if (to === 'timeline') return tlOpen();   // (a script is read back when the timeline can show all of it: enemies_timeline.js)
   if (ai.level === 'script' && (ai.script || '').trim() && !confirm('Your script is not turned back into rules or states: they stay as they were before. Switch anyway? (The script is kept too.)')) return;
   ai.level = to;
   if (to === 'rules') ai.rules = ai.rules || { setup: [], rules: [] };
@@ -307,7 +310,7 @@ async function toScript() {
   try {
     const r = await post('/api/enemylib/ai', { ai: Object.assign({}, ai, { mode: 'replace' }) });
     if (!r.script) { status('Fix the problem first: ' + (r.error_text || 'nothing to turn into a script'), true); return; }
-    if ((ai.script || '').trim() && ai.script !== r.script && !confirm('Replace the script you have with this one made from your ' + (ai.level === 'graph' ? 'state machine' : 'rules') + '?')) return;
+    if ((ai.script || '').trim() && ai.script !== r.script && !confirm('Replace the script you have with this one made from your ' + (ai.level === 'graph' ? 'state machine' : ai.level === 'timeline' ? 'timeline' : 'rules') + '?')) return;
     ai.script = r.script; ai.level = 'script';
     changed(true);
   } catch (err) { status('Could not make the script: ' + err.message, true); }
@@ -324,12 +327,14 @@ function ownParts(ai) {
   if (r && typeof r === 'object' && (ownFilled(r.rules) || ownFilled(r.setup))) parts.push('rules');
   if (st.length > 1 || st.some((s) => s && typeof s === 'object' && Object.keys(s).some((k) => k !== 'name' && ownFilled(s[k])))) parts.push('state machine');
   if (typeof ai.script === 'string' && ai.script.trim()) parts.push('script');
+  const tl = ai.timeline;   // (the Timeline tab: any block in any lane)
+  if (tl && typeof tl === 'object' && Array.isArray(tl.phases) && tl.phases.some((p) => p && Array.isArray(p.lanes) && p.lanes.some((l) => l && Array.isArray(l.blocks) && l.blocks.length))) parts.push('timeline');
   return parts;
 }
 function hasOwnAI(ai) { return ownParts(ai).length > 0; }
 // "the script you have", "the rules you have and the script kept from before (not shown now)"
 function ownWord(ai) {
-  const parts = ownParts(ai), shown = ai.level === 'script' ? 'script' : ai.level === 'graph' ? 'state machine' : 'rules';
+  const parts = ownParts(ai), shown = ai.level === 'script' ? 'script' : ai.level === 'graph' ? 'state machine' : ai.level === 'timeline' ? 'timeline' : 'rules';
   const kept = parts.filter((p) => p !== shown), and = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0]);
   if (!kept.length) return `the ${shown} you have`;
   if (!parts.includes(shown)) return `the ${and(kept)} you have (kept from before, not shown now)`;
@@ -469,6 +474,7 @@ async function aiCheck() {
     const r = await post('/api/enemylib/ai', Object.assign({ ai, seconds: 10, base: (S.cur && S.cur.base) || '', sounds: (S.cur && S.cur.sounds) || [], gravity: S.cur && typeof S.cur.gravity === 'number' ? S.cur.gravity : null }, scratch, simWorld()));
     simSheets();   // (the pictures: once per enemy and colours, once per character)
     if (tok !== AI.tok) return;
+    AI.last = r;   // (the Timeline tab reads its script and pc_lines: the preview's playhead, errors on blocks)
     $('ai-status').style.color = '';
     if (r.error_text) {
       $('ai-status').textContent = 'Problem: ' + r.error_text; $('ai-status').className = 'small err';
@@ -488,6 +494,7 @@ async function aiCheck() {
       AI.sim = { room: r.room, character: r.character, box: r.box, playerPos: r.player_pos, states: r.states || [], bg: null };
       simNote();
     }
+    if (typeof tlMarkError === 'function') tlMarkError();
   } catch (err) { $('ai-status').textContent = err.message; $('ai-status').className = 'small err'; $('ai-status').style.color = ''; }
 }
 // Shoots the engine's caps would cut (at most 3 shots a frame and 8 a second per enemy; the rest are dropped): the same
@@ -606,6 +613,7 @@ function simNote() {
 // `attack N` (not `attack own`) in a script; the level the AI uses
 function simPlaysAnims(ai) {
   if (ai.level === 'script') return /^\s*(?:anim\s|attack\s+(?!own\b))/m.test(ai.script || '');
+  if (ai.level === 'timeline') return /"kind":"(?:windup|attack)"/.test(JSON.stringify(ai.timeline || null));
   return /"do":"(?:anim|attack)"/.test(JSON.stringify(ai.level === 'graph' ? ai.graph || null : ai.rules || null));
 }
 $('ai-run').onclick = () => { AI.t0 = performance.now(); };

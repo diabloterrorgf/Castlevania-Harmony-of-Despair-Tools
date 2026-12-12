@@ -199,7 +199,7 @@ o2 = st.Online(d, lambda: None, {"running": lambda: False, "exe": lambda: ""})
 check("steadier connection: off is remembered", o2.steady_on is False)
 o2._control("P", st.Heartbeat().due(0.0))
 check("switched off: heartbeats are ignored, the Route column shows no state",
-      not o2.heartbeat.status("P", time.monotonic())["heard"] and o2._link("P") == {})
+      not o2.heartbeat.status("P", time.monotonic())["heard"] and "link" not in o2._link("P"))
 o2.set_steady(True)
 
 # ---------------------------------------------------------------- Online's control dispatch

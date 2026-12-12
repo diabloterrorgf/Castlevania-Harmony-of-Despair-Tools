@@ -14,6 +14,7 @@ const CELL = 16, SCREEN_W = 16, SCREEN_H = 12, ATLAS_COLS = 64, CHUNK = 32;
 const VIEW_W = 1920, VIEW_H = 1080, CAMERA_BAND = 24;
 // So a level is never smaller than the view (tested in game: 120×68 stays still, 119×67 already jumps).
 const MIN_W = Math.ceil(VIEW_W / CELL), MIN_H = Math.ceil(VIEW_H / CELL);   // 120 × 68 cells
+const WRAP_CELLS = 409;   // online positions wrap at 6553.6 px (u16 tenths): a level up to 409 cells (6544 px) stays under it (validate)
 // The player's HUD (portrait, HP and MP bars) covers the top-left of the picture: about 360×120 of the game's 1280×720
 // frame, so 540×180 level pixels at the view's 1.5 scale (measured on grabbed frames). Where the camera rests against the
 // level's top-left corner, that corner of the level is always under it; the shipped stages keep it empty.
@@ -3367,6 +3368,15 @@ function cleanEnemyArt(a) {
   if (!a || typeof a !== 'object') return null;
   const o = {};
   for (const [k, lo, hi] of [['hue', -360, 360], ['sat', 0, 300], ['light', 0, 300]]) if (a[k] !== undefined && Number.isFinite(+a[k])) o[k] = Math.max(lo, Math.min(hi, +a[k]));
+  if (typeof a.tint === 'string' && /^#?[0-9a-fA-F]{6}$/.test(a.tint)) {   // (quick variants: a tint and palette-row swaps)
+    o.tint = '#' + a.tint.replace('#', '').toLowerCase();
+    if (a.tint_amount !== undefined && Number.isFinite(+a.tint_amount)) o.tint_amount = Math.max(0, Math.min(100, +a.tint_amount));
+  }
+  const swap = {};
+  for (const [row, from] of Object.entries(a.swap && typeof a.swap === 'object' ? a.swap : {})) {
+    if (/^\d{1,3}$/.test(row) && +row <= 255 && Number.isInteger(from) && from >= 0 && from < 256 && +row !== from) swap[String(+row)] = from;
+  }
+  if (Object.keys(swap).length) o.swap = swap;
   const cols = {};
   for (const [key, v] of Object.entries(a.colors && typeof a.colors === 'object' ? a.colors : {})) {
     if (/^\d{1,3}:\d{1,2}$/.test(key) && typeof v === 'string' && /^#?[0-9a-fA-F]{6}$/.test(v)) cols[key] = '#' + v.replace('#', '').toLowerCase();
@@ -3447,8 +3457,8 @@ function modPick(b) {
 }
 function ceArt(base) { return ((S.project && S.project.enemy_art) || {})[ceFolder(base)] || {}; }
 function ceArtEdited(a) {
-  return !!(a && ((+a.hue || 0) || (a.sat !== undefined && +a.sat !== 100) || (a.light !== undefined && +a.light !== 100) ||
-    Object.keys(a.colors || {}).length || Object.keys(a.pages || {}).length));   // (repainted pages count too)
+  return !!(a && ((+a.hue || 0) || (a.sat !== undefined && +a.sat !== 100) || (a.light !== undefined && +a.light !== 100) || a.tint ||
+    Object.keys(a.swap || {}).length || Object.keys(a.colors || {}).length || Object.keys(a.pages || {}).length));   // (repainted pages count too)
 }
 function ceKey(base) { return base + '|' + JSON.stringify(ceArt(base)); }
 function ceLimits() { return (S.index && S.index.custom_enemy_limits) || { per_level: 10, per_base: 5, packages: [9, 10, 17, 18, 19, 20], elements: [] }; }
@@ -3991,10 +4001,35 @@ for (const [id, k, def] of [['ce-hue', 'hue', 0], ['ce-sat', 'sat', 100], ['ce-l
   $(id).onchange = () => { ceEditDone(); ceRenderArt(); draw(); };
 }
 $('ce-art-reset').onclick = () => {   // (colours only: repainted pages from the Enemy Maker stay)
-  ceEdit($('ce-art-reset'), () => ceArtSet((a) => { for (const k of ['hue', 'sat', 'light', 'colors']) delete a[k]; })); ceEditDone(); ceRenderArt(); draw();
+  ceEdit($('ce-art-reset'), () => ceArtSet((a) => { for (const k of ['hue', 'sat', 'light', 'tint', 'tint_amount', 'swap', 'colors']) delete a[k]; })); ceEditDone(); ceRenderArt(); draw();
 };
-// The colours as the game will show them: the shift (hue, saturation, light, as in customenemies._hls_shift), then
-// the single colours set by hand. 5 bits per channel, like the palette files.
+// The colours as the game will show them: the shift (hue, saturation, light, as in customenemies._hls_shift) and the
+// tint, then the single colours set by hand. 5 bits per channel, like the palette files. (A row swap picks the source
+// colour: ceSwapSrc.)
+function ceToHls(r, g, b) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  let l = (mx + mn) / 2, s = 0, h = 0;
+  if (mx !== mn) {
+    const d = mx - mn;
+    s = l <= 0.5 ? d / (mx + mn) : d / (2 - mx - mn);
+    const rc = (mx - r) / d, gc = (mx - g) / d, bc = (mx - b) / d;
+    h = r === mx ? bc - gc : g === mx ? 2 + rc - bc : 4 + gc - rc;
+    h = h / 6 - Math.floor(h / 6);
+  }
+  return [h, l, s];
+}
+function ceFromHls(h, l, s) {
+  if (s === 0) return [l, l, l];
+  const m2 = l <= 0.5 ? l * (1 + s) : l + s - l * s, m1 = 2 * l - m2;
+  const v = (hh) => { hh = hh - Math.floor(hh); return hh < 1 / 6 ? m1 + (m2 - m1) * hh * 6 : hh < 0.5 ? m2 : hh < 2 / 3 ? m1 + (m2 - m1) * (2 / 3 - hh) * 6 : m1; };
+  return [v(h + 1 / 3), v(h), v(h - 1 / 3)];
+}
+// The colour a swatch starts from: its own, or the same colour of the row its row is swapped with (recolor_col).
+function ceSwapSrc(info, a, row, i) {
+  const from = (a.swap || {})[row];
+  const src = from !== undefined && info.rows[from] && info.rows[from][i] !== undefined ? info.rows[from][i] : info.rows[row][i];
+  return src;
+}
 function ceHls(rgb, a) {
   const hue = +a.hue || 0, sat = a.sat === undefined ? 100 : +a.sat, light = a.light === undefined ? 100 : +a.light;
   let [r, g, b] = rgb;
@@ -4014,6 +4049,12 @@ function ceHls(rgb, a) {
       const v = (hh) => { hh = hh - Math.floor(hh); return hh < 1 / 6 ? m1 + (m2 - m1) * hh * 6 : hh < 0.5 ? m2 : hh < 2 / 3 ? m1 + (m2 - m1) * (2 / 3 - hh) * 6 : m1; };
       r = v(h + 1 / 3); g = v(h); b = v(h - 1 / 3);
     }
+  }
+  const amount = a.tint_amount === undefined ? 50 : +a.tint_amount;
+  if (a.tint && amount > 0) {   // (each colour toward the tint's hue and saturation at its own lightness)
+    const t = [1, 3, 5].map((o) => parseInt(a.tint.slice(o, o + 2), 16) / 255), [th, , ts] = ceToHls(...t);
+    const k = Math.min(amount, 100) / 100, l = ceToHls(r, g, b)[1], tc = ceFromHls(th, l, ts);
+    [r, g, b] = [r + (tc[0] - r) * k, g + (tc[1] - g) * k, b + (tc[2] - b) * k];
   }
   const top = ceHls.top || 31;
   return [r, g, b].map((x) => Math.min(top, Math.max(0, Math.floor(x * top + 0.5))));
@@ -4043,7 +4084,7 @@ async function ceRenderArt(quick) {
   ceHls.top = info.steps || 31;   // (5-bit banks; one with 6-bit channels uses 63 steps)
   if (quick && $('ce-swatches').dataset.base === c.base) {   // (a slider moving: recolour the swatches in place)
     for (const el of $('ce-swatches').querySelectorAll('input.sw')) {
-      const [row, i] = el.dataset.k.split(':').map(Number), rgb = ce5(info.rows[row][i]);
+      const [row, i] = el.dataset.k.split(':').map(Number), rgb = ce5(ceSwapSrc(info, a, row, i));
       el.value = set[el.dataset.k] || ceHex(ceHls(rgb, a));
     }
     return;
@@ -4052,7 +4093,7 @@ async function ceRenderArt(quick) {
   $('ce-swatches').innerHTML = Object.entries(info.rows).map(([row, cols]) => `<div class="row"><b title="Palette ${row} of ${esc(info.col)}">${row}</b>` +
     cols.map((src, i) => {
       if (!i) return '<span class="sw clear" title="Transparent"></span>';
-      const k = `${row}:${i}`, rgb = ce5(src);
+      const k = `${row}:${i}`, rgb = ce5(ceSwapSrc(info, a, row, i));
       return `<input type="color" class="sw${set[k] ? ' set' : ''}" data-k="${k}" value="${esc(set[k] || ceHex(ceHls(rgb, a)))}" title="Palette ${row}, colour ${i} (originally ${src})${set[k] ? ': set by hand' : ''}">`;
     }).join('') + '</div>').join('') || '<span class="muted small">No colours found</span>';
 }
@@ -5590,6 +5631,19 @@ function validate() {
                   `and the picture jumps every frame while players stand about ${cameraBands(p).map((b) => `${b.at} px from the ${b.axis === 'y' ? 'top' : 'left'}`).join(' or ')} ` +
                   `(the red band on the map). Press Resize in Level settings to grow it; the added space can stay empty`);
   }
+  // Online, the game sends positions as tenths of a pixel in 16 bits, so past 6553.6 px (409.6 cells) they wrap
+  // (B-online-wide-map-x-wrap, ONLINE_SYNC_AND_DESYNC.md §1.7). The HoD proxy's "wide-maps" fix, which Enhanced Level
+  // Editor Features turns on (build_package.wide_level adds that need), unwraps players, the enemies' view of them and
+  // the host's commands to the exe's bosses and enemies. The DLC bosses (R. Grim Reaper, Decapiclops, Phantom Bat,
+  // Queen Medusa, Mummy Man, Hunchback, The Creature, Ryukotsuki) decode theirs in their own module code: the proxy's
+  // late hub hooks cover the official modules (wmap::kModSites, tools/hodproxy/features.h) and Enemy Maker clones unwrap in
+  // their own module (B-online-wide-map-host-points, enemyclone.WIDE_POINTS).
+  if (p.width > WRAP_CELLS || p.height > WRAP_CELLS) {
+    const axis = p.width > WRAP_CELLS && p.height > WRAP_CELLS ? 'wide and tall' : p.width > WRAP_CELLS ? 'wide' : 'tall';
+    problems.push(`the level is ${p.width}×${p.height} cells: online, positions past cell ${WRAP_CELLS} (${axis}) only work with the game mod Enhanced Level Editor Features ` +
+                  'on (the level now needs it) and HoD Tools\' game proxy from this release or newer for every player; without them other players show up at the ' +
+                  'wrong place and enemies and bosses there act on wrong positions');
+  }
   const pl = place();
   for (const l of stageLimits(p)) problems.push(l);
   const other = pairMode(S.mode), count = (q) => q.enemies.length + q.spawners.length + q.gimmicks.length;
@@ -6339,7 +6393,7 @@ function ptAiSaysPath(ce) {
   if (!ai || typeof ai !== 'object') return false;
   const lv = ai.level || 'rules';   // (only its active kind counts, as enemyai.check reads it)
   if (lv === 'script') return typeof ai.script === 'string' && /^\s*move\s+path\b/m.test(ai.script);
-  return /"mode":"path"/.test(JSON.stringify((lv === 'graph' ? ai.graph : ai.rules) || null));
+  return /"mode":"path"/.test(JSON.stringify((lv === 'graph' ? ai.graph : lv === 'timeline' ? ai.timeline : ai.rules) || null));   // (timeline: a move block's mode "path")
 }
 const ptCan = (name) => !!ptClass(name).cls;
 function ptPaths(m) { const l = S.project && S.project[m || S.mode]; return l && Array.isArray(l.paths) ? l.paths : []; }

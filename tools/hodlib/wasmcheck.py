@@ -45,7 +45,7 @@ HOD_IMPORTS = {
     "cancel": "i(i)", "shared_num": "F(*i)", "shared_set_num": "i(*iF)", "shared_str": "i(*i*i)",
     "shared_set_str": "i(*i*i)", "shared_del": "i(*i)", "debug_on": "i()", "debug_assert": "v(i*i)",
     "debug_box": "i(FFFFiiF)", "debug_line": "i(FFFFiiF)", "debug_point": "i(FFiiF)", "debug_text": "i(FF*iiiF)",
-    "debug_watch": "i(*i*i)",
+    "debug_watch": "i(*i*i)", "watch": "i(*i*i)",
     "debug_record": "i(i*ii)",
     "debug_fields": "i(i*i)", "debug_hooks": "i(*i*i)", "debug_stats": "i(*i)", "debug_mark": "i(*i)",
     "debug_measure": "F(*i)", "debug_net": "i(i)", "cpu_ms": "F()",
@@ -71,6 +71,7 @@ HOD_IMPORTS = {
     "enemy_boxes": "i(FFFFi*i)", "owned": "i(iii)", "strike_target": "i(iFFFFFiFiFiF)",
     # Dana's request 2026-12-04 (bh_strike.h): a character's saved loadout word, no player needed
     "saved_equip": "i(ii)",
+    "mastery": "i(iiii)",
     # DSS G6 (bh_history.h): a player's body n updates ago (x, y, frame, facing)
     "body_history": "i(ii*)",
     "menu_text": "i(*i*i)",

@@ -74,13 +74,13 @@ Steam:
     on one channel, and `ReceiveMessagesOnChannel`.
   - Accept `SteamNetworkingMessagesSessionRequest_t` only from current lobby members.
   - Set `k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable = 0` globally **before** any session, so SDR is used only
-    and peers never learn each other's IP.
+    and peers never learn each other's IP. Since 2026-12-12 a player may opt in to a direct route (section 9).
 - **Packet format:** 1 byte version, 2 bytes port (47658 or 49000), then the game's datagram unchanged.
   - **Sizes and delivery.** Lobby packets (port 47658) go up to 1400 bytes (`lobby.cpp:25`, `kMaxDatagram`): search
     answers carry the DLC list and session ad. Send them with `k_nSteamNetworkingSend_Reliable`, which also fragments
     them. They are request/answer packets, so the delay doesn't matter. Game packets (49000) go unreliable and
-    no-Nagle. If one is larger than an unreliable message allows (about 1100-1200 bytes), send it reliable and log it,
-    and count the 3 header bytes. Never drop a packet silently for its size.
+    no-Nagle, whatever their size (since 2026-12-12, section 9: Steam takes unreliable messages up to 512 KB and sends
+    them in pieces; until then packets over 1100 bytes went reliable). Never drop a packet silently for its size.
   - Drop anything from non-members or with an unknown port.
   - Call `ISteamNetworkingUtils::InitRelayNetworkAccess()` at start. Free every received message
     (`SteamAPI_SteamNetworkingMessage_t_Release`). Use the flat-API interface accessors, not C++ vtables.
@@ -203,7 +203,7 @@ changes: the proxy's per-copy options (`HOD_GAME_PORT`, `HOD_INSTANCE_DIR`; `LOC
 ### 8.4 Packet format version 2
 
 - Version 2: 1 byte version (2), 2 bytes port, 1 byte source slot, 1 byte target slot, then the datagram (5 header
-  bytes; `UNRELIABLE_MAX` counts them).
+  bytes; `BIG_BYTES` counts them).
 - Sending: version 2 to a member whose member data has `tun = 2`; version 1 (no slots) to an older one, and only
   between the two members' instance-1 slots (anything else to an older member is dropped and counted: it has no
   idea of more slots).
@@ -276,3 +276,50 @@ changes: the proxy's per-copy options (`HOD_GAME_PORT`, `HOD_INSTANCE_DIR`; `LOC
   B: A1 <-> B, A2 <-> B, A1 <-> A2 (local, through the bridge), each seeing the right source address; a copy whose
   slot leaves stops getting packets.
 - Start Instance in a room: the instance toml's values and `HOD_GAME_PORT`; the refusal reasons.
+
+## 9. Lag work (T-online-steam-lag, 2026-12-12)
+
+A player said the Steam route feels laggier than Wrexxial's own online. That one punches a direct UDP path first and
+uses its server's relay only as a fallback (`src/netplay/online.cpp:204-292`), and sends everything unreliable. What
+the tunnel added, and what changed:
+
+- **The bridge's wait (measured, the biggest).** One thread did `select(sockets, 2 ms)` then read Steam. On Windows
+  `select()`'s timeout waits a whole 15.6 ms timer tick (measured median 15.5 ms for 1 and 2 ms), so a packet from
+  Steam waited up to 15.6 ms on every receiving PC. Python's GIL hand-over has the same tick: a bridge thread waking
+  while another Python thread is busy waited ~15 ms per hand-over at the default 5 ms switch interval (and at 1 ms);
+  under 1 ms it is ~0.5 ms. Now three threads: **out** blocks on the game's sockets (wakes as a datagram comes),
+  **in** reads Steam's game channel every 0.5 ms (`time.sleep` is precise; again at once while messages come),
+  **ctl** handles the Mod Loaders' own messages; `sys.setswitchinterval(0.0005)` while a bridge runs. Offline bench
+  (FakeTransport, game socket to game socket on one PC, 300 packets): before p50 7.2 ms / p95 11.2 ms, after
+  0.7 / 1.1 ms; with a CPU-busy Python thread before p50 94 ms / p95 173 ms, after 1.0 / 1.1 ms. Idle cost of the
+  polling: about 1% of one core.
+- **Why not a native helper or a second process.** Steam's networking belongs to the process that started Steam's
+  library: a second process would be a second Steam client session for the same account (messages to that SteamID
+  would go to either), so a helper process would have to own the whole Steam side (lobby too). A native helper would
+  be a DLL loaded here, compiled code shipped with the tools, for a delay the measures above already bring to about
+  1 ms. The bridge's own latency is now in the state and the log; if a game run still shows it high, that is the
+  time to revisit.
+- **Big packets.** Over 1100 bytes went reliable (a wrong belief that unreliable messages stop there), so they waited
+  for any lost packet before them. Now unreliable up to Steam's 512 KB (Steam sends them in pieces, lost if any
+  piece is, as UDP does past the MTU). Counted (`big`, `max_bytes`) and logged once. The lobby port stays reliable.
+- **Channels.** Game packets stay on channel 0 (older Mod Loaders read only that). The Mod Loaders' own messages
+  (heartbeat, desync check, room share) go on channel 1 to a member whose member data says `ch = 1`, else on 0 as
+  before; arriving ones are handled on the ctl thread either way, so a room-share chunk's file write never holds up a
+  game packet.
+- **Send flags.** "Steadier connection" keeps NoNagle (Steam sends at once when it can; holds a packet while the
+  route is set up instead of dropping it). Once a second the Online tick reads Steam's connection status per player;
+  when Steam's queue for a player is over 50 ms, that player's game packets go NoDelay (dropped rather than late)
+  until it is under 10 ms. Off: NoDelay always, as before.
+- **Send rate.** Steam's floor is 128 KB/s by default; set to 256 KB/s (cap 2 MB/s) so a burst never queues behind a
+  low estimate. A cap, not a fill target.
+- **Direct connection (opt-in, off by default).** "Allow direct connection (shows your IP to other players)" in the
+  Online dialog sets ICE to all for sessions made afterwards; a direct route forms only with a player who allows it
+  too, else the relay. While it is on, Steam's signalling may carry this player's address candidates to every
+  player it tries, even one with it off: the dialog says so. The Route column says "relay" or "direct" from Steam's connection flags (the peer's address is
+  never read).
+- **Measurement.** Per player, once a second: ping, route, Steam's queue, KB/s sent and Steam's send rate (state
+  `players[].queue_ms/out_kbs/rate_kbs/route`); the bridge's counters and latency histograms (`bridge.lat_in`: Steam's
+  arrival here to the game's socket, from `m_usecTimeReceived`; `bridge.lat_out`: the game's datagram to Steam). The
+  dialog shows a line while the game runs; the log gets a `net:` line every 30 s.
+- **Owed:** C-online-steam-lag (two PCs, two Steam accounts): the `net:` lines and the feel, before and after, relay
+  and direct.

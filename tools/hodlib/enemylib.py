@@ -27,6 +27,7 @@ A .hodenemy file (zip: enemy.json, assets/..., modules/<profile>/...) shares one
 """
 import io
 import json
+import math
 import os
 import random
 import re
@@ -141,7 +142,7 @@ def validate(e):
             except enemyai.ScriptError as ex:
                 if not isinstance(e["ai"], dict) or e["ai"].get("mode") not in enemyai.MODES:
                     raise EnemyLibError("the AI is damaged (%s)" % ex)
-                keep = {k: e["ai"][k] for k in ("mode", "level", "rules", "graph", "script") if k in e["ai"]}
+                keep = {k: e["ai"][k] for k in ("mode", "level", "rules", "graph", "script", "timeline") if k in e["ai"]}
                 try:
                     safejson.check_depth(keep, safejson.MAX_DEPTH - 8)   # (a draft is saved as it is: room for its files)
                 except ValueError:
@@ -216,7 +217,7 @@ def _ai_draft(ai, ex):
     from . import enemyai
     if not isinstance(ai, dict) or ai.get("mode") not in enemyai.MODES:
         raise EnemyLibError("the AI is damaged (%s)" % ex)
-    keep = {k: ai[k] for k in ("mode", "level", "rules", "graph", "script") if k in ai}
+    keep = {k: ai[k] for k in ("mode", "level", "rules", "graph", "script", "timeline") if k in ai}
     try:
         safejson.check_depth(keep, safejson.MAX_DEPTH - 8)
         text = json.dumps(keep, default=str, allow_nan=False)
@@ -793,6 +794,146 @@ def new(base, kind, content_dir, market=None):
     if kind == "clone":
         e["clone"] = {"name": clone_name(eid), "image_base": "0x%08X" % free_slot(market)}
     return validate(e)
+
+
+# ------------------------------------------------------------------------------------------------ quick variants
+# A quick variant (T-em-quick-variants): one step from an existing enemy to a new library enemy with its own name,
+# colours and stats, keeping the source's code, AI, animations and sounds. It is an ordinary library enemy of the
+# source's kind (a DLC base: a variant, or a clone when asked; a base-game class: a base-game copy; a library enemy:
+# its kind, a clone getting a name and guest address of its own), so it lists, places and packages like any other.
+# Size is not offered: see ENEMY_AI.md "Quick variants: why no size".
+VARIANT_ART_KEYS = ("hue", "sat", "light", "tint", "tint_amount", "swap", "colors")
+ITEM_STATS = ("common", "rare", "soul")   # (item references: set only, never multiplied)
+
+
+def _rounded(v):
+    return int(math.floor(v + 0.5))
+
+
+def variant_stat(key, now, how):
+    """One stat of a quick variant: how = {"mul": x} (now times x, rounded) or {"set": v} (v), kept within
+    customenemies.LIMITS. Raises EnemyLibError."""
+    lo, hi = customenemies.LIMITS[key]
+    if not isinstance(how, dict) or len(how) != 1 or next(iter(how)) not in ("mul", "set"):
+        raise EnemyLibError("%s: give {\"mul\": x} or {\"set\": value}" % key)
+    (op, v), = how.items()
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        raise EnemyLibError("%s must be a number" % key)
+    if op == "mul":
+        if key in ITEM_STATS:
+            raise EnemyLibError("%s is an item: set it, don't multiply it" % key)
+        if not 0 <= v <= 1000:
+            raise EnemyLibError("%s: the multiplier must be 0-1000" % key)
+        v = _rounded(int(now or 0) * v)
+    elif key not in ITEM_STATS:
+        v = _rounded(v)
+    elif v != int(v):
+        raise EnemyLibError("%s must be a whole number" % key)
+    return min(max(int(v), lo), hi)
+
+
+def variant_resist(now, spec):
+    """A quick variant's resistances: spec {element (index 0-10 or its name, customenemies.ELEMENTS): {"set": v} or
+    {"add": n}} over `now`, or a list of 11 exact values; each kept within -100..100 (weak .. immune)."""
+    n = customenemies.RESIST[1]
+    out = [int(x) for x in (now or [0] * n)]
+    if isinstance(spec, list):
+        if len(spec) != n:
+            raise EnemyLibError("resistances: give %d values" % n)
+        spec = {i: {"set": v} for i, v in enumerate(spec)}
+    if not isinstance(spec, dict):
+        raise EnemyLibError("resistances: give an object or a list")
+    names = [x.lower() for x in customenemies.ELEMENTS]
+    for k, how in spec.items():
+        k = str(k)
+        i = int(k) if k.isascii() and k.isdigit() else names.index(k.lower()) if k.lower() in names else -1
+        if not 0 <= i < n:
+            raise EnemyLibError("resistances: no element %r" % k[:20])
+        if not isinstance(how, dict) or len(how) != 1 or next(iter(how)) not in ("set", "add"):
+            raise EnemyLibError("resistances: give {\"set\": value} or {\"add\": n}")
+        (op, v), = how.items()
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise EnemyLibError("resistances must be numbers")
+        out[i] = min(max(_rounded(v if op == "set" else out[i] + v), -100), 100)
+    return out
+
+
+def make_variant(source, spec, content_dir, market=None, save_it=True):
+    """A quick variant of `source` ({"id": a library enemy} or {"base": a DLC base or base-game class}) with `spec`:
+    {"name" (required), "desc", "kind" ("variant" or "clone": a DLC base only, "variant" when absent), "art" (keys of
+    VARIANT_ART_KEYS over the source's colours; null removes one), "stats" ({stat: {"mul"|"set": v}}), "resist"
+    (variant_resist)}. Saved and returned (save_it=False: checked and returned, nothing written: the dialog's live
+    values). Its forked_from names the source enemy. Raises EnemyLibError."""
+    if not isinstance(spec, dict) or not isinstance(source, dict):
+        raise EnemyLibError("damaged variant request")
+    name = customenemies._clean_text(spec.get("name"), 40)
+    if not name:
+        raise EnemyLibError("give the variant a name")
+    if source.get("id"):
+        src = load(str(source["id"]))
+        if src["kind"] == "own":
+            raise EnemyLibError("an enemy made from scratch has no quick variants: its art and code are built for its "
+                                "own name (copy its pieces with \"Start from…\" instead)")
+        keep = ("base", "kind", "desc", "bestiary", "portrait", "sounds", "resist", "gravity", "boss", "floor_break",
+                "art", "ai") + STATS
+        e = {k: json.loads(json.dumps(src[k])) for k in keep if k in src}
+        e["id"] = _new_id()
+        if src["kind"] == "clone":   # (a module of its own: a new game name and guest address; its boss setting kept)
+            e["clone"] = {"name": clone_name(e["id"]), "image_base": "0x%08X" % free_slot(market)}
+            if "boss" in src["clone"]:
+                e["clone"]["boss"] = src["clone"]["boss"]
+        e["uuid"], e["forked_from"] = identity.fork(src["uuid"], src["name"])
+    elif source.get("base"):
+        base = str(source["base"])
+        kind = spec.get("kind") or "variant"
+        if kind not in ("variant", "clone"):
+            raise EnemyLibError("a variant of a game enemy is a variant or a clone")
+        if base == customenemies.OWN_BASE or customenemies.is_mod_base(base):
+            raise EnemyLibError("%s has no quick variants" % base[:40])
+        e = new(base, "variant" if base in customenemies.BASE_GAME else kind, content_dir, market)
+        e.pop("uuid", None)
+        e["uuid"] = identity.mint()
+    else:
+        raise EnemyLibError("pick the enemy to make a variant of")
+    e["version"] = 0
+    e["name"] = name
+    if spec.get("desc") is not None:
+        e["desc"] = customenemies._clean_text(spec["desc"], 120)
+    if spec.get("art") is not None:
+        if not isinstance(spec["art"], dict):
+            raise EnemyLibError("colours must be an object")
+        before = dict(e.get("art") or {})
+        a = dict(e.get("art") or {})
+        for k, v in spec["art"].items():
+            if k not in VARIANT_ART_KEYS:
+                raise EnemyLibError("colours: %r can't be set here" % str(k)[:20])
+            if v is None:
+                a.pop(k, None)
+            else:
+                a[k] = v
+        if a != before and e["kind"] == "variant" and e["base"] not in customenemies.BASE_GAME:
+            # (a DLC variant runs the official module, which draws with the official DLC's sprite files: its colours
+            #  never reach the game, B-em-dlc-variant-colours; GTC 7 2026-12-12 pair D. An own module's do)
+            raise EnemyLibError("a variant of a DLC enemy draws with the official DLC's sprites in the game, so its "
+                                "colours can't change: make it as an own module (clone) to change them")
+        if a:
+            e["art"] = a
+        else:
+            e.pop("art", None)
+    locked = e["base"] in customenemies.BASE_GAME_BASE_STATS
+    stats = spec.get("stats") or {}
+    if not isinstance(stats, dict):
+        raise EnemyLibError("stats must be an object")
+    if locked and (stats or spec.get("resist")):
+        raise EnemyLibError("a copy of %s fights with its base's own stats and resistances: they can't be changed"
+                            % e["base"])
+    for k, how in stats.items():
+        if k not in STATS:
+            raise EnemyLibError("no stat %r" % str(k)[:20])
+        e[k] = variant_stat(k, e.get(k), how)
+    if spec.get("resist") is not None:
+        e["resist"] = variant_resist(e.get("resist"), spec["resist"])
+    return save(e) if save_it else validate(e)
 
 
 def _new_own(market=None):

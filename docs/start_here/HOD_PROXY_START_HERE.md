@@ -7,6 +7,12 @@ The session also owns Nathan's module code (`tools/nathanmodule/`).
 
 - **Released proxy:** the 0.8.1-SUPERALPHA build (md5 909112a7, game-checked; `RELEASES_START_HERE.md`). Every new build needs the boot check (section 4, 8.5).
 - **Built and game-checked:** the behaviour engine (spec v0.2-v0.52; its "Next" section lists what is left), hub features, the character roster (online too), per-copy options (`HOD_GAME_PORT`, `HOD_PAD`, `HOD_AUDIO_DEVICE`, `HOD_INSTANCE`; Mod Loader Start Instance 2-6), `hod.sound_bank` package banks (SB1-SB5 PASS). Multi-instance harness: `MULTI_INSTANCE_HARNESS.md`.
+- **Overlay layer (2026-12-12):** `ovl_d3d12.h` draws at Present, in back buffer pixels, the script debug panel and
+  scripts' `hod.overlay` quads and texts (`ovl_list.h`, `behaviour/bh_overlay.h`; the Hitbox overlay v4 uses it) with
+  the fonts and sizes of `HOD_OVERLAY_STYLE` (`ovl_font.h`; Mod Loader Settings, Overlay text). Shaders:
+  `ovl_shaders.hlsl` -> `make_ovl_shaders.cmd` -> `ovl_shaders.h`; the outlined font: `gen_ovl_fonts.py` ->
+  `ovl_font_outlined.h`. Tests: `tests/harness/build_ovl.cmd` (test_ovl_raster, test_ovl_d3d12 on WARP, test_ovl_font).
+  Game look owed: C-api-overlay-style.
 - **Open:** `docs/start_here/TASKS.md` ## proxy; checks: `C-proxy-*`
   in `docs/research/TEST_STATUS_INDEX.md` (with `C-api-voice-language-jp-bank` and the equipment-move items in
   dana open checks (closed)); bugs: `B-proxy-*` in `docs/research/proxy_notes/KNOWN_BUGS.md`.
@@ -162,15 +168,21 @@ Sections 8.1-8.4 (the engine's file table, the 3 review MAJORs, steps 2+ and bui
   `harmonyrecomp.exe` and `.map` (default `recomps/wrexxial/game`): the features.h hook rows and hodproxy.cpp's
   `kCsFuncs`.
   - It masks the relocatable 4-byte fields with capstone: RIP-relative disp32, rel32 of call/jmp/jcc, `.reloc` DIR64.
-  - It writes `tools/hodproxy/hubmasks.h` (47 functions, 1961 fields).
+    Every RIP-based operand counts, whatever capstone's `disp_size` says (5.0.7 says 2 for some SSE ones:
+    B-proxy-hubmasks-sse-riprel, fixed 2026-12-12).
+  - It writes `tools/hodproxy/hubmasks.h` (117 functions, 6423 fields).
   - It asserts that the tables' raw fingerprints match the exe and that every hook row was parsed.
 - **After adding a hook row:** re-run `python -I tools/hodproxy/gen_hubmasks.py`. Check another build with
-  `--check <other harmonyrecomp.exe>` (exit 1 if any masked fingerprint differs).
+  `--check <other harmonyrecomp.exe>` (exit 1 if any masked fingerprint differs). Functions are read at the other
+  build's map RVAs (`--check-map`, default the `.map` next to it), so a build whose code moved (+0x20)
+  checks too.
 - **Tests:** `python -I work/proxy_dev/test_hubmasks.py [player exe]` (our build, Dana's Setup build, a 1-byte change).
 - **At boot:** `hub.h`'s `fingerprint_ok` takes the raw FNV-1a 64, else the masked one. A difference only warns (the
   lines in §2).
 - **v0.18's hook catalogue** is data, not compiled in. Its entries can carry the same masked form (size, masked FNV,
   field offsets), made by the same script.
+
+Wide maps: the official DLC modules are unwrapped by the late hub hooks (feature wide-maps part dlc-modules): T-proxy-wide-maps-dlc-official, C-online-wide-map-dlc-official.
 
 ### 8.7 Known bugs
 

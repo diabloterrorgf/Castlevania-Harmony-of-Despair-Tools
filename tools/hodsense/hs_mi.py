@@ -82,6 +82,21 @@ Pads: instance n's hodsense pad address is a bridge here (127.0.0.1, a free port
 first names the instance in the owner block ('owner 4 n'), so only that copy's proxy reads it (HOD_PAD_OWNER). A
 sharer whose proxy log lacks the owner-mode line fails the step (never a focus grab). Only one pad-4 sharer may act
 at a time (validate refuses two in one step).
+
+setup "ml_pads": N (2-3; only with "launch_by": "modloader", never with setup.instances): the kit's own Mod Loader starts
+the games (its ml steps: Play = instance 1, launch_instance n = instance n), each on its
+own XInput pad n (the kit's loader_data/instances.json own_pads, put back at stop). Game-sense starts padd.py's pads
+1..N by own PID instead of its one-pad daemon, a bridge per game (MlPads), and instance 1's backend plays on bridge 1.
+inst_hs / inst_pad / with_inst_hs / with_inst_pad / watch "inst" work as above (instance n's PID = the n-th game the
+loader started); windows, inst_stop and netem need setup.instances. setup.env goes into the loader's environment, so
+every game it starts inherits it. Logs: "path:" expects (the loader's game_logs/1 and instances/<n> folders).
+
+setup "keep_alive" (true | {"every_s": S}, hs_setup's form) with setup.instances: the same test-only Lua mod
+(data/keep_alive) goes into the kit Mod Loader's store for this launch as hodsense-keep-alive.hodmod (packed with
+that EVERY_S, taken out again at the end) and is enabled in the kit's hodmods.json next to instances.mods. Every
+instance loads it, and the mod acts only on its own machine's (local) player, so each instance keeps its own player
+alive: a co-op game over can't end the stage before a kit's reads. At stop each instance's proxy log is counted
+("keep_alive instance n: on, H heals, K killing hits cut"; NOT SEEN when the mod did not load there).
 """
 import json
 import os
@@ -110,8 +125,9 @@ ON_INSTANCE = ("watch", "poison_kill", "boss_hp", "remove_enemy")   # (runner st
 INST_LOG = re.compile(r"^inst([1-6])_(proxy|game)$")
 SETUP_KEYS = {"n", "mods", "override", "focus_watch_s", "tile", "hodmods", "tunnel", "env"}
 STACK_ENV = ("HOD_FAKE_STEAM", "HOD_TUNNEL_NETEM", "HOD_START_NOACTIVATE", "HOD_PAD_OWNER")   # (the stack sets these)
+KEEP_ALIVE_FILE = "hodsense-keep-alive.hodmod"   # (setup.keep_alive: the packed mod's name in the kit's store)
 NETEM_FILE = "netem.json"            # (tunnel launches: <launch run folder>/netem.json, HOD_TUNNEL_NETEM)
-NOT_WITH_INSTANCES = ("attach", "save_patch", "files", "mods", "reuse", "prepare", "keep_alive")
+NOT_WITH_INSTANCES = ("attach", "save_patch", "files", "mods", "reuse", "prepare")
 LEVEL_KEYS = {"make", "json", "id", "name", "title", "chapter", "modules"}
 FIRST_CHAPTER, LAST_CHAPTER = 12, 31     # (Mod Loader: 1-11 base game + official DLC; 32 kept for the editor's Play)
 EDITOR_CHAPTER, TOP_CHAPTER = 32, 99     # (33-99: the HoD proxy's "chapters" feature, named by Play's start_setup)
@@ -215,6 +231,19 @@ def validate_launch(kit, ln):
             if isinstance(ch, int) and ch > EDITOR_CHAPTER:
                 errs.append("%s: setup.level.chapter %d with setup.instances.tunnel: the Mod Loader refuses an online "
                             "room while a chapter above 32 is installed" % (lid, ch))
+    ml = False   # (setup.ml_pads: the kit Mod Loader's own games on pads 1..N; MlPads)
+    mlp = s.get("ml_pads")
+    if mlp is not None:
+        if not isinstance(mlp, int) or isinstance(mlp, bool) or not 2 <= mlp <= ML_PADS_MAX:
+            errs.append("%s: setup.ml_pads must be 2-%d (instances 4-6 share pad 4 only while in front)"
+                        % (lid, ML_PADS_MAX))
+        elif s.get("launch_by") != "modloader":
+            errs.append("%s: setup.ml_pads goes with setup.launch_by \"modloader\" (the kit Mod Loader's own games)"
+                        % lid)
+        elif inst is not None:
+            errs.append("%s: setup.ml_pads does not go with setup.instances (game_mi has its own pads)" % lid)
+        else:
+            ml, n = True, mlp
     import hs_setup
     errs += hs_setup.netplay_errs(lid, s.get("netplay"))   # (every launch: one form for both set-ups)
     for c in ln.get("cases") or []:
@@ -224,8 +253,12 @@ def validate_launch(kit, ln):
             mine = v or any(k in st for k in KEYS)
             if not mine:
                 continue
-            if inst is None:
-                errs.append("%s: %s needs a launch with setup.instances" % (where, v or "with_inst_hs/inst"))
+            if ml and v in ("windows", "inst_stop", "netem"):
+                errs.append("%s: %s needs a launch with setup.instances (not ml_pads)" % (where, v))
+                continue
+            if inst is None and not ml:
+                errs.append("%s: %s needs a launch with setup.instances (or setup.ml_pads)"
+                            % (where, v or "with_inst_hs/inst"))
                 continue
             errs += validate_step(st, v, n, where)
             if v == "netem" and not inst.get("tunnel"):
@@ -516,6 +549,185 @@ class Bridge:
             pass
 
 
+# ------------------------------------------------------------------------------------------------ ml_pads
+ML_PADS_MAX = 3          # (the Mod Loader's own pads: instances 1-3 each read XInput pad n in the background, HOD_PAD=n;
+#                          4-6 share pad 4 only while in front, which a test never brings about: instances.py OWN_PAD_MAX)
+PADD = os.path.join(WORK, "multi_instance", "padd.py")
+
+
+def xinput_slots():
+    """The XInput slots (1-based) that report a pad now."""
+    import ctypes
+    xi = ctypes.WinDLL("xinput1_4")
+    buf = ctypes.create_string_buffer(16)
+    return [u + 1 for u in range(4) if xi.XInputGetState(u, buf) == 0]
+
+
+class PaddLink:
+    """One line connection to padd.py: cmd(line) -> its reply ('error ...' when the link is down)."""
+
+    def __init__(self, port):
+        self.port, self.f, self.s, self.done = port, None, None, False   # (done: quit sent, never reconnect)
+
+    def cmd(self, line):
+        with PADD_LOCK:
+            if self.done:
+                return "error padd.py stopped"
+            try:
+                if self.f is None:
+                    self.s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+                    self.f = self.s.makefile("rw")
+                self.f.write(line + "\n")
+                self.f.flush()
+                r = self.f.readline().strip()
+                if not r:
+                    raise ConnectionError("padd.py closed the connection")
+                return r
+            except (OSError, ConnectionError) as e:
+                self.close()
+                return "error %s" % e
+
+    def close(self):
+        for x in (self.f, self.s):
+            try:
+                if x:
+                    x.close()
+            except OSError:
+                pass
+        self.f = self.s = None
+
+
+class MlPads:
+    """setup "ml_pads": N (2-3) with "launch_by": "modloader": the kit Mod Loader's own games, instance n = the n-th game
+    it started (Play first, then Start Instance n), each reading its own XInput pad n
+    (the kit's loader_data/instances.json "own_pads": true -> HOD_PAD=n). Here: padd.py with X360 pads 1..N, by own PID
+    on a free port (never beside hodsense's one-pad daemon: plug order = XInput slot, so every slot must be free
+    first), and one Bridge per instance. hs_run's inst_hs / inst_pad / with_inst_hs / with_inst_pad steps reach the
+    games through hs_mi.step as with setup.instances (pid_of / player_of / hs / drive)."""
+
+    def __init__(self, n, game_pids, run_dir, log, popen=subprocess.Popen, slots=xinput_slots, link=PaddLink,
+                 sleep=time.sleep, py=sys.executable):
+        self.n, self.game_pids, self.run, self.log = n, game_pids, run_dir, log
+        self.popen, self.slots, self.link, self.sleep, self.py = popen, slots, link, sleep, py
+        self.proc, self.pad, self.port, self.bridges, self.pids, self.out = None, None, None, {}, {}, None
+        self.win = Win32(None)   # (local_slot reads guest memory by PID only)
+
+    def start(self):
+        held = self.slots()
+        if held:
+            raise RuntimeError("ml_pads: XInput slot(s) %s already hold a pad (hodsense's pad daemon, Steam, a leftover "
+                               "virtual pad?): padd.py's pads must take slots 1-%d in order; stop it by its own PID first"
+                               % (",".join(map(str, held)), self.n))
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        s.close()
+        os.makedirs(self.run, exist_ok=True)
+        out = self.out = open(os.path.join(self.run, "padd.log"), "a")
+        try:
+            self.proc = self.popen([self.py, "-I", "-B", PADD, "--x360", str(self.n), "--ds4", "0", "--port", str(self.port),
+                                    "--owner-map", "HoDPadOwnerML%d" % os.getpid()],
+                                   stdout=out, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.pad = self.link(self.port)
+            r = "no answer"
+            for _ in range(60):   # (padd.py plugs one pad a second, then listens)
+                self.sleep(0.5)
+                if self.proc.poll() is not None:
+                    break
+                r = self.pad.cmd("ping")
+                if r == "ok":
+                    break
+            if r != "ok":
+                raise RuntimeError("ml_pads: padd.py did not come up (%s): see padd.log" % r)
+            r = self.pad.cmd("xinput")
+            got = [int(x) for x in r.replace("slots", "").split(",") if x.strip().isdigit()]
+            if got != list(range(1, self.n + 1)):
+                raise RuntimeError("ml_pads: padd.py's pads are in XInput slots %s, not 1-%d (%s)" % (got, self.n, r))
+            for k in range(1, self.n + 1):
+                self.bridges[k] = Bridge(k, self.pad.cmd)
+            self.log("ml_pads: padd.py pid %d on %d, X360 pads in slots %s; bridges %s" % (
+                self.proc.pid, self.port, ",".join(map(str, got)),
+                ", ".join("%d=%s" % (k, b.addr()) for k, b in sorted(self.bridges.items()))))
+        except BaseException:   # (any failure after the log opened: padd.py, its pads and the bridges go)
+            self.stop()
+            raise
+
+    def check(self):
+        r = self.pad.cmd("ping") if self.pad else "not started"
+        if r != "ok":
+            raise RuntimeError("ml_pads: padd.py does not answer (%s): its pads can't be plugged again in order mid-run" % r)
+
+    def stop(self):
+        for b in self.bridges.values():
+            b.close()
+        self.bridges = {}
+        if self.pad:
+            self.pad.cmd("quit")   # ("bye": padd.py unplugs its pads and exits)
+            self.pad.done = True
+            self.pad.close()
+            self.pad = None
+        if self.proc:
+            for _ in range(6):
+                if self.proc.poll() is not None:
+                    break
+                self.sleep(0.5)
+            if self.proc.poll() is None:
+                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/F"], capture_output=True)
+            self.log("ml_pads: padd.py pid %d stopped" % self.proc.pid)
+            self.proc = None
+        if self.out:
+            self.out.close()
+            self.out = None
+
+    # -- hs_mi.step's instance interface
+    def pad_addr(self, n):
+        return self.bridges[n].addr()
+
+    def pid_of(self, n):
+        """The n-th game the loader started; kept once seen, so a game that ends never shifts the later ones down."""
+        if n not in self.pids:
+            pids = self.game_pids()
+            for p in pids:   # (oldest first: each new one takes the next number)
+                if p not in self.pids.values():
+                    self.pids[max(self.pids, default=0) + 1] = p
+            if n not in self.pids:
+                raise RuntimeError("instance %d: the kit's Mod Loader has started %d game(s) so far" % (n, len(pids)))
+        return self.pids[n]
+
+    def player_of(self, n):
+        try:
+            return self.win.local_slot(self.pid_of(n)) or n
+        except Exception:  # noqa: BLE001  (no game yet / not in a stage: the start order [guess])
+            return n
+
+    def hs(self, n, argv, timeout=1800, player=None):
+        """A hodsense command on instance n as its own process: (rc, lines)."""
+        cmd = [sys.executable, "-I", "-B", HODSENSE, "--pid", str(self.pid_of(n)), "--pad", self.pad_addr(n),
+               "--player", str(player or self.player_of(n))] + list(argv)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired as e:
+            out = (e.stdout or b"")
+            out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+            return 1, out.splitlines() + ["timed out after %d s" % timeout]
+        return r.returncode, (r.stdout + r.stderr).splitlines()
+
+    def drive(self, n, seq):
+        """Timed holds (hs_run pad grammar) on instance n's pad, through its bridge."""
+        import hodsense as hs
+        pad = hs.Pad(("127.0.0.1", self.bridges[n].port))
+        try:
+            for b, ms in hs.parse_seq(seq):
+                pad.hold([] if b in ("_", "") else b.split("+"))
+                self.sleep(ms / 1000.0)
+        finally:
+            pad.close()
+        errs = self.bridges[n].errors
+        if errs:
+            raise RuntimeError("pad %d: %s" % (n, "; ".join(errs[-3:])))
+
+
 # ------------------------------------------------------------------------------------------------ windows (Win32)
 class Win32:
     """Read-only window and memory facts of game_mi's instances (mictl's lookups); never activates anything."""
@@ -778,6 +990,7 @@ class KitLevel:
     def __init__(self, kit, game, log=print):
         self.kit, self.copy, self.log = kit, game, log
         self.entry = self.chapter = self.path = self.proj = None
+        self.enemy_names = {}               # ({custom enemy id: game name} of the installed level, for hs_clone.NAMES)
         self.proj_made = False
         self.aside = None                   # (set once chapters may have been moved out: uninstall puts them back)
 
@@ -862,6 +1075,12 @@ class KitLevel:
                                    "proxy" if hasattr(ml, "top_chapter") else "an older Mod Loader: no chapters 33-99"))
         r = ml.install(e["id"], chapter)
         self.chapter = chapter
+        pkg = r.get("package") if isinstance(r, dict) else None   # (its custom enemies' game names: `read dlc` "@id")
+        folder = next((q["folder"] for q in ml.packages(ml.config()) if q["package"] == pkg), None) if pkg else None
+        import hs_setup
+        self.enemy_names = hs_setup.enemy_names_in(folder) if folder else {}
+        if self.enemy_names:
+            self.log("custom enemies' game names: %s" % ", ".join("%s=%s" % kv for kv in sorted(self.enemy_names.items())))
         shared = os.path.join(self.copy, "user", "0000000000000000")
         self.log("level %s exported %s, installed as chapter %d into %s (every instance's user/0000000000000000 links "
                  "there): %s" % (p.get("id"), path, chapter, shared, json.dumps(r, default=str)[:300]))
@@ -922,6 +1141,11 @@ def plan(s):
             k, how, pad_of(k), " (shared: owner block)" if shared(k) else "", inst.get("focus_watch_s", 5)))
     if s.get("proxy"):
         out.insert(1, "proxy: game_mi/dxgi.dll := %s for this launch (the old one kept, put back at the end)" % s["proxy"])
+    if s.get("keep_alive") not in (None, False):
+        import hs_setup
+        out.append("mod %s (keep_alive, every %g s) into the kit Mod Loader's store for this launch and enabled: every "
+                   "instance keeps its own local player alive" % (hs_setup.KEEP_ALIVE_ID,
+                                                                 hs_setup.keep_alive_every(s["keep_alive"])))
     for f in inst.get("hodmods") or []:
         out.append("mod file %s into the kit Mod Loader's store for this launch (taken out at the end)" % f)
     lv = s.get("level")
@@ -1018,6 +1242,20 @@ class MiSetup:
             if not hook:
                 raise RuntimeError("instances.env HOD_DEV_FEATURES: %s's modloader.py has no such hook: refresh "
                                    "work/mi_kit's tools from a HEAD with it (mictl.py sync)" % m.KIT)
+        if ((self.cfg.get("mods") or {}).get("collision-shapes") or {}).get("enabled"):
+            # (since 6c04c330 the Mod Loader names wide-maps for a start with Enhanced Level Editor Features on: a kit
+            # Mod Loader copy from before it starts the game without it, and levels over 409 cells wrap online. That
+            # copy ran C-online-wide-map-x-wrap WM1 2026-12-12 14:26 and failed for it)
+            try:
+                with open(os.path.join(m.KIT, "tools", "modloader", "modloader.py"), encoding="utf-8") as f:
+                    wide = "WIDE_MAPS_ID" in f.read()
+            except OSError:
+                wide = False
+            if not wide:
+                raise RuntimeError("instances.mods collision-shapes: %s's modloader.py is from before wide-maps "
+                                   "(6c04c330) and would start without it: refresh work/mi_kit's tools from HEAD "
+                                   "(git archive HEAD tools, then robocopy into work\\mi_kit\\tools /E /XD __pycache__ "
+                                   "bin loader_data)" % m.KIT)
         if self.tunnel:
             h.tunnel, h.join_cond, h.netem_path = True, None, self.netem_path
             h.sync_kit = self._kit_tunnel_check       # (instance attribute: the harness's own copies from --kit-src)
@@ -1070,6 +1308,7 @@ class MiSetup:
         self.owned = True
         self.swap_proxy()
         self.install_hodmods()
+        self.install_keep_alive()
 
     def make(self):
         self.log("game_mi %s and kit %s used as they are" % (self.h.m.GAME, self.h.m.KIT))
@@ -1123,6 +1362,39 @@ class MiSetup:
                 self.hodmods_in.append(dst)
                 self.log("mod %s put into the kit's Mod Loader store" % os.path.basename(dst))
 
+    def keep_alive_s(self):
+        """setup.keep_alive's heal period in seconds, or None when off."""
+        import hs_setup
+        return hs_setup.keep_alive_every(self.s.get("keep_alive"))
+
+    def install_keep_alive(self):
+        """setup.keep_alive: the keep-alive mod packed (this launch's EVERY_S) into the kit Mod Loader's store, so
+        start() can enable it for every instance. A file of that name left by a run that died is ours: replaced."""
+        ka = self.keep_alive_s()
+        if not ka:
+            return
+        import hs_setup
+        data = hs_setup.pack_folder(hs_setup.keep_alive_mod(self.run, ka))
+        dst = os.path.join(self.h.m.LDATA, "hodmods", KEEP_ALIVE_FILE)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.isfile(dst):
+            self.log("keep_alive: an earlier run's %s in the kit's store replaced" % KEEP_ALIVE_FILE)
+        with open(dst, "wb") as f:
+            f.write(data)
+        if dst not in self.hodmods_in:
+            self.hodmods_in.append(dst)     # (taken out by put_back_proxy_and_mods)
+        self.log("keep_alive: on for every instance (each keeps its own local player), a hurt player healed to max "
+                 "every %g s, a killing hit leaves 1 HP" % ka)
+
+    def keep_alive_report(self):
+        """Per instance: did the mod load there, and how often it acted (its proxy log)."""
+        import hs_setup
+        for k in range(1, self.n + 1):
+            c = hs_setup.keep_alive_count([self.h.log_path(k, "proxy")])
+            self.log("keep_alive instance %d: %s, %d heals, %d killing hits cut" % (
+                k, "on" if c["on"] else "NOT SEEN in its proxy log (the mod may not have loaded)", c["heal"],
+                c["saved"]))
+
     def level(self):
         """setup.level: installed once into game_mi's shared content folder before any instance starts (KitLevel)."""
         lv = self.s.get("level")
@@ -1133,6 +1405,7 @@ class MiSetup:
         if self.kitlevel is None:
             self.kitlevel = KitLevel(self.h.m.KIT, self.copy, self.log)
         self.chapter = self.kitlevel.install(lv)
+        self.enemy_names = dict(getattr(self.kitlevel, "enemy_names", None) or {})   # (hs_run copies it into hs_clone.NAMES)
         return self.chapter
 
     def netplay(self, when="make"):
@@ -1249,7 +1522,11 @@ class MiSetup:
             self.sleep(0.25)
 
     def start(self):
-        self.h.write_mods(self.cfg.get("mods") or {})
+        mods = dict(self.cfg.get("mods") or {})
+        if self.keep_alive_s():
+            import hs_setup
+            mods[hs_setup.KEEP_ALIVE_ID] = {"enabled": True}
+        self.h.write_mods(mods)
         self.netplay("before_play")
         for k in range(1, self.n + 1):
             ok = self._tunnel_start(k) if self.tunnel else self.h.start_instance(k)
@@ -1451,6 +1728,11 @@ class MiSetup:
             self.h.collect()      # (every instance's logs + proxy option lines into the run folder's mi/)
         except Exception as e:  # noqa: BLE001
             self.log("collect failed: %r" % e)
+        if self.keep_alive_s():
+            try:
+                self.keep_alive_report()
+            except Exception as e:  # noqa: BLE001
+                self.log("keep_alive count failed: %r" % e)
         alive = set()
         try:
             alive = set(self.win.pids().values())

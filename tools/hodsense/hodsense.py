@@ -32,7 +32,8 @@ Parts 5-11 (modules hs_*.py beside this file; each module's docstring has the fa
   hodsense.py lobby start                   team lobby (page 14): row 1 until the stage loads (Finalize, Ready, Start the Game)
   hodsense.py scene [tree] [--watch S]      title/menu/loading/stage, clock, frozen, room, result (6)
   hodsense.py wait COND [--timeout S]       stage | loading | title | menu | page:N | presence:N | room-settled |
-                                            running | frozen | result | msgbox | no-msgbox | expr:PYTHON
+                                            running | frozen | result | result-or-lobby (online: time-up goes
+                                            straight to the lobby) | msgbox | no-msgbox | expr:PYTHON
   hodsense.py save [--char N] [--items NAME ..] [--out F] | save --diff BEFORE [AFTER]   equipment by name (7)
   hodsense.py status [--watch S] | drops | pickup [SEL]   HP/MP, hit lock, death; drops on the floor (8)
   hodsense.py hits [--seconds S] [--sound] [--jsonl F]   hit/damage/kill timeline with the sound meter (9, 11)
@@ -692,6 +693,43 @@ def window_of_pid(pid):
         return True
     u.EnumWindows(cb, 0)
     return best[0]
+
+
+def cmd_close(args):
+    """close: WM_CLOSE posted to the game window (its own close path: the game's shutdown saves its settings), then
+    wait until the process ends. Never focus; never a kill (FAIL when it is still running after --timeout s)."""
+    import ctypes
+    import ctypes.wintypes as wt
+    if not args.pid:
+        sys.path.insert(0, os.path.join(REPO, "tools"))
+        from hodlib import procs
+        args.pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+    hwnd = window_of_pid(args.pid) if args.pid else None
+    if not hwnd:
+        print("FAIL close: no game window (pid %s)" % args.pid)
+        return 1
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wt.HANDLE
+    h = k.OpenProcess(0x00100000, False, args.pid)   # SYNCHRONIZE
+    if not h:
+        print("FAIL close: can't open pid %s (error %d)" % (args.pid, ctypes.GetLastError()))
+        return 1
+    try:
+        post = ctypes.windll.user32.PostMessageW
+        post.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        post.restype = wt.BOOL
+        if not post(hwnd, 0x0010, 0, 0):   # WM_CLOSE
+            print("FAIL close: PostMessage WM_CLOSE failed (error %d)" % ctypes.GetLastError())
+            return 1
+        k.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+        if k.WaitForSingleObject(h, int(args.timeout * 1000)) != 0:
+            print("FAIL close: pid %s still running %.0f s after WM_CLOSE" % (args.pid, args.timeout))
+            return 1
+    finally:
+        k.CloseHandle.argtypes = [wt.HANDLE]
+        k.CloseHandle(h)
+    print("PASS close: pid %s ended after WM_CLOSE" % args.pid)
+    return 0
 
 
 # ------------------------------------------------------------------------------------------------------------ act
@@ -2495,6 +2533,8 @@ def main(argv):
             s.add_argument("--move", default="x", choices=sorted(MOVES))
             s.add_argument("--seq")
             s.add_argument("--tries", type=int, default=1, help="swings at most, re-approaching after a miss")
+    s = sub.add_parser("close", help="WM_CLOSE to the game window (a normal exit that saves settings), wait for the end")
+    s.add_argument("--timeout", type=float, default=30.0)
     s = sub.add_parser("press")
     s.add_argument("btn")
     s.add_argument("--hold", type=int, default=100)
@@ -2578,7 +2618,7 @@ def main(argv):
         s.add_argument("--save", dest="multi_save")
     s = sub.add_parser("read", help="one kit read step's value as one JSON line (what a box-side read uses)")
     s.add_argument("kind", choices=["status", "save", "ctrl", "scene", "ui", "drops", "frame", "mem", "banks", "music",
-                                      "text", "handles", "files", "dlc", "shots"])
+                                      "text", "handles", "files", "dlc", "shots", "enemies"])
     s.add_argument("--step", default="{}", help='the rest of the read step as JSON: {"fields": [..], "addr": ..}')
     s = sub.add_parser("sound")
     s.add_argument("--seconds", type=float, default=5)
@@ -2631,6 +2671,8 @@ def main(argv):
         for n, where, tag in OFFSETS:
             print("%-26s %-70s %s" % (n, where, tag))
         return 0
+    if args.cmd == "close":
+        return cmd_close(args)
     if args.cmd == "press":
         pad = Pad(pad_addr(args))
         try:

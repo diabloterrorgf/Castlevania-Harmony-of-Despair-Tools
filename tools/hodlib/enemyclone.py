@@ -293,6 +293,13 @@ NO_FLIP = {
 # ("its own AI" and "plus mine"), the engine finds their partners anywhere in the level, or lets them fight alone
 # (hodai_engine.cpp fuma_link; docs/research/ai_copies/FUMA_TRIO_LINK.md).
 FUMA_TRIO = {"DLL_FuKyokotsu": 0, "DLL_FuRyukibi": 1, "DLL_FuDokugan": 2}
+# Bases whose own code looks for a partner by its stock name with the exe's findNamedAt, which a clone of that partner
+# never answers (its name is its own, customenemies.clone_image). Built in as HODAI_PARTNER (the kind: its own state and
+# fields are hodai_engine.cpp's kPartner) with the partner's stock image, the address of its name there, and its think
+# (address, words, signature as TURN's): when their own think runs, the engine asks the same findNamedAt at the same
+# point for each live clone of that partner (hodai_engine.cpp partner_link). Kind 0: R. Hunchback in Igor mode (flags
+# 16; state 7, 0x88892C98) asks for "DLL_FCfranc" at its x, y + 24 and stays in state 7 without one.
+PARTNER_LINK = {"DLL_FCnomi": (0, "DLL_FCfranc", 0x88A00000, 0x88A01D88, 0x88A11B60, 38, 0x2F2D7871F0800573)}
 # Bases whose own AI compares with fixed x of their stock stage (docs/research/BOSS_STAGE_DEPENDENCIES.md §6): built in
 # as HODAI_ROOM_X (the kind; the words and the stock room are hodai_engine.cpp's kRoomX): for the length of each clone's
 # think its image's words follow the room it stands in, so a clone anywhere vanishes, steps and drops rocks in its own
@@ -584,6 +591,33 @@ def clone(xex, img, new_base, renames, new_pe_name=None, max_image=MAX_IMAGE):
 # nothing fell and the core never opened (game-tested 2026-11-29): the engine calls it itself in that mode.
 # {base: (address, words, signature as TURN's, parts)}
 PART_BREAK = {"DLL_Region": (0x8BF13308, 292, 0x12CB485B8D04A413, 9)}
+
+# Wide stages (B-online-wide-map-host-points, ONLINE_SYNC_AND_DESYNC.md §1.7.1): the DLC bosses whose own code unpacks a
+# point the online host packed (u16 tenths of a pixel: past 6553.6 px, 409.6 tiles, it arrives wrapped). The clone's
+# engine overrides each listed function (enemymodule.own_function_defines, hodai_engine.cpp) to unwrap the point to the
+# period nearest the boss's own position; at most one "spot" and one "move" a base. ("spot", fn): fn gets the point in
+# r4 (x the high word, y the low one, float bits), r3 the object: the Grim Reaper's sickle shot request, called from his
+# sickle fire 0x88392C98 with the spot it unpacked from his queue. ("move", fn, at): fn (or a function it calls) writes
+# the point unpacked to at (x) / at + 4 (y) of its object: the Grim Reaper's decide state 0x883923E8 (a guest's
+# received hop: the copied message's +17720 / +17722 read as halfwords into +17768 / +17772, where his pause then puts
+# him; game run 2026-12-12 15:55, GTC 9: without it the guest's clone stood 6553.6 px left and fell), Decapiclops's wait
+# state 0x89192C68 (a received move, and his host's own move through its send 0x89193070, which unpacks its packed
+# target the same way). Read in the Wrexxial generated code, 2026-12-12.
+# The official modules of the same bosses are unwrapped by the proxy's late hub hooks instead: the same sites and kinds
+# are listed in wmap::kModSites (tools/hodproxy/features.h, made by tools/hodproxy/gen_modsites.py from this table and
+# checked against it by test_modsites.py), so a change here needs that table regenerated.
+WIDE_POINTS = {"DLL_FCdeath": [("spot", 0x88393018), ("move", 0x883923E8, 17768)],
+               "DLL_FuDokugan": [("move", 0x89192C68, 17896)],
+               # the same guest-only hop as the Grim Reaper's (the host sends its own +164/+168 packed, a guest's decide
+               # state reads it as two halfwords x 0.1 into a target pair, its pause state puts it there); Wide-maps
+               # sweep 2026-12-12 (Opus, static reading of the generated code, not game-tested):
+               "DLL_FCbigbat": [("move", 0x88A922B0, 17728)],
+               "DLL_FCmedusa": [("move", 0x88B12088, 17712)],
+               "DLL_FCmummy": [("move", 0x88B922F0, 17708)],
+               "DLL_FCnomi": [("move", 0x888933D0, 17744)],
+               "DLL_FCfranc": [("move", 0x88A12350, 17704)],
+               # Ryukotsuki: 0x8BF11800 unpacks a queued record straight into his own +164/+168 on a guest
+               "DLL_Ryukotsu": [("move", 0x8BF11800, 164)]}
 
 
 # Boss or not (the user's "non-boss variants" and "cloned enemies can be bosses", 2026-11-29): every DLC enemy module's

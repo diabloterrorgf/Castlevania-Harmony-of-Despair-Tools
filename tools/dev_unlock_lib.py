@@ -110,6 +110,31 @@ def lobby_screen():
     return read_guest(k32, h, LOBBY_SCREEN, 1)[0]
 
 
+MSGBOX = 0x8291D8EC   # *(MSGBOX) + 40 == -2 while a message box is open (the same read Game-sense uses)
+
+
+def msgbox_open(read=None):
+    """True while a game message box is open (the "create save" box on a profile-less copy is one). `read` is a
+    test seam: read(guest, length) -> bytes; by default the running game's memory."""
+    if read is None:
+        def read(guest, length):
+            for pid, (k32, h) in list(_OPEN.items()):
+                if _alive(k32, h):
+                    return read_guest(k32, h, guest, length)
+            pid = find_pid()
+            if pid not in _OPEN:
+                for k32, h in _OPEN.values():
+                    k32.CloseHandle(h)
+                _OPEN.clear()
+                _OPEN[pid] = open_process(pid)
+            k32, h = _OPEN[pid]
+            return read_guest(k32, h, guest, length)
+    ptr = int.from_bytes(read(MSGBOX, 4), "big")
+    if not 0x80000000 <= ptr < 0xC0000000:
+        return False
+    return int.from_bytes(read(ptr + 40, 4), "big", signed=True) == -2
+
+
 # The game's list of the characters it has (built at the title from the base game and the installed character packs):
 # a vector of 808-byte records, each starting with the character's id (number + 1) and then its module's path.
 CHARACTER_TABLE = 0x8291D968   # -> object; +4/+8: records begin/end
