@@ -126,7 +126,7 @@ Wrexxial's guest clock still has both clock problems (SDK: `src/core/clock.cpp:6
 
 ## 5. Where Wrexxial is ahead, or Dojutsu is risky
 
-- **Thunk leak:** Dojutsu's SDK still hands out a new thunk on every `XexGetProcedureAddress` by ordinal (`src/system/user_module.cpp:239-251`, `src/system/function_dispatcher.cpp:415-446`). Wrexxial found that HoD does this on every use of a shot or enemy module, and co-op crashed after about 16,000 lookups (SDK change 27, `scripts/build.py:2102`). LIKELY a latent crash in long Dojutsu co-op sessions. Keep change 27 in the fork.
+- **Thunk leak:** Dojutsu's SDK still hands out a new thunk on every `XexGetProcedureAddress` by ordinal (`src/system/user_module.cpp:239-251`, `src/system/function_dispatcher.cpp:415-446`). Wrexxial found that HoD does this on every use of a shot or enemy module, and co-op crashed after about 16,000 lookups (SDK change 27, `scripts/build.py:2102`). LIKELY a latent crash in long Dojutsu co-op sessions.
 - **UI repaint:** Dojutsu repaints the UI nonstop while any ImGui dialog exists (`src/ui/imgui_drawer.cpp:456-460`). Wrexxial SDK change 23 fixed this; before it, an FPS counter alone dropped slow GPUs to about 15 FPS.
 - **QoS:** Dojutsu's numbers are made up (1 ms, 100 Mbit/s).
 - **Europe:** pairs that need a relay get a closer one with Wrexxial (Germany) than with Dojutsu (US).

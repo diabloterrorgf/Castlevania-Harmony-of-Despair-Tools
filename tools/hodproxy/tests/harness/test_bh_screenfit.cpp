@@ -64,6 +64,11 @@ static void letter(const Cam& c, double X, double Y, const char* what) {
   CHECK(std::fabs(bx0 - std::round(X * c.k)) < 2e-3 && std::fabs(by0 - std::round(Y * c.k)) < 2e-3, m);
 }
 
+static double& mu_dummy() {
+  static double d;
+  return d;
+}
+
 int main() {
   // the bug: the old route (draw at scale 1) at zoom 0.68 moved u / v by 0.735 px, past the texel the letter needs
   CHECK(std::fabs(move_px(1, 1 / 0.68, 0.68) - 0.735) < 1e-3, "old route at zoom 0.68: 0.735 px move (the garble)");
@@ -121,6 +126,53 @@ int main() {
     bh::ScreenFit g = bh::screen_fit(INFINITY, 1);
     CHECK(!bh::screen_fit_vertex(g, 5, -7, 0, 0, INFINITY, 1, 0, 0, &ox, &oy), "scale not finite: nothing written");
     CHECK(!bh::screen_fit_vertex(f, 5, -7, 0, 0, NAN, 0, 0, 0, &ox, &oy), "NaN offset: nothing written");
+  }
+  // the quads' route (B-api-screen-quads-uv-zoom): the frame at scale 1, the packet spans [m, 1 + m] with the game's
+  // m = c / (frame * zoom) in float (823D2648; c = 0.5 at 0x82103838, read from the image 2026-12-13); the quad of edge
+  // E world pixels must get the move a sprite landing at E gets: c / (E * zoom). Point sampling, the back buffer pixel
+  // j's sample at u = move + j / L (L = E * zoom back buffer pixels; centres at whole offsets, as the half-pixel move
+  // implies), must hit texel floor(j * frame / L) in every column at a whole magnification
+  {
+    const double frames[] = {1, 5, 7, 16, 32, 64};
+    const double qz[] = {1.0, 0.68, 0.5, 0.4618, 0.75, 1.25, 2.0};
+    const int mags[] = {1, 2, 3, 4};
+    int old_bad = 0, new_bad = 0, cases = 0;
+    for (double w : frames)
+      for (double z : qz)
+        for (int n : mags) {
+          float gm = (float)kMove / (float)(w * 1 * z);   // (the game's float arithmetic)
+          float pu0 = 0 + gm, pu1 = 1 + gm;
+          double mu = -1, mv = -1;
+          char m[128];
+          snprintf(m, sizeof m, "quads w %.0f zoom %.4f x%d: the packet's span is the game's move", w, z, n);
+          CHECK(bh::quad_uv_game_move(pu0, pu1, pu0, pu1, &mu, &mv) && std::fabs(mu - gm) < 1e-7, m);
+          double L = w * n, E = L / z;   // (landed: n back buffer pixels a texel)
+          double mq = bh::quad_uv_move(mu, w, E, 1);
+          snprintf(m, sizeof m, "quads w %.0f zoom %.4f x%d: the move a sprite landing there gets", w, z, n);
+          CHECK(std::fabs(mq - kMove / (E * z)) < 1e-6 / w, m);
+          bool okn = true, oko = true;
+          for (int j = 0; j < (int)L; j++) {
+            int want = (int)std::floor((j + 0.0) / n);
+            if ((int)std::floor((mq + j / L) * w + 1e-9) != want) okn = false;
+            if ((int)std::floor(((double)pu0 + j / L) * w + 1e-9) != want) oko = false;
+          }
+          snprintf(m, sizeof m, "quads w %.0f zoom %.4f x%d: every column samples its own texel", w, z, n);
+          CHECK(okn, m);
+          cases++, old_bad += !oko, new_bad += !okn;
+        }
+    char m[128];
+    snprintf(m, sizeof m, "quads: the old route (packet u / v as is) loses texels in %d of %d cases", old_bad, cases);
+    CHECK(old_bad > 0 && new_bad == 0, m);
+    printf("(quads: old route wrong in %d of %d cases)\n", old_bad, cases);
+    // a part of the frame (u 0.25..0.75 over the top edge) gets the move scaled by that span
+    CHECK(std::fabs(bh::quad_uv_move(0.1, 10, 40, 0.5) - 0.1 * 10 / 40 * 0.5) < 1e-12, "quads: a sub-span scales the move");
+    CHECK(bh::quad_uv_move(0.1, 10, 40, -0.5) > 0, "quads: a mirrored span still moves forward (the game's + for flips)");
+    // frames from the rectangle tables (the game does not move them by the zoom): span not 1, the packet kept
+    CHECK(!bh::quad_uv_game_move(0.125, 0.375, 0.5, 0.75, &mu_dummy(), &mu_dummy()), "quads: a rectangle-table frame is kept");
+    double a, c;
+    CHECK(!bh::quad_uv_game_move(-0.1, 0.9, 0, 1, &a, &c), "quads: a negative start is not the game's move");
+    CHECK(bh::quad_uv_game_move(0, 1, 0, 1, &a, &c) && a == 0 && c == 0, "quads: a full-texture rectangle (no move) stays");
+    CHECK(bh::quad_uv_move(0.1, 10, 0, 1) == 0 && bh::quad_uv_move(0.1, 0, 10, 1) == 0, "quads: a degenerate edge or frame: no move");
   }
   printf("%d passed, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;

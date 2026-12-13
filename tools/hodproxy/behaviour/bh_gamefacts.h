@@ -10,7 +10,7 @@ namespace gc {
 
 using hubcore::rd16;
 
-constexpr uint32_t kStageManager = 0x8291D918, kPlayerList = 0x8291D968, kColliderHeap = 0x828F57A4,
+constexpr uint32_t kColliderHeap = 0x828F57A4,
                    kAudioQueue = 0x82930B10, kColliderVtable = 0x821EA0F0, kGuardShapeVtable = 0x821E10C0,
                    kGuardShapeCaller = 0x8244B5B4;
 constexpr uint32_t kColliderBytes = 832, kColliderTable = 512;   // (the game's short-lived collider: size, method table)
@@ -25,9 +25,9 @@ static uint32_t call1(void* ctx, uint8_t* b, uint32_t fn, uint32_t a) {
   return hub::call(ctx, b, fn, args, 1, &r3) ? (uint32_t)r3 : 0;
 }
 static bool stage_size(uint8_t* b, float* w, float* h) {
-  uint32_t m = rd(b, kStageManager), map = m >= 0x10000 ? rd(b, m + 16) : 0;
+  uint32_t m = global(b, G::stage_world), map = m >= 0x10000 ? get(b, F::stage_world_map, m) : 0;
   if (map < 0x10000) return false;
-  *w = rd16(b, map + 4) * 16.0f, *h = rd16(b, map + 6) * 16.0f;
+  *w = get(b, F::map_header_width, map) * 16.0f, *h = get(b, F::map_header_height, map) * 16.0f;
   return true;
 }
 static bool in_stage(uint8_t* b, float x, float y) {
@@ -75,9 +75,12 @@ static int shape_bounds(uint8_t* b, uint32_t shape, float out[6]) {
   return kind;
 }
 // The game object (82223348's function-static: 82933588, constructed once its guard word's bit 0 is set) without a
-// call; 0 before that. game + 0x1018 is the save model, its inventory at +0x3E8 (one byte an item id below 0x208B,
-// copies << 4: 82224B48)
-constexpr uint32_t kGameObject = 0x82933588, kGameGuard = 0x82939388, kSaveModel = 0x1018, kSaveInventory = 0x3E8;
-static uint32_t game_object(uint8_t* b) { return (rd(b, kGameGuard) & 1) ? kGameObject : 0; }
+// call; 0 before that. save(b): the save model in it (game + 0x1018; gcfacts.h's save_* rows: the inventory one byte an
+// item id below 0x208B, copies << 4: 82224B48), 0 before the game object is built
+static uint32_t game_object(uint8_t* b) {
+  uint32_t g = global(b, G::game_data);
+  return g && (get(b, F::game_guard, g) & 1) ? g : 0;
+}
+static uint32_t save(uint8_t* b) { return game_object(b) ? global(b, G::save) : 0; }
 
 }  // namespace gc

@@ -58,6 +58,19 @@ from . import library, playermodule
 
 KEY = "player_module"
 PROFILE = "wrexxial"
+
+
+def profiles():
+    """The profiles a player module may be built for here: Wrexxial's."""
+    return (PROFILE,)
+
+
+def profile_for(runtime):
+    """The profile whose libraries load with the game's runtime `runtime` (runtime_of): one of profiles(), else
+    Wrexxial's."""
+    from . import enemyproxy
+    prof = enemyproxy.RUNTIMES.get(os.path.basename(runtime or "").lower())
+    return prof if prof in profiles() else PROFILE
 FIELDS = ("dll", "guest")
 OPTIONAL = ("code",)
 CODE = {"nathan": ("nathanmodule", "nathanmodule")}   # (name -> (package under tools/, module): its extra(headers))
@@ -280,14 +293,15 @@ def _sha_file(path):
 
 
 def runtime_of(exe):
-    """The game's rexruntime.dll next to its exe (Wrexxial's: the profile the player module builds for), or None."""
+    """The game's runtime next to its exe, or None: Wrexxial's rexruntime.dll (a runtime of profiles(), the profiles
+    a player module builds for: profile_for)."""
     from . import enemyproxy, gamepaths
     try:
         gx = gamepaths.game_exe(exe) if exe else None
     except Exception:  # noqa: BLE001
         gx = exe
     name, prof = enemyproxy.runtime_of(gx)
-    return os.path.join(os.path.dirname(gx), name) if prof == PROFILE else None
+    return os.path.join(os.path.dirname(gx), name) if prof in profiles() else None
 
 
 def runtime_key(runtime):
@@ -302,11 +316,17 @@ def usable_with(lib, runtime):
     from . import enemyproxy
     if not enemyproxy.can_read_pe():
         return ""   # (no pefile in this Python: the library can't be checked, which is no fault of the library)
-    imp = enemyproxy._imports(lib)
-    if not imp or any(k.lower() != os.path.basename(runtime).lower() for k in imp):
+    rt = os.path.basename(runtime).lower()
+    prof = profile_for(runtime)
+    prefix = enemyproxy.IMPORT_PREFIX.get(prof)
+    imp = enemyproxy._imports(lib, prefix) if prefix else enemyproxy._imports(lib)
+    if not imp or (enemyproxy.foreign_runtime(imp, prof) if prefix else any(k.lower() != rt for k in imp)):
         return "it is damaged or built for another recomp"
-    have = enemyproxy._exports(runtime)
-    lacking = [s for v in imp.values() for s in v if s not in have]
+    lacking = []
+    for k, v in imp.items():
+        f = runtime if k.lower() == rt else os.path.join(os.path.dirname(runtime), k)
+        have = enemyproxy._exports(f) if os.path.isfile(f) else set()
+        lacking += [s for s in v if s not in have]
     if lacking:
         return "it was built for another version of the game's runtime (%d functions missing)" % len(lacking)
     return ""
@@ -336,20 +356,28 @@ def proxy_ready(proxy=None, seat=12):
 _BUILDER = {"t": 0.0, "key": None, "val": None}
 
 
-def builder(fresh=False):
-    """(profile, '') when this PC can build the host library (the development checkout's build tree, or a clone kit
-    that fits the game in use), else (None, why). Kept 10 s (the loader's page asks every few seconds)."""
+def builder(fresh=False, prof=None):
+    """(profile, '') when this PC can build the host library for the profile `prof` (default Wrexxial's: the
+    development checkout's build tree, or a clone kit that fits the game in use), else
+    (None, why). Kept 10 s (the loader's page asks every few seconds)."""
     from . import enemymodule
-    key = os.environ.get("HOD_CLONEKIT")
+    prof = prof or PROFILE
+    key = (os.environ.get("HOD_CLONEKIT"), prof)
     if not fresh and _BUILDER["key"] == key and time.time() - _BUILDER["t"] < 10:
         return _BUILDER["val"]
     try:
-        why = enemymodule.available(PROFILE)
-        val = (enemymodule.profile(PROFILE), "") if not why else (None, why)
+        why = enemymodule.available(prof)
+        val = (enemymodule.profile(prof), "") if not why else (None, why)
     except Exception as e:  # noqa: BLE001  (a damaged kit.json, exe...: no builder, and why)
         val = (None, "clone building could not be checked (%s)" % e)
     _BUILDER.update(t=time.time(), key=key, val=val)
     return val
+
+
+def builder_for(runtime, fresh=False):
+    """builder() for the profile of the game's runtime (profile_for): Wrexxial's called as before, another by name."""
+    prof = profile_for(runtime)
+    return builder(fresh=fresh) if prof == PROFILE else builder(fresh=fresh, prof=prof)
 
 
 # ------------------------------------------------------------------------------------------------ the cache
@@ -369,11 +397,13 @@ def _entries(cache=None):
     return out
 
 
-def cache_key(dll_sha, source, tag, runtime, extra_sha=None, seat=12):
+def cache_key(dll_sha, source, tag, runtime, extra_sha=None, seat=12, prof=PROFILE):
     """The cache folder name: the module file's SHA-256 (first 16), its module code's (extra_digest, first 8), the
-    seat (13-15 only: seat 12's names are as before seats), the builder (checkout, or the kit's release) and the game
-    runtime's build."""
+    seat (13-15 only: seat 12's names are as before seats), the builder (checkout, or the kit's release; another
+    profile's: "<profile>-checkout") and the game runtime's build."""
     who = "checkout" if source == "root" else "kit-%s" % (tag or "unknown")
+    if prof != PROFILE:
+        who = "%s-%s" % (prof, who)
     return "%s%s%s-%s-%s" % (dll_sha[:16], "-x" + extra_sha[:8] if extra_sha else "",
                              "" if seat == playermodule.NATHAN_SEAT else "-s%d" % seat, who, runtime_key(runtime))
 
@@ -395,7 +425,7 @@ def find(runtime, dll_sha=None, mod=None, cache=None, extra_sha=ANY, seat=12):
             continue
         if not dll_sha and (not mod or e.get("mod") != list(mod)):
             continue
-        if e.get("seat", playermodule.NATHAN_SEAT) != seat:
+        if e.get("seat", playermodule.NATHAN_SEAT) != seat or (e.get("profile") or PROFILE) != profile_for(runtime):
             continue
         lib = os.path.join(folder, playermodule.seat_constants(seat)["library"])
         try:
@@ -419,8 +449,9 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
     (charhost build: the module file is the clone, kept in the entry as GUEST so ensure_host can put it in a package,
     and the entry records the template and host_key). Raises PlayerHostError (no builder) or the build's error."""
     sc = playermodule.seat_constants(seat)
+    prof = profile_for(runtime)
     if profile is None:
-        profile, why = builder(fresh=True)
+        profile, why = builder_for(runtime, fresh=True)
         if not profile:
             raise PlayerHostError("needs clone building: %s" % why)
     cache = cache or CACHE
@@ -430,7 +461,7 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
     xs = extra_digest(extra)
     if host is not None and (not isinstance(host, dict) or set(host) != set(HOST_FIELDS)):
         raise PlayerHostError("host: {%s}" % ", ".join(HOST_FIELDS))
-    final = os.path.join(cache, cache_key(dll_sha, profile.get("source"), profile.get("tag"), runtime, xs, seat)
+    final = os.path.join(cache, cache_key(dll_sha, profile.get("source"), profile.get("tag"), runtime, xs, seat, prof)
                          + ("-h%s" % host["host_key"][:8] if host else ""))
     tmp = "%s.tmp-%s" % (final, uuid.uuid4().hex[:8])
     os.makedirs(tmp)
@@ -438,7 +469,7 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
         src = os.path.join(tmp, "input.dll")   # (the bytes hashed are the bytes built)
         with open(src, "wb") as f:
             f.write(data)
-        info = playermodule.build(PROFILE, src, tmp, runtime=runtime, work=work or os.path.join(WORK, sc["name"]),
+        info = playermodule.build(prof, src, tmp, runtime=runtime, work=work or os.path.join(WORK, sc["name"]),
                                   log=log,
                                   **dict({"extra": extra} if extra else {},
                                          **({"seat": seat} if seat != playermodule.NATHAN_SEAT else {}),
@@ -449,6 +480,7 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
             os.remove(src)
         lib = os.path.join(tmp, sc["library"])
         entry = {"dll_sha256": dll_sha, "extra_sha256": xs, "library_sha256": _sha_file(lib), "seat": seat,
+                 "profile": prof,
                  "source": profile.get("source"),
                  "tag": profile.get("tag"), "runtime": runtime_key(runtime), "mod": list(mod) if mod else None,
                  "made": time.time(), "image_base": info.get("image_base"), "modules_line": info.get("modules_line")}
@@ -466,8 +498,8 @@ def build(dll_path, runtime, mod=None, cache=None, work=None, log=print, profile
 
 
 # ------------------------------------------------------------------------------------------------ the package
-def _info_path(folder, seat=12):
-    return os.path.join(folder, "hodmods", PROFILE, "%s.%s.json" % (playermodule.seat_constants(seat)["name"], PROFILE))
+def _info_path(folder, seat=12, prof=PROFILE):
+    return os.path.join(folder, "hodmods", prof, "%s.%s.json" % (playermodule.seat_constants(seat)["name"], prof))
 
 
 def placed(folder, runtime, extra_sha=ANY, seat=12):
@@ -475,9 +507,10 @@ def placed(folder, runtime, extra_sha=ANY, seat=12):
     module code `extra_sha`, when given) that loads with `runtime`."""
     from . import enemyproxy
     dll = enemyproxy.package_player_dll(folder, seat)
-    lib = os.path.join(folder, "hodmods", PROFILE, playermodule.seat_constants(seat)["library"])
+    prof = profile_for(runtime)
+    lib = os.path.join(folder, "hodmods", prof, playermodule.seat_constants(seat)["library"])
     try:
-        with open(_info_path(folder, seat), encoding="utf-8") as f:
+        with open(_info_path(folder, seat, prof), encoding="utf-8") as f:
             info = json.load(f)
         return bool(dll and os.path.isfile(lib) and isinstance(info, dict) and info.get("dll_sha256") == _sha_file(dll)
                     and info.get("seat", playermodule.NATHAN_SEAT) == seat
@@ -488,16 +521,20 @@ def placed(folder, runtime, extra_sha=ANY, seat=12):
 
 
 def place(folder, cached, dll_sha):
-    """Copy the cached build (folder, entry) into the installed package `folder` (hodmods/wrexxial/: the library and
+    """Copy the cached build (folder, entry) into the installed package `folder` (hodmods/<the entry's profile>/,
+    wrexxial for entries without one: the library and
     its description under the entry's seat's names, naming the module file's SHA-256) and let the library in
     (enemyproxy.approve_files)."""
     from . import enemyproxy
     cdir, entry = cached
     seat = entry.get("seat", playermodule.NATHAN_SEAT)
     sc = playermodule.seat_constants(seat)
+    prof = entry.get("profile") or PROFILE
+    if prof not in profiles():
+        raise PlayerHostError("the cached build is for the recomp profile %s, not built here" % prof)
     if not os.path.isdir(os.path.join(folder, "000info")):   # (taken out meanwhile: never made again here)
         raise PackageGone("the package %s is no longer installed" % os.path.basename(folder))
-    d = os.path.join(folder, "hodmods", PROFILE)
+    d = os.path.join(folder, "hodmods", prof)
     for sub in (os.path.dirname(d), d):   # (one level at a time: never the package folder itself)
         try:
             os.mkdir(sub)
@@ -505,7 +542,7 @@ def place(folder, cached, dll_sha):
             pass
         except FileNotFoundError:
             raise PackageGone("the package %s is no longer installed" % os.path.basename(folder)) from None
-    with open(os.path.join(cdir, "%s.%s.json" % (sc["name"], PROFILE)), encoding="utf-8") as f:
+    with open(os.path.join(cdir, "%s.%s.json" % (sc["name"], prof)), encoding="utf-8") as f:
         info = json.load(f)
     info.update(dll_sha256=dll_sha, extra_sha256=entry.get("extra_sha256"), guest_path=sc["guest_path"],
                 pe_name=sc["pe_name"], library=sc["library"], name=sc["name"], seat=seat,
@@ -516,7 +553,7 @@ def place(folder, cached, dll_sha):
         else:
             info.pop(k, None)
     lib = os.path.join(d, sc["library"])
-    jp = _info_path(folder, seat)
+    jp = _info_path(folder, seat, prof)
     if os.path.exists(jp):   # (the description last: never a new one paired with an old library)
         os.remove(jp)
     enemyproxy._atomic_copy(os.path.join(cdir, sc["library"]), lib)
@@ -612,7 +649,7 @@ def ensure(folder, pm, exe, mod=None, then=None, cache=None, work=None, package_
     if hit:
         place(folder, hit, dll_sha)
         return {"state": "ready", "text": ""}
-    prof, why = builder(fresh=True)
+    prof, why = builder_for(runtime, fresh=True)
     if not prof:
         return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, _hint(why))}
     os.makedirs(cache or CACHE, exist_ok=True)   # (the module file as it was when its build started; a .tmp- name)
@@ -825,7 +862,7 @@ def find_host(runtime, hk, seat, cache=None):
     now = runtime_key(runtime)
     best = []
     for folder, e in _entries(cache):
-        if e.get("host_key") != hk or e.get("seat") != seat:
+        if e.get("host_key") != hk or e.get("seat") != seat or (e.get("profile") or PROFILE) != profile_for(runtime):
             continue
         lib = os.path.join(folder, playermodule.seat_constants(seat)["library"])
         guest = os.path.join(folder, GUEST)
@@ -846,7 +883,7 @@ def placed_host(folder, runtime, hk, seat):
     """Whether the installed package `folder` has the host build `hk` of seat `seat` in place (placed()'s checks, and
     its description names that host key)."""
     try:
-        with open(_info_path(folder, seat), encoding="utf-8") as f:
+        with open(_info_path(folder, seat, profile_for(runtime)), encoding="utf-8") as f:
             info = json.load(f)
     except (OSError, ValueError):
         return False
@@ -860,19 +897,20 @@ def _drop_hosts(folder, keep_seat):
     for s in playermodule.SEATS:
         if s == keep_seat:
             continue
-        jp = _info_path(folder, s)
-        try:
-            with open(jp, encoding="utf-8") as f:
-                info = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not (isinstance(info, dict) and info.get("host")):
-            continue
-        os.remove(jp)   # (the description first: never a library listed without it)
-        for p in (os.path.join(folder, "hodmods", PROFILE, playermodule.seat_constants(s)["library"]),
-                  enemyproxy.package_player_dll(folder, s)):
-            if p and os.path.isfile(p):
-                os.remove(p)
+        for prof in profiles():
+            jp = _info_path(folder, s, prof)
+            try:
+                with open(jp, encoding="utf-8") as f:
+                    info = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not (isinstance(info, dict) and info.get("host")):
+                continue
+            os.remove(jp)   # (the description first: never a library listed without it)
+            for p in (os.path.join(folder, "hodmods", prof, playermodule.seat_constants(s)["library"]),
+                      enemyproxy.package_player_dll(folder, s)):
+                if p and os.path.isfile(p):
+                    os.remove(p)
 
 
 def place_host(folder, cached):
@@ -894,7 +932,7 @@ def place_host(folder, cached):
         except FileNotFoundError:
             raise PackageGone("the package %s is no longer installed" % os.path.basename(folder)) from None
     dst = enemyproxy.package_player_dll(folder, seat) or os.path.join(d, "dllTest%d.dll" % seat)
-    jp = _info_path(folder, seat)
+    jp = _info_path(folder, seat, entry.get("profile") or PROFILE)
     if os.path.exists(jp):   # (no description paired with a module file it wasn't made for, even for a moment)
         os.remove(jp)
     enemyproxy._atomic_copy(os.path.join(cdir, GUEST), dst)
@@ -1003,7 +1041,7 @@ def ensure_host(folder, hb, exe, content_dir, mod=None, then=None, cache=None, w
         source = B.template_module(t, _host_reader(content_dir, exe))
     except B.HostBuildError as e:
         return {"state": "unusable", "text": str(e)}
-    prof, why = builder(fresh=True)
+    prof, why = builder_for(runtime, fresh=True)
     if not prof:
         return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, _hint(why))}
     with _JLOCK:
@@ -1147,7 +1185,7 @@ def status(manifest, exe, packages_root, mod_id, version, installed=None, cache=
             hit = None
         if hit:
             continue
-        prof, why = builder()
+        prof, why = builder_for(runtime)
         if not prof:
             return (STATUS, "needs clone building: its player character's module is compiled on this PC, and %s%s"
                     % (why[0].lower() + why[1:] if why else "clone building is not set up", _hint(why)))
@@ -1167,7 +1205,7 @@ def status(manifest, exe, packages_root, mod_id, version, installed=None, cache=
             B.template_module(t, _host_reader(packages_root, exe))
         except B.HostBuildError as e:
             return ("incompatible", str(e))
-        prof, why = builder()
+        prof, why = builder_for(runtime)
         if not prof:
             return (STATUS, "needs clone building: its character's host module is compiled on this PC, and %s%s"
                     % (why[0].lower() + why[1:] if why else "clone building is not set up", _hint(why)))

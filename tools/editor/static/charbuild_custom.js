@@ -4,9 +4,14 @@
 // and each node is a timeline of tracks (animation, hit box, movement, invulnerable, events). The model is
 // hodlib/bhmodel.py's; the Mod Loader checks and compiles it (/api/charbuild/custom_check -> hodlib/charmoves.py) and
 // the parts file's "moves" list carries it as {"custom": {"id", "name", "model", "layout"}, "anims": {motion: anim}}.
-//   CharCustom.mount(el, {anims: () => [body animation names], change: () => {}, drawAnim: (canvas, anim, t) => bool})
+//   CharCustom.mount(el, {anims: () => [body animation names], change: () => {},
+//                         drawAnim: (canvas, anim, t, {x, y, z}) => the frame drawn ({boxes: [{role, x, y, w, h}]}) or false,
+//                         animStrikes: anim => how many of its keys carry an attack box of their own (0: none)})
 //   CharCustom.value() -> the custom entries; CharCustom.set(entries); CharCustom.states() (script slots they take);
 //   CharCustom.refresh() (the body changed)
+//   CharCustom.art() -> the character's own animations (the parts file's body.art: [{name, png (base64), fw, pivot,
+//   ticks}]); CharCustom.setArt(list). A move's animation may be "art:<name>" (docs/research/charhost/
+//   CUSTOM_MOVE_ART_DESIGN.md): the build places it after the body's own.
 window.CharCustom = (function () {
   const BUTTONS = ['x', 'y', 'b', 'jump', 'rb', 'backdash'], DIRS = ['forward', 'back', 'up', 'down'];
   const WHERE = ['ground', 'air', 'any'], EVENTS = ['sound', 'voice', 'reset_attack'];
@@ -15,7 +20,8 @@ window.CharCustom = (function () {
                 {key: 'invuln', label: 'Invulnerable'}];
   const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/, ID_RE = /^[a-z][a-z0-9_]{0,19}$/, CUE_RE = /^[A-Za-z0-9_]{1,48}$/;
   const RESERVED = ['idle', 'fall'];
-  const M = {el: null, opt: null, list: [], cur: 0, sel: null, t: 0, result: null, timer: null, playing: false, seq: 0};
+  const M = {el: null, opt: null, list: [], cur: 0, sel: null, t: 0, result: null, timer: null, playing: false, seq: 0, art: []};
+  const ART_RE = /^[A-Za-z0-9_]{1,15}$/, ART_MAX = 16, ART_PNG = 512 * 1024, ART_FRAMES = 64;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const fmt = v => (Math.round(v * 1000) / 1000).toString();
   const snap = v => Math.round(Math.round(v / 0.05) * 0.05 * 1000) / 1000;
@@ -56,7 +62,8 @@ window.CharCustom = (function () {
   function value() {
     return M.list.map(c => {
       const used = new Set(c.model.nodes.flatMap(n => n.tracks.anim.map(s => s.motion)));
-      const anims = Object.fromEntries(Object.entries(c.anims || {}).filter(([k, v]) => used.has(k) && Number.isInteger(v)));
+      const anims = Object.fromEntries(Object.entries(c.anims || {}).filter(([k, v]) => used.has(k) &&
+        (Number.isInteger(v) || (typeof v === 'string' && v.startsWith('art:') && artOf(v.slice(4))))));
       const layout = Object.fromEntries(Object.entries(c.layout || {}).filter(([k]) => k === '*' || c.model.nodes.some(n => n.name === k)));
       const out = {custom: {id: c.id, name: c.name, model: clone(c.model)}};
       if (Object.keys(layout).length) out.custom.layout = layout;
@@ -81,6 +88,141 @@ window.CharCustom = (function () {
     schedule();
   }
   function states() { return M.list.reduce((s, c) => s + c.model.nodes.length, 0); }
+
+  // ---------------------------------------------------------------------------------------------- own animations
+  // M.art: [{name, png (base64), fw, pivot: [x, y], ticks: [per frame], img (an Image of the PNG, not saved), w, h}]
+  function artOf(name) { return M.art.find(a => a.name === name) || null; }
+  const artTaken = (name, but) => M.art.some(x => x !== but && x.name.toLowerCase() === String(name).toLowerCase());   // (the build's rule)
+  function art() {
+    return M.art.map(a => ({name: a.name, png: a.png, fw: a.fw, pivot: a.pivot.slice(), ticks: a.ticks.slice()}));
+  }
+  function artFrames(a) { return a.w && a.fw ? Math.floor(a.w / a.fw) : a.ticks.length; }
+  function fitTicks(a) {   // (one tick count per frame: the last one repeats when frames are added)
+    const n = Math.max(1, artFrames(a));
+    const t = a.ticks.length ? a.ticks.slice(0, n) : [6];
+    while (t.length < n) t.push(t[t.length - 1]);
+    a.ticks = t;
+  }
+  function artImage(a) {
+    a.img = new Image();
+    a.img.onload = () => { a.w = a.img.naturalWidth; a.h = a.img.naturalHeight; drawArtBox(); drawPreview(); };
+    a.img.src = 'data:image/png;base64,' + a.png;
+  }
+  function setArt(list) {
+    M.art = [];
+    for (const x of Array.isArray(list) ? list : []) {
+      if (!x || typeof x !== 'object' || typeof x.png !== 'string' || !ART_RE.test(String(x.name)) || artTaken(x.name)) continue;
+      const pv = Array.isArray(x.pivot) && x.pivot.length === 2 ? x.pivot.map(v => Math.max(0, parseInt(v, 10) || 0)) : null;
+      const a = {name: String(x.name), png: x.png, fw: Number.isInteger(x.fw) && x.fw > 0 ? x.fw : 0, pivot: pv || [0, 0],
+                 ticks: Array.isArray(x.ticks) ? x.ticks.map(v => parseInt(v, 10) || 6) : [Number.isInteger(x.ticks) ? x.ticks : 6]};
+      M.art.push(a);
+      artImage(a);
+      a.img.decode().then(() => {   // (the defaults Add animation gives, for what the file leaves out)
+        a.w = a.img.naturalWidth; a.h = a.img.naturalHeight;
+        if (!a.fw) a.fw = a.h;
+        if (!pv) a.pivot = [Math.floor(a.fw / 2), a.h - 1];
+        fitTicks(a); drawArtBox(); drawPreview();
+      }).catch(() => {});
+    }
+    if (M.el) { drawArtBox(); if (cur()) drawAnims(); }
+  }
+  async function addArt(file) {
+    if (M.art.length >= ART_MAX) return status('At most ' + ART_MAX + ' own animations', true);
+    const b = new Uint8Array(await file.arrayBuffer());
+    if (b.length > ART_PNG || b[0] !== 0x89 || b[1] !== 0x50) return status('A PNG picture of up to ' + (ART_PNG >> 10) + ' KB', true);
+    let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    let stem = (file.name || 'anim').replace(/\.png$/i, '').replace(/[^A-Za-z0-9_]+/g, '_').slice(0, 15) || 'anim';
+    if (artTaken(stem)) { let i = 1; while (artTaken(stem.slice(0, 13) + i)) i++; stem = stem.slice(0, 13) + i; }
+    const a = {name: stem, png: btoa(s), fw: 0, pivot: [0, 0], ticks: [6]};
+    artImage(a);
+    try { await a.img.decode(); } catch (e) { return status('Not a picture that can be read', true); }
+    a.w = a.img.naturalWidth; a.h = a.img.naturalHeight;
+    a.fw = a.w % a.h === 0 && a.w / a.h <= ART_FRAMES ? a.h : a.w;   // (square frames side by side, else one picture)
+    a.pivot = [Math.floor(a.fw / 2), a.h - 1];
+    fitTicks(a);
+    M.art.push(a);
+    drawArtBox(); drawAnims();
+    if (M.opt.change) M.opt.change();
+  }
+  function renameArt(a, to) {
+    if (!ART_RE.test(to) || artTaken(to, a))
+      return status('An animation name: letters, digits and _ (up to 15), one per animation', true), false;
+    for (const c of M.list) for (const k of Object.keys(c.anims)) if (c.anims[k] === 'art:' + a.name) c.anims[k] = 'art:' + to;
+    a.name = to;
+    return true;
+  }
+  function deleteArt(a) {
+    M.art = M.art.filter(x => x !== a);
+    for (const c of M.list) for (const k of Object.keys(c.anims)) if (c.anims[k] === 'art:' + a.name) delete c.anims[k];
+  }
+  function drawArtBox() {
+    const el = M.el && q('[data-cc-art]');
+    if (!el) return;
+    el.innerHTML = '<div class="small"><b>Own animations</b> <span class="muted">(a PNG strip: frames side by side, equal width; ' +
+      'the pivot is the point at the feet; ticks are 1/60 s per frame, one number or one per frame)</span></div>' +
+      M.art.map((a, i) => '<div class="cb-row small" data-cc-art-row="' + i + '">' +
+        '<canvas data-cc-art-thumb width="48" height="48" class="cc-cv" style="width:48px;height:48px"></canvas>' +
+        '<label>Name <input type="text" data-af="name" maxlength="15" size="10" value="' + esc(a.name) + '"></label>' +
+        '<label title="The width of one frame (px)">Frame width ' + '<input type="number" data-af="fw" min="1" max="512" step="1" value="' + esc(a.fw) + '"></label>' +
+        '<span class="muted">' + (a.w ? artFrames(a) + ' frame' + (artFrames(a) === 1 ? '' : 's') + ' of ' + a.fw + 'x' + a.h : '…') + '</span>' +
+        '<label>Pivot x <input type="number" data-af="px" min="0" step="1" value="' + esc(a.pivot[0]) + '"></label>' +
+        '<label>y <input type="number" data-af="py" min="0" step="1" value="' + esc(a.pivot[1]) + '"></label>' +
+        '<label>Ticks <input type="text" data-af="ticks" size="12" value="' + esc(new Set(a.ticks).size === 1 ? a.ticks[0] : a.ticks.join(',')) + '"></label>' +
+        '<button type="button" data-cc-art-del>Delete</button></div>').join('') +
+      '<div class="cb-row small"><label class="btn">Add animation <input type="file" accept="image/png" data-cc-art-file class="hidden"></label></div>';
+    el.querySelectorAll('[data-cc-art-thumb]').forEach((cv, i) => {
+      const a = M.art[i], g = cv.getContext('2d');
+      if (!a || !a.w || !a.fw) return;
+      const z = Math.min(48 / a.fw, 48 / a.h);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(a.img, 0, 0, Math.min(a.fw, a.w), a.h, 0, 0, a.fw * z, a.h * z);
+    });
+  }
+  function onArtInput(ev) {
+    const t = ev.target, row = t.closest('[data-cc-art-row]');
+    if (t.dataset.ccArtFile !== undefined) {
+      if (ev.type === 'change' && t.files[0]) { const f = t.files[0]; t.value = ''; addArt(f); }
+      return true;
+    }
+    if (!row || !t.dataset.af) return false;
+    const a = M.art[+row.dataset.ccArtRow];
+    if (!a) return true;
+    const f = t.dataset.af, v = t.value.trim();
+    if (f === 'name') { if (ev.type !== 'change') return true; if (!renameArt(a, v)) t.value = a.name; drawArtBox(); drawAnims(); }
+    else if (f === 'fw') {   // (taken when typed in: a half-typed width must not clamp the pivot or drop the ticks)
+      if (ev.type !== 'change') return true;
+      const n = parseInt(v, 10);
+      if (!(n > 0 && n <= 512) || (a.w && a.w % n)) return status('The frame width must divide the picture\'s width (' + (a.w || '?') + ' px)', true), true;
+      a.fw = n; a.pivot[0] = Math.min(a.pivot[0], n - 1); fitTicks(a);
+      if (ev.type === 'change') drawArtBox();
+    } else if (f === 'px' || f === 'py') {
+      const n = parseInt(v, 10);
+      if (Number.isInteger(n) && n >= 0) a.pivot[f === 'px' ? 0 : 1] = Math.min(n, (f === 'px' ? a.fw : a.h || n + 1) - 1);
+    } else if (f === 'ticks') {
+      const l = v.split(/[ ,]+/).filter(Boolean).map(x => parseInt(x, 10));
+      if (!l.length || l.some(x => !(x >= 1 && x <= 255))) return status('Ticks: whole numbers 1-255', true), true;
+      a.ticks = l.length === 1 ? [l[0]] : l; fitTicks(a);
+      if (l.length > 1 && l.length !== artFrames(a)) status('Ticks: ' + artFrames(a) + ' frames, one number each (the last repeats)', true);
+    }
+    status('');
+    drawPreview();
+    if (M.opt.change) M.opt.change();
+    return true;
+  }
+  // an own animation's frame at t seconds, its pivot at o {x, y, z} -> {boxes: []} or false (not loaded yet)
+  function drawArt(cv, name, t, o) {
+    const a = artOf(name);
+    if (!a || !a.w || !a.fw || !a.img.complete) return false;
+    const total = a.ticks.reduce((s, k) => s + k, 0) || 1;
+    let at = Math.floor(t * 60) % total, k = 0;
+    while (k < a.ticks.length - 1 && at >= a.ticks[k]) { at -= a.ticks[k]; k++; }
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(a.img, k * a.fw, 0, a.fw, a.h, o.x - a.pivot[0] * o.z, o.y - a.pivot[1] * o.z, a.fw * o.z, a.h * o.z);
+    M.artDrawn = {name, frame: k};
+    return {boxes: []};
+  }
 
   // ---------------------------------------------------------------------------------------------- the graph's data
   function inputText(on) {
@@ -131,7 +273,7 @@ window.CharCustom = (function () {
     if (key === 'anim') return s.motion;
     if (key === 'hit') return 'hit x' + (s.power === undefined ? 1 : s.power);
     if (key === 'move') return [s.vx !== undefined && s.vx !== null ? 'vx ' + s.vx : '', s.vy !== undefined && s.vy !== null ? 'vy ' + s.vy : '']
-      .filter(Boolean).join(' ') + (s.once ? ' once' : '');
+      .filter(Boolean).join(' ') + (s.once ? ' once' : s.keep ? ' keeps' : '');
     if (key === 'invuln') return 'invulnerable';
     if (key === 'events') return s.do === 'reset_attack' ? 'reset attack' : s.do + ' ' + (s.cue || '?');
     return '';
@@ -173,6 +315,7 @@ window.CharCustom = (function () {
        esc(c.id) + '"></label><button type="button" data-cc-addnode>Add node</button><button type="button" data-cc-del>Delete move</button>' : '') +
       '<span data-cc-status class="small muted"></span>';
     q('[data-cc-body]').classList.toggle('hidden', !c);
+    drawArtBox();
     M.graph.draw();
     if (!c) return;
     drawInspector(); drawTracks(); drawSpan(); drawAnims(); drawResult(); drawPreview();
@@ -235,7 +378,8 @@ window.CharCustom = (function () {
       numIn('up', x.up, 1, -400, 400) + '</label><label title="half width (px)">Half w ' + numIn('hw', x.hw, 1, 1, 400) + '</label><label title="half height (px)">Half h ' +
       numIn('hh', x.hh, 1, 1, 400) + '</label><label title="times the weapon\'s attack">Power ' + numIn('power', x.power, 0.1, 0.1, 10) + '</label>';
     if (s.key === 'move') h += '<label title="px/s forward (by the facing at the start)">vx ' + numIn('vx', x.vx, 10, -3000, 3000) + '</label><label title="px/s, negative is up">vy ' +
-      numIn('vy', x.vy, 10, -3000, 3000) + '</label><label title="Set once at the span\'s start (an impulse) instead of every frame"><input type="checkbox" data-f="once"' + (x.once ? ' checked' : '') + '> once</label>';
+      numIn('vy', x.vy, 10, -3000, 3000) + '</label><label title="Set once at the span\'s start (an impulse) instead of every frame"><input type="checkbox" data-f="once"' + (x.once ? ' checked' : '') + '> once</label>' +
+      (x.once ? '' : '<label title="Keep the speed after the span ends (otherwise it stops at the span\'s end)"><input type="checkbox" data-f="keep"' + (x.keep ? ' checked' : '') + '> keep going after</label>');
     if (s.key === 'events') h += '<label>Do <select data-f="do">' + opts(EVENTS.map(e => [e, {sound: 'a sound', voice: 'a voice line', reset_attack: 'end a native attack'}[e]]), x.do) + '</select></label>' +
       (x.do === 'reset_attack' ? '' : '<label title="The cue name (letters, digits and _). A cue the bank lacks is silent in game">Cue <input type="text" data-f="cue" maxlength="48" size="14" value="' + esc(x.cue || '') + '"></label>');
     h += '<button type="button" data-cc-delspan>Delete</button></div>';
@@ -243,10 +387,15 @@ window.CharCustom = (function () {
   }
   function drawAnims() {
     const el = q('[data-cc-anims]'), c = cur(), anims = (M.opt.anims && M.opt.anims()) || [];
+    if (!c) return;
     const names = [...new Set(c.model.nodes.flatMap(n => n.tracks.anim.map(s => s.motion)))];
+    const list = anims.map((a, i) => [String(i), i + ' ' + a]).concat(M.art.map(a => ['art:' + a.name, '+ ' + a.name + ' (own)']));
     el.innerHTML = names.length ? '<span class="muted">Animations:</span> ' + names.map(k => '<label>' + esc(k) + ' <select data-cc-anim="' + esc(k) + '">' +
-      opts(anims.map((a, i) => [String(i), i + ' ' + a]), c.anims[k] === undefined ? '' : String(c.anims[k]), '(pick one: animation 0 until then)') + '</select></label>').join(' ') : '';
+      opts(list, c.anims[k] === undefined ? '' : String(c.anims[k]), '(pick one: animation 0 until then)') + '</select></label>' +
+      (strikes(c.anims[k]) ? ' <span class="bad" data-cc-strikes="' + esc(k) + '" title="Its own frames carry an attack box (orange in the preview): it hits in the game ' +
+        'by itself, on top of this move\'s hit boxes. Pick another animation, or leave the move\'s hit boxes out">⚠ hits by itself</span>' : '')).join(' ') : '';
   }
+  function strikes(anim) { return Number.isInteger(anim) && M.opt.animStrikes ? M.opt.animStrikes(anim) : 0; }
   function drawResult() {
     const el = q('[data-cc-result]'), r = M.result;
     if (!r) { el.innerHTML = '<span class="muted">checking…</span>'; return; }
@@ -259,6 +408,56 @@ window.CharCustom = (function () {
   function activeAt(list, t, first) {   // (as the compiled move: a span runs for at < t <= at + len; t = 0 is the first frame)
     return list.filter(s => first && s.at === 0 && t === 0 || (t > s.at && t <= s.at + s.len + 1e-6));
   }
+  const DT = 1 / 60, GRAVITY = 600;   // (px/s²: about the game's own pull, ENEMY_AI.md "Gravity"; a player's may differ)
+  // Where the move's spans take the body by t (px from where the node starts: x forward, y down), frame by frame as the
+  // compiled move does (hodlib/charmoves.py): a held span sets its speed every frame inside it and stops it on the
+  // first frame after it (or on the node's last frame, after the spans: the Lua stops it just before the node ends)
+  // unless it keeps it or a span setting the same speed starts right there; a "once" span sets it on its first frame and the game's physics go on. The preview adds the pull only
+  // while no held span sets vy, and stops the body on its floor (y 0). The node starts at rest. -> [{x, y}] per frame
+  // from 0 to the node's end ([0] is where it starts).
+  function path(n) {
+    const mv = n.tracks.move || [], L = n.length, out = [{x: 0, y: 0}];
+    const follows = (s, k) => mv.some(o => o !== s && o[k] !== undefined && o[k] !== null && Math.abs(o.at - (s.at + s.len)) < 1e-9);
+    const has = (s, k) => s[k] !== undefined && s[k] !== null;
+    let vx = 0, vy = 0, x = 0, y = 0, t0 = 0;
+    const steps = Math.ceil(L / DT - 1e-6);
+    for (let i = 1; i <= steps; i++) {
+      const tt = i * DT;
+      let held = false;
+      const stop = last => {
+        for (const s of mv) {
+          if (s.once || s.keep) continue;
+          const e = s.at + s.len;
+          if (last !== e >= L - 1e-9) continue;
+          if (last ? tt >= L - 1e-6 : (t0 <= e + 1e-6 && tt > e + 1e-6)) {
+            if (has(s, 'vx') && !follows(s, 'vx')) vx = 0;
+            if (has(s, 'vy') && !follows(s, 'vy')) vy = 0;
+          }
+        }
+      };
+      stop(false);
+      for (const s of mv) {
+        const on = s.once ? ((s.at === 0 && t0 === 0) || (s.at > t0 && s.at <= tt)) : (tt > s.at && tt <= s.at + s.len + 1e-6);
+        if (!on) continue;
+        if (has(s, 'vx')) vx = +s.vx;
+        if (has(s, 'vy')) { vy = +s.vy; if (!s.once) held = true; }
+      }
+      stop(true);
+      if (!held && (y < 0 || vy < 0)) vy += GRAVITY * DT;
+      x += vx * DT; y += vy * DT;
+      if (y > 0) { y = 0; if (vy > 0) vy = 0; }
+      t0 = tt;
+      out.push({x, y});
+    }
+    return out;
+  }
+  function pathAt(n, t) { const p = path(n); return p[Math.max(0, Math.min(p.length - 1, Math.round(t / DT - 1e-6)))]; }
+  function view(cv, pts) {   // (the zoom and the start pivot that keep the node's whole path on the canvas)
+    let x0 = 0, x1 = 0, y0 = 0;
+    for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); }
+    const z = Math.max(0.25, Math.min(1.5, (cv.width - 90) / Math.max(1, x1 - x0), (cv.height * 0.8 - 80) / Math.max(1, -y0)));
+    return {z, x: (cv.width - (x1 - x0) * z) / 2 - x0 * z, y: cv.height * 0.8};
+  }
   function drawPreview() {
     const cv = q('[data-cc-cv]'), n = selNode(), c = cur();
     if (!cv || !n) return;
@@ -267,11 +466,24 @@ window.CharCustom = (function () {
     const t = Math.min(M.t, n.length);
     const a = n.tracks.anim.filter(s => s.at <= t + 1e-9).sort((x, y) => y.at - x.at)[0];
     const ai = a ? c.anims[a.motion] : undefined;
-    const drew = a && ai !== undefined && M.opt.drawAnim ? M.opt.drawAnim(cv, ai, t - a.at) : false;
-    const z = 1.5, fx = cv.width / 2 - 30, fy = cv.height * 0.8, my = fy - 24 * z;   // (the body's middle taken as 24 px over the feet)
+    const pts = path(n), v = view(cv, pts), z = v.z, pos = pts[Math.max(0, Math.min(pts.length - 1, Math.round(t / DT - 1e-6)))];
+    const fx = v.x + pos.x * z, fy = v.y + pos.y * z, my = fy - 24 * z;   // (the pivot at the feet; the body's middle taken as 24 px over them)
+    M.pos = {x: pos.x, y: pos.y, z};
+    g.strokeStyle = 'rgba(200,200,200,.35)';   // (the floor and where the node starts)
+    g.beginPath(); g.moveTo(0, v.y + .5); g.lineTo(cv.width, v.y + .5); g.moveTo(v.x + .5, v.y - 4); g.lineTo(v.x + .5, v.y + 4); g.stroke();
+    const fr = !a || ai === undefined ? false : typeof ai === 'string' ? drawArt(cv, ai.slice(4), t - a.at, {x: fx, y: fy, z}) :
+      M.opt.drawAnim ? M.opt.drawAnim(cv, ai, t - a.at, {x: fx, y: fy, z}) : false;
     g.strokeStyle = 'rgba(200,200,200,.5)';
     g.strokeRect(fx - 8 * z, my - 24 * z, 16 * z, 48 * z);
-    if (!drew) { g.fillStyle = 'rgba(200,200,200,.6)'; g.font = '11px sans-serif'; g.fillText(a ? (ai === undefined ? 'pick an animation for ' + a.motion : '…') : 'no animation', 6, 14); }
+    if (!fr) { g.fillStyle = 'rgba(200,200,200,.6)'; g.font = '11px sans-serif'; g.fillText(a ? (ai === undefined ? 'pick an animation for ' + a.motion : '…') : 'no animation', 6, 14); }
+    const own = fr && Array.isArray(fr.boxes) ? fr.boxes.filter(b => b.role === 'attack' && b.w > 0 && b.h > 0) : [];
+    M.ownBoxes = own.length;
+    for (const b of own) {   // (the animation's own attack box: it strikes in the game by itself)
+      g.fillStyle = 'rgba(240,150,40,.3)'; g.strokeStyle = '#f93'; g.setLineDash([3, 2]);
+      g.fillRect(fx + b.x * z, fy + b.y * z, b.w * z, b.h * z); g.strokeRect(fx + b.x * z + .5, fy + b.y * z + .5, b.w * z - 1, b.h * z - 1);
+      g.setLineDash([]);
+    }
+    if (own.length) { g.fillStyle = '#f93'; g.font = '11px sans-serif'; g.fillText('the animation\'s own hit box', 6, 28); }
     for (const s of activeAt(n.tracks.hit, t)) {
       g.fillStyle = 'rgba(230,80,80,.35)'; g.strokeStyle = '#e55';
       const x = fx + (s.ahead || 0) * z, y = my - (s.up || 0) * z, w = (s.hw || 16) * z, h = (s.hh || 16) * z;
@@ -367,6 +579,7 @@ window.CharCustom = (function () {
     changed(true);
   }
   function onInput(ev) {
+    if (onArtInput(ev)) return;
     const t = ev.target, d = t.dataset, m = model(), c = cur();
     if (d.ccPick !== undefined) { M.cur = +t.value; M.sel = null; M.t = 0; M.result = null; M.trackNode = null; drawAll(); return schedule(); }
     if (d.ccName !== undefined) { c.name = t.value.slice(0, 40); q('[data-cc-pick] option[value="' + M.cur + '"]').textContent = c.name; return changed(); }
@@ -375,7 +588,11 @@ window.CharCustom = (function () {
       if (!ID_RE.test(v) || M.list.some(x => x !== c && x.id === v)) return status('An id: a-z, 0-9 and _ (up to 20, a letter first), one per move', true);
       c.id = v; return changed();
     }
-    if (d.ccAnim !== undefined) { if (t.value === '') delete c.anims[d.ccAnim]; else c.anims[d.ccAnim] = parseInt(t.value, 10); return changed(); }
+    if (d.ccAnim !== undefined) {
+      if (t.value === '') delete c.anims[d.ccAnim];
+      else c.anims[d.ccAnim] = t.value.startsWith('art:') ? t.value : parseInt(t.value, 10);
+      return changed({anims: true});
+    }
     if (d.nf) {
       const n = inspNode();
       if (!n) return;
@@ -397,7 +614,8 @@ window.CharCustom = (function () {
     }
     if (d.f && M.sel && M.sel.item) {
       const x = M.sel.item;
-      if (d.f === 'once') x.once = t.checked;
+      if (d.f === 'once') { x.once = t.checked; if (x.once) delete x.keep; drawSpan(); }
+      else if (d.f === 'keep') { if (t.checked) x.keep = true; else delete x.keep; }
       else if (d.f === 'motion' || d.f === 'cue') x[d.f] = t.value.trim();
       else if (d.f === 'do') { x.do = t.value; if (x.do === 'reset_attack') delete x.cue; else if (!x.cue) x.cue = 'SE_SWING'; drawSpan(); }
       else if (t.value === '') { if (d.f === 'vx' || d.f === 'vy') delete x[d.f]; }
@@ -434,6 +652,13 @@ window.CharCustom = (function () {
       return changed(true);
     }
     if (d.ccPlay !== undefined) return play();
+    if (d.ccArtDel !== undefined) {
+      const row = t.closest('[data-cc-art-row]'), a = row && M.art[+row.dataset.ccArtRow];
+      if (!a) return;
+      deleteArt(a);
+      drawArtBox(); if (c) { drawAnims(); drawPreview(); schedule(); }
+      if (M.opt.change) M.opt.change();
+    }
   }
 
   function refresh() { if (M.el && cur()) { drawAnims(); drawPreview(); } }
@@ -446,8 +671,9 @@ window.CharCustom = (function () {
       '<div class="small muted" data-cc-tracks-title style="margin-top:6px"></div><div data-cc-tracks></div><div data-cc-span></div>' +
       '<div class="cb-row small" data-cc-anims></div>' +
       '<div class="cb-row small"><canvas data-cc-cv width="240" height="180" class="cc-cv"></canvas><div><button type="button" data-cc-play>Play</button> ' +
-      '<span data-cc-t class="small"></span><div class="muted small">Click or drag the ruler to look at a moment.<br>The hit box is drawn from the<br>body\'s middle (about 24 px over the feet).</div></div></div>' +
-      '<div class="small" data-cc-result></div></div>';
+      '<span data-cc-t class="small"></span><div class="muted small">Click or drag the ruler to look at a moment.<br>The hit box is drawn from the<br>body\'s middle (about 24 px over the feet).<br>The body moves by the Movement spans<br>' +
+      '(with about the game\'s gravity).<br>Orange: the animation\'s own hit box.</div></div></div>' +
+      '<div class="small" data-cc-result></div></div><div data-cc-art style="margin-top:6px"></div>';
     if (!document.getElementById('cc-css')) {
       const st = document.createElement('style');
       st.id = 'cc-css';
@@ -469,5 +695,5 @@ window.CharCustom = (function () {
     drawAll();
   }
 
-  return {mount, value, set, states, refresh, check, _M: M};
+  return {mount, value, set, states, refresh, check, pathAt, art, setArt, _M: M};
 })();

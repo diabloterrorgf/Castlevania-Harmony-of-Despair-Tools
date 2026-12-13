@@ -45,8 +45,9 @@
 namespace chg {   // (the guest half; inside features.h's namespace)
 using namespace ::charhost;
 
-static const uint32_t kCtrlAt = 0x924, kBodyAt = 88, kJumpAt = 0x88, kLocalAt = 556, kStateAt = 572, kPrevAt = 576,
-                      kNextAt = 580, kNextArgAt = 588, kInputEntry = 271, kVelAt = 336;
+// (the player's controller, its stats and state words: gcfacts.h's player_ctrl / player_ctrl_stats / player_ctrl_state,
+//  _prev_state, _next_state)
+static const uint32_t kJumpAt = 0x88, kLocalAt = 556, kNextArgAt = 588, kInputEntry = 271, kVelAt = 336;
 static const uint32_t kHurtKindAt = 692;   // (ctrl: the hit's hurt kind 1-13, TryHurt's `lwz r11,692(r11)`; 0 no hit)
 static const int kMaxHostPlayers = 16;
 
@@ -333,7 +334,7 @@ static bool held_on(uint8_t* b, int seat, const Template& t) {
 // A record is live while its entity is still a player object holding its ctrl (player objects come and go per stage;
 // a gone one's record is reused)
 static bool rec_live(uint8_t* b, const HostPlayer& p) {
-  return p.entity && (hubcore::rd(b, p.entity + 8) & 2) && hubcore::rd(b, p.entity + kCtrlAt) == p.ctrl;
+  return p.entity && gc::is_player(b, p.entity) && gc::get(b, gc::F::player_ctrl, p.entity) == p.ctrl;
 }
 static HostPlayer* player_rec(uint8_t* b, uint32_t entity, bool make) {
   HostPlayer *free_one = nullptr, *stale = nullptr;
@@ -428,7 +429,7 @@ static bool make_slots(void* c, uint8_t* b, const Template& t, SeatClone& sc, ui
 // the game's own leave, while the players may still update. So each donor module is loaded once per game session (its
 // handle kept per template: later stages, seats and borrows reuse it; one reference, never a second load) and stays
 // loaded; the unload wrapper only drops a reference that this code took when the image then fails its checks.
-static const uint32_t kCharTableAt = 0x8291D968, kCharRecBytes = 808, kLoadImage = 0x826565F0, kGetExport = 0x82656568,
+static const uint32_t kCharRecBytes = 808, kLoadImage = 0x826565F0, kGetExport = 0x82656568,
                       kUnloadImage = 0x82656530, kGameAlloc = 0x82441500, kGameFree = 0x8245BE70;
 struct DonorModule {
   uint32_t handle;         // our reference's handle (0: not loaded by this code)
@@ -471,7 +472,7 @@ static bool donor_load(void* c, uint8_t* b, int d, char* why, size_t whyn) {
     ReleaseSRWLockExclusive(&g_donor_lk);
     return ok;
   }
-  uint32_t tab = hubcore::block_ok(b, kCharTableAt, 4) ? hubcore::rd(b, kCharTableAt) : 0, path = 0;
+  uint32_t tab = gc::global(b, gc::G::char_table), path = 0;
   uint32_t rb = tab && hubcore::block_ok(b, tab, 12) ? hubcore::rd(b, tab + 4) : 0, re = rb ? hubcore::rd(b, tab + 8) : 0;
   for (uint32_t r = rb; r && r + kCharRecBytes <= re && r < rb + kCharRecBytes * 64 && !path; r += kCharRecBytes)
     if (hubcore::block_ok(b, r, kCharRecBytes) && hubcore::rd(b, r) == (uint32_t)dt.base_id) path = r + 5;
@@ -643,7 +644,7 @@ static void borrow_attack_start(void* c, uint8_t* b, uint32_t ctrl, int kind) {
   AcquireSRWLockShared(&g_lk);
   if (HostPlayer* hp = player_by_ctrl(b, ctrl)) p = hp->entity;
   ReleaseSRWLockShared(&g_lk);
-  if (!p || !hubcore::block_ok(b, p + kAtkKind2At, 4) || hubcore::rd(b, p + kCtrlAt) != ctrl) return;
+  if (!p || !hubcore::block_ok(b, p + kAtkKind2At, 4) || gc::get(b, gc::F::player_ctrl, p) != ctrl) return;
   hubcore::wr(b, p + kAtkKindAt, (uint32_t)kind);
   uint64_t a[1] = {p};
   hub::call(c, b, kAtkDirFn, a, 1);
@@ -654,8 +655,8 @@ static void borrow_attack_start(void* c, uint8_t* b, uint32_t ctrl, int kind) {
 // The player left the borrowed state (ctrl+572 is another state, or another one is asked for at ctrl+580): the host's
 // values back. Under g_lk.
 static void borrow_fields_left_locked(uint8_t* b, HostPlayer& hp) {
-  if (!hp.borrow_on || !hubcore::block_ok(b, hp.ctrl + kNextAt, 4)) return;
-  int cur = (int)hubcore::rd(b, hp.ctrl + kStateAt), next = (int)hubcore::rd(b, hp.ctrl + kNextAt);
+  if (!hp.borrow_on || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_next_state, hp.ctrl), 4)) return;
+  int cur = (int)gc::get(b, gc::F::player_ctrl_state, hp.ctrl), next = (int)gc::get(b, gc::F::player_ctrl_next_state, hp.ctrl);
   if (cur != hp.borrow_state || (next && next != hp.borrow_state)) borrow_fields_off(b, hp);
 }
 static void borrow_fields_left(uint8_t* b, uint32_t ctrl) {
@@ -689,11 +690,11 @@ static bool commands_reach_slot(uint8_t* b, const Template& t, uint32_t ctrl) {
 
 // A host player's field object (FieldObj) from the player object
 static uint32_t charhost_obj(uint8_t* b, uint32_t p, int obj) {
-  uint32_t ctrl = gc::rd(b, p + chg::kCtrlAt);
+  uint32_t ctrl = gc::get(b, gc::F::player_ctrl, p);
   switch (obj) {
     case ::charhost::FO_ENTITY: return p;
     case ::charhost::FO_CTRL: return ctrl;
-    case ::charhost::FO_BODY: return ctrl ? gc::rd(b, ctrl + chg::kBodyAt) : 0;
+    case ::charhost::FO_BODY: return ctrl ? gc::get(b, gc::F::player_ctrl_stats, ctrl) : 0;
     case ::charhost::FO_JUMP: return ctrl ? gc::rd(b, ctrl + chg::kJumpAt) : 0;
     default: return 0;
   }
@@ -725,7 +726,7 @@ static bool behaviour_host_wr(uint8_t* b, uint32_t p, int obj, uint32_t off, int
 }
 
 static void charhost_idle(uint8_t* b, uint32_t ctrl, const ::charhost::Template& t) {
-  gc::wr(b, ctrl + chg::kNextAt, (uint32_t)t.idle);
+  gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)t.idle);
   gc::wr(b, ctrl + chg::kNextArgAt, 0);
 }
 static bool charhost_local(uint8_t* b, uint32_t ctrl) { return gc::rd(b, ctrl + chg::kLocalAt) == 1; }
@@ -775,14 +776,14 @@ static void charhost_held_copy(uint8_t* b, uint32_t ctrl, int seat) {
   bh::CharHeld hr[bh::kMaxCharHeld];
   int nh = bh::char_held(seat, hr, bh::kMaxCharHeld);
   if (nh <= 0 || !hubcore::block_ok(b, ctrl + chg::kNextArgAt, 4)) return;
-  int next = (int)gc::rd(b, ctrl + chg::kNextAt), cur = (int)gc::rd(b, ctrl + chg::kStateAt),
+  int next = (int)gc::get(b, gc::F::player_ctrl_next_state, ctrl), cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl),
       mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt), got = chg::held_got(b, ctrl);
   for (int k = 0; k < nh && !next; k++) {
     if (cur != hr[k].state || mo != hr[k].motion) continue;
     if (got == k) {
       if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_held);
     } else {
-      gc::wr(b, ctrl + chg::kNextAt, (uint32_t)hr[k].release), gc::wr(b, ctrl + chg::kNextArgAt, 0);
+      gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)hr[k].release), gc::wr(b, ctrl + chg::kNextArgAt, 0);
       if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_release);
       next = hr[k].release;
     }
@@ -795,7 +796,7 @@ static void charhost_held_record(uint8_t* b, uint32_t p, uint32_t r4, uint32_t r
   chg::HostPlayer* q = chg::player_rec(b, p, false);
   chg::HostPlayer hp = q ? *q : chg::HostPlayer{};
   ReleaseSRWLockShared(&chg::g_lk);
-  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, hp.ctrl + chg::kStateAt, 4) || charhost_local(b, hp.ctrl)) return;
+  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_state, hp.ctrl), 4) || charhost_local(b, hp.ctrl)) return;
   int rule = -1;
   if (!bh::char_held_check(hp.seat, r4, r10, &rule)) return;
   AcquireSRWLockExclusive(&chg::g_lk);
@@ -812,12 +813,12 @@ static void charhost_held_record(uint8_t* b, uint32_t p, uint32_t r4, uint32_t r
 // native_off and the fallback. Returns the host player's seat (-1: not a host player).
 static void charhost_mmap_forget(uint32_t p);   // (hod.motion_map's record, below)
 static int charhost_before(void* c, uint8_t* b, uint32_t p) {
-  if (!p || !(gc::rd(b, p + 8) & 2)) return -1;
-  uint32_t ctrl = gc::rd(b, p + chg::kCtrlAt);
+  if (!p || !gc::is_player(b, p)) return -1;
+  uint32_t ctrl = gc::get(b, gc::F::player_ctrl, p);
   int seat = ctrl ? chg::character_id(b, ctrl) : -1;
   const ::charhost::Template* t = seat >= 12 && seat <= 15 ? bh::char_seat_template(seat) : nullptr;
   if (!t) return -1;
-  int32_t index = bh::owner_of_number((int32_t)gc::rd(b, p + 0x938));   // (the engine's owner slot: online numbers are 32+)
+  int32_t index = bh::owner_of_number(gc::number(b, p));   // (the engine's owner slot: online numbers are 32+)
   bool spawn = false, failed = false, setup = false;
   char why[160] = {};
   // (a player object rebuilt at the same entity and ctrl addresses, a new stage: its first made slot is empty again or
@@ -954,10 +955,10 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
   }
   if (nb > 0) {   // (v0.31 borrowed moves, every copy: a next state the donor's code asked for through its own setState,
                   //  not the clone's vtable word, remapped; the host's field values back once the player left the state)
-    int nx = (int)gc::rd(b, ctrl + chg::kNextAt);
+    int nx = (int)gc::get(b, gc::F::player_ctrl_next_state, ctrl);
     if (nx > 0) {
-      int to = bh::char_borrow_remap(seat, (int)gc::rd(b, ctrl + chg::kStateAt), nx);
-      if (to != nx) gc::wr(b, ctrl + chg::kNextAt, (uint32_t)to);
+      int to = bh::char_borrow_remap(seat, (int)gc::get(b, gc::F::player_ctrl_state, ctrl), nx);
+      if (to != nx) gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)to);
     }
     if (hp && hp->borrow_on) chg::borrow_fields_left(b, ctrl);   // (an unlocked peek; the check itself is locked)
   }
@@ -966,7 +967,7 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
     if (!fallen && chg::held_on(b, seat, *t)) charhost_held_copy(b, ctrl, seat);
     return seat;
   }
-  int next = (int)gc::rd(b, ctrl + chg::kNextAt), cur = (int)gc::rd(b, ctrl + chg::kStateAt);
+  int next = (int)gc::get(b, gc::F::player_ctrl_next_state, ctrl), cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl);
   if (fallen) {   // (CH-2: out of the script states, to the template's idle state)
     if (::charhost::slot_index(*t, next) >= 0 || (!next && ::charhost::slot_index(*t, cur) >= 0)) charhost_idle(b, ctrl, *t);
     return seat;
@@ -985,7 +986,7 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
         if (held & hr[k].mask) {
           if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_held);   // (A5: only when named)
         } else {
-          gc::wr(b, ctrl + chg::kNextAt, (uint32_t)hr[k].release), gc::wr(b, ctrl + chg::kNextArgAt, 0);
+          gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)hr[k].release), gc::wr(b, ctrl + chg::kNextArgAt, 0);
           if (hr[k].phase_at) gc::wr(b, ctrl + hr[k].phase_at, (uint32_t)hr[k].phase_release);
           next = hr[k].release;
         }
@@ -999,7 +1000,7 @@ static int charhost_before(void* c, uint8_t* b, uint32_t p) {
       mask |= og.mask;
       if (og.also_stops && next == og.also_stops) charhost_idle(b, ctrl, *t), next = t->idle;
     } else if (og.kind == ::charhost::OK_REDIRECT && next == og.from) {
-      gc::wr(b, ctrl + chg::kNextAt, (uint32_t)og.to), next = og.to;
+      gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)og.to), next = og.to;
     }
   }
   if (mask && input && hubcore::block_ok(b, input, 8)) gc::wr(b, input + 4, gc::rd(b, input + 4) & ~mask);
@@ -1103,7 +1104,7 @@ static void charhost_after(void* c, uint8_t* b, uint32_t p, int seat) {
   AcquireSRWLockExclusive(&chg::g_lk);
   chg::HostPlayer* hp = chg::player_rec(b, p, false);
   uint32_t ctrl = hp ? hp->ctrl : 0;
-  int cur = ctrl ? (int)gc::rd(b, ctrl + chg::kStateAt) : 0, old = hp ? hp->last_state : 0;
+  int cur = ctrl ? (int)gc::get(b, gc::F::player_ctrl_state, ctrl) : 0, old = hp ? hp->last_state : 0;
   bool changed = hp && cur != old, run_exit = false;
   if (hp && ctrl && hubcore::block_ok(b, ctrl, 728) && bh::char_air_jumps(seat, charhost_local(b, ctrl)) >= 0)   // (every update: a landing that enters no
     bh::move_air_jumps_ground(gc::rd(b, ctrl + 308), hubcore::rd8(b, ctrl + 724) != 0, &hp->aj_count);   // state, e.g. from an air attack)
@@ -1174,7 +1175,7 @@ static void charhost_enter_run(void* c, uint8_t* b, const chg::HostPlayer& hp, c
   bh::CharRun r;
   {
     bh::GameScope scope(c, b);
-    r = bh::char_state(hp.entity, hp.index, hp.seat, 0, st, (int)gc::rd(b, ctrl + chg::kPrevAt), 0);
+    r = bh::char_state(hp.entity, hp.index, hp.seat, 0, st, (int)gc::get(b, gc::F::player_ctrl_prev_state, ctrl), 0);
   }
   if (r == bh::CRUN_NONE) charhost_idle(b, ctrl, t);
   charhost_set(b, ctrl, st, false, r == bh::CRUN_BUSY);
@@ -1190,7 +1191,7 @@ static void charhost_display(void* c, uint8_t* b, const chg::HostPlayer& hp, uin
     gc::wrf(b, ctrl + ::charhost::kRateAt, bh::char_motion_speed(hp.seat, rec.motion));   // (its speed, v0.26)
   }
   bh::GameScope scope(c, b);
-  bh::char_state(hp.entity, hp.index, hp.seat, 3, have ? rec.base : (int)gc::rd(b, ctrl + chg::kStateAt),
+  bh::char_state(hp.entity, hp.index, hp.seat, 3, have ? rec.base : (int)gc::get(b, gc::F::player_ctrl_state, ctrl),
                  have ? rec.a | rec.b << 8 : -1, 0);
 }
 // The spawn-event hook saw an engine state record (kind 11 / sub 1, r10 0) on player p: a remote host copy keeps it,
@@ -1200,13 +1201,13 @@ static void charhost_record(void* c, uint8_t* b, uint32_t p, uint32_t r4, uint32
   chg::HostPlayer* q = chg::player_rec(b, p, false);
   chg::HostPlayer hp = q ? *q : chg::HostPlayer{};
   ReleaseSRWLockShared(&chg::g_lk);
-  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, hp.ctrl + chg::kStateAt, 4) || charhost_local(b, hp.ctrl)) return;
+  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_state, hp.ctrl), 4) || charhost_local(b, hp.ctrl)) return;
   bh::CharRecord rec{};
   if (!bh::char_record_check(hp.seat, r4, r7, r8, r9, f1, &rec)) return;
   bool now_run = false, mirror_now = false;
   AcquireSRWLockExclusive(&chg::g_lk);
   if ((q = chg::player_rec(b, p, false)) && q->ctrl == hp.ctrl) {
-    bool in_it = (int)gc::rd(b, hp.ctrl + chg::kStateAt) == rec.base;
+    bool in_it = (int)gc::get(b, gc::F::player_ctrl_state, hp.ctrl) == rec.base;
     now_run = in_it && q->await_base == rec.base;
     if (now_run) q->await_base = 0, q->rec_ms = 0;
     else if (!in_it) q->rec = rec, q->rec_ms = GetTickCount64();   // (ahead of the state: kept for its enter)
@@ -1223,7 +1224,7 @@ static void charhost_stream_record(uint8_t* b, uint32_t p, uint32_t r4, uint32_t
   chg::HostPlayer* q = chg::player_rec(b, p, false);
   chg::HostPlayer hp = q ? *q : chg::HostPlayer{};
   ReleaseSRWLockShared(&chg::g_lk);
-  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, hp.ctrl + chg::kStateAt, 4) || charhost_local(b, hp.ctrl)) return;
+  if (!hp.entity || !hp.ctrl || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_state, hp.ctrl), 4) || charhost_local(b, hp.ctrl)) return;
   bh::char_stream_check(hp.seat, hp.entity, r4, r7, r8, f1);
 }
 static void charhost_thunk_enter(void* c, uint8_t* b) {
@@ -1231,10 +1232,10 @@ static void charhost_thunk_enter(void* c, uint8_t* b) {
   chg::HostPlayer hp{};
   const ::charhost::Template* t = nullptr;
   if (!charhost_thunk_player(b, obj, &ctrl, &hp, &t)) {   // (not a host player any more: the idle state)
-    if (ctrl && hubcore::block_ok(b, ctrl + chg::kNextAt, 12)) gc::wr(b, ctrl + chg::kNextAt, 1);
+    if (ctrl && hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_next_state, ctrl), 12)) gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, 1);
     return;
   }
-  int st = (int)gc::rd(b, ctrl + chg::kStateAt);
+  int st = (int)gc::get(b, gc::F::player_ctrl_state, ctrl);
   int motion = bh::char_state_motion(hp.seat, st);   // (the state's `motion`, before its handlers: enter may change it)
   if (motion >= 0) {
     gc::wr(b, ctrl + ::charhost::kMotionAt, (uint32_t)motion);
@@ -1274,11 +1275,11 @@ static void charhost_thunk_update(void* c, uint8_t* b) {
   chg::HostPlayer hp{};
   const ::charhost::Template* t = nullptr;
   if (!charhost_thunk_player(b, obj, &ctrl, &hp, &t)) {
-    if (ctrl && hubcore::block_ok(b, ctrl + chg::kNextAt, 12)) gc::wr(b, ctrl + chg::kNextAt, 1);
+    if (ctrl && hubcore::block_ok(b, gc::addr_of(b, gc::F::player_ctrl_next_state, ctrl), 12)) gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, 1);
     return;
   }
   uint32_t base = chg::g_seat[hp.seat - 12].base;
-  int st = (int)gc::rd(b, ctrl + chg::kStateAt);
+  int st = (int)gc::get(b, gc::F::player_ctrl_state, ctrl);
   // Q1: the native interrupts first (hurt, death; no floor), as every native state's update does
   uint64_t args[1] = {obj}, r3 = 0;
   charhost_mark_hurt(b, ctrl, GetCurrentThreadId());   // (its vt[2] call is the real exit)
@@ -1328,7 +1329,7 @@ static void charhost_thunk_exit(void* c, uint8_t* b) {
   const ::charhost::Template* t = nullptr;
   if (!charhost_thunk_player(b, obj, &ctrl, &hp, &t) || !hp.in_slot || hp.exit_done) return;
   if (hp.hurt_tid != GetCurrentThreadId()) {   // (not TryHurt's call: the motion end, ctrl entry 98)
-    int st = (int)gc::rd(b, ctrl + chg::kStateAt), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
+    int st = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
     if (hp.need_enter || st != hp.in_slot || !charhost_local(b, ctrl) || (hp.me_state == st && hp.me_motion == mo)) return;
     bh::CharRun r;
     {
@@ -1414,7 +1415,7 @@ static int charhost_hurt_react(void* c, uint8_t* b, uint32_t ctrl, int seat, int
   AcquireSRWLockShared(&chg::g_lk);
   if (chg::HostPlayer* p = chg::player_by_ctrl(b, ctrl)) hp = *p, have = true;
   ReleaseSRWLockShared(&chg::g_lk);
-  int kind = (int)gc::rd(b, ctrl + chg::kHurtKindAt), from = (int)gc::rd(b, ctrl + chg::kStateAt), to = 0;
+  int kind = (int)gc::rd(b, ctrl + chg::kHurtKindAt), from = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), to = 0;
   if (have) {
     bh::GameScope scope(c, b);
     to = bh::char_hurt_react(hp.entity, hp.index, seat, kind, (int)st, from);
@@ -1440,7 +1441,7 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
   }
   int nremap = stock ? bh::char_borrow_remaps(seat) : 0;
   if (nremap > 0 && st > 0) {   // (v0.31: in a borrowed move's state, the donor's own state ids become the mod's targets)
-    int cur = (int)gc::rd(b, ctrl + chg::kStateAt), to = bh::char_borrow_remap(seat, cur, st);
+    int cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), to = bh::char_borrow_remap(seat, cur, st);
     if (to != st) {
       if (!InterlockedExchange(&chg::g_seat[seat - 12].remap_said, 1))
         logf("behaviour: borrow: seat %d: setState(%d) in state %d remapped to %d (logged once)", seat, (int)st, cur, to);
@@ -1457,7 +1458,7 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
       uint32_t off = sc.input_off, input = off ? gc::rd(b, ctrl + off) : 0;
       logf("behaviour: seat %d: setState thunk's first call since the install: ctrl %08X, state %d -> %d, motion %d, "
            "held %08X, local %d, rules %d, lr %08X (clone base %08X)", seat, (unsigned)ctrl,
-           (int)gc::rd(b, ctrl + chg::kStateAt), (int)st, (int)gc::rd(b, ctrl + ::charhost::kMotionAt),
+           (int)gc::get(b, gc::F::player_ctrl_state, ctrl), (int)st, (int)gc::rd(b, ctrl + ::charhost::kMotionAt),
            (unsigned)(input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0), local ? 1 : 0, nh,
            (unsigned)gc::lr(c), (unsigned)sc.base);
     }
@@ -1473,7 +1474,7 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
       logf("behaviour: setState thunk: ctrl %08X has no host seat (character id %d): a bare state write", (unsigned)ctrl, seat);
   }
   if ((local || got >= 0) && nh > 0) {
-    int cur = (int)gc::rd(b, ctrl + chg::kStateAt), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
+    int cur = (int)gc::get(b, gc::F::player_ctrl_state, ctrl), mo = (int)gc::rd(b, ctrl + ::charhost::kMotionAt);
     uint32_t off = chg::g_seat[seat - 12].input_off, input = off && local ? gc::rd(b, ctrl + off) : 0,
              pad = input && hubcore::block_ok(b, input, 4) ? gc::rd(b, input) : 0;
     for (int k = 0; k < nh; k++) {
@@ -1503,7 +1504,7 @@ static void charhost_thunk_setstate(void* c, uint8_t* b) {
   }
   if (!stock) {   // (cannot happen: the word points here only once the stock function checked out; do what it does)
     if (st > 0 && st < 54 && ctrl && hubcore::block_ok(b, ctrl + chg::kNextArgAt, 4))
-      gc::wr(b, ctrl + chg::kNextAt, (uint32_t)st), gc::wr(b, ctrl + chg::kNextArgAt, (uint32_t)reg(c, 5));
+      gc::set(b, gc::F::player_ctrl_next_state, ctrl, 0, (uint32_t)st), gc::wr(b, ctrl + chg::kNextArgAt, (uint32_t)reg(c, 5));
     return;
   }
   uint64_t args[3] = {ctrl, (uint64_t)(uint32_t)st, (uint32_t)reg(c, 5)};
@@ -1575,4 +1576,12 @@ static void charhost_thunk_voice(void* c, uint8_t* b) {
 static bool behaviour_martial_host(uint8_t* b, uint32_t ctrl, int32_t cmd, int32_t* ty, int32_t* art) {
   int seat = ctrl ? chg::character_id(b, ctrl) : -1;
   return seat >= 12 && seat <= 15 && bh::char_seat_template(seat) && bh::char_command(seat, cmd, ty, art);
+}
+// Whether a host seat's stock command cmd starts one of its template's script slots (chg::command_slot): the launcher
+// (features.h behaviour_martial_find) then skips it, as the martial query thunk answers "no command" for it, so
+// hod.cast_skill can't start the mod's first script state through the stock answer (Maria: command 0 -> 37, type 10).
+static bool behaviour_martial_slot(uint8_t* b, uint32_t ctrl, int32_t cmd) {
+  int seat = ctrl ? chg::character_id(b, ctrl) : -1;
+  const ::charhost::Template* t = seat >= 12 && seat <= 15 ? bh::char_seat_template(seat) : nullptr;
+  return t && chg::command_slot(b, *t, ctrl, cmd) != 0;
 }

@@ -27,6 +27,12 @@
 //     the point (x, y) grown by hw, hh, the box's top clipped at min_y (a guarding box only when the enemy has no other),
 //     re-centres on the box's aim point (a rect: the point clamped 8 px inside; a circle or quad: its centre) and
 //     submits; none found: it waits, up to its life. A stale target makes no strike (nil).
+//   hod.strike's `status_seconds = s` (spec v0.73; 0.1-3600, only with elements carrying stone, else an error): an
+//     enemy this strike turns to stone (the game's own take in 82246DF0, its immunity rules kept) is turned back after
+//     s seconds by the proxy (features.h behaviour_stone_*, the stone part of the game's cure-all 82257160), on every
+//     machine: the attacker's proxy sends {net id, s} on the spawn-event channel (enemystone.h) and each receiver ends
+//     its own copy. A timed strike that hits an enemy its timer already holds extends it (the later end); an enemy
+//     stoned some other way is left alone. Without the field: the game's stone, which lasts until death.
 //   hod.enemy_boxes{x, y, hw, hh [, enemy = e]} -> array (<= 64, nearest first) of {enemy, x0, y0, x1, y1, kind, guard,
 //     part} (Familiars G3): the enemy hurt shapes registered in the last 100 ms whose bounds meet the box (with enemy:
 //     that enemy's, wherever they are); kind "rect" | "circle" | "quad"; guard the record's guard bit; part a small
@@ -40,7 +46,9 @@
 //   f64* dst2) -> i32 handle (0 none); strike_target(p, f64 x, y, hw, hh, power, i32 elements, f64 repeat, i32 key,
 //   f64 life, i32 enemy, f64 min_y (-inf none)) -> i32 handle (0 none); enemy_boxes(f64 x, y, hw, hh, i32 enemy (0 any),
 //   f64* dst, i32 max <= 64) -> i32 count (8 f64 a box: enemy, x0, y0, x1, y1, kind 1-3, guard 1/0, part);
-//   owned(p, kind (-1: index is the item id), index) -> i32 count (-1 nil).
+//   owned(p, kind (-1: index is the item id), index) -> i32 count (-1 nil); strike_ex(p, f64 x, y, hw, hh, power,
+//   i32 elements, f64 repeat, i32 key, f64 life, i32 regions, f64 status_seconds (0 none)) -> i32 handle (v0.73: strike
+//   with status_seconds; strike's own signature is kept for the mods built against it).
 #pragma once
 // (included by bh_api.h inside namespace bh)
 
@@ -64,6 +72,7 @@ struct StrikeSlot {
   uint64_t h;          // its K_STRIKE handle
   uint64_t until_ms;   // live until (its life, then the slot may be reused)
   float life;
+  float status_s;      // v0.73: status_seconds (0 none)
 };
 static StrikeSlot g_strikes[kMaxStrikeSlots];
 static const int kMaxEnemyBoxes = 64;   // (hod.enemy_boxes: at most 64 boxes a call)
@@ -88,7 +97,9 @@ struct StrikeReq {
   uint32_t target = 0;       // G11: the target enemy's guest object (0 none); never with regions
   float min_y = -INFINITY;   // G11: the target box's top is clipped here
   bool ally = false;         // G5: team "ally" (power < 0: heals other players); the owner may be remote
+  float status_s = 0;        // v0.73: status_seconds (0 none; else 0.1-3600, elements carry stone)
 };
+static const double kStatusSecondsMin = 0.1, kStatusSecondsMaxStrike = 3600;
 
 // A slot for mod m (the lock held): a free one, or one whose time is over (its handle released). -1: the mod's 768 are
 // live, or none is free
@@ -125,6 +136,18 @@ static void strike_touch(uint32_t packed) {
   StrikeSlot& s = g_strikes[slot];
   if (s.used && (s.gen & 0xFFFFF) == (packed & 0xFFFFF)) s.touched = true;
   ReleaseSRWLockExclusive(&g_strike_lk);
+}
+// v0.73: the status_seconds of the live strike behind a tag (its mod on), and that mod; false: none
+static bool strike_status_of(uint32_t packed, float* seconds, const Mod** mod) {
+  uint32_t slot = packed >> 20;
+  if (slot >= (uint32_t)kMaxStrikeSlots) return false;
+  AcquireSRWLockShared(&g_strike_lk);
+  const StrikeSlot& s = g_strikes[slot];
+  bool ok = s.used && (s.gen & 0xFFFFF) == (packed & 0xFFFFF) && s.status_s > 0 && s.modp &&
+            !s.modp->off.load(std::memory_order_relaxed);
+  if (ok) *seconds = s.status_s, *mod = s.modp;
+  ReleaseSRWLockShared(&g_strike_lk);
+  return ok;
 }
 // The handle of the strike behind a tag, or 0 (the hit event's 5th argument)
 static uint64_t strike_handle_of(uint32_t packed) {
@@ -168,6 +191,7 @@ static uint64_t strike_now(Mod& m, uint64_t ph, StrikeReq r, uint64_t target_h =
     h = handle_make(g_handles, K_STRIKE, m.index, owner, r.packed, now);
     if (h) {
       s.used = true, s.touched = false, s.mod = m.index, s.modp = &m, s.owner = g, s.h = h, s.life = r.life;
+      s.status_s = r.status_s;
       s.until_ms = now + (uint64_t)(r.life * 1000) + 100;   // (a margin: the thunks age it by the game's dt)
     }
   }
@@ -222,7 +246,7 @@ static int api_strike(lua_State* L) {
   lua_pushnil(L);
   while (lua_next(L, 1)) {   // (only known names: a typo is an error)
     static const char* const kKeys[] = {"owner", "x", "y", "hw", "hh", "power", "elements", "repeat", "key", "life",
-                                        "regions", "target", "min_y", "team"};
+                                        "regions", "target", "min_y", "team", "status_seconds"};
     bool known = false;
     if (lua_type(L, -2) == LUA_TSTRING)
       for (const char* k : kKeys) known = known || !strcmp(k, lua_tostring(L, -2));
@@ -270,6 +294,9 @@ static int api_strike(lua_State* L) {
   if (th) r.min_y = (float)strike_num(L, "min_y", -INFINITY, -1e7, 1e7, false);
   if (th && r.regions) return luaL_error(L, "hod.strike: target and regions can't be used together");
   if (r.ally && r.elements) return luaL_error(L, "hod.strike: an ally strike has no elements");
+  r.status_s = (float)strike_num(L, "status_seconds", 0, kStatusSecondsMin, kStatusSecondsMaxStrike, false);   // (v0.73)
+  if (r.status_s > 0 && !(r.elements & 0x8000))
+    return luaL_error(L, "hod.strike: status_seconds needs the stone element in elements (hod.elements.stone)");
   lm_charge(L, kGameCallCost * 4);
   uint64_t h = strike_now(*lm_of(L)->mod, ph, r, th);   // (phase 2: game calls, no engine section across them)
   if (h) lm_push_handle(L, h);
@@ -482,6 +509,31 @@ static int api_mastery(lua_State* L) {
 }
 
 // --- WebAssembly ----------------------------------------------------------------------------------------------------------
+// strike and strike_ex (v0.73: status_seconds, 0 none) share this; nullptr: made, else the trap's text
+static const char* wstrike_common(IM3Runtime runtime, int32_t wh, double x, double y, double hw, double hh, double power,
+                                  int32_t elements, double rep, int32_t key, double life, int32_t regions, double status,
+                                  bool ex, int32_t* out) {
+  *out = 0;
+  bool ally = power < 0;   // (G5: a negative power is an ally strike, no elements)
+  if (!(x >= -1e7 && x <= 1e7 && y >= -1e7 && y <= 1e7 && hw >= 1 && hw <= 4096 && hh >= 1 && hh <= 4096 &&
+        (ally ? power >= -1e6 && power <= -1e-6 && elements == 0 : power > 0 && power <= 1e6) && rep >= 0 &&
+        rep <= 2 && key >= -1 && key <= kStrikeKeyMax && life >= 0.01 && life <= 0.5 && elements >= 0 && elements <= 0xFFE0 &&
+        !(elements & 0x1F)))
+    return ex ? "hod.strike_ex: an argument out of range" : "hod.strike: an argument out of range";
+  if (!(status == 0 || (status >= kStatusSecondsMin && status <= kStatusSecondsMaxStrike && (elements & 0x8000))))
+    return "hod.strike_ex: status_seconds is 0 or 0.1-3600 with the stone element";
+  if (!wh) return ex ? "hod.strike_ex: the first argument must be a player" : "hod.strike: the first argument must be a player";
+  uint64_t ph = wg_player(wh);
+  if (!ph) return nullptr;
+  if (!wm_pay(runtime, kGameCallCost * 4)) return wm_pay_trap(runtime);
+  StrikeReq r = {};
+  r.x = (float)x, r.y = (float)y, r.hw = (int32_t)std::ceil(hw), r.hh = (int32_t)std::ceil(hh), r.power = (float)power;
+  r.elements = (uint32_t)elements, r.repeat = (float)rep, r.key = key, r.life = (float)life, r.regions = regions != 0;
+  r.ally = ally, r.status_s = (float)status;
+  uint64_t h = strike_now(*((WasmMod*)m3_GetUserData(runtime))->mod, ph, r);
+  *out = h ? wasm_handle(h) : 0;
+  return nullptr;
+}
 m3ApiRawFunction(wapi_strike) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(int32_t, wh);
@@ -495,22 +547,30 @@ m3ApiRawFunction(wapi_strike) {
   m3ApiGetArg(int32_t, key);
   m3ApiGetArg(double, life);
   m3ApiGetArg(int32_t, regions);
-  bool ally = power < 0;   // (G5: a negative power is an ally strike, no elements)
-  if (!(x >= -1e7 && x <= 1e7 && y >= -1e7 && y <= 1e7 && hw >= 1 && hw <= 4096 && hh >= 1 && hh <= 4096 &&
-        (ally ? power >= -1e6 && power <= -1e-6 && elements == 0 : power > 0 && power <= 1e6) && rep >= 0 &&
-        rep <= 2 && key >= -1 && key <= kStrikeKeyMax && life >= 0.01 && life <= 0.5 && elements >= 0 && elements <= 0xFFE0 &&
-        !(elements & 0x1F)))
-    m3ApiTrap("hod.strike: an argument out of range");
-  if (!wh) m3ApiTrap("hod.strike: the first argument must be a player");
-  uint64_t ph = wg_player(wh);
-  if (!ph) m3ApiReturn(0);
-  if (!wm_pay(runtime, kGameCallCost * 4)) m3ApiTrap(wm_pay_trap(runtime));
-  StrikeReq r = {};
-  r.x = (float)x, r.y = (float)y, r.hw = (int32_t)std::ceil(hw), r.hh = (int32_t)std::ceil(hh), r.power = (float)power;
-  r.elements = (uint32_t)elements, r.repeat = (float)rep, r.key = key, r.life = (float)life, r.regions = regions != 0;
-  r.ally = ally;
-  uint64_t h = strike_now(*((WasmMod*)m3_GetUserData(runtime))->mod, ph, r);
-  m3ApiReturn(h ? wasm_handle(h) : 0);
+  int32_t out = 0;
+  if (const char* t = wstrike_common(runtime, wh, x, y, hw, hh, power, elements, rep, key, life, regions, 0, false, &out))
+    m3ApiTrap(t);
+  m3ApiReturn(out);
+}
+m3ApiRawFunction(wapi_strike_ex) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, wh);
+  m3ApiGetArg(double, x);
+  m3ApiGetArg(double, y);
+  m3ApiGetArg(double, hw);
+  m3ApiGetArg(double, hh);
+  m3ApiGetArg(double, power);
+  m3ApiGetArg(int32_t, elements);
+  m3ApiGetArg(double, rep);
+  m3ApiGetArg(int32_t, key);
+  m3ApiGetArg(double, life);
+  m3ApiGetArg(int32_t, regions);
+  m3ApiGetArg(double, status);
+  int32_t out = 0;
+  if (const char* t = wstrike_common(runtime, wh, x, y, hw, hh, power, elements, rep, key, life, regions, status,
+                                     true, &out))
+    m3ApiTrap(t);
+  m3ApiReturn(out);
 }
 m3ApiRawFunction(wapi_strike_touched) {
   m3ApiReturnType(int32_t);

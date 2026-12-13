@@ -3496,8 +3496,12 @@ def write_report(path, rep):
     d = os.path.dirname(path or "")
     if path and not os.path.isabs(path) and d and not os.path.isdir(d) and os.path.isdir(os.path.join(hs.REPO, d)):
         path = os.path.join(hs.REPO, path)
+    elif path and not os.path.isabs(path) and d and not os.path.isdir(d):
+        path = os.path.join(hs.REPO, path)   # (folder made below, under the repo)
     if path:
         try:
+            if os.path.dirname(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
             json.dump(rep, open(path, "w", encoding="utf-8"), indent=1)
         except OSError as e:
             print("  (report not written: %s)" % e)
@@ -3510,7 +3514,8 @@ def hook_runner(args):
 
     def run(argv):
         buf = io.StringIO()
-        full = ["--pid", str(args.pid), "--pad", args.pad, "--base", args.base, "--player", str(args.player)] + argv
+        full = ["--shots-dir", hs.SHOTS, "--pid", str(args.pid), "--pad", args.pad, "--base", args.base,
+                "--player", str(args.player)] + argv   # (the play's own pictures folder: main() resets SHOTS per call)
         try:
             with hs_run.capture(buf):
                 rc = hs.main(full)
@@ -3614,6 +3619,13 @@ def cmd(args):
         if ta and ta != "off":
             import hs_nav
             hs_nav.TRACE_AIR = ta   # (every jump/dive move: real x/y/state per tick next to the planner's arc [GC3 take-off drift])
+            if os.path.dirname(ta) and not os.path.isdir(os.path.dirname(ta)):
+                # (a kit's report folder may not exist yet: a FileNotFoundError seen 2026-12-12; a relative
+                # path is made under the repo, as write_report resolves it, never in a stray working folder)
+                if not os.path.isabs(ta):
+                    ta = os.path.join(hs.REPO, ta)
+                    hs_nav.TRACE_AIR = ta
+                os.makedirs(os.path.dirname(ta), exist_ok=True)
             open(ta, "w").close()
             print("play: air-move trace into %s" % ta)
             import hs_act   # (every watched strike swing and throw: its frames next to the target's hurt/guard records)
@@ -3623,6 +3635,9 @@ def cmd(args):
             print("play: swing/throw trace into %s" % hs_act.TRACE_SWING)
         shots = None
         sd = args.shots or (os.path.splitext(args.report)[0] + "_shots" if args.report else None)
+        if sd and sd != "off" and not os.path.isabs(sd) and os.path.dirname(sd) and \
+                not os.path.isdir(os.path.dirname(sd)):
+            sd = os.path.join(hs.REPO, sd)   # (as the air trace and write_report: under the repo, never a stray cwd)
         if sd and sd != "off" and getattr(args, "pid", None):
             import hs_shots
             shots = hs_shots.Shots(sd, pid=args.pid, log=print)

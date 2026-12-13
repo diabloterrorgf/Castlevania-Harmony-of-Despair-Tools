@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from hodlib import customenemies as CE  # noqa: E402
 
-SRC = os.path.join(HERE, "hodproxy.cpp")
+SRC = os.path.join(HERE, "bcxclasses.h")   # (the tables moved out of hodproxy.cpp: plan 9g)
 IMAGE = os.path.join(ROOT, "work", "re", "default_image.bin")
 BASE = 0x82000000
 
@@ -31,7 +31,7 @@ def table(text, name):
     if not m:
         m = re.search(r"static const char\* const " + re.escape(name) + r"\[\] = \{(.*?)\};", text, re.S)
     if not m:
-        raise SystemExit("FAIL: %s not found in hodproxy.cpp" % name)
+        raise SystemExit("FAIL: %s not found in bcxclasses.h" % name)
     return re.sub(r"//[^\n]*", "", m.group(1))
 
 

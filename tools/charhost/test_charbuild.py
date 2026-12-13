@@ -230,6 +230,94 @@ def test_native(read):
            "Jonathan 23 on a Soma frame", "ctrl+0x348")
 
 
+def test_anim_strikes(read):
+    print("-- custom moves: a picked animation with its own attack boxes (T-charmods-custom-move-anim-hitboxes)")
+    st = CB.plan("simon", "simon", read)["strikes"]
+    check(all(k in st for k in ("7", "8", "9")) and not any(k in st for k in ("0", "1", "4", "10")),
+          "Simon's 7 sly, 8 kick, 9 kick naname strike by their own frames; stand, walk, jump, damage don't (%s)" %
+          sorted(st, key=int)[:12])
+    poke = {"custom": {"id": "poke", "name": "Poke", "model": {
+        "nodes": [{"name": "kick", "length": 0.3, "tracks": {"anim": [{"at": 0, "len": 0.3, "motion": "kick"}],
+                                                              "hit": [{"at": 0.1, "len": 0.1}]}}],
+        "edges": [{"from": "*", "to": "kick", "on": {"button": "b"}}]}}}
+    _d, _m, notes = CB.make(parts(frame="simon", body={"from": "simon"}, voice=None, move={}, name="Kick Test",
+                                  moves=[dict(poke, anims={"kick": 9})]), read)
+    check(any("Poke: kick plays animation 9" in n and "strikes in the game" in n for n in notes),
+          "a custom move on Simon's 9: the build notes say it strikes by itself")
+    _d, _m, notes = CB.make(parts(frame="simon", body={"from": "simon"}, voice=None, move={}, name="Kick Test",
+                                  moves=[dict(poke, anims={"kick": 0})]), read)
+    check(not any("strikes in the game" in n for n in notes), "on animation 0: no such note")
+
+
+SWING = {"custom": {"id": "swing", "name": "Swing", "model": {
+    "nodes": [{"name": "cut", "length": 0.4, "tracks": {"anim": [{"at": 0, "len": 0.4, "motion": "cut"}],
+                                                         "hit": [{"at": 0.1, "len": 0.1}]}}],
+    "edges": [{"from": "*", "to": "cut", "on": {"button": "b"}}]}}}
+
+
+def test_art_offline():
+    print("-- own animations (T-charmods-move-art): checks without the game")
+    from hodlib import test_moveart as TM
+    art = [TM.art_entry("slash")]
+    c = CB.check(parts(frame="simon", body={"from": "simon", "art": art}, voice=None,
+                       moves=[dict(SWING, anims={"cut": "art:slash"})]))
+    check(c["body"]["art"][0]["name"] == "slash" and c["body"]["art"][0]["ticks"] == [4, 5, 6] and
+          c["moves"][0]["anims"] == {"cut": "art:slash"}, "a parts file with an own animation is kept")
+    raises(lambda: CB.check(parts(frame="simon", body={"from": "simon", "art": art}, voice=None,
+                                  moves=[dict(SWING, anims={"cut": "art:other"})])), "an own animation not in the list",
+           "lacks")
+    raises(lambda: CB.check(parts(body={"from": "alucard", "art": [TM.art_entry("x", fw=31)]})),
+           "a strip not a multiple of the frame width", "multiple")
+    raises(lambda: CB.check(parts(body={"from": "alucard", "art": [dict(TM.art_entry("x"), png="QUJD")]})),
+           "a PNG that is not one", "picture")
+    raises(lambda: CB.check(parts(body={"from": "alucard", "art": art + art})), "a name twice", "twice")
+    sha = "0" * 64
+    fl = {"move_art.json": "files/v/move_art/move_art.json", "slash.png": "files/v/move_art/slash.png"}
+    check(resrecipes.parse("host-body-art", {"from": "simon", "host": "simon", "sha256": sha, "files": fl})["files"]
+          == fl, "host-body-art params take the own animations' files")
+    raises(lambda: resrecipes.parse("host-body-art", {"from": "simon", "host": "simon", "sha256": sha,
+                                                      "files": {"slash.png": "files/v/slash.png"}}),
+           "files without the spec", "files is")
+
+
+def test_art_game(read):
+    print("-- own animations: a Simon with an imported strip, built and assembled")
+    from hodlib import test_moveart as TM
+    from hodlib.scratch import opdfile
+    art = [TM.art_entry("slash"), TM.art_entry("spin", png=TM.strip(frames=2, seed=4)[0], ticks=6)]
+    p = parts(frame="simon", body={"from": "simon", "art": art}, voice=None, move={}, name="Art Test",
+              moves=[dict(SWING, anims={"cut": "art:spin"})])
+    data, m, notes = CB.make(p, read)
+    n0 = len(CB.body_info("simon", read)[1])
+    import io
+    import zipfile
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    z = {n: zf.read(n) for n in zf.namelist()}
+    mo = json.loads(z["files/behaviour/art-test/motions.json"])
+    cut = [v for k, v in mo.items() if k.startswith("mv_") and "swing" in k and k.endswith("cut")]
+    check(cut == [{"anim": n0 + 1}], "the move's motion plays own animation 2 at the body's %d + 1 (%s)" % (n0, cut))
+    mk = m["packages"][0]["make"]
+    bodies = [v for v in mk.values() if v["kind"] == "host-body-art"]
+    want = {"move_art.json": "files/art-test/move_art/move_art.json", "slash.png": "files/art-test/move_art/slash.png",
+            "spin.png": "files/art-test/move_art/spin.png"}
+    check(len(bodies) == 2 and all(b["params"].get("files") == want for b in bodies) and all(v in z for v in want.values()),
+          "both host-body-art entries carry the spec and PNGs, and the mod has them")
+    check(not any("png" in a for a in m["charparts"]["body"]["art"]), "the manifest's charparts keeps no PNG bytes")
+    out = modpackage.assemble(modpackage.parse(_pkgs(m), set(z) - {"hodmod.json"})[0],
+                              {k: v for k, v in z.items() if k != "hodmod.json"}, None, 40, read)
+    o = opdfile.read(out["data/opd/player/chost13/p_ch13.opd"])
+    o0 = opdfile.read(read(HP.body_path("simon")))
+    check(len(o.anims) == n0 + 2 and o.anims[n0 + 1].name == "spin" and len(o.anims[n0 + 1].keys) == 2 and
+          o.col.startswith("c_mv"), "seat 13: Simon's body with the two own animations and its own palette name")
+    check([f.pack() for f in o.frames[:len(o0.frames)]] == [f.pack() for f in o0.frames],
+          "seat 13: Simon's own frames unchanged")
+    check(any(k.lower() == "data/opd/player/chost13/" + o.col.lower() for k in out) and
+          any("/f_mv" in k for k in out), "seat 13: the new palette and pages beside it")
+    raises(lambda: CB.make(dict(p, moves=[dict(SWING, anims={"cut": "art:nope"})]), read), "an unknown own animation",
+           "lacks")
+    print("   notes: %s" % [n for n in notes if "own animations" in n])
+
+
 def zipfile_read(data, name):
     import zipfile
     import io
@@ -243,6 +331,7 @@ def _pkgs(m):
 
 def main():
     test_offline()
+    test_art_offline()
     read = None
     if os.path.exists(EXE):
         try:
@@ -253,6 +342,8 @@ def main():
         print("-- no game here: the game half skipped")
     else:
         test_game(read)
+        test_anim_strikes(read)
+        test_art_game(read)
     print("%d failed" % len(FAILS) if FAILS else "all passed")
     return 1 if FAILS else 0
 

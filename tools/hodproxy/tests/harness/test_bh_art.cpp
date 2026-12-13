@@ -37,10 +37,14 @@ struct Call {
 };
 static std::vector<Call> calls;
 static uint32_t g_found_res;   // what the sprite lookup finds (0: nothing)
+static bool g_lookup_busy;     // the lookup's answer: 1 while the found resource's files are still loading
 static uint8_t* g_base;
-static bool call(void*, uint8_t* b, uint32_t fn, const uint64_t* args, int, uint64_t* = nullptr, const double* = nullptr) {
+static bool call(void*, uint8_t* b, uint32_t fn, const uint64_t* args, int, uint64_t* r3 = nullptr, const double* = nullptr) {
   calls.push_back({fn, (uint32_t)args[0]});
-  if (fn == 0x823D2520) *(uint32_t*)(b + args[0] + 12) = _byteswap_ulong(g_found_res);
+  if (fn == 0x823D2520) {
+    *(uint32_t*)(b + args[0] + 12) = _byteswap_ulong(g_found_res);
+    if (r3) *r3 = g_found_res && g_lookup_busy ? 1 : 0;
+  }
   return true;
 }
 static uint32_t block(const char*, uint32_t, void*, uint8_t*) { return 0x10010000; }
@@ -161,11 +165,19 @@ int main() {
   CHECK(count(gc::kFnSpriteLookup) > looks, "still looking at 9 s");
   CHECK(count(gc::kFnLoadResource) == 4, "still no 5th request");
   CHECK(lines("not loaded") == 1, "the late line once");
-  hub::g_found_res = 0x10040000;
+  // (B-api-texture-find-not-ready: the lookup names the resource as soon as it is parsed, but answers 1 while its
+  // palette / pages are loading; it is not found until the lookup answers 0)
+  hub::g_found_res = 0x10040000, hub::g_lookup_busy = true;
   g_now += 5000;   // 14 s
   gc::art_keep(a, nullptr, B, OWNER, 0.016f);
-  CHECK(a.found_for == MGR1, "found at 14 s");
-  CHECK(lines("found 14 s into the stage") == 1, "the found line");
+  CHECK(a.found_for == 0, "named but still loading at 14 s: not found");
+  CHECK(gc::art_resource(a, nullptr, B, OWNER) == 0 && a.name_choice < 0, "still loading: no resource, no spelling kept");
+  CHECK(lines("art found as") == 0, "still loading: no found line");
+  hub::g_lookup_busy = false;
+  g_now += 5000;   // 19 s
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f);
+  CHECK(a.found_for == MGR1, "found at 19 s, once ready");
+  CHECK(lines("found 19 s into the stage") == 1, "the found line");
   looks = count(gc::kFnSpriteLookup);
   g_now += 60000;
   gc::art_keep(a, nullptr, B, OWNER, 0.016f);
@@ -195,6 +207,86 @@ int main() {
   CHECK(count(gc::kFnLoadResource) == reqs + 2, "the same stage number: nothing more");
   gc::art_keep(a, nullptr, B, OWNER, 0.016f, 8);
   CHECK(count(gc::kFnLoadResource) == reqs + 3 && a.found_for == 0, "the next stage number: requested again");
+
+  // ---- art_resource_found (B-api-texture-early-draw, 2026-12-13): the draw routes get the resource only once art_keep
+  // found it for this manager, though the game's lookup already names it (a draw before that hid the texture)
+  looks = count(gc::kFnSpriteLookup);
+  CHECK(gc::art_resource_found(a, nullptr, B, OWNER, 8) == 0, "draw resource: none before art_keep's find");
+  CHECK(count(gc::kFnSpriteLookup) == looks, "draw resource: no lookup before the find");
+  CHECK(gc::art_resource(a, nullptr, B, OWNER) == hub::g_found_res, "(the plain lookup would already answer)");
+  g_now += 1000;
+  gc::art_keep(a, nullptr, B, OWNER, 0.016f, 8);
+  CHECK(a.found_for == MGR2, "found again");
+  CHECK(gc::art_resource_found(a, nullptr, B, OWNER, 8) == hub::g_found_res, "draw resource: given once found");
+  CHECK(gc::art_resource_found(a, nullptr, B, OWNER, 9) == 0, "draw resource: none for the next stage number before its find (same manager address)");
+  put(gc::kResourceManager, MGR1);
+  CHECK(gc::art_resource_found(a, nullptr, B, OWNER, 8) == 0, "draw resource: none under another manager");
+  put(gc::kResourceManager, 0);
+  CHECK(gc::art_resource_found(a, nullptr, B, OWNER, 8) == 0, "draw resource: none without a manager");
+  put(gc::kResourceManager, MGR2);
+
+  // ---- the game's file table (825B45E0: 0x800 records; 825B5568 writes record -1 when none is free): a sprite is
+  // requested only while 128 records stay free (0.10.0, the sprite total 32 -> 255)
+  {
+    auto freelist = [](uint32_t n) {   // records 0..n-1 free, linked through +0x2C, -1 ends it
+      put(FM + gc::kFileFreeHead, n ? 0 : 0xFFFFFFFFu);
+      for (uint32_t i = 0; i < n; i++) put(RECS + i * 0x34 + 0x2C, i + 1 < n ? i + 1 : 0xFFFFFFFFu);
+    };
+    commit(RECS, 0x800 * 0x34);
+    put(FM, 0x800), put(FM + 8, RECS), put(gc::kFileManager, FM);
+    freelist(300);
+    CHECK(gc::file_records_free(B) == 300, "file table: 300 free counted");
+    freelist(0);
+    CHECK(gc::file_records_free(B) == 0, "file table: none free");
+    put(FM + gc::kFileFreeHead, 5), put(RECS + 5 * 0x34 + 0x2C, 5);
+    CHECK(gc::file_records_free(B) == -1, "file table: a looping list is unknown");
+    put(FM + gc::kFileFreeHead, 0x900);
+    CHECK(gc::file_records_free(B) == -1, "file table: an index past the count is unknown");
+    put(gc::kFileManager, 0);
+    CHECK(gc::file_records_free(B) == -1, "file table: no table is unknown");
+    put(gc::kFileManager, FM);
+
+    gc::Art f{};
+    f.id = "behaviour-art";
+    f.rel = "data/opd/skill/rfy/p_rfy00.opd";
+    for (auto& n : f.names) n = "p_rfy00";
+    InitializeSRWLock(&f.lock);
+    f.name_choice = -1;
+    f.pkg = -1;
+    f.on = true;
+    hub::g_found_res = 0;
+    put(gc::kResourceManager, MGR1);
+    freelist(100);
+    g_now += 100000;
+    int before = count(gc::kFnLoadResource);
+    gc::art_keep(f, nullptr, B, OWNER, 0.016f, 50);
+    CHECK(count(gc::kFnLoadResource) == before, "nearly full (100 free): no request");
+    CHECK(lines("p_rfy00.opd not requested: the game's file table has 100 records free (128 kept") == 1, "the full line");
+    g_now += 1000;
+    gc::art_keep(f, nullptr, B, OWNER, 0.016f, 50);
+    CHECK(count(gc::kFnLoadResource) == before && lines("not requested") == 1, "still full a second later: one line");
+    freelist(200);
+    g_now += 1000;
+    gc::art_keep(f, nullptr, B, OWNER, 0.016f, 50);
+    CHECK(count(gc::kFnLoadResource) == before + 1, "room again (200 free): requested");
+    CHECK(gc::g_files_free.load() == 192, "the request counted as 8 records taken");
+    CHECK(f.attempts == 1, "the skipped asks were not attempts");
+    {   // a burst within one table read: requests stop once the counted records reach the reserve
+      freelist(150);
+      g_now += 1000;
+      CHECK(gc::art_files_free(B) == 192, "1 s after a request: not read again (its col and csr may still come)");
+      g_now += 1000;
+      gc::Art arts[5] = {};
+      int was = count(gc::kFnLoadResource);
+      for (auto& x : arts) {
+        x.id = "behaviour-art", x.rel = "data/opd/skill/rfz/p_rfz00.opd";
+        for (auto& n : x.names) n = "p_rfz00";
+        InitializeSRWLock(&x.lock), x.name_choice = -1, x.pkg = -1, x.on = true;
+        gc::art_keep(x, nullptr, B, OWNER, 0.016f, 51);
+      }
+      CHECK(count(gc::kFnLoadResource) == was + 3, "burst: 150 free, 8 each: 3 asked (150, 142, 134), then held");
+    }
+  }
 
   // draw tie-break (T-api-draw-tiebreak): the Nth draw of one (list, depth) in a burst is N float steps above it
   {

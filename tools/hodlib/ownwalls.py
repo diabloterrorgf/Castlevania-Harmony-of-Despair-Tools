@@ -23,12 +23,17 @@ from . import dds, library
 
 OWN_PACK = 0xFFFFFFFF    # word 0 meaning "this level's own picture" (-1 as a signed word)
 WALL_KINDS = {"eraseWall": "ewall", "attackBreakWall": "bwall"}
-MAX_PICTURES = 32        # per kind and level
+MAX_PICTURES = 32        # per kind and level on the Wrex route (toolcaps.limit("own_wall_pictures"))
 MAX_SIDE = 1024          # pixels, either side (a picture is one texture in the console's memory)
 ASSET_RE = re.compile(r"^(?!(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|\Z))[A-Za-z0-9_\- .]{1,64}\.(png|jpg|jpeg)\Z",
                       re.I)   # (Windows' reserved device names refused)
 FILE_RE = re.compile(r"^data/gimmick/(ewall|bwall)/(ewall|bwall)(\d\d)_(\d\d)\.dds\Z")
 ASSETS = os.path.join(library.ROOT, "projects", "assets")
+
+
+def max_pictures(exe=None):
+    from . import toolcaps
+    return toolcaps.limit("own_wall_pictures", exe)
 
 
 class OwnWallError(ValueError):
@@ -47,7 +52,7 @@ def pictures(project):
     for kind in ("ewall", "bwall"):
         lst = own.get(kind) if isinstance(own, dict) else None
         out[kind] = []
-        for e in (lst if isinstance(lst, list) else [])[:MAX_PICTURES]:
+        for e in (lst if isinstance(lst, list) else [])[:max_pictures()]:
             name = os.path.basename(str(e.get("image") or "")) if isinstance(e, dict) else ""
             out[kind].append(name if ASSET_RE.match(name) else None)
     return out

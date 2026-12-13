@@ -59,7 +59,7 @@ from the Mod Loader (**▶ Start the game**) so they take effect. Most need the 
 | --- | --- |
 | **Enhanced Level Editor Features** | What the editor's extras need: half and quarter collision blocks, warp mirror tags, the Jump Boots and Speed Boots pickups (jump height or speed ×2 for 10 s), a level's own stage time limit (3 to 99 minutes instead of 30:00) and music zones (a level can switch its music when a player walks into a zone). Turn it on for levels that use any of them. |
 | **Survival arena** | Survival plays a Survival arena made with the editor instead of the game's own stage. |
-| **Bigger sound and object memory** | Raises the sound memory (32 to 192 MiB, for longer music) and the object memory (32, 48 or 64 MiB, for busier stages). Experimental above 32 MiB of sound. |
+| **Bigger sound and object memory** | Raises the sound memory (32 to 192 MiB, for longer music), the object memory (32, 48 or 64 MiB, for busier stages) and the file table (8192 files instead of 2048, so mods' art is not skipped). Experimental above 32 MiB of sound. |
 | **Hitbox overlay** | Draws attack boxes, hurtboxes and collision over the stage. F8 all, F5 hitboxes, F9 hurtboxes, F1 collision. For testing. |
 | **Practice mode** | For learning bosses and testing levels: HP and MP kept full, invincibility (Page Up), optional one-hit kills (Page Down), refill on Home, a status line with the last hit's damage and the room (Delete). Turns the Hitbox overlay on too. What you gain is saved as usual. Off online. |
 | **Voice language per character** | English or Japanese voices for each character, host characters and bosses. |
@@ -73,9 +73,9 @@ mod's page in **HoD Mods** lists its options and what it needs.
 
 ## Screenshots
 
-**Level Editor**, with the shipped Group Switch Example open:
+**Level Editor**, with the game's Chapter 1 open:
 
-![The Level Editor: layer list on the left, tile palette below it, the level on the map](docs/images/readme/level-editor.png)
+![The Level Editor: layer list on the left, tile palette below it, Chapter 1 on the map](docs/images/readme/level-editor.png)
 
 **Mod Loader**: the package plan on the left, the mods on the right, **▶ Start the game** at the top:
 

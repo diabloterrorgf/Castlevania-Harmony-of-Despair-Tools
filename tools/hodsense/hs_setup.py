@@ -732,7 +732,7 @@ class Setup:
         json.dump(p, open(os.path.join(server.sharepack.PROJECTS, name + ".json"), "w"))
         out = os.path.join(self.kit, "chapters")
         os.makedirs(out, exist_ok=True)
-        path = server.export_chapter(p, out)
+        path = server.export_chapter(p, out, private_modules=True)   # (installed in the copy, as the editor's Install)
         if lv.get("legacy_needs"):   # (an old chapter: its manifest names the folded mods by their old ids, as a pack made before 2026-12-06)
             legacy_needs(path, lv["legacy_needs"])
             self.log("level manifest patched: needs_hodmods %s, no needs_mods" % lv["legacy_needs"])
@@ -754,7 +754,7 @@ class Setup:
         def one(n):   # (each copy its own uuid: extra_level)
             q = extra_level(p, n)
             json.dump(q, open(os.path.join(server.sharepack.PROJECTS, q["name"] + ".json"), "w"))
-            ml.install(ml.track(server.export_chapter(q, out), False)["id"], n)
+            ml.install(ml.track(server.export_chapter(q, out, private_modules=True), False)["id"], n)
         done, taken, left = fill_chapters(extra, ml.state, ml.max_stages, one)
         if extra:
             self.log("level %s installed again as %d chapter(s): %s; skipped (taken in the copy): %s; not installed "
@@ -899,6 +899,18 @@ class Setup:
         self.padd = None
         raise RuntimeError("pad daemon did not come up on 47615: %s" % tail.strip())
 
+    def _power_optout(self, pid):
+        """Full speed without focus: the game opted out of Windows 11's background throttling (1 ms timers and
+        no EcoQoS; hs_fps.py, B-game-slow-unfocused), unless the setup's env says HOD_POWER_THROTTLE=default."""
+        import hs_fps
+        if not hs_fps.wanted(self.s.get("env")):
+            self.log("power throttling: Windows' default (setup env HOD_POWER_THROTTLE=default)")
+            return
+        try:
+            self.log(hs_fps.optout(pid)[1])
+        except Exception as e:  # noqa: BLE001  (never fails a launch)
+            self.log("power throttling: not set: %s" % e)
+
     def start(self):
         self.watch = self.attacher = None
         try:
@@ -944,6 +956,7 @@ class Setup:
             self.attacher = ModAttach(lambda: ml.HODMODS._new_session(self.cfg, self.act),
                                       lambda sess, pid: ml.HODMODS._attach(sess, pid, exe),
                                       lambda: [p for p in procs.exe_pids(exe)[0] if p not in before], self.log)
+        self.launch_t0 = time.time()   # (game logs older than this are an earlier launch's: _game_log_since)
         if st.get("fast", True):
             a = [VENV_PY if os.path.isfile(VENV_PY) else sys.executable, "-I", os.path.join(self.kit, "tools", "play_chapter.py"), "--no-mnk", "--keep-proxy",
                  "--exe", exe, "--launch", json.dumps(cmd), "--start-env", self.env_path]
@@ -989,6 +1002,7 @@ class Setup:
             if new:
                 self.pid = new[0]
                 self.log("game pid %d (%s)" % (self.pid, exe))
+                self._power_optout(self.pid)
                 if watch:
                     watch.finish(self.pid)
                 self._watch_limits(self.pid)
@@ -1083,6 +1097,7 @@ class Setup:
             if new:
                 self.pid = new[0]
                 self.log("game pid %d (started by the kit's Mod Loader)" % self.pid)
+                self._power_optout(self.pid)
         return self.pid
 
     def _stop_modloader(self):

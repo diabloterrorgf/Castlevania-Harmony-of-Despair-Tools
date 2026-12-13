@@ -129,14 +129,14 @@ function shapeLabel(key) {
 }
 
 // ---------------------------------------------------------------- the level's table
-// A table read from a file, cleaned: rows {room 0-255, code 0x10-0x1F, mod uuid, shape id}, (room, code) once each.
+// A table read from a file, cleaned: rows {room 0-65535, code 0x10-0x1F, mod uuid, shape id}, (room, code) once each.
 function shapesClean(v) {
   if (!Array.isArray(v)) return undefined;
   const out = [], seen = new Set();
-  for (const r of v.slice(0, 256 * SHAPE_PER_ROOM)) {
+  for (const r of v.slice(0, 65536 * SHAPE_PER_ROOM)) {
     if (!r || typeof r !== 'object') continue;
     const room = r.room, code = r.code, mod = String(r.mod || '').toLowerCase(), shape = String(r.shape || '');
-    if (!Number.isInteger(room) || room < 0 || room > 255 || !Number.isInteger(code) || !isShapeCode(code)) continue;
+    if (!Number.isInteger(room) || room < 0 || room > 65535 || !Number.isInteger(code) || !isShapeCode(code)) continue;
     if (!SHAPE_UUID_RE.test(mod) || !SHAPE_ID_RE.test(shape) || seen.has(room * 256 + code)) continue;
     seen.add(room * 256 + code);
     out.push({ room, code, mod, shape });
@@ -205,7 +205,7 @@ function shapeMoveCell(p, i, room) {
 function shapeSetCell(p, i, key) {
   const code = shapeAlloc(p, p.hit[i] >> 8, key);
   if (code < 0) return false;
-  p.hit[i] = (p.hit[i] & 0xFF00) | code;
+  p.hit[i] = (p.hit[i] & ~0xFF) | code;
   return true;
 }
 // Give every cell a new room at once (Auto rooms: rooms[i] is cell i's new room). The table is made again from the
@@ -296,7 +296,7 @@ function shapeCheckCode(p, v) {
   }
   return d.check;
 }
-const shapeCheckCell = (p, v) => (v & 0xFF00) | shapeCheckCode(p, v);
+const shapeCheckCell = (p, v) => (v & ~0xFF) | shapeCheckCode(p, v);
 // Brush cells: the shape each one carries (null: a plain code). A brush from this or another level carries keys
 // (b.shapes); one saved before shapes (or from tiles) has only codes: 0x11-0x16 are the default shapes.
 function brushShapeKey(b, j) {

@@ -1,7 +1,9 @@
 // Offline checks for enemysync.h (scripted enemies online). Build and run:
 //   clang++ -std=c++20 -O1 tools/hodproxy/test_enemysync.cpp -o work/behaviour_dev/out/test_enemysync.exe
 #include "enemysync.h"
+#include "enemystone.h"
 #include <cstdio>
+#include <initializer_list>
 
 static int g_fail = 0, g_n = 0;
 #define CHECK(c)                                                       \
@@ -181,12 +183,198 @@ static void test_role() {
   CHECK(role_with(hostfail) == esync::ROLE_GUEST);
 }
 
+// --- the owner (v0.74 hod.owns, T-api-owner-not-host) ---------------------------------------------------------------
+static int g_fake_owner[8];   // net id -> 1 mine, 0 another PC's, -1 unknown
+static int fake_owner(uint32_t id) { return id < 8 ? g_fake_owner[id] : -1; }
+static void test_owner() {
+  reset();
+  esync::g_owner_fn.store(nullptr);
+  // the proxy (no owner table): offline always, else the host decides for every enemy
+  CHECK(esync::owns(3, esync::ROLE_OFFLINE) && esync::owns(3, esync::ROLE_HOST) && !esync::owns(3, esync::ROLE_GUEST));
+  // an owner table: its answer wins; unknown falls back to the role; offline is still always this machine
+  esync::g_owner_fn.store(&fake_owner);
+  g_fake_owner[1] = 1, g_fake_owner[2] = 0, g_fake_owner[3] = -1;
+  CHECK(esync::owns(1, esync::ROLE_GUEST) && esync::owns(1, esync::ROLE_HOST));
+  CHECK(!esync::owns(2, esync::ROLE_HOST) && !esync::owns(2, esync::ROLE_GUEST));
+  CHECK(esync::owns(3, esync::ROLE_HOST) && !esync::owns(3, esync::ROLE_GUEST));
+  CHECK(esync::owns(2, esync::ROLE_OFFLINE));
+  // a handoff: the old owner forgets its entry and sends nothing more for it; the new owner's notes go out
+  uint64_t t = 10000;
+  esync::note(4, 1, 10, 20, t);
+  esync::note(4, 1, 30, 20, t + 50);
+  esync::Out out[2];
+  CHECK(esync::pick(1, t + 200, out, 2) == 1 && out[0].id == 4);
+  esync::note(4, 1, 60, 20, t + 300);
+  esync::forget(4);
+  esync::g_tokens = esync::kBurst;
+  CHECK(esync::pick(1, t + 2500, out, 2) == 0);   // (moved and old enough, but forgotten: not sent)
+  CHECK(esync::pick(1, t + 5000, out, 2) == 0);   // (nor as a still resend)
+  esync::note(4, 1, 90, 20, t + 6000);            // (owned here again: sent)
+  esync::g_tokens = esync::kBurst;
+  CHECK(esync::pick(1, t + 6100, out, 2) == 1 && out[0].id == 4 && approx(out[0].x, 90));
+  esync::forget(5000);                            // (out of range: ignored)
+  esync::g_owner_fn.store(nullptr);
+}
+
+// --- enemystone.h (v0.73 status_seconds: timed enemy stones) ---------------------------------------------------------
+struct FakeStone {
+  struct E {
+    uint32_t obj, handle, id;
+    bool stoned, dying, gone;
+  } e[4];
+  int ne = 0, ends = 0, finds = 0;
+  bool mod_is_on = true, end_fails = false;
+  E* at(uint32_t obj) {
+    for (int i = 0; i < ne; i++)
+      if (e[i].obj == obj) return &e[i];
+    return nullptr;
+  }
+  bool find(uint32_t id, uint32_t* obj, uint32_t* handle) {
+    finds++;
+    for (int i = 0; i < ne; i++)
+      if (e[i].id == id && e[i].stoned && !e[i].dying && !e[i].gone) return *obj = e[i].obj, *handle = e[i].handle, true;
+    return false;
+  }
+  int state(uint32_t obj, uint32_t handle) {
+    E* x = at(obj);
+    return x && x->handle == handle && !x->gone && x->stoned && !x->dying ? 1 : 0;
+  }
+  bool mod_on(const void*) { return mod_is_on; }
+  bool end(uint32_t obj) {
+    if (end_fails) return false;
+    E* x = at(obj);
+    if (!x || !x->stoned) return false;
+    x->stoned = false, ends++;
+    return true;
+  }
+};
+static int stone_live() {
+  int n = 0;
+  for (const estone::Arm& a : estone::g_arms) n += a.gen != 0;
+  return n;
+}
+static void test_stone() {
+  // the record: 12-bit net id, tenths 1..36000 in r7 / r8; anything else refused (payloads are untrusted)
+  CHECK(estone::tenths(0.1) == 1 && estone::tenths(2.5) == 25 && estone::tenths(3600) == 36000 && estone::tenths(1e9) == 36000);
+  CHECK(estone::tenths(0.01) == 1);
+  for (uint32_t id : {0u, 1u, 77u, 4095u})
+    for (uint32_t ds : {1u, 25u, 255u, 256u, 36000u}) {
+      estone::Packed p = estone::pack(id, ds);
+      uint32_t i2 = 9, d2 = 9;
+      CHECK(p.r7 <= 255 && p.r8 <= 255 && estone::unpack(p.r4, p.r7, p.r8, &i2, &d2) && i2 == id && d2 == ds);
+    }
+  uint32_t i2, d2;
+  CHECK(!estone::unpack(0, 0, 0, &i2, &d2));                     // (0 tenths)
+  CHECK(!estone::unpack(5, 36001 & 0xFF, 36001 >> 8, &i2, &d2));   // (past 3600 s)
+  CHECK(!estone::unpack(0x1005, 10, 0, &i2, &d2));                // (a net id past 4095)
+  CHECK(estone::unpack(0xFFFF0005u, 10, 0, &i2, &d2) && i2 == 5);  // (the wire's u16 only)
+  CHECK(estone::kRecordTag == 0x0E04 && estone::kRecordTag != esync::kRecordTag);
+
+  // the attacker's machine: armed at the take, ended when due through ops.end, then gone
+  estone::clear();
+  int modA = 0;
+  FakeStone g;
+  g.e[g.ne++] = {0x40001000, 0x10001, 12, true, false, false};
+  CHECK(!estone::arm_local(1, 0x40001000, 0x10001, 12, &modA, 5000, false));   // (an extension of no timer: refused)
+  CHECK(estone::arm_local(1, 0x40001000, 0x10001, 12, &modA, 5000, true) && estone::armed(1, 0x40001000, 0x10001));
+  CHECK(!estone::armed(1, 0x40001000, 0x10002) && !estone::armed(2, 0x40001000, 0x10001));
+  CHECK(estone::tick(1, 4999, g) == 0 && g.e[0].stoned && stone_live() == 1);
+  CHECK(estone::arm_local(1, 0x40001000, 0x10001, 12, &modA, 4000, false));   // (an earlier end never shortens it)
+  CHECK(estone::tick(1, 4999, g) == 0 && g.e[0].stoned);
+  CHECK(estone::arm_local(1, 0x40001000, 0x10001, 12, &modA, 8000, false));   // (a later one extends it)
+  CHECK(estone::tick(1, 5000, g) == 0 && g.e[0].stoned);
+  CHECK(estone::tick(1, 8000, g) == 1 && !g.e[0].stoned && g.ends == 1 && stone_live() == 0);
+  CHECK(estone::tick(1, 9000, g) == 0 && g.ends == 1);
+
+  // dropped, never ended: the enemy died, its stone was cured, another object took its address, the mod went off,
+  // the stage changed
+  struct {
+    int how;
+  } cases[] = {{0}, {1}, {2}, {3}, {4}};
+  for (auto& k : cases) {
+    estone::clear();
+    FakeStone h;
+    h.e[h.ne++] = {0x40002000, 0x20001, 3, true, false, false};
+    CHECK(estone::arm_local(1, 0x40002000, 0x20001, 3, &modA, 1000, true));
+    if (k.how == 0) h.e[0].dying = true;
+    if (k.how == 1) h.e[0].stoned = false;
+    if (k.how == 2) h.e[0].handle = 0x20002;
+    if (k.how == 3) h.mod_is_on = false;
+    uint32_t gen = k.how == 4 ? 2 : 1;
+    CHECK(estone::tick(gen, 2000, h) == 0 && h.ends == 0 && stone_live() == 0);
+  }
+  // a failed end call: kept, tried again at the next tick
+  estone::clear();
+  FakeStone f;
+  f.e[f.ne++] = {0x40003000, 0x30001, 4, true, false, false};
+  CHECK(estone::arm_local(1, 0x40003000, 0x30001, 4, &modA, 100, true));
+  f.end_fails = true;
+  CHECK(estone::tick(1, 200, f) == 0 && stone_live() == 1);
+  f.end_fails = false;
+  CHECK(estone::tick(1, 300, f) == 1 && !f.e[0].stoned);
+
+  // a receiver: the record waits for this machine's copy to be stoned (found by net id), then ends it when due
+  estone::clear();
+  FakeStone r;
+  r.e[r.ne++] = {0x40004000, 0x40001, 9, false, false, false};
+  estone::receive(1, 9, 100, 1000);   // (10 s from 1000)
+  CHECK(stone_live() == 1 && estone::tick(1, 1100, r) == 0 && r.finds == 1 && stone_live() == 1);
+  r.e[0].stoned = true;   // (the send mask arrived: its own 82241300 stoned the copy)
+  CHECK(estone::tick(1, 1200, r) == 0 && stone_live() == 1);
+  bool found = false;
+  for (const estone::Arm& a : estone::g_arms) found = found || (a.gen == 1 && a.obj == 0x40004000 && a.handle == 0x40001);
+  CHECK(found);
+  CHECK(estone::tick(1, 1000 + estone::kPendingMs + 500, r) == 0 && stone_live() == 1);   // (found: no pending timeout)
+  CHECK(estone::tick(1, 10999, r) == 0 && r.e[0].stoned);
+  CHECK(estone::tick(1, 11000, r) == 1 && !r.e[0].stoned && stone_live() == 0);
+  // a later record of the same enemy extends it; an earlier one never shortens it
+  estone::clear();
+  r.e[0].stoned = true;
+  estone::receive(1, 9, 20, 0);
+  estone::receive(1, 9, 50, 0);
+  estone::receive(1, 9, 10, 0);
+  CHECK(stone_live() == 1 && estone::tick(1, 4999, r) == 0 && r.e[0].stoned);
+  CHECK(estone::tick(1, 5000, r) == 1 && !r.e[0].stoned);
+  // a copy never stoned: the record goes after kPendingMs
+  estone::clear();
+  r.e[0].stoned = false;
+  estone::receive(1, 9, 100, 0);
+  CHECK(estone::tick(1, estone::kPendingMs, r) == 0 && stone_live() == 1);
+  CHECK(estone::tick(1, estone::kPendingMs + 1, r) == 0 && stone_live() == 0);
+  // a record of another stage's net id is dropped at the next tick
+  estone::clear();
+  estone::receive(1, 9, 100, 0);
+  CHECK(estone::tick(2, 10, r) == 0 && stone_live() == 0);
+
+  // the send queue: one per net id (the longer kept), oldest first, at most cap per take; other stages' dropped
+  estone::clear();
+  CHECK(estone::queue(1, 5, 30) && estone::queue(1, 6, 40) && estone::queue(1, 5, 90) && estone::queue(1, 5, 10));
+  CHECK(estone::queue(2, 7, 40));
+  estone::Out out[4];
+  int n = estone::take_out(1, out, 1);
+  CHECK(n == 1 && out[0].id == 5 && out[0].ds == 90);
+  n = estone::take_out(2, out, 4);   // (the stage moved on: stage 1's record goes unsent)
+  CHECK(n == 1 && out[0].id == 7 && estone::g_nout_any.load() == 0);
+  for (int i = 0; i < estone::kMaxOut; i++) CHECK(estone::queue(1, (uint32_t)i, 1));
+  CHECK(!estone::queue(1, 999, 1));
+  CHECK(estone::take_out(1, out, 4) == 4 && out[0].id == 0 && out[3].id == 3);
+  // the table full: a later take is not armed (it keeps the game's stone)
+  estone::clear();
+  for (int i = 0; i < estone::kMaxArms; i++) CHECK(estone::arm_local(1, 0x50000000 + 16 * i, i + 1, i, &modA, 100, true));
+  CHECK(!estone::arm_local(1, 0x5F000000, 999, 1, &modA, 100, true));
+  // a slot of an older stage is free for the new one
+  CHECK(estone::arm_local(2, 0x5F000000, 999, 1, &modA, 100, true));
+  estone::clear();
+}
+
 int main() {
   test_pack();
   test_pick();
   test_steer();
   test_role();
+  test_owner();
   test_id_zero();
+  test_stone();
   std::printf("test_enemysync: %d checks, %d failed\n", g_n, g_fail);
   return g_fail ? 1 : 0;
 }

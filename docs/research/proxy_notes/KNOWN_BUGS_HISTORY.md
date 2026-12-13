@@ -1099,3 +1099,263 @@ proxy in place). Why each one is not a bug: **[code + game]**
     boss; the decide's ease flag comes from the wrapped point (harmless).
   - **Effect (before the fix):** on levels over 409 tiles wide or tall, the official DLC bosses could act at the wrong
     place on guests (the Grim Reaper's sickles on every machine).
+
+## Fixed 2026-12-13: B-loader-seat-move-clash (0.10.0, "0.10.0: char seats + option-install warning"; game check owed: C-loader-seat-move)
+
+- **B-loader-seat-move-clash** (found 2026-12-12 by a mod author on 0.9.1, a mod author's notes file (2026-12-13)
+  §1; fixed 2026-12-13) Turning one host character off moved the others' seats (seats follow character UUID order),
+  and the next character's package was refused: "it carries data/opd/player/chost12/p_ch12.opd, which the installed
+  package HoDGameMod_63 has too", because the moved character's old package, made again later in the same sync,
+  still held that seat's body file; pressing Install again worked. Fix: the package sync
+  (`tools/modloader/modloader.py` `_hodmod_packages_sync`) takes such a pending package (one of this sync's own mods
+  not made yet) out first and makes it again in its turn; a clash with a package outside the sync, or a file two
+  mods really both carry, is still refused. Seats stay in UUID order (the same on every PC online). Offline test
+  `tools/modloader/test_seat_move_sync.py` (move, swap, real clash, outside package).
+
+## Fixed 2026-12-13: B-charhost-counter-knockback-offline (fix 9fe3d9a0; game check PASS, closed by Reserve 409)
+
+- **B-charhost-counter-knockback-offline** (found 2026-12-12 by the T-charmods-behaviour-graph owner)
+  `tools/charhost/moves/offline/engine.cmd` failed 1 of 42: "counter: X during the knockback (28) -> state 42".
+  Cause: 800c2d17 (Gunner feedback, 2026-12-06) made `hod.set_state` answer false in a hurt state, so the move
+  library's counter pressed during a knockback was refused and X went to the game (in game too the press did nothing).
+  Fix 9fe3d9a0: `tools/charhost/moves/runner.lua` takes the press and starts the counter on the first frame after the
+  knockback (`v.queued`, dropped after 2 s); engine_test 45/45. Game check C-charhost-counter-queue **PASS**
+  2026-12-13 (game_wrex3, proxy md5 ca59e590 with 9fe3d9a0; kit `work/wrex3_1213/kits/wrex3_batch.json` W2 rerun:
+  3+ hurt runs of 0.17 s each, the counter within 0.07 s of each knockback's end).
+
+## Fixed 2026-12-13: B-api-texture-early-draw (Reserve 409; game-checked 2026-12-13: C-api-texture-early-draw PASS)
+
+- **B-api-texture-early-draw** (found and fixed 2026-12-13 while chasing B-api-screen-quads-uv-zoom's W3 FAIL)
+  A script mod that draws its own texture (`hod.draw` / `hod.draw_quads`) from the stage's first frame, before
+  `hod.sprite_ready`, never sees it that stage: the W3 / W3b observer (`work/wrex3_1213/make_wrex3b_kit.py`) drew
+  nothing in runs wrex3_batch 03:13, wrex3b_rerun 05:04 (proxy ca59e590) and 17:32 (960995ce), though every call
+  returned true and `hod.frame_rect` was learned, while the same draws gated on `hod.sprite_ready` showed in every
+  launch of w3d_split 17:27 (`make_w3d_kit.py`). Cause: the owner draw route (`features.h` `behaviour_art_one`)
+  looked the resource up on every pass and drew as soon as the game's lookup named it, which comes before the art
+  keeper's find (`bh_art.h` `art_keep`, a look 1 s after the load request); menu_draw already waited for the find.
+  Fix: `gc::art_resource_found` (the find for this resource manager in this stage) for both routes; the draw path no
+  longer sets `sprite_ready`. Offline: `test_bh_art` 104/104 (the gate, incl. a repeated manager address in the next
+  stage), `test_bh_fields_golden` 316 ok. Reviews: Sonnet high 3 rounds (round 1: golden stub, stale find at a stage
+  start, both fixed; rounds 2 and 3 clean), Opus max of cause and fix (cause plausible, code correct; one MAJOR
+  risk: the find is a time margin, not readiness, filed as B-api-texture-find-not-ready). Not mod-specific (every texture-drawing mod
+  that draws from its first frame).
+
+## Fixed 2026-12-13: B-api-screen-quads-uv-zoom (session "Fix 3 Wrex bugs", Reserve 409; game look PASS: C-api-screen-quads-uv-zoom)
+
+- **B-api-screen-quads-uv-zoom** (fixed, game-checked 2026-12-13; minor, 2026-12-12, found while fixing B-api-screen-text-zoom, Reserve 286)
+  A screen-space `hod.draw_quads` (space "screen", v0.66; `features.h` `behaviour_art_one`, the quads route) still
+  draws its frame at scale 1 and takes u0..u1 / v0..v1 from the packet. The game's sprite draw 823D2648 moves a
+  frame's u / v by `c / (frame size * scale * zoom)`, so with the view zoomed out (0.68) a textured quad's sampling
+  window sits about a quarter texel off (more for a quad stretched well above or below one texel a pixel).
+  - **Effect:** none seen. Solid-colour quads (the debug panel's backing, the overlay's boxes and swatches) are
+    unaffected; a point-sampled textured frame drawn as a screen-space quad at zoom != 1 could lose or repeat an
+    edge row or column of texels.
+  - **Next:** take the game's move off again: subtract `c / (frame size * zoom)` (the draw's scale 1) from the
+    packet's u / v before spanning them, once `c` is read from the exe (the float at 0x82103838; 0.5 assumed in
+    `test_bh_screenfit.cpp`); offline test like test_bh_screenfit's.
+  - **Fix (2026-12-13, session "Fix 3 Wrex bugs"):** c = 0.5 (read from `work/re/default_image.bin`); zoom 1 on render
+    lists 7-10; the rectangle-table frames are not moved by the zoom. The route reads the game's move back from the
+    packet (a no-table frame spans exactly [m, 1 + m]) and gives the quad the same half-pixel move at the size it lands
+    (`m * frame px / edge * span`, `bh_screenfit.h`), so it matches B-api-screen-text-zoom's sprite route; harness
+    `test_bh_screenfit` 920/920. Open until the game look C-api-screen-quads-uv-zoom (kit
+    `work/wrex3_1213/kits/wrex3_batch.json` W3).
+  - **2026-12-13 GTC 12 run 03:13 (W3 user LOOK FAIL "dont see quads"): nothing the observer drew reached the
+    picture,** neither the quads nor the `hod.draw` reference that 9fe3d9a0 does not touch, though both logged true
+    (true = queued). So the u/v move was never judged; the cause is open (Opus max review found none in the source;
+    the owner draw hook is live for host characters). Rerun `work/wrex3_1213/kits/wrex3b_rerun.json` W3b / W3s splits
+    it: world-space controls, overlay-layer frames, `hod.frame_rect` (set only once the game drew a quad), and a
+    stock character (Soma) in L2.
+  - **2026-12-13 Reserve 409, the 05:04 rerun read (run `wrex3b_rerun_20261213-050448`, shots w3b_* / w3s_*):** the
+    overlay's cyan frames show, but none of the texture draws do, world-space controls included, with W3 Tester AND
+    with Soma; every call logged true and `hod.frame_rect` learned 0,0,8,8 (so 823D2648 made a packet). The u / v
+    move is still unjudged: a mod texture draw vanishes before the picture. TX1 of C-api-textures (the same route)
+    was seen by the user on 2026-12-07, and since then the art path changed only in the screen route (6526fefb,
+    9fe3d9a0; `bh_art.h` untouched), so the difference is in the setup: TX1 drew from after_update, only once
+    `hod.sprite_ready`, with layer "front", on a plain level with no custom enemy or host mod; W3 drew from "frame",
+    from the stage's start, default layer, on a level with a recoloured custom zombie and charparts-w3-tester
+    loaded. Split kit `work/wrex3_1213/kits/w3d_split.json` (`make_w3d_kit.py`, docstring maps each verdict to a
+    cause): 8 labelled draw ways + TX1's own script as control; L1 plain level + Soma, L2 W3's level + host mod
+    + Soma, L3 the same with W3 Tester.
+  - **2026-12-13 17:27-17:32 (Reserve 409): cause found, not this route.** w3d_split (proxy 960995ce): every way
+    and TX1 show in all three launches; W3b's observer right after on the same proxy: nothing. The difference is
+    that W3b drew from the stage's first frame: a mod texture drawn before the art keeper's find vanishes for the stage
+    (B-api-texture-early-draw, fixed, see KNOWN_BUGS_HISTORY.md). Drawn once ready, the quads (G) and the hod.draw
+    reference (H) both show at 1x, 3x and 0.68x (both soft at 0.68x: screen-space draws still go through the world
+    pass). Open until the user's look of G vs H (`w3d1_z1_screen.png`, `w3d1_z2_screen.png`), C-api-screen-quads-uv-zoom.
+  - **Closed 2026-12-13 (Reserve 426):** the user's looks via coordinator 36: G vs H in `w3d1_z1_screen.png` /
+    `w3d1_z2_screen.png` PASS, and W3b's per-zoom shots (w3b_z1..z3, proxy e892a33e) PASS with a note: a slightly
+    odd render during the zoom change only, filed as B-api-screen-quads-zoom-transition.
+
+## Fixed 2026-12-13: B-api-texture-find-not-ready (Reserve 426; C-api-texture-find-not-ready PASS)
+
+- **B-api-texture-find-not-ready** (fixed 2026-12-13, Reserve 426, game-checked as a regression check; MAJOR risk, 2026-12-13, Opus max review of
+  B-api-texture-early-draw's fix)
+  - **Fix (RE from the recomp, 2026-12-13):** 823D2520 itself answers the readiness: it returns 1 ("still loading")
+    unless the instance's file record is settled, and, once +12 holds the resource, while 823CCCE0(resource) returns 1:
+    the palette (.col) object at +0x24 (823CEAE0), any page (.csr) object in +0x28[] (823CEBD0) or, unless byte +0x20
+    is set, the file records at +0x5C / +0x64 not in state 0 / 5 / 7. Only when all are settled does it fill the
+    resource's +0x60 / +0x68 (the texture and per-frame rect table 823D2648 draws with) and the palette object's +8, and return 0. The proxy
+    read +12 and ignored the return. Now `bh_art.h` `art_resource` and `features.h` `behaviour_pal_of` take a
+    resource only on a 0 return (the rule the game's own sprite instances wait on), so the art keeper's find and every
+    draw route are ready by the engine's own test, not by a time margin. The mechanism of "hidden for the stage" stays
+    unproven; a likely one: a draw before +0x60 / +0x68 are filled takes 823D2648's other route (823D17D0).
+    Offline: `tests/harness/build_art.cmd` -> `out/test_bh_art.exe` 107/107 (a resource named but still loading is
+    not found). Kit: `work/texbusy_1213/kits/texbusy.json` (C-api-texture-find-not-ready; 17:56 run FAIL, a kit
+    fault, fixed; a regression check only: its level does not reach the timing window). Left alone:
+    `nathan.h` `effect_palette` (p_wpf0, a base-game file, the legacy compiled Nathan) reads +12 the old way.
+  The early-draw fix gates mod texture draws on the art keeper's find (`bh_art.h` `art_resource_found`), but the find
+  is the same game lookup made on a 1 s / 5 s schedule: the lookup runs on a copy of the player's body instance, so
+  823D2520's readiness step checks the body's file, not the mod sprite's, and the resource is named as soon as
+  823CC0B0's parse maps it, when its page (.csr) and palette (.col) files are only queued. W3b was protected by a
+  margin (parse ~0.4 s after the request, first look at 1 s); in a busy stage (OBJECT_HEAP.md §12.3, art found
+  more than 4 s late) a look can land just after the parse with the pages still queued, and the texture would again stay
+  invisible for the stage, now and then. Mechanism of "drawn early, hidden for the stage" unproven (likely 823D2648
+  binding a page / palette that is not loaded yet and keeping it for the resource's life).
+  - **Effect:** none seen yet; possible intermittent invisible mod textures in heavy stages.
+  - **Next (Opus medium, RE):** gate on the engine's own readiness: the mod sprite's own file record and its page and
+    palette records settled (states 0 / 5 / 7; `art_registry` already reads the opd's state), or 823D2520 run on a
+    lookup instance whose +4 is the mod sprite object's file id; at least log those record states at the find.
+    Also `behaviour_pal_of` (features.h, palette_of by name) still looks resources up without the gate. Kit: a busy
+    level (many distinct enemy classes) with an ungated texture-drawing observer, and a second stage in one launch.
+  - **Closed 2026-12-13:** texbusy rerun 18:15 on proxy 45f28adf PASS (C-api-texture-find-not-ready): mod textures
+    turn ready and show with the gate. The timing window itself was not reproduced; the fix rests on the engine's
+    own readiness rule (823D2520's answer), the one the game's sprites wait on.
+
+## Fixed 2026-12-13: B-game-slow-unfocused (session "Game slow when unfocused", Reserve 456; game check owed: C-game-fps-unfocused)
+
+- **B-game-slow-unfocused** (fixed 2026-12-13; found 2026-12-13 in game testing, reported by the user: "Game testing
+  shows the game running slower when not in focus"; Wrex 0.6.0 + proxy, every Game-sense run)
+  - **Cause [seen in code]:** Windows 11 throttles a process whose window is not in front. Once the window is covered
+    or minimized its timeBeginPeriod(1) is ignored (IGNORE_TIMER_RESOLUTION), and a background process may get EcoQoS
+    (EXECUTION_SPEED). The runtime paces the game with plain ::Sleep(1): the guest vblank thread (rexglue-sdk
+    `src/graphics/graphics_system.cpp` "GPU VSync": MarkVblank, then `rex::thread::Sleep(1 ms)`) and every guest
+    KeDelayExecutionThread (`src/system/xthread.cpp` XThread::Delay), which then wake in 15.6 ms steps. Ruled out: the
+    SDK's focus handling only turns mouse and keyboard off (`mnk_input_driver.cpp`); presentation is decoupled from
+    guest frames; nothing pauses on focus loss. Game-sense never takes focus, so every test game ran throttled.
+  - **Fix:** the game process opts out of both kinds (SetProcessInformation(ProcessPowerThrottling), control
+    EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION, state 0; execution speed alone where Windows refuses the timer flag).
+    Not a priority change. Proxy at boot: `tools/hodproxy/powerqos.h` (log line `power throttling: opted out ...`).
+    Game-sense's launch for any game it starts: `tools/hodsense/hs_fps.py` optout, `hs_setup.py` `_power_optout`.
+    `HOD_POWER_THROTTLE=default` leaves Windows' choice everywhere (the kit's "before" launch).
+  - **Check:** kit `work/fps_unfocused_1213/kits/fps_unfocused.json` (new Game-sense step `fps S` + `window
+    minimized`: frames a second from the stage clock, the window minimized without focus): L1 before, L2 57+ FPS
+    minimized (C-game-fps-unfocused).
+  - **Game check 2026-12-13 19:16 (GTC 12, proxy cbe057fe): PASS, but the slowdown did not reproduce [seen in game].**
+    FU2 (fix): minimized 58.0 / 60.2 FPS, as is 60.1, process control 0x5 / state 0. FU1 (HOD_POWER_THROTTLE=default):
+    minimized 60.1 FPS too, control 0 / state 0. Windows 11 drops the timer resolution only for a process that is
+    hidden AND inaudible, and the test game plays sound, so the opt-out matters for a muted or silent game; the
+    user's "slower when not in focus" may have another cause. Candidate [guess]: CPU contention (sessions' builds at
+    100% CPU) plus Windows' foreground quantum boost, which favours the focused window over a background game.
+  - **Closed 2026-12-13 as done with the shipped fix (e3813a3d):** not reproduced; user: "Dont worry about it" (via
+    coordinator 38), so the CPU-contention candidate is not pursued.
+
+## Fixed 2026-12-13: B-em-dlc-variant-colours (Reserve 408 + session "Fix B-em-dlc-variant-colours 2" = Reserve 420; C-em-dlc-variant-names PASS)
+
+- **B-em-dlc-variant-colours** (fixed 2026-12-13: C-em-dlc-variant-names PASS, GTC 12 run work/hodsense_1206/runs/dlcspr_alone_20261213-185131; sessions R408 + "Fix B-em-dlc-variant-colours 2"; open
+  2026-12-12, from B-em-variant-colours-not-applied, Reserve 282)
+  - **Cause [seen in code + run logs, 2026-12-13]:** not a wrong drive. A DLC variant does load from its own package
+    (the stand-in's first update 0x822510C8 prefixes the package's mount, kept at stand-in +0xF3B4, to the module's
+    relative sprite path), but the resource cache keys files by bare name, so whoever loads `p_FCskl.opd` first in the
+    stage wins. The first loader is the enemy's OWN shot preload (Opus max review 2026-12-13): DLL_FCskl's init
+    (vt+4, 0x885115B0) queues a shot request (type 8 id 24, the bone) that the stand-in constructor drains at
+    0x82250F78 through sub_8248A690 -> the registry preload sub_8248D998 -> sub_82486F58, BEFORE the stand-in's first
+    update; that loads dllshotFCbone's resources (`p_FCskl`, `p_FCcommon`) from the official package. GTC 7's log
+    l.792-797 (`DLC09:` p_FCskl, p_FCcommon, then `skill\UY0a` = dllshotFCaxe's, from the stage's FCaxe clone) fits
+    exactly; the earlier "Soma's equipped soul" reading does not explain UY0a. So every recoloured variant of a base
+    whose init preloads a shot naming the base's main .opd drew stock even ALONE: FCskl, PSberrigan, PSfishh,
+    PSgaibon, PSukobach, Region, Ryukotsu (scan of the module images); the R. Zombie has no such preload (W1b's peach
+    zombie fits). A soul shot would win the same race (a stock copy beside the variant crashes v0.6.0 instead:
+    B-em-dlc-stock-beside-variant).
+  - **Fix (game-checked 2026-12-13, D1a PASS: the game log opens Origins' `DLC09:` p_FCskl first, then
+    `DLC15:\data\enemy\DLL_FCskl\5kfcskl`; the variant drew red):** `customenemies.dlc_sprite_set` also writes the recoloured main set under names of its
+    own (package + slot code, same length); `enemyproxy` lists it as `dlcopd <game name> <folder> <stock> <own>` in
+    hodmods/baseclones.txt and places the proxy best effort; the proxy (`hodproxy/dlcspr.h`, hooks on 0x822510C8 and
+    0x8225BF80) swaps the main .opd's name in the variant's own loads (only paths with a drive: the package's
+    mount). It does not care who loaded the stock name first. Without the proxy it draws as before. Owed:
+    C-em-dlc-variant-names (kit dlcspr_alone.json D1a: the red variant alone; the stock + variant kit D1 crashed for
+    B-em-dlc-stock-beside-variant). Limits: only the main set (the parts the
+    module flags for the mount) gets own names; the variant's SHOTS (preloaded from the official package) and
+    Legion's spawned objects (loaded through direct calls 0x82259888 -> 0x823D2280, which neither hook sees) keep
+    the stock look, as before the fix.
+  A DLC enemy's variant (no module) draws with the official DLC's sprite files in the game: GTC 7's run log shows the
+  two FCskl variants' sprites opened from `DLC09:` (Origins) and never from the level's package (`DLC15:`). The module
+  is shared by its lower-cased name and its data holds the literal `DLL_FCskl` (stored at obj+0x38), so its sprite
+  drive is most likely found from that name (not confirmed in the exe). So the level's per-folder colours
+  (`enemy_art`, the Custom enemies dialog's colours on a DLC variant) never show. Quick variants now refuse colours on
+  a DLC variant and default to an own module (fixed under B-em-variant-colours-not-applied).
+  - **Effect:** recoloured DLC variants placed through the Level Editor look stock in the game.
+  - **Next:** confirm the drive source in the exe (who reads obj+0x38 / the `+92` map for DLC sprite paths); then
+    either refuse colours on DLC variants in the Level Editor too, or make a recoloured DLC variant an own module.
+  - **2026-12-13 (session "Fix 3 Wrex bugs"): likely not a new bug but the known limit.** `docs/research/ENEMY_DLLS.md`
+    §5.1 / §5.4 (game checks 2026-11): a variant's sprites come from the drive its shared module was *first* loaded from
+    in that stage; with only variants in the stage they drew from the package, recoloured (pink zombies, axe armours),
+    while a custom skeleton drew from Origins' files in every test (the save's Soma "R. Skeleton" soul, the likely early
+    loader). GTC 7's pair was DLL_FCskl, so `DLC09:` fits that limit. The Level Editor already says so in its colours
+    note (the original enemy or a soul a player brings loads first). No code change until the game says which: check
+    C-em-dlc-variant-alone (kit `work/wrex3_1213/kits/wrex3_batch.json` W1: an R. Zombie variant alone, hue +120). PASS
+    -> close this as the known limit (and consider lifting the quick-variant refusal for bases with no soul loader);
+    FAIL -> the original Next above (refuse in the Level Editor, or a recoloured DLC variant becomes an own module).
+  - **2026-12-13 GTC 12 run 03:13 (W1 user LOOK FAIL "normal colors"): a kit fault, not a game result** (Reserve 367,
+    Opus max review). The shot `w1_zombie` holds no zombie: an R. Zombie stays buried until a player is within 128 px
+    (`docs/research/ai_copies/DLL_FCzombi.md`), the player stopped 132 px away; the figure judged was the player. The
+    kit also asked for the wrong colour: the STOCK R. Zombie is lavender, hue +120 is PEACH / ORANGE. The same run's
+    `w3_z2` shows the risen variant peach, sprites from `DLC16:` (the package) - likely a PASS
+    (`tools/hodsense/shots/w1_evidence_z2_zombie.png`: shot, tint removed, stock and +120 renders). Rerun:
+    `work/wrex3_1213/kits/wrex3b_rerun.json` W1b (`make_wrex3b_kit.py`).
+
+
+## Fixed 2026-12-13: B-em-dlc-stock-beside-variant (T-proxy-dlc-module-reuse; C-proxy-dlc-module-reuse PASS)
+
+- **B-em-dlc-stock-beside-variant** (fixed 2026-12-13, C-proxy-dlc-module-reuse PASS; found by GTC 12's run dlcspr_20261213-182052,
+  cause by its Opus max review work/gtc12/dlcspr_review.md)
+  On Wrexxial v0.6.0 a stage with an official DLC enemy (e.g. stock DLL_FCskl from Origins) and a plain copy of it
+  (a DLC variant: a byte copy of the module under a case-flipped name, in the level's package) crashes the game.
+  - **Cause [seen in code + log]:** the two module paths are on different drives (`\Device\Content\11` vs
+    `\Content\17`), so `XexLoadImage`'s `GetModule` does not reuse the loaded module; `LoadUserModule` runs
+    `LoadFromFile` (AllocFixed at 0x88500000 succeeds on the live range, memset 0, decompress) BEFORE its duplicate
+    check, so the live module's .data is reset (its allocator globals 0x885313E4/E8 back to 0), then the load is
+    refused. The original's init (vt+8 via the stand-in's first update) grows its parts vector with no allocator and
+    writes to guest 0x2A. Any proxy, or none. Dojutsu reused the module (ENEMY_DLLS §5.2). Two copies of one base
+    from one package are fine (their paths match). Official names a stock enemy spawns itself are not covered by
+    the guard yet.
+  - **Guard (tools, untested in game):** `customenemies._stock_beside_variant` refuses a level (check_project:
+    the editor's placed names; finalize: the set files) that places the official base of a plain copy, asking to
+    make the copy a clone (its own module at its own address, unaffected).
+  - **Full fix (built 2026-12-13, T-proxy-dlc-module-reuse; tested offline, game check owed C-proxy-dlc-module-reuse,
+    kit `work/dlcreuse_1213/kits/dlcreuse.json`):** the HoD proxy's `dlc-module-reuse` (on without HOD_FEATURES;
+    `tools/hodproxy/dlcreuse.h`, features.h `dlcmod`; design `DLC_MODULE_REUSE_DESIGN.md`) hooks the load wrappers
+    0x826565F0 / 0x826565A8 and the unload wrapper 0x82656530 and points a second drive's load of an already-loaded
+    official `dll\enemy` module at the first path (ref-counted), so the runtime reuses it. The guard now lets such
+    a level through when the tools' proxy has the feature (`customenemies.proxy_reuses_dlc_modules`). Game-checked PASS 2026-12-13 (GTC 12 run work/hodsense_1206/runs/dlcreuse_20261213-193552, proxy bca9a858: no crash, no refusal, both modules reused, slot freed once per launch).
+
+## Fixed 2026-12-13: B-em-resist-status-labels
+
+- **B-em-resist-status-labels** (fixed 2026-12-13, labels only; found by GTC 12's Opus max review work/gtc12/fill_review3.md §5): the Level Editor, Enemy Maker, `customenemies.ELEMENTS` and ENEMY_DLLS.md §5.3 named the last three resistances (record +0x40/+0x42/+0x44) poison, curse, stone; the game tests curse 0x2000 against +0x40, stone 0x8000 against +0x42 and poison 0x4000 against +0x44 (`82227B70`; ST5 and the poison check). Now curse, stone, poison; the saved byte layout (11 s16 at +0x30, by index) was always right, so saved files are unchanged on disk, but an author's earlier "Poison" value (index 8) now shows as Curse, "Curse" (9) as Stone, "Stone" (10) as Poison. The three signs are unchecked in the game.
+
+## Fixed 2026-12-13: B-strike-submit-race (session "Proxy strike submit race", Reserve 473; C-proxy-strike-first-try PASS)
+
+- **B-strike-submit-race** (fixed 2026-12-13, C-proxy-strike-first-try PASS: GTC 13 run work/hodsense_1206/runs/api_0100_strike_first_try_20261213-201357, proxy bc33add6, 10/10 strikes on the first try; MAJOR for behaviour mods; found by GTC 12 in the 0.10.0 fill_stone
+  runs, `work/gtc12/fill_review4.md`, run `api_0100_fill_stone_20261213-195645`)
+  A target strike (`hod.strike{target = e}`) landed only about 35-45% per try. Cause (static reading of the v0.6.0
+  recomp; `SHOT_MODULE_CONTRACT.md` §7 q1, `ENEMY_AI.md`): the strike has one contact frame and was aimed and submitted
+  in its prepare (vt+0x1C), which runs in the parallel scheduler channel +0x24. Each enemy's collision query (823C5098,
+  at the end of its own +0x1C think) runs in that channel too, so an enemy whose query ran first never saw the strike.
+  The game's own colliders submit in vt+0x10 (82482128 -> vt+0x78), on the serial channel +0x20 that comes first.
+  - **Fix:** a target strike's vtable copy gets a third thunk at +0x10 (`behaviour_strike_step`, features.h). It runs
+    the game's own +0x10, then the aim and the submit, before every enemy query. The prepare keeps the old submit only
+    when that thunk is missing.
+  - **Not covered:** a strike without a target (and area strikes) still submits from the player's own job when made
+    (channel +0x24 too). Players' jobs usually run first, but that is not guaranteed: watch item, no misses seen.
+  - **Check:** `C-proxy-strike-first-try` PASS (fill_stone FS1, kit `strike_first_try.json`: 10 `FST touched X try 1 via target`, no retry, no miss; before the fix about 4 in 10 landed). Fix commit 5ec9aadf.
+
+## Fixed 2026-12-13: B-api-enemy-fill-death (Reserve 475's fix b52f3f14 + a6646b6a; C-api-enemy-fill PASS)
+
+- **B-api-enemy-fill-death** (fixed 2026-12-13, C-api-enemy-fill PASS: machine checks GTC 13 + the user's LOOK "fill look PASS" on run work/hodsense_1206/runs/api_0100_fill_stone_20261213-202643 (deathB frames: the collapse stays in the fill colour and fades); Reserve 475; found by GTC 12, LOOK FAIL of fill_stone check 2,
+  run `api_0100_fill_stone_20261213-195645`, shots `look_B.png`, `death_B.png`)
+  A Skeleton filled green by `hod.enemy_fill` drew its death collapse in its normal colours from the kill frame on.
+  Cause (static RE of the v0.6.0 image; spec v0.72 "Death pieces"): the enemy and its handle live through the death,
+  but its death sprite's cells are drawn one by one (`82241BA0` -> the class's vt+0xA8 `822483F8` -> part vt+0x18 -> the one-cell draw `823D5008`;
+  the animated parts also via `823D5BE8`), which the fill's `823D2648` hook never sees.
+  - **Fix:** the same fill on `823D5008` and `823D5BE8` (features.h `behaviour_fill_cell_draw`; colour in r10), only
+    when a mod names `enemy_fill`. Each cell's own alpha is kept, so the pieces fade.
+  - **Check:** `C-api-enemy-fill` check 2 (fill_stone kit, B's death step).

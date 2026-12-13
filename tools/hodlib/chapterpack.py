@@ -149,16 +149,18 @@ def retry(fn, *args, tries=20):
 
 
 # ---------------------------------------------------------------- export
-def export_package(package_dir, header_path, out_path, manifest, extra_files=None):
+def export_package(package_dir, header_path, out_path, manifest, extra_files=None, private_modules=False):
     """Zip a built package folder (as build_package writes it) into a .hodchapter. extra_files: {name in the zip:
-    file} added as they are (the level editor's copy of the level; installs only take package/)."""
+    file} added as they are (the level editor's copy of the level; installs only take package/). private_modules:
+    keep this PC's private enemy modules (customenemies.PRIVATE_PROFILES) in the pack, for a pack that is
+    only installed here (the level editor's Install, Game-sense kits); every other pack leaves them out."""
     m = dict(manifest)
     m.setdefault("created", time.strftime("%Y-%m-%d %H:%M:%S"))
     m.setdefault("made_with", version.made_with(version.LOADER))   # (the editor passes its own, with the level format)
     m["format"] = FORMAT
     tmp = out_path + ".%s.tmp" % uuid.uuid4().hex[:6]
     try:
-        _write_pack(tmp, package_dir, header_path, m)
+        _write_pack(tmp, package_dir, header_path, m, private_modules)
         if extra_files:
             with zipfile.ZipFile(tmp, "a", zipfile.ZIP_DEFLATED) as z:
                 for name, path in extra_files.items():
@@ -227,14 +229,26 @@ def recipe_format(package_dir):
     return FORMAT_BASEGAME if bg else FORMAT_CUSTOM_ENEMIES
 
 
-def _write_pack(tmp, package_dir, header_path, m):
+def holds_private_modules(path):
+    """Whether a .hodchapter carries private enemy modules (an install pack made with private_modules=True): such a
+    file is never handed out as it is (a mod list carries a pack made again from the install instead)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return any(n.startswith("package/%s/%s/" % (customenemies.MODULES_DIR, p))
+                       for n in z.namelist() for p in customenemies.PRIVATE_PROFILES)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def _write_pack(tmp, package_dir, header_path, m, private_modules=False):
     # cloned enemies' modules built before paths were mapped away hold the user folder: never shared (before writing)
     from . import enemymodule
     from . import titlepack   # (here: titlepack imports this module)
     mods = os.path.join(package_dir, customenemies.MODULES_DIR)
     try:
         enemymodule.check_shareable([os.path.join(r, f) for r, _, fs in os.walk(mods) for f in fs
-                                     if f.lower().endswith((".dll", ".json"))],
+                                     if f.lower().endswith((".dll", ".json"))
+                                     and os.path.basename(r) not in customenemies.PRIVATE_PROFILES],
                                     fix="build that enemy's modules again in the Enemy Maker (Build modules)")
     except enemymodule.PrivatePathError as e:   # (Export chapter and Install both come here: words for both)
         raise PackError("the level's %s" % e)
@@ -296,6 +310,9 @@ def _write_pack(tmp, package_dir, header_path, m):
                 rel = os.path.relpath(full, package_dir).replace("\\", "/")
                 if rel in ("editor_project.json", "mod.json", titlepack.SIDECAR) or rel.endswith(".header"):   # (notes,
                     continue                                                                    # not game files)
+                if not private_modules and any(rel.startswith("%s/%s/" % (customenemies.MODULES_DIR, p))
+                                               for p in customenemies.PRIVATE_PROFILES):
+                    continue   # (private modules: never in a shared pack; an install pack keeps them)
                 orig = titlepack.as_installed(package_dir, rel)   # (title ids the Mod Loader moved to its titles
                 if orig is not None:                              # package, packages 64-99: the pack keeps its own)
                     z.writestr("package/" + rel, orig)
@@ -579,11 +596,16 @@ def installed_mods(content_dir):
     return out
 
 
+def _big_bank(names, z):
+    """Bytes of a chapter's largest music bank file."""
+    return max([z.getinfo(n).file_size for n in names if n.startswith("package/data/sound/BGM_") and n.lower().endswith(".xwb")]
+               or [0])
+
+
 def _heap_of(names, z):
     """The sound memory (MiB) a chapter's largest music bank needs (from the files, hodlib/music.py)."""
     from . import music
-    big = max([z.getinfo(n).file_size for n in names if n.startswith("package/data/sound/BGM_") and n.lower().endswith(".xwb")]
-              or [0])
+    big = _big_bank(names, z)
     return music.heap_needed(big) or -1   # (-1: too large even for the game mod's largest size)
 
 

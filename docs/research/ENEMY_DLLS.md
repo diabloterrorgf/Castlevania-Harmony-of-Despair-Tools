@@ -137,6 +137,15 @@ What a content package can do with data alone, found statically and then checked
   - With Origins' zombie loaded first, the variant drew from `DLC13` (Origins).
   - With only variants in the stage, it drew from our package's drive (`DLC01`), recoloured.
   - So one stage has one look per DLL.
+  - **Wrexxial v0.6.0 (2026-12-13, GTC 12 run dlcspr_20261213-182052, work/gtc12/dlcspr_review.md): an original
+    beside a plain variant CRASHES.** The variant's module path is on another drive (`\Device\Content\17` vs
+    Origins' `\Content\11`), so the runtime does not reuse the loaded module: `LoadUserModule` decompresses the
+    copy over the live one at its fixed address (0x88500000, resetting its globals to 0) before refusing the
+    duplicate, and the original's init writes through a NULL parts array. The lines above (and §5.2's first item)
+    are Dojutsu's, which reused the module. The HoD proxy's `dlc-module-reuse` (2026-12-13, game check owed
+    C-proxy-dlc-module-reuse) points the second drive's load at the loaded module; the tools refuse such a level
+    only when their proxy lacks it (B-em-dlc-stock-beside-variant). A clone works beside the original either way. Since the sprite cache is by bare name, the look is decided by the first loader of the
+    file name, not of the module (see §5.4).
 - **Projectiles.** The shot DLLs are registered at boot from their own package and need nothing from ours (the
   variant axe armours threw axes).
 - **Bestiary text.** A DLC package's text file holds the bestiary names in group 9 and descriptions in group 10,
@@ -144,7 +153,8 @@ What a content package can do with data alone, found statically and then checked
 
 ### 5.2 Checked in the game
 
-- `DLL_FCZOMBI`, with HP 74565 in our package 19's record and placed next to an original `DLL_FCzombi`:
+- `DLL_FCZOMBI`, with HP 74565 in our package 19's record and placed next to an original `DLL_FCzombi` (Dojutsu;
+  on Wrexxial v0.6.0 this crashes, §5.1 "Sprites"):
   - The log shows the variant's DLL requested from our drive and the zombie module reused.
   - Guest memory has our record at 0x43F2736C.
   - The variant's objects carry HP 74565.0 and a pointer to that record.
@@ -185,7 +195,7 @@ What a content package can do with data alone, found statically and then checked
 | +0x2A | u16 bestiary text entry | |
 | +0x2C | u16 soul chance | ‰ |
 | +0x2E | u16 | 0xFFFF except one record |
-| +0x30 | 11 × s16 resistances | slash, strike, pierce, fire, ice, lightning, holy, dark, poison, curse, stone |
+| +0x30 | 11 × s16 resistances | slash, strike, pierce, fire, ice, lightning, holy, dark, **curse, stone, poison** (the game tests status bits 0x2000 / 0x8000 / 0x4000 against +0x40 / +0x42 / +0x44; corrected 2026-12-13, B-em-resist-status-labels) |
 | +0x46 / +0x48 | u16 common / rare chance | ‰ |
 | +0x4A | u16 | 0xFFFF, 0-3: unknown |
 | +0x4C | u16 | 1 = in the bestiary (has a portrait) |
@@ -214,6 +224,18 @@ How the resistances read:
   from Origins' files (the log shows `DLC13:\data\enemy\DLL_FCskl\...` before ours), while custom zombies, ghosts and
   Dracula drew from ours; the save used had picked up Soma's "R. Skeleton" soul in the first test, which is the
   likely early loader. So a recolour shows only when nothing else in the stage loads those files first.
+  **Confirmed and worked around 2026-12-13 (B-em-dlc-variant-colours):** the variant does build its own path: the
+  stand-in's first update (0x822510C8, vtable 0x821E1960 slot +8) prefixes the package's mount (kept by the stand-in
+  constructor 0x82250B78 at stand-in +0xF3B4 from the spawn 0x8224C478's +92 lookup of the placed name) to each
+  sprite part whose flag (+42 of the 132-byte part entry at obj+696) is set, then the module's relative path (its
+  vt+0x170), and loads it through the sprite's vt+0x34 (0x8225BF80). But the cache keys files by bare name (see
+  "Per-copy sprite sets"), and the enemy's OWN shot preload wins: DLL_FCskl's init (vt+4) queues a shot request (type
+  8 id 24) that the stand-in constructor drains (0x82250F78, sub_8248A690 -> registry preload sub_8248D998 ->
+  sub_82486F58) before the first update, loading dllshotFCbone's `p_FCskl` / `p_FCcommon` from the official package
+  (GTC 7's log: `DLC09:` = Origins in that install; then `skill\UY0a` = dllshotFCaxe's, from an FCaxe clone). So
+  the "Soma's soul" reading above was wrong: variants of FCskl, PSberrigan, PSfishh, PSgaibon, PSukobach, Region and
+  Ryukotsu drew stock even alone; a stock copy or a soul shot would win the same race. Fix: `customenemies.dlc_sprite_set` writes the recoloured main set under own names too,
+  and the HoD proxy's `dlcopd` lines (`hodproxy/dlcspr.h`) swap the main .opd's name in the variant's own loads.
 - Wrexxial's HarmonyRecomp v0.5.1 (2026-11-11): the same level installed there loaded all four variants from our
   package, and a custom skeleton's kill counted at its own index (226). Its keys differ (attack is R).
 - Not checked in the game:

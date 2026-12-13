@@ -69,6 +69,8 @@ HOD_IMPORTS = {
     "hurtbox": "i(iiFFFFFFFF)", "hurtbox_touch": "i(iFFFFiF)",
     # Familiars G3/G5/G11 (bh_strike.h): enemy hurt boxes, owned copies, a strike that re-aims at its target
     "enemy_boxes": "i(FFFFi*i)", "owned": "i(iii)", "strike_target": "i(iFFFFFiFiFiF)",
+    # v0.72 / v0.73 (bh_fill.h, bh_strike.h): an enemy's flat-colour fill; a strike with status_seconds (timed stone)
+    "enemy_fill": "i(iiF)", "strike_ex": "i(iFFFFFiFiFiF)",
     # Dana's request 2026-12-04 (bh_strike.h): a character's saved loadout word, no player needed
     "saved_equip": "i(ii)",
     "mastery": "i(iiii)",
@@ -103,7 +105,7 @@ HOD_IMPORTS = {
     "mute_native_voice": "i(ii)", "enemy_move": "i(iFF)", "enemy_path": "i(iFi*)", "enemy_kill": "i(i)", "enemy_boss_start": "i(i)",
     "enemy_shot": "i(iiiFFFii)", "enemy_sprite": "i(iiiiii)", "shot_move": "i(iFF)", "shot_place": "i(iFF)",
     "shot_end": "i(ii)", "shot_mode": "i(ii)", "shot_keep": "i(ii)", "shot_sprite": "i(iiiiiFFF)",
-    "spawn_shot": "i(iiiFFii)", "shot_owner": "i(i)", "is_host": "i()", "decl_id": "i(i*i)", "kind": "i(i)", "net_on": "i(*iii)", "answer": "i(*iF)",
+    "spawn_shot": "i(iiiFFii)", "shot_owner": "i(i)", "is_host": "i()", "owns": "i(i)", "decl_id": "i(i*i)", "kind": "i(i)", "net_on": "i(*iii)", "answer": "i(*iF)",
     # Familiars G6/G7/G8 (bh_skill_api.h): status query and cure, a skill object, the soul orb, liveness
     "has_status": "i(ii)", "cure_status": "i(ii)", "add_status": "i(iiF)", "cast_skill": "i(iiiiFFi)", "soul_orb": "i(iiFF)", "exists": "i(i)",
     # Familiars G1/G2 (bh_draw_api.h): the player's body sprite, draws with a depth and a draw list

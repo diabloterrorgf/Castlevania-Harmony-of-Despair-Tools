@@ -120,6 +120,19 @@
     $('p-apply').click();
     const raw = pl().gimmicks[pl().gimmicks.length - 1];
     ok('Apply raw on a linked chest: the hand-made items win, the link goes', raw.pool === undefined && pairs(raw).length === 1 && pairs(raw)[0][1] === 100, raw);
+
+    // ---- the caps come from the server (hodlib/toolcaps.py; /api/index caps)
+    ok('the caps are the server\'s', CAPS.chest_pools === (S.index.caps || {}).chest_pools && CAPS.chest_pool_items === (S.index.caps || {}).chest_pool_items, CAPS);
+    const capsWas = Object.assign({}, CAPS);
+    try {
+      const mk = (n, m) => ({ chest_pools: Array.from({ length: n }, (_, k) => ({ id: 'p' + k, name: 'P' + k, items: Array.from({ length: m }, (_, i) => 65536 + i) })) });
+      Object.assign(CAPS, { chest_pools: 150, chest_pool_items: 130 });
+      const hi = mk(120, 120); sanitizeProject(hi);
+      ok('higher caps keep more pools and items', hi.chest_pools.length === 120 && hi.chest_pools[0].items.length === 120, [hi.chest_pools.length, hi.chest_pools[0].items.length]);
+      Object.assign(CAPS, { chest_pools: 100, chest_pool_items: 100 });
+      const lo = mk(120, 120); sanitizeProject(lo);
+      ok('the Wrex caps cut at 100 pools of 100 items', lo.chest_pools.length === 100 && lo.chest_pools[0].items.length === 100, [lo.chest_pools.length, lo.chest_pools[0].items.length]);
+    } finally { Object.assign(CAPS, capsWas); }
   } catch (err) {
     ok('exception', false, err.stack);
   } finally {

@@ -1,5 +1,5 @@
 {
- "spec": "v0.71",
+ "spec": "v0.75",
  "fns": [
   "hod.actors",
   "hod.add_mastery",
@@ -53,6 +53,7 @@
   "hod.draw_quads",
   "hod.enemy_boss_start",
   "hod.enemy_boxes",
+  "hod.enemy_fill",
   "hod.enemy_kill",
   "hod.enemy_move",
   "hod.enemy_path",
@@ -110,6 +111,7 @@
   "hod.overlay.text",
   "hod.overlay.text_width",
   "hod.owned",
+  "hod.owns",
   "hod.play_motion",
   "hod.players",
   "hod.preload_shot",

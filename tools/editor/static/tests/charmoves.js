@@ -119,6 +119,45 @@
     for (let i = 0; i < d.length; i += 4) { if (d[i + 3] > 0) any++; if (d[i] > 180 && d[i + 1] < 120 && d[i + 3] > 0) red++; }
     ok('the preview draws the body and the hit box at that time', any > 200 && red > 20, any + ' / ' + red);
 
+    // a movement span: it stops at its end (unless "keep going after"), and the preview slides the body by it
+    const mlane = box.querySelector('.bh-lane[data-key="move"]'), mr = mlane.getBoundingClientRect();
+    mlane.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, clientX: mr.left + 0.02 * z, clientY: mr.top + 5}));
+    const mspan = node.tracks.move[0];
+    ok('double-clicking the Movement lane adds a vx 120 span at 0', mspan && mspan.at === 0 && mspan.vx === 120 && mspan.len === 0.2,
+       JSON.stringify(node.tracks.move));
+    const keep = box.querySelector('[data-cc-span] [data-f="keep"]');
+    ok('its inspector has "keep going after"', !!keep && !keep.checked);
+    ok('the Lua stops its speed at its end', await until(() => res() && res().lua && res().lua.includes('t > 0.2 + 1e-6 then M.vx(p, 0) end')),
+       JSON.stringify(res()).slice(0, 300));
+    const atT = t => { M.t = t; CharCustom.refresh(); return M.pos; };
+    ok('the preview: at 0 the body is where the node starts', atT(0).x === 0);
+    const m1 = atT(0.1).x, m2 = atT(0.2).x, m3 = atT(0.45).x;
+    ok('it slides 120 px/s while the span runs, then stops', Math.abs(m1 - 12) < 0.01 && Math.abs(m2 - 24) < 0.01 && Math.abs(m3 - 24) < 0.01,
+       [m1, m2, m3].join(' '));
+    keep.checked = true; keep.dispatchEvent(new Event('change', {bubbles: true}));
+    ok('"keep going after": no stop in the Lua, and the preview keeps sliding', mspan.keep === true && atT(0.45).x > 50 &&
+       await until(() => res() && res().lua && !res().lua.includes('M.vx(p, 0)')), JSON.stringify(mspan) + ' ' + M.pos.x);
+    ok('the zoom keeps the whole path on the canvas', M.pos.z <= 1.5 && M.pos.z > 0.2, M.pos.z);
+    keep.checked = false; keep.dispatchEvent(new Event('change', {bubbles: true}));
+    ok('unticked: the stop is back', mspan.keep === undefined && await until(() => res() && res().lua && res().lua.includes('M.vx(p, 0)')));
+
+    // an animation whose own frames carry an attack box: a warning beside it and its box (orange) in the preview
+    const sk = Object.keys(CB.plan.strikes || {});
+    ok('the plan lists the body\'s animations that strike by themselves', sk.length > 0, JSON.stringify(CB.plan.strikes));
+    if (sk.length) {
+      fire(box.querySelector('select[data-cc-anim="attack"]'), sk[0]);
+      ok('picking one: "hits by itself" beside it', !!box.querySelector('[data-cc-strikes="attack"]'));
+      let seen = 0;
+      for (let t = 0; t <= node.length + 1e-9 && !seen; t += 1 / 60) { atT(t); seen = M.ownBoxes; }
+      ok('the preview draws its own attack box at some time', seen > 0, seen);
+      fire(box.querySelector('select[data-cc-anim="attack"]'), '0');
+      ok('animation 0 (stand): no warning', !box.querySelector('[data-cc-strikes]'));
+      fire(box.querySelector('select[data-cc-anim="attack"]'), '3');
+    }
+    node.tracks.move.length = 0;
+    M.t = 0.2;
+    CharCustom.refresh();
+
     // a node's fields, a rename that follows its arrows, and the end arrow
     fire(box.querySelector('[data-nf="name"]'), 'Slash');
     ok('renaming a node renames its arrows', M.list[0].model.edges[0].to === 'Slash' && M.list[0].model.edges[1].from === 'Slash');
@@ -147,6 +186,60 @@
     ok('save and reload keep it', JSON.stringify(CharCustom.value()) === saved, JSON.stringify(CharCustom.value()).slice(0, 300));
     ok('the reloaded move checks OK', await until(() => res() && res().states === 2));
 
+    // own animations (T-charmods-move-art): a PNG strip made here, imported, picked, previewed, kept by the parts file
+    const sc = document.createElement('canvas');
+    sc.width = 96; sc.height = 32;
+    const sg = sc.getContext('2d');
+    [[0, 255, 0], [0, 200, 255], [255, 0, 255]].forEach(([r, g, b], k) => { sg.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')'; sg.fillRect(k * 32 + 8, 4 + k * 2, 16, 26 - k * 2); });
+    const blob = await new Promise(r => sc.toBlob(r, 'image/png'));
+    const fin = box.querySelector('[data-cc-art-file]');
+    ok('the Own animations box has its Add animation input', !!fin);
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'my strip.png', {type: 'image/png'}));
+    fin.files = dt.files;
+    fin.dispatchEvent(new Event('change', {bubbles: true}));
+    ok('Add animation: a PNG strip of 3 square frames, pivot at the bottom centre, 6 ticks each',
+       await until(() => CharCustom.art().length === 1) && JSON.stringify(CharCustom.art().map(a => [a.name, a.fw, a.pivot, a.ticks])) ===
+       JSON.stringify([['my_strip', 32, [16, 31], [6, 6, 6]]]), JSON.stringify(CharCustom.art().map(a => [a.name, a.fw, a.pivot, a.ticks])));
+    let ap = box.querySelector('select[data-cc-anim="attack"]');
+    ok('the animation picker lists it after the body\'s', ap && ap.options.length === CB.plan.anims.length + 2 &&
+       ap.options[ap.options.length - 1].value === 'art:my_strip', ap && ap.options.length);
+    fire(ap, 'art:my_strip');
+    ok('picked: value() keeps "art:my_strip"', CharCustom.value()[0].anims.attack === 'art:my_strip', JSON.stringify(CharCustom.value()[0].anims));
+    ok('the Mod Loader\'s check takes it', await until(() => res() && res().states === 2), JSON.stringify(res()).slice(0, 300));
+    const green = () => {
+      const dd = box.querySelector('[data-cc-cv]').getContext('2d').getImageData(0, 0, 240, 180).data;
+      let n = 0;
+      for (let i = 0; i < dd.length; i += 4) if (dd[i] < 40 && dd[i + 1] > 220 && dd[i + 2] < 40 && dd[i + 3] > 0) n++;
+      return n;
+    };
+    atT(0);
+    ok('the preview draws its first frame (green) at the feet', green() > 50 && M.artDrawn && M.artDrawn.frame === 0, green());
+    atT(0.15);
+    ok('and its second frame after 6 ticks', M.artDrawn && M.artDrawn.frame === 1 && green() === 0, JSON.stringify(M.artDrawn));
+    const tin = box.querySelector('[data-cc-art-row="0"] [data-af="ticks"]');
+    fire(tin, '4,5,6');
+    ok('ticks per frame', JSON.stringify(CharCustom.art()[0].ticks) === '[4,5,6]', JSON.stringify(CharCustom.art()[0].ticks));
+    fire(box.querySelector('[data-cc-art-row="0"] [data-af="name"]'), 'strip');
+    ok('renaming it renames the move\'s pick', CharCustom.art()[0].name === 'strip' && CharCustom.value()[0].anims.attack === 'art:strip');
+    const pa = parts();
+    ok('the parts\' body.art carries it', pa.body.art && pa.body.art.length === 1 && pa.body.art[0].png.length > 50);
+    const ca = await post('/api/charbuild/check', {parts: pa});
+    ok('the server takes the parts with it', ca.parts && ca.parts.body.art && ca.parts.body.art[0].name === 'strip' &&
+       JSON.stringify(ca.parts.body.art[0].ticks) === '[4,5,6]', JSON.stringify(ca).slice(0, 300));
+    const savedArt = JSON.stringify(CharCustom.art()), savedMv = JSON.stringify(CharCustom.value());
+    CharCustom.setArt([]); CharCustom.set([]);
+    ok('cleared: no own animations', CharCustom.art().length === 0);
+    CharCustom.setArt(JSON.parse(JSON.stringify(pa.body.art)));
+    CharCustom.set(JSON.parse(JSON.stringify(pa.moves)));
+    ok('save and reload keep the animation and the pick', await until(() => JSON.stringify(CharCustom.art()) === savedArt &&
+       JSON.stringify(CharCustom.value()) === savedMv && CharCustom._M.art[0].w === 96), JSON.stringify(CharCustom.art()).slice(0, 200));
+    box.querySelector('[data-cc-art-row="0"] [data-cc-art-del]').click();
+    ok('Delete: the animation and the move\'s pick of it go', CharCustom.art().length === 0 && (CharCustom.value()[0].anims || {}).attack === undefined,
+       JSON.stringify(CharCustom.value()[0].anims));
+    CharCustom.setArt(JSON.parse(JSON.stringify(pa.body.art)));
+    CharCustom.set(JSON.parse(JSON.stringify(pa.moves)));
+
     // the build sends it (caught)
     const real = window.fetch;
     let sent = null;
@@ -161,6 +254,8 @@
     await build();
     window.fetch = real;
     ok('Build sends the custom move', sent && sent.parts.moves.some(m => m.custom && m.custom.id === 'move1'));
+    ok('and the own animation', sent && sent.parts.body.art && sent.parts.body.art[0].name === 'strip' &&
+       sent.parts.moves.some(m => m.custom && m.anims && m.anims.attack === 'art:strip'));
 
     // a parts file's text never reaches the page as markup
     CharCustom.set([{custom: {id: 'evil', name: '<img id="cc-evil" src=x>', model: {nodes: [{name: '<b id="cc-evil2">', length: 0.3,

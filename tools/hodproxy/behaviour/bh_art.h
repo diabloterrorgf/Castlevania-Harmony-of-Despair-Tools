@@ -44,9 +44,45 @@ struct Art {
   char device[0x24];       // its mount name, once known
   bool mount_told;         // (the "not mounted" line is written)
   uint32_t stage_for;      // the caller's stage number the load state above belongs to (0: the caller has none)
+  bool full_told;          // (the "file table nearly full" line is written for this manager)
 };
 constexpr uint64_t kArtLateLookMs = 5000;   // how often art not found after the 4th request is looked for again
 constexpr uint32_t kFileManager = 0x8291D9E8;   // the file records (825B5568): count at +0, 0x34-byte records at +8
+// The game's file table is fixed: 825B45E0 makes it with 0x800 records (count at +0), and 825B5568 takes a record from
+// its free list (head at +0x78, linked through record +0x2C, -1 ends it). With none free it writes record -1, which
+// corrupts memory. Every file a stage loads shares the table (each opd, its col and csr pages, textures, sounds), so a
+// mod's sprite load is asked for only while kArtFileReserve records stay free for the game's own later loads.
+constexpr uint32_t kFileFreeHead = 0x78, kFileRecBytes = 0x34, kFileRecNextFree = 0x2C, kArtFileReserve = 128;
+// the records one sprite request is counted as until the table is read again (its opd, col and csr pages, which the
+// parse takes later: a stage's first update asks for every sprite at once)
+constexpr int64_t kArtRequestRecords = 8;
+// The free records: a bounded walk of the free list, read without its lock (guest reads never fault; a load racing
+// the walk moves the answer by one). -1: unknown (no table, or a list that doesn't end within the table's count)
+static int64_t file_records_free(uint8_t* b) {
+  uint32_t fm = rd(b, kFileManager);
+  if (!fm) return -1;
+  uint32_t cap = rd(b, fm), recs = rd(b, fm + 8), i = rd(b, fm + kFileFreeHead);
+  if (!recs || !cap || cap > 0x10000) return -1;
+  int64_t n = 0;
+  for (; i != 0xFFFFFFFFu; i = rd(b, recs + i * kFileRecBytes + kFileRecNextFree))
+    if (i >= cap || ++n > cap) return -1;
+  return n;
+}
+// ... read at most once per 50 ms, and not again until kArtQuietMs after the last request (the parse takes a request's
+// col and csr records later, so a read soon after a burst would miss them); each request sent since the read counts
+// kArtRequestRecords more records taken
+constexpr uint64_t kArtQuietMs = 2000;
+static std::atomic<uint64_t> g_files_ms{0};    // (0: never read; else the read's time + 1)
+static std::atomic<uint64_t> g_files_req{0};   // (the last request's time + 1; 0: none)
+static std::atomic<int64_t> g_files_free{-1};
+static int64_t art_files_free(uint8_t* b) {
+  uint64_t now = GetTickCount64(), last = g_files_ms.load(std::memory_order_relaxed),
+           req = g_files_req.load(std::memory_order_relaxed);
+  bool quiet = !req || now + 1 - req >= kArtQuietMs || g_files_free.load() < 0 || now + 1 - last >= 10000;   // (10 s at most)
+  if (!last || (now + 1 - last >= 50 && quiet))
+    g_files_free.store(file_records_free(b)), g_files_ms.store(now + 1);
+  return g_files_free.load();
+}
 // at boot: is the art there, with every frame `last` names? (logs the answer)
 static bool art_check(Art& a, uint32_t last, bool layout_ok) {
   InitializeSRWLock(&a.lock);
@@ -55,6 +91,7 @@ static bool art_check(Art& a, uint32_t last, bool layout_ok) {
   a.device[0] = 0;
   a.mount_told = false;
   a.stage_for = 0;
+  a.full_told = false;
   std::wstring host;
   bool have = false;
 #ifdef HOD_FEATURE_REDIRECTS
@@ -82,6 +119,17 @@ static uint32_t fnv1(const char* s) {   // (825BFF28: FNV-1 of a resource name, 
   for (; *s; s++) h = (h * 0x01000193u) ^ (uint8_t)*s;
   return h;
 }
+// The sprite lookup 823D2520 (r3: a sprite instance with +0 = 1 and the resource's FNV-1 at +8) returns 1 while the
+// sprite is still loading and 0 once it is ready, but it fills +12 with the resource as soon as the parse put it in the
+// manager's map, before its own files are loaded (B-api-texture-find-not-ready, read from the recomp 2026-12-13):
+// - it first checks the instance's file record (+4: a copy of a body's, settled) and returns 1 unless its state (file
+//   manager record +0x18) is 0, 5 or 7;
+// - then, with +12 set, 823CCCE0(resource) returns 1 while any of the resource's own files is unsettled: the palette
+//   (.col) object at +0x24 (823CEAE0, its file record at +0), every page (.csr) object in +0x28[*(+0x34)] (823CEBD0),
+//   and, unless byte +0x20 is set, the file records at +0x5C and +0x64. Once all are settled it fills the resource's
+//   +0x60 and +0x68 (the texture and per-frame rect table 823D2648 draws with) and the palette object's +8, and
+//   823D2520 returns 0.
+// The game's own sprite instances wait for that 0 before they draw. A resource is used only on a 0 return.
 // the loaded sprite resource, or 0 (a.lock held)
 static uint32_t art_resource(Art& a, void* ctx, uint8_t* b, uint32_t body) {
   uint32_t s = art_scratch(a, ctx, b);
@@ -94,9 +142,9 @@ static uint32_t art_resource(Art& a, void* ctx, uint8_t* b, uint32_t body) {
     wr(b, lookup + 8, fnv1(a.names[k]));
     wr(b, lookup + 12, 0);
     wr(b, lookup + 0xA0, 0);
-    uint64_t args[1] = {lookup};
-    if (!hub::call(ctx, b, kFnSpriteLookup, args, 1)) return 0;
-    if (uint32_t res = rd(b, lookup + 12)) {
+    uint64_t args[1] = {lookup}, busy = 1;
+    if (!hub::call(ctx, b, kFnSpriteLookup, args, 1, &busy)) return 0;
+    if (uint32_t res = (uint32_t)busy ? 0 : rd(b, lookup + 12)) {   // (only on a 0 return: above)
       if (a.name_choice < 0) logf("%s: art found as \"%s\"", a.id, a.names[k]);
       a.name_choice = k;
       return res;
@@ -104,15 +152,33 @@ static uint32_t art_resource(Art& a, void* ctx, uint8_t* b, uint32_t body) {
   }
   return 0;
 }
+// the resource to draw with, or 0: only once art_keep found it for the current resource manager in this stage (stage:
+// the caller's stage number, as art_keep's; a.lock or the caller's art lock held). The game's lookup names a resource
+// as soon as it is registered; a draw made before art_keep's find left a mod texture invisible for the rest of the
+// stage (game runs 2026-12-13, B-api-texture-early-draw), so every draw route asks here, never art_resource directly.
+// The stage check: the same stage played again can get the last run's manager address back (art_keep's note), and a
+// draw before this stage's first art_keep would pass on the old find
+static uint32_t art_resource_found(Art& a, void* ctx, uint8_t* b, uint32_t body, uint32_t stage) {
+  uint32_t manager = rd(b, kResourceManager);
+  return manager && a.found_for == manager && a.stage_for == stage ? art_resource(a, ctx, b, body) : 0;
+}
 // ask the game to load the sprite (its skill-resource preload, by its game path: the base data root, where the
 // Mod Loader serves it, or its package's device) for the current resource manager (a.lock held)
 static void art_request(Art& a, void* ctx, uint8_t* b) {
   uint32_t manager = rd(b, kResourceManager), s = art_scratch(a, ctx, b);
   if (!manager || !rd(b, kResourceRegistry) || !s) return;
   uint64_t now = GetTickCount64();
-  if (a.requested_for != manager) a.attempts = 0, a.gave_up = false, a.late_logged = false, a.stage_ms = now;
+  if (a.requested_for != manager)
+    a.attempts = 0, a.gave_up = false, a.late_logged = false, a.full_told = false, a.stage_ms = now;
   a.requested_for = manager;
   a.since_ms = now;
+  int64_t left = art_files_free(b);
+  if (left >= 0 && left < (int64_t)kArtFileReserve) {   // (not an attempt: asked again each second while there's no room)
+    if (!a.full_told)
+      a.full_told = true, logf("%s: art %s not requested: the game's file table has %d records free (%u kept for the "
+                               "stage's own loads)", a.id, a.rel, (int)left, (unsigned)kArtFileReserve);
+    return;
+  }
   a.attempts++;
   char path[kScrBytes - kScrPath];
   if (a.pkg >= 0 && !a.device[0] && !a.mount(ctx, b, a.pkg, a.device, sizeof a.device)) {
@@ -126,6 +192,8 @@ static void art_request(Art& a, void* ctx, uint8_t* b) {
   memcpy(b + s + kScrPath, path, (size_t)n + 1);
   uint64_t args[2] = {s + kScrPath, 0};
   hub::call(ctx, b, kFnLoadResource, args, 2);
+  if (left > 0) g_files_free.fetch_sub(kArtRequestRecords);
+  g_files_req.store(GetTickCount64() + 1);
   logf("%s: art requested (attempt %u)%s%s", a.id, (unsigned)a.attempts, a.pkg >= 0 ? " as " : "",
        a.pkg >= 0 ? path : "");
 }

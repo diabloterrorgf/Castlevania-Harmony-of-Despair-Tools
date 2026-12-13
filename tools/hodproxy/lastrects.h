@@ -22,6 +22,8 @@
 #include <atomic>
 #include <cstdint>
 
+#include "ctxlayout.h"   // (f1's offset in the register file: HOD_CTX_F1)
+
 namespace lastr {
 
 constexpr uint32_t kSites[4] = {0x822AB388, 0x822AB420, 0x822AB4E4, 0x822AB4F8};
@@ -77,10 +79,10 @@ inline bool find(uint32_t obj, int k, float out[4]) {
   return false;
 }
 
-// The context's lr (+0x100), r15 ([15]) and f1-f4 (+0x158: f0 at +0x150, 8 bytes each)
+// The context's lr (+0x100), r15 ([15]) and f1-f4 (HOD_CTX_F1: f0 at HOD_CTX_F0, 8 bytes each; ctxlayout.h)
 inline uint32_t ctx_lr(void* c) { return (uint32_t) * (uint64_t*)((uint8_t*)c + 0x100); }
 inline uint32_t ctx_r15(void* c) { return (uint32_t)((uint64_t*)c)[15]; }
-inline double* ctx_f1(void* c) { return (double*)((uint8_t*)c + 0x158); }
+inline double* ctx_f1(void* c) { return (double*)((uint8_t*)c + HOD_CTX_F1); }
 
 // The hook on 822ABC00: next runs the rest of the chain (the game's test)
 template <class Next>

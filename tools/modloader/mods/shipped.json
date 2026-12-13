@@ -37,11 +37,13 @@
   },
   "sound-heap": {
    "uuid": "75731f05-3129-53d0-b26a-d0a4a71f6d92",
-   "version": 4,
+   "version": 5,
    "privileged": [
+    "code-write:4b81981ba432502f",
     "code-write:543dd527890e0477",
     "code-write:5a04bce8ed5c9b25",
     "code-write:cde19b67f1dea214",
+    "code-write:ff65a86a89c1e055",
     "needs:code-patch"
    ]
   },

@@ -32,7 +32,7 @@ static const int kFirstHostSeat = 12, kMaxHostChars = 4;   // host characters' s
 static const int kMaxModTextures = 16;   // assets.textures per mod (bh_texture.h; v0.52)
 struct ModTex {
   char id[41];
-  int8_t sprite;   // the mod's sprite id (1-based)
+  int16_t sprite;   // the mod's sprite id (1-based, at most kMaxModSprites)
   uint8_t frame;
 };
 static const int kMaxGrants = 256;
@@ -227,7 +227,8 @@ struct Mod {
   DrawList draws[kDrawOwners];  // its draws per player (bh_draw_api.h; buffers allocated at the first draw)
   int draw_owner;               // the running outer entry's player (-1 none) and its list's mark (a stop cuts back)
   DrawMark draw_mark;
-  int8_t sprites[16];           // hod.sprite ids (1-based) -> the engine's sprite table
+  int32_t* sprites;             // hod.sprite ids (1-based) -> the engine's sprite table (bh_draw_api.h sprite_add: grows
+  int sprites_cap;              //  to kMaxModSprites; malloc'd, freed with the mod)
   ModTex tex[kMaxModTextures];  // assets.textures: id -> (sprite id, frame) (bh_texture.h; v0.52)
   int ntex;
   uint8_t nbanks;               // hod.sound_bank calls (bh_sound.h)
@@ -243,7 +244,7 @@ struct Mod {
   int nsprites;
   ModStore* store;              // hod.store (bh_store.h; null: the mod has no uuid line, its status is "off")
   std::atomic<uint32_t> limits_said;   // mod_limit's warnings logged this start (bit per ModLimit; bit 31 memory)
-  int8_t dbg_art;               // debug mode: the debug-font art's sprite id (bh_debugdraw.h; 0 none)
+  int16_t dbg_art;              // debug mode: the debug-font art's sprite id (bh_debugdraw.h; 0 none)
   uint32_t dd_frame[kDrawOwners];   // hod.debug draws: the frame counted and its draws so far, per player (each player's
   uint16_t dd_n[kDrawOwners];       //  entries are its own update's: one thread at a time, under the mod's lock)
   int nwatch;                   // hod.debug.watch's names, in the order first watched (their rows)
@@ -296,6 +297,8 @@ static void mod_init(Mod& m, const char* id, uint16_t index, void (*sink)(const 
   m.draw_owner = -1;
   m.draw_mark = {0, 0, -1};
   m.nsprites = 0;
+  m.sprites = nullptr;   // (a fresh mod only: the loader frees a list it grew, bh_loader.h loaded_free)
+  m.sprites_cap = 0;
   m.ntex = 0;
   m.store = nullptr;
   m.limits_said.store(0);

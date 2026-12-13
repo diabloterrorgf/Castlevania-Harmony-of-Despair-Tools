@@ -436,13 +436,13 @@ class Mods:
             fam_feats = res["plan"].get("features") if res.get("plan") else \
                 [f["id"] for f in p.m.get("features") or [] if res.get("family") in f["families"]]   # (no plan yet:
             # its files from your own games are not taken, and the proxy's part is told first)
-            hub_missing = [f for f in fam_feats or [] if hodmod.proxy_checked(f) and not self.hub_ready(f)
+            hub_missing = [f for f in fam_feats or [] if hodmod.proxy_checked(f) and not self.runs_feature(f, cfg)
                            and f not in hodmod.OPTIONAL_FEATURES]   # (an optional one: off at the start, the mod runs)
             own_fields = [e["id"] for e in (p.m.get("behaviour") or {}).get("enemies") or [] if e.get("own_fields")]
-            if res["status"] != "incompatible" and not hub_missing and own_fields and not self.hub_ready("fields"):
+            if res["status"] != "incompatible" and not hub_missing and own_fields and not self.runs_feature("fields", cfg):
                 res = {"status": "incompatible", "build": res.get("build"), "plan": None,
-                       "reason": "its enemies (%s) use field lines (spec v0.30), which this tools' HoD proxy doesn't "
-                                 "read (update the tools)" % ", ".join(own_fields)}
+                       "reason": "its enemies (%s) use field lines (spec v0.30), which %s" % (", ".join(own_fields),
+                                 "this tools' HoD proxy doesn't read (update the tools)")}
             if res["status"] != "incompatible" and hub_missing:   # (never half on: its files without what its cast does)
                 res = {"status": "incompatible", "build": res.get("build"), "plan": None,
                        "reason": "it runs scripts in the HoD proxy's behaviour engine, which this tools' proxy doesn't "
@@ -519,7 +519,8 @@ class Mods:
             out.append({"id": p.id, "title": p.m["title"], "summary": p.m["summary"], "author": p.m["author"],
                         "version": p.m["version"], "made_with": p.m.get("made_with"), "online": p.m["online"], "needs": p.m["needs"], "file": path,
                         "published": p.m.get("published"),   # (where new versions are released: modupdates.py)
-                        "builtin": builtin, "enabled": enabled, "options": p.m["options"], "chosen": chosen,
+                        "builtin": builtin, "enabled": enabled,
+                        "options": p.m["options"], "chosen": chosen,
                         # (an update of a mod that comes with the tools: layout's entry, used or not, else None)
                         "update": dict(updates[p.id]) if builtin and p.id in updates else None,
                         "status": res["status"], "reason": res["reason"], "build": res.get("build"),
@@ -1733,9 +1734,15 @@ class Mods:
         return {f: hodmod.FEATURES[f] for m in act for f in m["check"]["plan"].get("features") or [] if f in hodmod.FEATURES}
 
     @classmethod
+    def runs_feature(cls, fid, cfg):
+        """hub_ready for the chosen game (cfg): this tools' dxgi.dll (hub_ready)."""
+        return cls.hub_ready(fid)
+
+    @classmethod
     def hub_ready(cls, fid):
         """Whether the tools' HoD proxy has the feature hub and runs feature `fid`; for "behaviour", whether it has the
-        behaviour engine (a build with HOD_FEATURE_BEHAVIOUR: it reads HOD_BEHAVIOUR)."""
+        behaviour engine (a build with HOD_FEATURE_BEHAVIOUR: it reads HOD_BEHAVIOUR). For the chosen game:
+        runs_feature."""
         from hodlib import enemyproxy
         try:
             st = os.stat(enemyproxy.PROXY)
@@ -1936,27 +1943,32 @@ class Mods:
                 for m in mods]
 
     @classmethod
-    def stores_ready(cls):
-        """Whether the tools' HoD proxy keeps mod stores (modstores.PROXY_MARK: reads stores.txt and the store lines)."""
+    def stores_ready(cls, cfg=None):
+        """Whether mod stores are kept for the chosen game (cfg): whether the tools' HoD proxy keeps them
+        (modstores.PROXY_MARK: reads stores.txt and the store lines)."""
         return modstores.PROXY_MARK in cls._proxy_marks()
 
     @classmethod
-    def stores_guard(cls):
-        """Whether the tools' HoD proxy also guards the store version (modstores.PROXY_MARK2: reads mod_version)."""
+    def stores_guard(cls, cfg=None):
+        """Whether the store version is guarded too (the tools' HoD proxy: modstores.PROXY_MARK2, reads mod_version)."""
         return modstores.PROXY_MARK2 in cls._proxy_marks()
 
     @classmethod
-    def stores_big(cls):
-        """Whether the tools' HoD proxy takes 1 MB / 16,384-key stores (modstores.PROXY_MARK3); without it Import refuses a
-        store past 64 KB."""
+    def stores_big(cls, cfg=None):
+        """Whether 1 MB / 16,384-key stores are taken (the tools' HoD proxy: modstores.PROXY_MARK3); without it Import
+        refuses a store past 64 KB."""
         return modstores.PROXY_MARK3 in cls._proxy_marks()
 
-    def write_behaviour(self, act, content_root=None, game_dir=None, installed=None):
+    def write_behaviour(self, act, content_root=None, game_dir=None, installed=None, cfg=None):
         """The behaviour mods' files for this start (behaviour_mods; installed: hub_computed's) into
         <feature_root>/behaviour/ (other mods' folders go), with stores.txt and the store lines when the proxy keeps
         stores and the content root can hold them (modstores.start_stores; why not: self.store_note) -> the
-        HOD_BEHAVIOUR value ("" with none). Raises PatchError, OSError."""
+        HOD_BEHAVIOUR value ("" with none). cfg: the chosen game (runs_feature).
+        Raises PatchError, OSError."""
         self.bh_start = None
+        ready = self.hub_ready   # (runs_feature, through this object's hub_ready)
+        ready_stores = self.stores_ready()
+        guard = self.stores_guard()
         mods = self.behaviour_mods(act, installed)
         by_id = {m["id"]: m for m in act}
         try:
@@ -1965,18 +1977,18 @@ class Mods:
                 [(mid, by_id[mid]["patch"].uuid, by_id[mid]["title"], block.get("store_from") or [],
                   (by_id[mid].get("chosen") or {}).get(behaviourmod.DEBUG_OPTION) == behaviourmod.DEBUG_STORE,
                   by_id[mid]["patch"].m.get("version") if hasattr(by_id[mid]["patch"], "m") else None)
-                 for mid, block, _f, _d in mods], version.VERSION, self.stores_ready(), proxy_v2=self.stores_guard())
+                 for mid, block, _f, _d in mods], version.VERSION, ready_stores, proxy_v2=guard)
             self.store_newer = []   # (Start's summary: enabled mods whose store is from a newer version, §3.4)
-            if lines is not None and self.stores_guard():
+            if lines is not None and guard:
                 self.store_newer = modstores.newer_notes(content_root or "", [
                     (l["uuid"], by_id[mid]["title"], l["mod_version"], l["debug_store"])
                     for mid, l in lines.items() if "mod_version" in l])
             old = [mid for mid, block, _f, _d in mods if block.get("motion_lines")]
-            if old and not self.hub_ready("motions"):   # (an older proxy refuses unknown behaviour.txt lines)
+            if old and not ready("motions"):   # (an older proxy refuses unknown behaviour.txt lines)
                 raise behaviourmod.BehaviourError(
                     "%s changes a character's motions, which this HoD proxy can't do: update the tools" %
                     ", ".join(by_id[mid]["title"] for mid in old))
-            fields = self.hub_ready("fields")
+            fields = ready("fields")
             if fields:   # (spec v0.30 F: the old options go as field lines, for one release; K8 drops it)
                 for mid, block, _f, _d in mods:
                     for e in block.get("enemies") or []:

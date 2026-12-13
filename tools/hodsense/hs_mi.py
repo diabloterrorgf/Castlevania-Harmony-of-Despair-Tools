@@ -705,7 +705,7 @@ class MlPads:
         cmd = [sys.executable, "-I", "-B", HODSENSE, "--pid", str(self.pid_of(n)), "--pad", self.pad_addr(n),
                "--player", str(player or self.player_of(n))] + list(argv)
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=__import__("hs_clone").names_env(),
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as e:
             out = (e.stdout or b"")
@@ -1036,7 +1036,12 @@ class KitLevel:
             json.dump(p, f)
         out = os.path.join(self.kit, "chapters")
         os.makedirs(out, exist_ok=True)
-        path = server.export_chapter(p, out)
+        import inspect   # (installed in the copies, as the editor's Install: private modules stay in; a kit made
+        if "private_modules" in inspect.signature(server.export_chapter).parameters:   # before 2026-12-13 has no such
+            path = server.export_chapter(p, out, private_modules=True)                   # argument: as before)
+        else:
+            self.log("kit tools older than 2026-12-13: the pack leaves private enemy modules out")
+            path = server.export_chapter(p, out)
         arena = isinstance(p.get("survival"), dict)
         for old, why in stale_entries(ml.state()["mods"], path, p.get("id"), arena):
             # (an earlier install of this level, left by a run or test that did not get to remove(); for a Survival
@@ -1656,7 +1661,7 @@ class MiSetup:
         if self.runner:
             return self.runner(cmd, timeout)
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=__import__("hs_clone").names_env(),
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as e:
             out = (e.stdout or b"")
@@ -1894,6 +1899,7 @@ def step(runner, v, st, vars_, marks, run_dir):
                 if hasattr(runner.b, "player"):
                     runner.b.player = pl
                 runner.player = pl
+                plain["player"] = pl     # (the runner's own host_slot must not swap it back to instance 1's)
             try:
                 for th, _err in pads:
                     th.start()

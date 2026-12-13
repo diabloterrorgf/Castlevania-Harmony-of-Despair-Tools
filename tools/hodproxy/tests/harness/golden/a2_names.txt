@@ -107,6 +107,7 @@ behaviour_martial_find
 behaviour_martial
 # hod.menu_draw (v0.42 part 1): the art table it draws with, Character Select's template, the rows' draw
 g_bh_art
+g_bh_art_res
 g_bh_art_lk
 g_bh_art_wait
 g_bh_nart

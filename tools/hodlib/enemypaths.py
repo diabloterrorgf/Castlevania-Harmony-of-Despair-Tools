@@ -20,6 +20,8 @@ import json
 import os
 import re
 
+from . import toolcaps
+
 MOD_ID = "collision-shapes"   # (Enhanced Level Editor Features: its engine kinds; the proxy row "enemy-paths")
 HUB_ID = "enemy-paths"
 FILE = "enemy_paths.txt"
@@ -268,10 +270,11 @@ def problems(project):
                                "below it are not reached" % where)
     d = project_data(project)
     rows = len(_stage_lines("s", d)[1]) if d else 0
-    if rows > LEVEL_ROWS:
+    cap = toolcaps.limit("patrol_links")
+    if rows > cap:
         out.append("%d enemies are on patrol paths (Hard's count apart when it has its own): at most %d per level, so that "
                    "several chapters fit in the game's %d together; past that the Mod Loader may leave this level's paths "
-                   "out" % (rows, LEVEL_ROWS, MAX_ROWS))
+                   "out" % (rows, cap, MAX_ROWS))
     return out
 
 

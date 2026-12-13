@@ -66,6 +66,24 @@ class Names(unittest.TestCase):
         self.assertEqual(hs_clone.find(FakeSense(), {"name": "@wcopy"})["tag"], "E6")   # (exact, case-insensitive)
         self.assertIsNone(hs_clone.find(FakeSense(), {"name": "@nosuch"}))
 
+    def test_at_id_in_another_process_through_env(self):   # (T-sense-inst-hs-at-id: inst_hs runs hodsense as a subprocess)
+        hs_clone.NAMES = hs_setup.enemy_names_in(self.folder(RECIPE))
+        env = hs_clone.names_env({"X": "1"})
+        self.assertEqual(env["X"], "1")
+        hs_clone.NAMES = {}
+        self.assertIsNone(hs_clone.find(FakeSense(), {"name": "@eshimp1"}))
+        old = os.environ.get(hs_clone.NAMES_ENV)
+        os.environ[hs_clone.NAMES_ENV] = env[hs_clone.NAMES_ENV]
+        try:
+            self.assertEqual(hs_clone.find(FakeSense(), {"name": "@eshimp1"})["tag"], "E4")
+            os.environ[hs_clone.NAMES_ENV] = "{broken"
+            self.assertIsNone(hs_clone.find(FakeSense(), {"name": "@eshimp1"}))
+        finally:
+            if old is None:
+                os.environ.pop(hs_clone.NAMES_ENV, None)
+            else:
+                os.environ[hs_clone.NAMES_ENV] = old
+
     def test_plain_id_falls_back_to_map(self):   # (kits written before "@id")
         hs_clone.NAMES = hs_setup.enemy_names_in(self.folder(RECIPE))
         self.assertEqual(hs_clone.find(FakeSense(), {"name": "eshimp1"})["tag"], "E4")

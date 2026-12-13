@@ -45,6 +45,7 @@ try:
     ok("strict refuses 65", False)
 except ValueError as e:
     ok("strict refuses 65", "at most 64" in str(e), str(e))
+ok("project_zones takes the exe: 64", len(musiczones.project_zones({"music_zones": [Z] * 70}, exe="x")) == 64)
 ok("the tracks, in order, each once", musiczones.cues([Z, dict(Z, cue="B"), Z]) == ["BGM_DLC01_05", "B"])
 ok("a project's zones", musiczones.project_zones({"music_zones": [Z, 5]}) == [Z] and musiczones.project_zones(None) == [])
 

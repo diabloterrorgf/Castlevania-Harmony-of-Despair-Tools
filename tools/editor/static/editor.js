@@ -2,7 +2,7 @@
 //
 // Level model (same as tools/hodlib/build_package.py):
 //   fg, bg : Uint32Array per 16 px cell, 0 = empty, else (tileset+1) << 24 | (bg atlas ? 0x800000 : 0) | tile
-//   hit    : Uint16Array per cell, room << 8 | collision
+//   hit    : Uint32Array per cell, room << 8 | collision (room 1-65535: levels past 255 rooms reuse game ids at export, hodlib/roomids.py)
 //   normal / hard : placements in the game's units (enemy/player X in half pixels; spawner X and gimmicks in pixels)
 'use strict';
 
@@ -218,6 +218,19 @@ function b64FromTyped(arr) {
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
   return btoa(s);
 }
+// The collision layer on disk: u16 cells (room << 8 | code) while every room number is 255 or less, else u32 "hit32"
+// (a level with a higher room number is level format 12; the export gives the game its 1-255 ids, hodlib/roomids.py).
+function hitIsWide(hit) { if (!hit) return false; for (let i = 0; i < hit.length; i++) if (hit[i] > 0xFFFF) return true; return false; }
+function hitToSave(hit, out) {
+  delete out.hit; delete out.hit32;
+  if (hitIsWide(hit)) out.hit32 = b64FromTyped(hit); else out.hit = b64FromTyped(Uint16Array.from(hit));
+  return out;
+}
+function hitFromSave(json, n) {
+  if (json.hit32) return typedFromB64(json.hit32, Uint32Array, n);
+  const v = typedFromB64(json.hit, Uint16Array, n);
+  return v instanceof Uint32Array ? v : Uint32Array.from(v);
+}
 function typedFromB64(b64, Type, n) {
   if (!b64) return new Type(n);
   if (ArrayBuffer.isView(b64)) return b64;   // a new project already holds typed arrays
@@ -298,7 +311,7 @@ function newProject(o) {
     name: o.name, title: o.title,   // (no package, chapter or stage: the mod loader numbers a level when installing it)
     spawner_x: 'px',
     width: o.width, height: o.height, tilesets: [],
-    fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n),
+    fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n),
     far: 'stage00_00', far_image: '', bgm: 'BGM_1_1', bgm_boss: 'BGM_1_B1', area: 0, flag34: 0, boss_room: 0,
     normal: pl, hard: clone(pl), id: newId(), uuid: uuidV4(), created_with: madeWith(), format: 2,   // (3 once it has custom enemies, 4 with spawners, 5 with clones and the like: levelFormatOf)
   };
@@ -413,14 +426,14 @@ function extCells(p) { let n = 0; for (const e of shapesUsed(p).values()) n += e
 // Tiles or a parallax background from the player's own ROMs (format 11, sharepack._rom_used)
 const romUsed = (p) => !!(p && (p.far_rom || (p.tilesets || []).some((k) => k.startsWith('custom:') &&
   (S.customTilesets || []).some((c) => c.name === k.slice(7) && c.rom))));
-function levelFormatOf(p) { return romUsed(p) ? 11 : ptUsed(p) ? 10 : shapesForSave(p) ? 9 : extCells(p) ? 8 : ownWallsUsed(p) || ceOwnUsed(p) ? 7 : ceNewerKinds(p) ? 6 : ceNewKinds(p) ? 5 : hasSpawners(p) ? 4 : (p.custom_enemies && p.custom_enemies.length) ? 3 : 2; }
+function levelFormatOf(p) { return hitIsWide(p.hit) ? 12 : romUsed(p) ? 11 : ptUsed(p) ? 10 : shapesForSave(p) ? 9 : extCells(p) ? 8 : ownWallsUsed(p) || ceOwnUsed(p) ? 7 : ceNewerKinds(p) ? 6 : ceNewKinds(p) ? 5 : hasSpawners(p) ? 4 : (p.custom_enemies && p.custom_enemies.length) ? 3 : 2; }
 // What a save writes: this editor's own number for what the level holds, or a newer editor's number (it keeps what it
 // did not understand).
 function savedFormat(p) { return (p.format | 0) > levelFormat() ? p.format | 0 : levelFormatOf(p); }
 function serializeProject(asDraft = false) {
   const p = S.project;
   identityFill(p);
-  const out = Object.assign({}, p, { fg: b64FromTyped(p.fg), bg: b64FromTyped(p.bg), hit: b64FromTyped(p.hit) });
+  const out = hitToSave(p.hit, Object.assign({}, p, { fg: b64FromTyped(p.fg), bg: b64FromTyped(p.bg) }));
   if (!out.far_image) delete out.far_image;
   if (!out.far_rom) delete out.far_rom;
   // (the shape table: one row per (room, code) cells use; none for a level without shapes or with only the six
@@ -494,7 +507,9 @@ function levelCompatNotes(json) {
 // have (a crafted file could otherwise put markup into the page), and leave out objects with impossible names.
 // Returns how many objects were left out.
 const OBJ_NAME_RE = /^(\+{0,8}[A-Za-z0-9_.\-]{1,40}|@[A-Za-z0-9]{1,12})$/;   // (@id: one of the level's custom enemies)
-const CP_MAX = 100, CP_MAX_POOLS = 100;   // (level pools: items in one, pools in a level; see "chest pools")
+// The editor's caps (tools/hodlib/toolcaps.py; /api/index "caps"): the Wrex / proxy numbers.
+const CAPS = { music_zones: 64, chest_pools: 100, chest_pool_items: 100, patrol_paths: 64, patrol_links: 512, own_wall_pictures: 32 };
+// (level pools: items in one, pools in a level; see "chest pools"; the music zones' cap is CAPS.music_zones)
 // An enemy made from scratch's own projectiles' names for the level (as hodlib/enemylib._own_entry and
 // hodlib/scratch/ownkind.clean: 1-8 different names, SHOT_NAME_RE; the library's {name, ...} or the level's names),
 // or null for none or damaged ones (the server refuses those: the level then keeps none).
@@ -523,7 +538,7 @@ function sanitizeProject(json) {
     const raw = Array.isArray(json.music_zones) ? json.music_zones : [];
     const zs = raw.filter((z) => z && typeof z === 'object' && ['x', 'y', 'w', 'h'].every((k) => Number.isInteger(z[k])) &&
       z.x >= 0 && z.y >= 0 && z.w > 0 && z.h > 0 && z.x + z.w <= 0x4000 && z.y + z.h <= 0x4000 &&
-      typeof z.cue === 'string' && /^[A-Za-z0-9_]{1,31}$/.test(z.cue)).slice(0, 64).map((z) => ({ x: z.x, y: z.y, w: z.w, h: z.h, cue: z.cue }));
+      typeof z.cue === 'string' && /^[A-Za-z0-9_]{1,31}$/.test(z.cue)).slice(0, CAPS.music_zones).map((z) => ({ x: z.x, y: z.y, w: z.w, h: z.h, cue: z.cue }));
     dropped += raw.length - zs.length;
     if (zs.length) json.music_zones = zs; else delete json.music_zones;
   }
@@ -639,8 +654,8 @@ function sanitizeProject(json) {
   // Level pools (item lists chests are linked to: see "chest pools") and the links; a link to no pool goes.
   const cpSeen = new Set();
   json.chest_pools = (Array.isArray(json.chest_pools) ? json.chest_pools : []).filter((c) => c && typeof c === 'object' &&
-    typeof c.id === 'string' && /^[A-Za-z0-9]{1,12}$/.test(c.id) && !cpSeen.has(c.id) && cpSeen.add(c.id)).slice(0, CP_MAX_POOLS)
-    .map((c) => ({ id: c.id, name: String(c.name || c.id).slice(0, 40), items: (Array.isArray(c.items) ? c.items : []).slice(0, CP_MAX).map(uint) }));
+    typeof c.id === 'string' && /^[A-Za-z0-9]{1,12}$/.test(c.id) && !cpSeen.has(c.id) && cpSeen.add(c.id)).slice(0, CAPS.chest_pools)
+    .map((c) => ({ id: c.id, name: String(c.name || c.id).slice(0, 40), items: (Array.isArray(c.items) ? c.items : []).slice(0, CAPS.chest_pool_items).map(uint) }));
   cpSeen.clear(); for (const c of json.chest_pools) cpSeen.add(c.id);   // (pools past the cap are gone: their links go too)
   for (const mode of PLACE_MODES) {
     for (const g of (json[mode] && json[mode].gimmicks) || []) {
@@ -658,7 +673,7 @@ function sanitizeProject(json) {
   if (json.own_walls && typeof json.own_walls === 'object') {
     const ow = {};
     for (const kind of ['ewall', 'bwall']) {
-      ow[kind] = (Array.isArray(json.own_walls[kind]) ? json.own_walls[kind] : []).slice(0, 32).map((e) => {
+      ow[kind] = (Array.isArray(json.own_walls[kind]) ? json.own_walls[kind] : []).slice(0, CAPS.own_wall_pictures).map((e) => {
         if (!e || typeof e !== 'object' || typeof e.image !== 'string' || !/^[A-Za-z0-9_\- .]{1,64}\.(png|jpg|jpeg)$/i.test(e.image)) return {};
         const out = { image: e.image }, c = e.cells;
         if (c && typeof c === 'object' && Number.isInteger(c.w) && Number.isInteger(c.h) && c.w >= 1 && c.h >= 1 && c.w <= 64 && c.h <= 64 &&
@@ -697,7 +712,7 @@ async function openProject(json, file = null) {   // file: {name, id} of the sav
   const n = json.width * json.height;
   json.fg = typedFromB64(json.fg, Uint32Array, n);
   json.bg = typedFromB64(json.bg, Uint32Array, n);
-  json.hit = typedFromB64(json.hit, Uint16Array, n);
+  json.hit = hitFromSave(json, n); delete json.hit32;
   if (!json.hard) json.hard = Object.assign(clone(json.normal), { player_floats: '' });   // (Hard's own strength: the default)
   if (json.survival && !json.survival_hard) json.survival_hard = Object.assign(clone(json.survival), { player_floats: '' });   // (as the build)
   if (isSurvivalMode(S.mode) && !json[S.mode]) { S.mode = 'normal'; $('sel-mode').value = 'normal'; }
@@ -1323,7 +1338,7 @@ const WALL_OUTLINE = { eraseWall: '#4f9dff', attackBreakWall: '#ff9f43' };
 // a wall whose picture pack (word 0) is -1 uses the level's own picture number word 1. Building the level writes them
 // into its package as the game's ewall/bwall<package>_<NN>.dds and points the walls there.
 const WALL_KIND = { eraseWall: 'ewall', attackBreakWall: 'bwall' };
-const OWN_WALL_MAX = 32, OWN_WALL_CELLS = 64;   // (pictures per kind; cells per side: 1024 px, ownwalls.MAX_SIDE)
+const OWN_WALL_CELLS = 64;   // (pictures per kind; cells per side: 1024 px, ownwalls.MAX_SIDE)
 function ownWalls(kind) { const o = (S.project && S.project.own_walls) || {}; return Array.isArray(o[kind]) ? o[kind] : []; }
 function ownWallUse(name, params) {   // {kind, n} when this wall uses the level's own picture n
   const kind = WALL_KIND[baseName(name || '')];
@@ -1710,6 +1725,7 @@ function drawCursor(ctx, z) {
 }
 
 // ---------------------------------------------------------------- painting
+const ROOM_MAX = 65535;   // the editor's room numbers; the export gives the game ids 1-255 (hodlib/roomids.py)
 function inBounds(x, y) { return x >= 0 && y >= 0 && x < S.project.width && y < S.project.height; }
 // Brush cells carry a tileset slot in their top byte; re-resolve it from the brush's source key so a
 // brush made in another project (or before an undo) never points at the wrong tileset.
@@ -1730,13 +1746,13 @@ function applyBrushAt(cx, cy, clip) {
   let room = 0;
   if (b.freshRoom && b.useRooms && S.locked.has('rooms')) status('The Rooms layer is locked: the room was placed without a room number of its own', true);
   else if (b.freshRoom && b.useRooms) {
-    if (!S.roomsUsed) { S.roomsUsed = new Uint8Array(256); for (const v of p.hit) S.roomsUsed[v >> 8] = 1; }
-    for (let r = 1; r < 256 && !room; r++) if (!S.roomsUsed[r]) room = r;
+    if (!S.roomsUsed) { S.roomsUsed = new Uint8Array(ROOM_MAX + 1); for (const v of p.hit) S.roomsUsed[v >> 8] = 1; }
+    for (let r = 1; r <= ROOM_MAX && !room; r++) if (!S.roomsUsed[r]) room = r;
     if (room) S.roomsUsed[room] = 1;
-    else status('All 255 room numbers are in use: the room was placed without a room number', true);
+    else status(`All ${ROOM_MAX} room numbers are in use: the room was placed without a room number`, true);
     if (room && S.roomValue === room) {   // the room tool's "+ New room" was this number: offer the next free one
       S.roomValue = 0;
-      for (let r = 1; r < 256 && !S.roomValue; r++) if (!S.roomsUsed[r]) S.roomValue = r;
+      for (let r = 1; r <= ROOM_MAX && !S.roomValue; r++) if (!S.roomsUsed[r]) S.roomValue = r;
     }
   }
   const rooms = b.useRooms && !S.locked.has('rooms') && (!b.freshRoom || room);
@@ -1853,14 +1869,14 @@ function paintCell(tool, x, y) {
     if (S.locked.has(S.layer)) return;
     if (S.layer === 'fg') p.fg[i] = 0;
     else if (S.layer === 'bg') p.bg[i] = 0;
-    else if (S.layer === 'hit') p.hit[i] &= 0xFF00;
+    else if (S.layer === 'hit') p.hit[i] &= ~0xFF;
     else if (S.layer === 'rooms' && !shapeMoveCell(p, i, 0)) return shapeRoomFull(0);   // (a shape keeps its shape in room 0)
   } else if (tool === 'collision') {
     if (S.locked.has('hit')) return;
     if (S.collShape) {   // a custom shape: the code it has in this cell's room (a new one when it has none there)
       if (!shapeSetCell(p, i, S.collShape)) return shapeRoomFull(p.hit[i] >> 8);
       if (!p.collision_ext) { p.collision_ext = true; collExtFollow(); }   // (the setting follows: kept for older levels)
-    } else p.hit[i] = (p.hit[i] & 0xFF00) | shapePlainCode(p, p.hit[i] >> 8, S.collValue);
+    } else p.hit[i] = (p.hit[i] & ~0xFF) | shapePlainCode(p, p.hit[i] >> 8, S.collValue);
   } else if (tool === 'room') {
     if (S.locked.has('rooms')) return;
     if (!shapeMoveCell(p, i, S.roomValue)) return shapeRoomFull(S.roomValue);
@@ -1978,7 +1994,7 @@ function slopeClick(pt, clicks = 1) {   // (clicks: the mouse event's detail, 2 
         shapeRoomFull(p.hit[i] >> 8);
         return;
       }
-    } else p.hit[i] = (p.hit[i] & 0xFF00) | v;
+    } else p.hit[i] = (p.hit[i] & ~0xFF) | v;
     if (opts.oneway && !opts.player) p.oneway_stairs = true;   // (the level then needs Enhanced Level Editor Features: build_package)
     x0 = Math.min(x0, cx); y0 = Math.min(y0, cy); x1 = Math.max(x1, cx); y1 = Math.max(y1, cy);
   }
@@ -2498,7 +2514,7 @@ function makeBrush() {
   if (!S.project || !r || !s.meta) return;
   const x0 = Math.min(r.x0, r.x1), y0 = Math.min(r.y0, r.y1), w = Math.abs(r.x1 - r.x0) + 1, h = Math.abs(r.y1 - r.y0) + 1;
   const ts = tilesetIndex(s.key) + 1, n = w * h;
-  const b = { w, h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n),
+  const b = { w, h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n),
               useFg: $('src-fg').checked, useBg: $('src-bg').checked, useHit: $('src-hit').checked, useRooms: $('src-rooms').checked,
               ents: null, source: s.key, from: 'source' };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -2940,7 +2956,7 @@ function brushFromTiles() {
   const s = normSel(T.sel), w = s.c1 - s.c0 + 1, h = s.r1 - s.r0 + 1, n = w * h;
   const ts = tilesetIndex(T.key) + 1, toBg = S.layer === 'bg';   // paints into the active tile layer
   const bgBit = !T.key.startsWith('custom:') && T.layer === 'bg' ? 0x800000 : 0;
-  const b = { w, h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n),
+  const b = { w, h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n),
               useFg: !toBg, useBg: toBg, useHit: $('t-phys').checked, useRooms: false, ents: null, source: T.key, from: 'tiles',
               mask: T.slots ? new Uint8Array(n) : null };   // blank slots of the stage layout leave the level as it is
   // "Every placement" is the stage cell for cell: each cell keeps the stage's own collision, and cells with collision but
@@ -2969,7 +2985,7 @@ function pickTileAt(cx, cy, keepTool) {
   if (!p || !inBounds(cx, cy)) return;
   const layer = S.layer === 'bg' ? 'bg' : 'fg', i = cy * p.width + cx, v = p[layer][i];
   if (!v) { status(`No ${layer === 'bg' ? 'background' : 'foreground'} tile at ${cx},${cy} to pick`, true); return; }
-  const b = { w: 1, h: 1, fg: new Uint32Array(1), bg: new Uint32Array(1), hit: new Uint16Array(1), useFg: layer === 'fg', useBg: layer === 'bg',
+  const b = { w: 1, h: 1, fg: new Uint32Array(1), bg: new Uint32Array(1), hit: new Uint32Array(1), useFg: layer === 'fg', useBg: layer === 'bg',
               useHit: $('t-phys').checked, useRooms: false, ents: null, source: null, tilesets: p.tilesets.slice(), from: 'pick' };
   b[layer][0] = v; b.hit[0] = p.hit[i] & 0xFF; b.shapes = brushShapesOf(p, [p.hit[i]]);
   S.brush = b; clearPickedPieces();
@@ -3095,7 +3111,7 @@ async function useImportedTileset(meta, name, what, fit) {
     } else $('t-set').value = `${T.key}|${T.layer}`;   // keep the list showing the tileset that stays open
     const ts = tilesetIndex(key) + 1, c = meta.cells, n = c.w * c.h;
     const toBg = fit || $('t-layer').value === 'bg';
-    const b = { w: c.w, h: c.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n),
+    const b = { w: c.w, h: c.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n),
                 useFg: !toBg, useBg: toBg, useHit: !fit && $('t-phys').checked, useRooms: false, ents: null, source: key };
     c.ids.forEach((t, i) => {
       const v = t ? ((ts << 24) | t) >>> 0 : 0;
@@ -3898,7 +3914,7 @@ function ceRenderForm() {
   $('ce-soul').innerHTML = '<option value="0">nothing</option>' + souls.map((it) => `<option value="${it.id >>> 0}">${esc(it.name)}${itemSource(it)}</option>`).join('');
   setItemSelect($('ce-soul'), c.soul ?? bv.soul ?? 0);
   for (const k of ['common_chance', 'rare_chance', 'soul_chance']) $('ce-' + k.replace('_', '-')).value = (c[k] ?? bv[k] ?? 0) / 10;
-  const el = ceLimits().elements.length ? ceLimits().elements : ['Slash', 'Strike', 'Pierce', 'Fire', 'Ice', 'Lightning', 'Holy', 'Dark', 'Poison', 'Curse', 'Stone'];
+  const el = ceLimits().elements.length ? ceLimits().elements : ['Slash', 'Strike', 'Pierce', 'Fire', 'Ice', 'Lightning', 'Holy', 'Dark', 'Curse', 'Stone', 'Poison'];
   const orig = bv.resist || [], r = c.resist || (orig.length === 11 ? orig : new Array(11).fill(0));
   $('ce-resist').innerHTML = el.map((n, i) => `<label for="ce-r${i}">${esc(n)}</label><input id="ce-r${i}" type="number" min="-100" max="100" step="5" data-i="${i}" value="${r[i] | 0}"` +
     ` class="${(r[i] | 0) < 0 ? 'weak' : (r[i] | 0) > 0 ? 'strong' : ''}" title="The original: ${orig[i] | 0}">`).join('');
@@ -4497,14 +4513,14 @@ function cpRender() {
     `<span class="tag">${cpUses(c.id)} chest(s)</span></li>`).join('') || '<li class="muted small">No level pools yet</li>';
   const c = cpFind(CP.sel), main = $('cp-main');
   $('cp-dup').disabled = $('cp-del').disabled = !c;
-  $('cp-add').disabled = list.length >= CP_MAX_POOLS;
+  $('cp-add').disabled = list.length >= CAPS.chest_pools;
   if (!c) { main.innerHTML = '<p class="muted">Make a pool with New, then link chests to it: select a chest, and in its Chest loot choose the pool under "Items from".</p>'; return; }
   const shares = cpShares(c.items.length);
   main.innerHTML = `<h4>Name</h4><input id="cp-name" maxlength="40" value="${esc(c.name)}">
-    <h4>Items <span class="muted small">${c.items.length} of ${CP_MAX}${c.items.length ? `; each one ${(100 / c.items.length).toFixed(1)}% when the chest opens` : ''}</span></h4>
+    <h4>Items <span class="muted small">${c.items.length} of ${CAPS.chest_pool_items}${c.items.length ? `; each one ${(100 / c.items.length).toFixed(1)}% when the chest opens` : ''}</span></h4>
     <table class="loot"><tr><th>Item</th><th>/ 1000</th><th></th></tr>${c.items.map((id, k) => `<tr data-k="${k}"><td><select class="cp-item">${itemOptions()}</select></td>` +
       `<td class="small">${shares[k]}</td><td><button type="button" class="cp-rm" title="Remove">×</button></td></tr>`).join('')}</table>
-    <div class="row small"><button type="button" id="cp-additem"${c.items.length >= CP_MAX ? ' disabled' : ''}>Add item</button>
+    <div class="row small"><button type="button" id="cp-additem"${c.items.length >= CAPS.chest_pool_items ? ' disabled' : ''}>Add item</button>
       <label title="Adds every item of one of the game's pools that this pool does not have yet">Add a game pool <select id="cp-game">${gamePoolOptions(-1)}</select></label>
       <button type="button" id="cp-clear"${c.items.length ? '' : ' disabled'}>Remove all</button></div>
     <p class="hint">${cpUses(c.id)} chest(s) use this pool; they get these items as their own, each with the same chance. Items the
@@ -4525,7 +4541,7 @@ $('cp-add').onclick = () => {
 };
 $('cp-dup').onclick = () => {
   const c = cpFind(CP.sel);
-  if (c && cpList().length < CP_MAX_POOLS) cpEdit(() => { const id = cpNewId(); S.project.chest_pools.push({ id, name: (c.name + ' copy').slice(0, 40), items: c.items.slice() }); CP.sel = id; });
+  if (c && cpList().length < CAPS.chest_pools) cpEdit(() => { const id = cpNewId(); S.project.chest_pools.push({ id, name: (c.name + ' copy').slice(0, 40), items: c.items.slice() }); CP.sel = id; });
 };
 $('cp-del').onclick = () => {
   const c = cpFind(CP.sel);
@@ -4548,17 +4564,17 @@ $('cp-main').addEventListener('change', (e) => {
     if (n < 0) return;
     const add = (((S.index && S.index.item_pools) || {})[String(n)] || []).filter((id) => !c.items.includes(id));
     if (!add.length) { status(`The pool already has every item of the game's pool ${n}`); e.target.value = '-1'; return; }
-    const room = CP_MAX - c.items.length;
-    if (room <= 0) { status(`The pool is full (${CP_MAX} items)`, true); e.target.value = '-1'; return; }
+    const room = CAPS.chest_pool_items - c.items.length;
+    if (room <= 0) { status(`The pool is full (${CAPS.chest_pool_items} items)`, true); e.target.value = '-1'; return; }
     cpEdit(() => { const p = cpFind(c.id); p.items.push(...add.slice(0, room)); });
-    if (add.length > room) status(`${add.length - room} item(s) of the game's pool ${n} did not fit: a pool holds ${CP_MAX}`, true);
+    if (add.length > room) status(`${add.length - room} item(s) of the game's pool ${n} did not fit: a pool holds ${CAPS.chest_pool_items}`, true);
   }
 });
 $('cp-main').addEventListener('click', (e) => {
   const c = cpFind(CP.sel);
   if (!c) return;
   if (e.target.classList.contains('cp-rm')) { const k = +e.target.closest('tr').dataset.k; cpEdit(() => { cpFind(c.id).items.splice(k, 1); }); }
-  if (e.target.id === 'cp-additem' && c.items.length < CP_MAX) cpEdit(() => { cpFind(c.id).items.push((13 << 16) | 0); });
+  if (e.target.id === 'cp-additem' && c.items.length < CAPS.chest_pool_items) cpEdit(() => { cpFind(c.id).items.push((13 << 16) | 0); });
   if (e.target.id === 'cp-clear') cpEdit(() => { cpFind(c.id).items = []; });
 });
 
@@ -4823,7 +4839,7 @@ function applyLevel() {
   p.far = $('l-far').value; p.far_image = $('l-far-image').value ? 'projects/assets/' + $('l-far-image').value : '';
   p.far_fit = $('l-far-fit').value;
   p.area = +$('l-area').value; p.boss_room = +$('l-boss').value;
-  p.boss_rooms_more = [...new Set(($('l-boss-more').value.match(/\d+/g) || []).map(Number).filter((r) => r >= 1 && r <= 255))].slice(0, 32);
+  p.boss_rooms_more = [...new Set(($('l-boss-more').value.match(/\d+/g) || []).map(Number).filter((r) => r >= 1 && r <= ROOM_MAX))].slice(0, 32);
   if (!p.boss_rooms_more.length) delete p.boss_rooms_more;
   loadFar(); updateLevelInfo();
   status('Level settings applied');
@@ -5182,7 +5198,7 @@ function resizeLevel() {
   const ax = S.resizeAnchor % 3, ay = Math.floor(S.resizeAnchor / 3);
   const at = (a, size, old) => (a === 0 ? 0 : a === 1 ? Math.trunc((size - old) / 2) : size - old);   // (grow 3, shrink 3: back)
   const dx = at(ax, W, p.width), dy = at(ay, H, p.height);
-  const n = W * H, fg = new Uint32Array(n), bg = new Uint32Array(n), hit = new Uint16Array(n);
+  const n = W * H, fg = new Uint32Array(n), bg = new Uint32Array(n), hit = new Uint32Array(n);
   for (let y = Math.max(0, dy); y < Math.min(H, p.height + dy); y++) for (let x = Math.max(0, dx); x < Math.min(W, p.width + dx); x++) {
     const i = y * W + x, j = (y - dy) * p.width + (x - dx);
     fg[i] = p.fg[j]; bg[i] = p.bg[j]; hit[i] = p.hit[j];
@@ -5251,8 +5267,8 @@ function autoRooms() {
       }
     if (used) rids[sy * sw + sx] = ++id;
   }
-  if (id > 255) { status(`Auto rooms needs ${id} rooms but the game allows 255: paint larger rooms with the Room tool`, true); return; }
-  const nr = new Uint8Array(p.hit.length);
+  if (id > ROOM_MAX) { status(`Auto rooms needs ${id} rooms but a level holds ${ROOM_MAX}: paint larger rooms with the Room tool`, true); return; }
+  const nr = new Uint16Array(p.hit.length);
   for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) nr[y * p.width + x] = rids[Math.floor(y / SCREEN_H) * sw + Math.floor(x / SCREEN_W)];
   // (custom shapes take codes per room: a new room with more than 15 of them stops the whole change)
   const probe = { hit: p.hit.slice(), collision_shapes: p.collision_shapes ? p.collision_shapes.map((r) => Object.assign({}, r)) : undefined };
@@ -5791,7 +5807,7 @@ function checkLevel() {
     }
     // (the game's tables hold 1024 paths and 4096 enemies on paths for every installed chapter together; the Mod Loader
     // leaves out a level that doesn't fit: hodlib/enemypaths.py LEVEL_ROWS)
-    if (moved > PT_LINKS_MAX) add('warn', `${moved} enemies are on patrol paths: at most ${PT_LINKS_MAX} per level, so that several chapters fit in the game's 4096 together; past that the Mod Loader may leave this level's paths out`);
+    if (moved > CAPS.patrol_links) add('warn', `${moved} enemies are on patrol paths: at most ${CAPS.patrol_links} per level, so that several chapters fit in the game's 4096 together; past that the Mod Loader may leave this level's paths out`);
     if (linked) add('info', 'Patrol paths need the game mod Enhanced Level Editor Features (the level asks for it)');
   }
   for (const mode of placeModes(p)) {
@@ -6151,6 +6167,7 @@ const NO_DLC = 'Play, Test here and Install need at least one official DLC insta
 async function init() {
   const tok0 = S.openToken || 0;   // a level opened or created while starting up wins over the last one
   S.index = await api('/api/index');
+  Object.assign(CAPS, S.index.caps || {});   // (the server's caps)
   // (a Play's save the editor put back at its start: its last Play ended without that, the editor having closed)
   api('/api/play/status?notes=1', { method: 'POST', body: '{}' })
     .then((st) => { if (st && st.save_notes && st.save_notes.length) status(st.save_notes.join(' · '), true); }).catch(() => {});
@@ -6223,7 +6240,6 @@ async function openNamed(name) {
 // Places in the level where the music changes when a player walks in (tools/hodlib/musiczones.py; in the game, the
 // built-in game mod Enhanced Level Editor Features, until 2026-12-06 "music-zones": docs/research/MUSIC_SWITCH.md). project.music_zones: [{x, y, w, h, cue}] in stage
 // pixels, drawn on the Music zones layer (key 9) on whole 16 px cells. The last one listed counts where zones overlap.
-const MZ_MAX = 64;
 S.mzSel = null;   // the selected zone's index on the Music zones layer
 function mzZones() { return S.project && Array.isArray(S.project.music_zones) ? S.project.music_zones : []; }
 function mzSet(list) { if (list.length) S.project.music_zones = list; else delete S.project.music_zones; }   // (none: the key goes)
@@ -6254,7 +6270,7 @@ function zoneDown(pt, e) {
     return;
   }
   if (pt.x < 0 || pt.y < 0 || pt.x >= p.width * CELL || pt.y >= p.height * CELL) { status('Draw music zones inside the level', true); return; }
-  if (zs.length >= MZ_MAX) { status(`A level has at most ${MZ_MAX} music zones`, true); return; }
+  if (zs.length >= CAPS.music_zones) { status(`A level has at most ${CAPS.music_zones} music zones`, true); return; }
   const cue = $('mz-track').value;
   if (!cue) { status('Pick the track new zones play on the left first', true); return; }
   snapshot();
@@ -6363,7 +6379,7 @@ function renderZoneList() {
 // (project.normal / project.hard) holds "paths": [{id 1-4999, name?, points [[x, y]...] (2-32, plain stage pixels), mode
 // loop|pingpong|once, speed px/s 1-480, pause s 0-10, resume}] (the key is left out when empty); an enemy placement
 // holds "path": id (a path of the same layer). Drawn on the Paths layer (key 0) with the Patrol path tool.
-const PT_MAX = 64, PT_POINTS = 32, PT_ID_MAX = 4999, PT_LINKS_MAX = 512;   // (per layer; per level, as hodlib/enemypaths.py)
+const PT_POINTS = 32, PT_ID_MAX = 4999;   // (per layer; per level, as hodlib/enemypaths.py)
 S.ptSel = null;   // {id, k}: the selected path and its selected point (k null: the whole path)
 S.ptAdd = null;   // id of the path new clicks add points to
 // The class a path moves for a placement name (hodlib/enemypaths.py path_class and path_by): {cls, by} or {why}. by
@@ -6475,7 +6491,7 @@ function pathDown(pt, e) {
   const hit = ptSegAt(pt);
   if (hit) { S.ptSel = { id: hit.id, k: null }; renderPathPanel(); draw(); return; }
   if (pt.x < 0 || pt.y < 0 || pt.x >= p.width * CELL || pt.y >= p.height * CELL) { status('Draw paths inside the level', true); return; }
-  if (ptPaths().length >= PT_MAX) { status(`A layer has at most ${PT_MAX} patrol paths`, true); return; }
+  if (ptPaths().length >= CAPS.patrol_paths) { status(`A layer has at most ${CAPS.patrol_paths} patrol paths`, true); return; }
   snapshot();
   const q = { id: ptNextId(), points: [ptClamp(pt)], mode: 'pingpong', speed: 60, pause: 0.5, resume: true };
   const l = place(); if (!Array.isArray(l.paths)) l.paths = [];
@@ -6867,7 +6883,7 @@ function renderRoomList() {
   const ul = $('room-list');
   if (!S.project) { ul.innerHTML = ''; return; }
   const st = roomStats(), ids = [...st.keys()].sort((a, b) => a - b);
-  let next = 1; while (st.has(next) && next < 256) next++;   // room ids are 1..255
+  let next = 1; while (st.has(next) && next <= ROOM_MAX) next++;   // room numbers are 1..65535 (the export gives the game its ids)
   ul.innerHTML = ids.map((r) => {
     const s = st.get(r), facts = [`${s.x1 - s.x0 + 1}×${s.y1 - s.y0 + 1}`];
     if (s.players) facts.push(`${s.players} start${s.players > 1 ? 's' : ''}`);
@@ -6879,7 +6895,7 @@ function renderRoomList() {
       Room ${r}${s.bosses.length ? ' ☠' + s.bosses.length : ''}<span class="muted small" style="margin-left:6px">${facts.join(' · ')}${warn}</span></span>
       <button type="button" class="icon" data-frame="${r}" title="Show this room"><svg class="ic sm"><use href="#i-fit"/></svg></button></li>`;
   }).join('') +
-    (next <= 255 ? `<li data-r="${next}" class="${next === S.roomValue ? 'active' : ''}"><span class="item">+ New room (${next})</span></li>` : '') +
+    (next <= ROOM_MAX ? `<li data-r="${next}" class="${next === S.roomValue ? 'active' : ''}"><span class="item">+ New room (${next})</span></li>` : '') +
     `<li data-r="0" class="${S.roomValue === 0 ? 'active' : ''}"><span class="item">Outside (0)</span></li>`;
   ul.onclick = (e) => {
     const f = e.target.closest('[data-frame]');
@@ -7726,7 +7742,7 @@ function drawArea(ctx, z) {
 }
 function areaBrush() {
   const p = S.project, r = areaRect(), n = r.w * r.h, parts = areaParts();
-  const b = { w: r.w, h: r.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n),
+  const b = { w: r.w, h: r.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n),
               useFg: parts.has('fg'), useBg: parts.has('bg'), useHit: parts.has('hit'), useRooms: parts.has('rooms'), ents: null, source: null,
               tilesets: p.tilesets.slice(), from: 'area' };
   for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
@@ -7749,7 +7765,7 @@ function areaWipe() {
     const i = y * p.width + x;
     if (parts.has('fg') && !S.locked.has('fg')) p.fg[i] = 0;
     if (parts.has('bg') && !S.locked.has('bg')) p.bg[i] = 0;
-    if (parts.has('hit') && !S.locked.has('hit')) p.hit[i] &= 0xFF00;
+    if (parts.has('hit') && !S.locked.has('hit')) p.hit[i] &= ~0xFF;
     if (parts.has('rooms') && !S.locked.has('rooms') && !shapeMoveCell(p, i, 0)) full = true;   // (a shape keeps its shape in room 0)
   }
   if (full) shapeRoomFull(0);
@@ -7896,7 +7912,7 @@ function clearPickedPieces(keep) {   // the highlighted saved prefab / game room
   document.querySelectorAll('#prefab-list li.active, #gameroom-list li.active, #tp-list li.active').forEach((x) => { if (x !== keep) x.classList.remove('active'); });
 }
 function brushToJson(b) {
-  return { w: b.w, h: b.h, fg: b64FromTyped(b.fg), bg: b64FromTyped(b.bg), hit: b64FromTyped(b.hit),
+  return { w: b.w, h: b.h, fg: b64FromTyped(b.fg), bg: b64FromTyped(b.bg), ...hitToSave(b.hit, {}),
            useFg: b.useFg, useBg: b.useBg, useHit: b.useHit, useRooms: b.useRooms, tilesets: b.tilesets, ents: b.ents, spawner_x: 'px',
            ...(b.shapes ? { shapes: Array.from(b.shapes, (k) => k || null) } : {}) };   // (custom shapes by identity)
 }
@@ -7912,7 +7928,7 @@ function brushFromJson(j) {
     j.ents = Object.assign({}, j.ents, { spawners: j.ents.spawners.map((s) => Object.assign({}, s, { x1: Math.round((s.x1 | 0) / 2), x2: Math.round((s.x2 | 0) / 2) })) });
     j.spawner_x = 'px';
   }
-  return { oldSpawners, w: j.w, h: j.h, fg: typedFromB64(j.fg, Uint32Array, n), bg: typedFromB64(j.bg, Uint32Array, n), hit: typedFromB64(j.hit, Uint16Array, n),
+  return { oldSpawners, w: j.w, h: j.h, fg: typedFromB64(j.fg, Uint32Array, n), bg: typedFromB64(j.bg, Uint32Array, n), hit: hitFromSave(j, n),
            useFg: j.useFg, useBg: j.useBg, useHit: j.useHit, useRooms: j.useRooms, tilesets: j.tilesets, ents: j.ents, source: null, from: 'prefab',
            shapes: brushShapesFromJson(j.shapes, n) };
 }
@@ -8009,7 +8025,7 @@ async function tpPhysics(key, layer) {   // the tileset's tile physics, as the T
 const tpCell = (slot, layer, t) => (t ? ((slot << 24) | (layer === 'bg' ? 0x800000 : 0) | t) >>> 0 : 0);
 async function tpBrush(key, pf) {
   const coll = await tpPhysics(key, pf.layer), n = pf.w * pf.h, bg = pf.layer === 'bg';
-  const b = { w: pf.w, h: pf.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n), mask: new Uint8Array(n),
+  const b = { w: pf.w, h: pf.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n), mask: new Uint8Array(n),
               useFg: !bg, useBg: bg, useHit: true, useRooms: false, ents: null, source: key, from: 'tileprefab',
               prefab: { key, id: pf.id, version: pf.version, layer: pf.layer, name: pf.name, w: pf.w, h: pf.h, tiles: pf.tiles.slice() } };
   for (let i = 0; i < n; i++) {
@@ -8092,7 +8108,7 @@ function tpLift(inst) {
     const i = gy * p.width + gx, owns = tpOwnsCollision(inst, t, i);
     held.push({ v: grid[i], coll: owns ? p.hit[i] & 0xFF : null });
     if (!S.locked.has(inst.layer)) grid[i] = 0;
-    if (owns) p.hit[i] &= 0xFF00;
+    if (owns) p.hit[i] &= ~0xFF;
   }
   invalidate(inst.x, inst.y, inst.x + inst.w, inst.y + inst.h);
   return held;
@@ -8104,7 +8120,7 @@ function tpDrop(inst, held, nx, ny) {
     if (!c || !inBounds(gx, gy)) continue;
     const i = gy * p.width + gx;
     if (!S.locked.has(inst.layer)) grid[i] = c.v;
-    if (c.coll !== null && !S.locked.has('hit') && (inst.layer === 'fg' || !p.fg[i])) p.hit[i] = (p.hit[i] & 0xFF00) | c.coll;
+    if (c.coll !== null && !S.locked.has('hit') && (inst.layer === 'fg' || !p.fg[i])) p.hit[i] = (p.hit[i] & ~0xFF) | c.coll;
   }
   inst.x = nx; inst.y = ny;
   invalidate(nx, ny, nx + inst.w, ny + inst.h);
@@ -8203,7 +8219,7 @@ function tpReplace(inst, d, phys) {
     const i = (inst.y + y) * p.width + inst.x + x;
     grid[i] = tpCell(slot, inst.layer, now);
     if (!S.locked.has('hit') && (inst.layer === 'fg' || !p.fg[i]) && (p.hit[i] & 0xFF) === (was ? phys[was] || 0 : 0))
-      p.hit[i] = (p.hit[i] & 0xFF00) | (now ? phys[now] || 0 : 0);
+      p.hit[i] = (p.hit[i] & ~0xFF) | (now ? phys[now] || 0 : 0);
   }
   invalidate(inst.x, inst.y, inst.x + w, inst.y + h);
   Object.assign(inst, { version: d.version, w: d.w, h: d.h, tiles: d.tiles.slice() });
@@ -8463,7 +8479,7 @@ $('gameroom-list').addEventListener('click', async (e) => {
   let c;
   try { c = await stageCells(r.stage); } catch (er) { status(`Could not load ${r.stage}: ${er.message}`, true); return; }
   const ts = tilesetIndex(r.stage) + 1, n = r.w * r.h;
-  const b = { w: r.w, h: r.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint16Array(n), mask: new Uint8Array(n),
+  const b = { w: r.w, h: r.h, fg: new Uint32Array(n), bg: new Uint32Array(n), hit: new Uint32Array(n), mask: new Uint8Array(n),
               useFg: true, useBg: true, useHit: true, useRooms: true, freshRoom: true, ents: null, source: r.stage, from: 'room' };
   const W = c.meta.width, H = c.meta.height, inRoom = (x, y) => x >= 0 && y >= 0 && x < W && y < H && (c.hit[y * W + x] >> 8) === r.room;
   for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
@@ -8588,7 +8604,7 @@ async function drawMinimap() {
   const p = S.project, token = (S.minimapToken || 0) + 1;
   S.minimapToken = token;
   try {
-    const r = await api('/api/minimap', { method: 'POST', body: JSON.stringify({ width: p.width, height: p.height, hit: b64FromTyped(p.hit), boss_room: p.boss_room, boss_rooms_more: p.boss_rooms_more || [] }) });
+    const r = await api('/api/minimap', { method: 'POST', body: JSON.stringify({ width: p.width, height: p.height, ...hitToSave(p.hit, {}), boss_room: p.boss_room, boss_rooms_more: p.boss_rooms_more || [] }) });
     const im = await loadImage(r.png), c = $('l-minimap'), ctx = c.getContext('2d');
     if (S.minimapToken !== token || S.project !== p) return;   // a newer preview is on its way
     minimapInfo = Object.assign(r, { width: p.width, height: p.height });
@@ -9690,7 +9706,7 @@ async function wpSave() {
   for (const layer of ['bg', 'fg']) for (let i = 0; i < WP.w * WP.h; i++) drawTile(ctx, WP[layer][i], (i % WP.w) * CELL, Math.floor(i / WP.w) * CELL, CELL);
   const list = ownWalls(WP.kind);
   let idx = WP.idx === null ? list.length : WP.idx;
-  if (idx >= OWN_WALL_MAX) { status(`A level holds at most ${OWN_WALL_MAX} own pictures of each kind`, true); return; }
+  if (idx >= CAPS.own_wall_pictures) { status(`A level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`, true); return; }
   const stem = (S.project.name || 'level').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40);
   let r;
   try { r = await api('/api/asset', { method: 'POST', body: JSON.stringify({ name: `${stem}_${WP.kind}${idx}.png`, image: cv.toDataURL('image/png') }) }); }
@@ -9698,7 +9714,7 @@ async function wpSave() {
   o = wpWall();   // (checked again: the upload took a moment)
   if (!o) { status('That wall is gone (deleted, or the other difficulty is shown): select it and press Save picture again (the painting stays here)', true); return; }
   idx = WP.idx === null ? ownWalls(WP.kind).length : Math.min(idx, ownWalls(WP.kind).length);   // (a picture added meanwhile keeps its number; never a hole)
-  if (idx >= OWN_WALL_MAX) { status(`A level holds at most ${OWN_WALL_MAX} own pictures of each kind`, true); return; }
+  if (idx >= CAPS.own_wall_pictures) { status(`A level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`, true); return; }
   snapshot();
   const own = S.project.own_walls = Object.assign({ ewall: [], bwall: [] }, S.project.own_walls || {});
   own[WP.kind] = ownWalls(WP.kind).slice();
@@ -9721,14 +9737,14 @@ async function ownWallUpload(o, kind) {
       const file = await readFile(inp);
       const im = await loadImage(file.data);
       if (im.width > OWN_WALL_CELLS * CELL || im.height > OWN_WALL_CELLS * CELL) throw new Error(`the picture is ${im.width} × ${im.height} px: at most ${OWN_WALL_CELLS * CELL} × ${OWN_WALL_CELLS * CELL}`);
-      if (ownWalls(kind).length >= OWN_WALL_MAX) throw new Error(`a level holds at most ${OWN_WALL_MAX} own pictures of each kind`);
+      if (ownWalls(kind).length >= CAPS.own_wall_pictures) throw new Error(`a level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`);
       const m = file.name.match(/^(.*?)(\.[A-Za-z]+)?$/);
       const name = (m[1].replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 50) || 'wall') + (m[2] || '.png').toLowerCase();
       const r = await api('/api/asset', { method: 'POST', body: JSON.stringify({ name, image: file.data }) });
       o = sameWall(o, mode);
       if (!o) throw new Error('that wall is gone (deleted, or the other difficulty is shown)');
       const list = ownWalls(kind), idx = list.length;   // (read after the upload: a picture saved meanwhile stays)
-      if (idx >= OWN_WALL_MAX) throw new Error(`a level holds at most ${OWN_WALL_MAX} own pictures of each kind`);
+      if (idx >= CAPS.own_wall_pictures) throw new Error(`a level holds at most ${CAPS.own_wall_pictures} own pictures of each kind`);
       snapshot();
       const own = S.project.own_walls = Object.assign({ ewall: [], bwall: [] }, S.project.own_walls || {});
       own[kind] = list.concat([{ image: r.name }]);

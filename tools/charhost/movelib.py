@@ -37,6 +37,8 @@ TRIGGERS = {
 }
 
 
+ART_RE = re.compile(r"^art:[A-Za-z0-9_]{1,15}\Z")   # (a custom move's own animation: hodlib/moveart.py)
+
 class MoveError(Exception):
     pass
 
@@ -197,8 +199,10 @@ def _check_custom(m, i, out):
     anims = m.get("anims") or {}
     names = CM.motions(model)
     if not isinstance(anims, dict) or set(anims) - set(names) or any(
-            isinstance(a, bool) or not isinstance(a, int) or not 0 <= a <= 254 for a in anims.values()):
-        raise MoveError("%s.anims: {%s: an animation 0-254}" % (cid, ", ".join(names) or "none"))
+            not (isinstance(a, str) and ART_RE.match(a)) and (
+                isinstance(a, bool) or not isinstance(a, int) or not 0 <= a <= 254) for a in anims.values()):
+        raise MoveError("%s.anims: {%s: an animation 0-254, or \"art:<name>\" (an own animation)}" % (
+            cid, ", ".join(names) or "none"))
     lay = c.get("layout") or {}   # (the editor's node places: {"*" or node: [x, y]}; kept, not used by the build)
     keys = {"*"} | {n["name"] for n in model["nodes"]}
     if not isinstance(lay, dict) or set(lay) - keys or any(
@@ -297,6 +301,8 @@ def make(slug, moves, frame, body_motions, character=None):
                 mn = motion_name(cid, name, i)
                 if mn in out["motions"]:
                     raise MoveError("moves: two motions named %s: rename one" % mn)
+                if isinstance(a, str):   # ("art:<name>": charbuild resolves own animations before make)
+                    raise MoveError("%s: own animation %s: not resolved to an index" % (m["custom"]["name"], a[4:]))
                 out["motions"][mn] = {"anim": int(a)}
                 names[name] = mn
             cfg["moves"].append({"id": cid, "params": {}, "motions": names})

@@ -68,7 +68,8 @@ The loader writes the block's files for the start (`HOD_FEATURE_DATA\behaviour\<
   actors and shots, ends its strikes, cancels its buffs, modifiers, timers and sounds, restores overrides and input
   masks, drops its handlers. The game continues. (A mod turned off in the Mod Loader is off from the next start.)
 - **Time:** events `frame` (each rendered frame) and `tick` (a fixed 60 Hz step; the engine runs at most 4 ticks to
-  catch up, then drops time). Handlers get `dt` (seconds, clamped to (0, 0.1]). `hod.time()` seconds since stage start.
+  catch up, then drops time). Handlers get `dt` (seconds, clamped to (0, 0.1]). `hod.time()` (seconds since stage start) was planned and is
+  not built (the API index skips it): scripts count `tick` events or add up `dt`.
 
 ## 3. Online: authority
 
@@ -1927,7 +1928,7 @@ Decisions taken on Opus for the user; each with its reason.
   renumbered each start). Reason: v0.10 says derive; keeping the list for the native default and the unseen tables
   means no mod is ever blocked by the derivation.
 - **`assets`:** `{"sprites": [{id, path, names}], "sounds": [{id, bank, wave}]}` written as the data file `assets`
-  (`hod.data("assets")`: id -> paths); the paths follow the proxy's `hod.sprite` / `hod.sound_bank` rules (16 / 4 per
+  (`hod.data("assets")`: id -> paths); the paths follow the proxy's `hod.sprite` / `hod.sound_bank` rules (64 / 4 per
   mod). `dlc:NN/` paths are refused (the proxy takes the game path `data/...` only); `textures` is refused (a texture is a one-frame sprite, v0.36; taken again since v0.52 `assets.textures`). No check that the file exists: another mod's package may make it, and the proxy logs a missing file
   once and draws nothing. Reason: the API takes paths, so ids are a data-file map, with no new proxy line.
 - **`characters`:** `{local name: character reference}` (charseats: the mod's own character's uuid, or another mod's
@@ -3807,6 +3808,7 @@ runs), shot lines, stock enemies and default chapters: no record is sent or appl
 
 **OE-7 Mods.** Nothing to change for existing mods; positions now agree. For identical attacks too, a script can
 decide on `hod.is_host()` and send its choice with `hod.net` (at most 4 a second). Payloads stay untrusted.
+(v0.74: decide on `hod.owns(e)` instead; on the proxy the owner is the host.)
 
 **Owed (game):** the single-player regression check (no records offline; the CotM proof enemies as before), and the
 two-machine check in `owed-game-tests.md` (Cerberus in the same place on both, one death, the chest only at the end).
@@ -4278,7 +4280,7 @@ unknown key at run time.
 - `opts.space`: "world" (stage pixels) or "screen" (a 1280x720 view of this machine's camera).
 - The art is the `debug-font-art` sprite (`p_dbg00.opd`: an 8x8 white block and a 5x7 font, glyphs 32-126), which the
   Mod Loader serves whenever a script mod that is on has Debug on (`hodmods.py add_debug_art`); a debug-mode mod
-  takes it as one of its 16 sprites at load. Until the stage has it loaded the calls return false. Text: printable
+  takes it as one of its sprites at load. Until the stage has it loaded the calls return false. Text: printable
   ASCII, at most 128 characters, lower case drawn as upper case.
 - Not built: v0.20 C's built-in visualisers and `hod.debug.show` (v0.21 J: replaced by `hod.key`,
   `hod.collision_boxes`, `hod.cells` and the Hitbox overlay mod).
@@ -5720,7 +5722,7 @@ sprite first.
   "w": w, "h": h}}`.
 - **The proxy:** at load, after the data files (`texture_config`, `bh_texture.h`): each `assets.textures` entry's path
   joins the mod's sprites (`hod.sprite`'s rules and default names; one sprite file for all of a mod's textures, so it
-  uses one of the 16 sprites). A shape the Mod Loader never writes, or no sprite left, refuses the load.
+  uses one of its sprites). A shape the Mod Loader never writes, or no sprite left, refuses the load.
   - `hod.texture(id) -> sprite, frame`: any time; raises for an id that is not one of the mod's textures. The pair
     draws with `hod.draw`, `hod.frame_rect`, `hod.sprite_ready` and `hod.draw_quads{source = {sprite, frame}}`.
   - `hod.draw_quads{source = {texture = "glow"}, verts = ...}`: the same as `source = {hod.texture("glow")}`; u/v 0..1
@@ -6553,6 +6555,186 @@ state the script is in.
   a few seconds) in red after the mod is off; the panel stays still while the view scrolls (the user's look); what the
   pad hold does in play besides. Plus the proxy boot check.
 
+---
+
+# v0.72: `hod.enemy_fill`, a flat-colour silhouette for any enemy (2026-12-13; 0.10.0 item C, Reserve 365)
+
+From static RE of the Wrexxial generated code (`external/Harmony-of-Despair/generated/default`); not game-tested.
+
+- **Engine facts.** The sprite draw `823D2648` (r3 the sprite, r8 the vertex colour 0xRRGGBBAA) reuses its cached
+  packet (+160) while byte +164 is 0, but always ends in `823D1938(sprite, packet)`, which reads the u16 at sprite +92
+  and stores that pixel shader into the packet (+76) at every draw: so a +92 changed for one draw takes effect even
+  with a cached packet. Shaders (the design's RE): 0 default, 1 grayscale (the stone look), 2 negaposi, **3 constant
+  colour** (the texture's alpha in the vertex colour: the heal / poison / curse flashes' 8222C8F8 / 8222D398 set +92 =
+  3), 4 addspot, 5 optcam, 6 mask, 7 edge. An enemy's drawn parts are the two part vectors at enemy +264/+268 and
+  +248/+252 (begin / end of part pointers); part +4 is its sprite (`8225C4A0`, the parts' vt+148, writes the shader at
+  *(part +4) +92). Not checked here: that 3 is the constant-colour shader (no shader names in the repo; the design's
+  RE is trusted).
+- **Lua:** `hod.enemy_fill(e, colour, seconds) -> boolean`. e any enemy handle (`hod.nearest_enemy`,
+  `hod.enemy_boxes`, events), colour an integer 0x000000-0xFFFFFF, seconds 0-3600 (the PC's clock, as strikes'; it
+  runs on while the game is paused). colour nil, or 0 seconds: removed (true). The latest call for an enemy wins, from
+  any mod. false: a stale enemy, or the mod already has 64 live fills (256 for all mods; the limit logged once per
+  start). Errors: e not an enemy, colour not an integer in range, seconds missing or outside 0-3600.
+  **WASM:** `enemy_fill(i32 enemy, i32 colour, f64 seconds) -> i32` 1 / 0 (colour < 0 removes; colour above 0xFFFFFF,
+  seconds outside 0-3600 or a non-enemy handle trap).
+- **Decisions.** Draw-only and this machine only: nothing in the game's state changes, nothing is sent (a mod that
+  wants every machine to show it sends a `net:` message and calls `enemy_fill` there). A fill ends when its time is
+  used, the enemy goes (its handle's generation), the stage starts or ends, the mod goes off, or its record is freed
+  or reloaded. The game's alpha is kept (r8's low byte), so fades and the stone look's fade still fade. Shaders 5-7
+  (not a body look) are left alone. A stoned enemy (shader 1) is filled too: the fill wins for its draws.
+- **How (features.h).** At each local player's update (after the game's), `behaviour_fill_gather` lists every live
+  fill's enemy parts' sprites (both vectors, at most 64 parts an enemy, 1024 sprites) sorted by address. The
+  `823D2648` hook (installed at boot only when a mod's Lua source names `enemy_fill` or its WASM imports it: the
+  game's hottest function) looks the sprite up (one relaxed load when no fill is live, else a binary search under a
+  shared lock) and, for a hit, writes +92 = 3 and r8 = colour << 8 | the game's alpha, calls the game's draw, and puts
+  +92 back. Nothing lasting is written.
+- **Death pieces (B-api-enemy-fill-death, 2026-12-13, Reserve 475; static RE, game check owed).** GTC 12 saw a filled
+  Skeleton (`ya_skl`) draw its death collapse in its normal colours (fill_stone run 19:56, LOOK FAIL). Cause: the
+  enemy and its handle live on through the death (the handle goes only at the object's destroy, about 1.5 s later),
+  but its death is drawn by another draw function. Its death start (vt+0x88 `8236DA80`) hides its body (+264 [0])
+  and shows its death sprite (+248 [0]); state 5 then moves each **cell** of that sprite's frame apart and fades it
+  (per-cell alpha through `82247F68`; the part's vt+0xA8 `8225C5C0` is the frame's cell count). The death start sets
+  enemy +0x24C = 1 (`8236E0EC`), so the base enemy draw `82241BA0` (the Skeleton's vt+0x24 `82316718`) skips the
+  parts' vt+0xC draws and calls the class's vt+0xA8 `822483F8`, a per-cell loop over the +248 parts that draws each
+  cell through the part's vt+0x18 `8225BD48` (`82248648`) -> **`823D5008`**, the one-cell draw (r3
+  sprite, r5 cell, r10 the vertex colour), never through `823D2648`. The animated part class's cell draws (vt+0xD4
+  `8225CA18` -> `823D5A80` -> `823D5008`; vt+0xD8 `8225CB20` -> `823D6208` -> **`823D5BE8`**) end the same way. Both
+  read +92 and end in `823D1938` as `823D2648` does. Fix: the same fill on those two (hooks "sprite cell draw (enemy_fill)"
+  and "sprite cell draw 2 (enemy_fill)", installed with the frame draw's fill condition), the colour in r10 instead of
+  r8. The death sprite is in the gathered set already (+248 vector), and each cell's own alpha is kept, so the
+  pieces fly apart as a green silhouette that fades. What the death spawns as its own objects (the flames, the score
+  number) is not the enemy and draws normally.
+- **Limits.** A sprite freed and its address reused by another object within the same frame could draw filled for
+  that frame (the set is a frame old). A part sprite past the 64th of an enemy is not filled. A part's vt+0x14 draw
+  (`8225BC58` -> `823D46C8`, the colour from the caller's stack) is not hooked: an enemy drawn only that way is not
+  filled (none seen so far).
+- **Code:** `bh_fill.h` (new), `bh_api.h` (both tables, the WASM flag), `bh_loader.h` (the source flag, a freed mod's
+  fills), `bh_reload.h` (WantSnap, a reloaded mod's fills), `bh_events.h` (the stage clears), `features.h`
+  (`behaviour_fill_gather`, `behaviour_fill_of`, `behaviour_fill_draw`, `behaviour_draw_when`; since
+  B-api-enemy-fill-death `behaviour_fill_cell_draw`, `behaviour_fill_cell_when`, `hubmasks.h`), `tools/hodlib/wasmcheck.py`,
+  `tools/hodlib/hod_names.json`.
+- **Tests (offline, harness `test_bh_castfire`):** set, the latest call's colour and time, every argument error, a
+  player refused, nil / 0 s removal, the 64-per-mod limit and its log line, a filled enemy's colour still changes at
+  the limit, a mod off, the stage's end, a stale enemy (false), a gone enemy dropped at the gather, a freed mod; the
+  boot flag from Lua source and from a WASM import; WASM set / remove / traps (`wasm_test/fillstone.c`).
+- **Game check owed** (`C-api-enemy-fill`; custom test level with two penned melee enemies, a Lua mod, folded into a
+  Game-sense autoplay run): see v0.73's list. Plus the proxy boot check.
+
+---
+
+# v0.73: `hod.strike{..., status_seconds = s}`, a timed enemy stone (2026-12-13; 0.10.0 item D, Reserve 365)
+
+From static RE of the Wrexxial generated code; not game-tested.
+
+- **Engine facts.** The game never ends an enemy's stone by itself; it lasts until death. The take is in `82246DF0`
+  (the enemy's damage, on the attacker's machine): with the attack's bit 0x8000 (kept by `82227B70` per the enemy's
+  table, so stone-immune enemies and bosses refuse) and +544 == 0, it writes vy +176 = 0, +544 = 1, +560 |= 4 (the
+  online send mask), then each +264-vector part whose vt+36 answers true gets +76 = 0 and vt+148(part, 1); each
+  +248-vector part vt+148(part, 1). While +544 is set the base update `82241300` does nothing (no think, no gravity,
+  pending online damage +576 not applied). Online, the receiver's `8224B5F0` ORs the bits into +580 and its own
+  `82241300` stones its copy (bit 4, if +466 == 0 and +544 == 0). The stone ends only at the constructor, the kills
+  and the cure-all `82257160`, whose stone part is: +544 = 0; each +264-vector part whose vt+36 is true: +76 = 1 and
+  vt+148(part, 0); each +248-vector part whose vt+36 is true: vt+148(part, 0) (it then also clears poison
+  +524/+528/+532, curse +536/+540 and the +548 effect). **Correction to the design:** it read the second loop as
+  ungated; `sub_82257160` gates it by vt+36 too.
+- **Lua:** a new `hod.strike` field `status_seconds` (0.1-3600). Only with `elements` carrying stone
+  (`hod.elements.stone`); else an error, as are an ally strike, a value outside 0.1-3600 or not a number. Without it:
+  the game's stone, unchanged. **WASM:** a new import `strike_ex(p, x, y, hw, hh, power, elements, repeat, key, life,
+  regions, f64 status_seconds) -> i32` (`strike`'s arguments plus the field; 0 = none; `strike`'s own signature is
+  kept for the mods built against it). A status outside 0 / 0.1-3600 or without the stone bit traps.
+- **Decisions.** The proxy watches the take around `82246DF0` (`behaviour_enemy_hp`: +544 before and after the
+  game's call, with or without an HP change): +544 went 0 -> 1 and the hit's collider is a mod's strike (its tag) with
+  `status_seconds` (its mod on): a timer {enemy, its handle, net id, end, mod}. A timed strike that hits an enemy its
+  timer already holds (still stoned) extends it to the later end; an enemy stoned some other way (a game weapon, a
+  strike without the field) is left alone. At each local player's update the due timers end their stone with the
+  stone part of `82257160` copied (the game's own vt+36 / vt+148 through the game's calls; poison, curse and the +548
+  effect are not touched). A timer goes without ending anything when its enemy is gone (another object at its
+  handle), dying (+466), no longer stoned (a cure, a kill), its mod is off, or the stage changed. At most 128 timers;
+  a later take past that keeps the game's stone (logged once).
+- **Online.** Every machine holds its own copy, stoned by the attacker's send mask, and no "stone ended" message
+  exists. So the attacker's proxy sends a record {net id (+552), tenths of a second} on the spawn-event channel the
+  enemy position records use (kind 11 / sub 1, r9 = 0, r10 = `0x0E04`: not the enemy record's 0x0E01, the stream's
+  0x0E02 or the wide maps hint's 0x0E03; no mod message's or held record's), at most 4 per local player update, a
+  queue of 64. Each receiver (`behaviour_cast`, from a remote copy only) arms a timer for that net id: it waits up to 3
+  s for its own copy to be stoned (found in the entity table by net id), then ends it when due; a later record extends
+  it. Offline nothing is sent. Net ids past 4095 are not sent (the attacker's own copy still ends).
+- **Limits.** The PC's clock (time runs on while paused offline; online the game does not pause). A machine whose
+  proxy is older than this keeps its copy stoned (until death). A game weapon's stone that lands in the same window on
+  a receiver's copy is ended with the timed one. Each machine ends its copy on its own clock, so the ends may differ
+  by the record's travel time. The end's writes run on the player update's thread beside the enemies' updates, as the
+  boss rules' +544 writes do.
+- **Code:** `bh_strike.h` (the field, `strike_ex`, `strike_status_of`), `bh_api.h` (the WASM table and flag),
+  `enemystone.h` (new, game-free: the timers, the record, the send queue, the tick's decisions), `features.h`
+  (`behaviour_stone_take`, `behaviour_stone_end`, `behaviour_stone_tick`, the take in `behaviour_enemy_hp`, the
+  receive in `behaviour_cast`), `tools/hodlib/wasmcheck.py`.
+- **Tests (offline):** harness `test_bh_castfire`: every field error, a made strike's status read back from its tag
+  (2.5 s and its mod), a stale tag and a mod off give none, a plain stone strike has none; WASM `strike_ex` with 2.5 s,
+  with 0, and its trap. `test_enemysync` (`enemystone.h`): the record's packing and refusals, arm / extend (never
+  shorter) / end when due, every drop (dying, cured, another object, mod off, stage), a failed end tried again, a
+  receiver's wait for its copy and its timeout, records extending, the send queue (one per net id, cap, other stages
+  dropped) and the full table.
+- **Game checks owed** (`C-api-enemy-fill`, `C-api-strike-status-seconds`; one custom test level with two penned
+  melee-only enemies and a Lua mod, folded into a Game-sense autoplay run; a second instance for the online part):
+  1. `hod.enemy_fill(e, 0xFF0000, 3)` on one enemy: it draws as a red silhouette that keeps its animation and shape;
+     the other enemy draws normally; after 3 s it draws normally again (shots at 100%).
+  2. The fill on an enemy in its hurt flash and while fading out at death: the alpha still fades.
+  3. A fill colour change mid-way (a second call) and `hod.enemy_fill(e, nil)`: the colour changes / goes at once.
+  4. `hod.strike{..., elements = hod.elements.stone, status_seconds = 2}` on a stone-able enemy: it turns grey and
+     stops (memory: +544 = 1); after about 2 s it moves again with its normal colours (+544 = 0, its parts' sprites
+     +92 = 0), and takes damage again.
+  5. A second timed strike 1 s into the stone extends it (ends about 2 s after the second hit, not the first).
+  6. The same strike without `status_seconds`: the enemy stays stone (the game's way) past 5 s.
+  7. A stone-immune enemy (a boss): no stone, no timer (log has no "first timed enemy stone").
+  8. The enemy killed while stoned: no error, no un-stone of whatever takes its address.
+  9. Online (two instances): the attacker's timed stone ends on both machines within about 0.5 s of each other
+     (each machine's +544 read), and the receiver's log shows nothing unusual; with the fill also sent by a `net:`
+     message, both draw it.
+  10. The proxy boot check (both hooks installed: "sprite frame draw" with a mod naming `enemy_fill`; since
+      B-api-enemy-fill-death also "sprite cell draw (enemy_fill)" and "sprite cell draw 2 (enemy_fill)").
+
+# v0.74: `hod.owns(e)`, the enemy's owner decides (2026-12-13; `T-api-owner-not-host`, Reserve 453, Opus)
+
+**The change.** Scripts and the scripted-enemy record asked "am I the host?". Now they ask "do I own this enemy?".
+On the HoD proxy the owner is always the session's host, so nothing changes there.
+
+**OW-1 `hod.owns(e) -> boolean?`** (Lua; WASM `owns(i32 e) -> i32`, `"i(i)"`): true when this machine decides for
+enemy `e`: offline (and before the online role is known) always; online on the HoD proxy (Wrexxial 0.6.0, no owner
+table) on the session's host, as `hod.is_host()`. An enemy without a net id (never shared) is this
+machine's. nil (WASM -1) when `e` is gone; a non-enemy argument raises (WASM traps). Any enemy, any time, no scope
+needed.
+- Use: make an enemy's choice where `hod.owns(e)` is true and send it with `hod.net`, as the game's type 10 / 15 do;
+  every machine applies what it receives. `hod.is_host()` stays for choices that belong to the session, not to one
+  enemy.
+- Code: `bh_net.h` (`api_owns`, `wapi_owns`), `bh_game.h` (GameBridge `enemy_owned`, `game_enemy_owned`), `features.h`
+  (`behaviour_game_enemy_owned`), `enemysync.h` (`esync::owns`, `g_owner_fn`). Tests:
+  test_enemysync (owner, handoff), test_bh_castfire (`test_owns`).
+
+**OW-2 The `instead` record follows the owner** ("Scripted enemies online" OE-4/OE-5 with "host" read as "owner").
+After an `instead` enemy's script think, the machine that owns it notes its position and every other machine steers
+its copy to the owner's record. On the proxy the owner is the host, so nothing changes there. The sender
+runs on the host only.
+
+**OW-3 Unchanged.** Offline play; the HoD proxy (every answer is the host's, as before); `hod.is_host()`; `hod.net`;
+`beside` enemies (the template's own split).
+
+# v0.75: the player field `body.anim`, the animation the body plays (2026-12-13; `T-sense-trace-anim`, Reserve 436, Opus)
+
+**The change.** Which animation a player's body plays was only seen through the `anim` event, which fires when the
+animation (or its drawn frame) changes. A test or a script that must know it on any update (`hod.trace`, a check
+"is the move's own animation playing now?") had no read for it.
+
+**BA-1 `hod.get(p, "body.anim")`, `p.body.anim`** (WASM `get_num(p, "body.anim")`; integer, nil when unreadable): the
+animation (clip) p's body sprite plays now: the body sprite `*(player +0x2C)` +100 (u32), the same word the `anim`
+event's `clip` comes from (features.h's update hook). A Character Builder move with its own art plays its animation by
+its index after the body's own (Simon's body has 28: his first own animation is 28). Any player (remote copies too),
+any time; a plain read. `p.body` (G1) now holds `{frame = n, anim = n}` (anim nil when unreadable; `p.body` itself is
+still nil when the frame is). `hod.trace` takes it as a field like any other player field: one value per update.
+- Code: `bh_game.h` (`PF_BODY_ANIM`), `bh_game_api.h` (field table, `p.body`), `features.h`
+  (`behaviour_game_field`). Test: test_bh_game (`test_body_art`: hod.get and p.body.anim).
+- Game check: folded into `C-charmods-move-art` (kit `work/gtc7/make_charmod_art.py`: the observer traces
+  `body.anim`; A1 expects animation 28 on most updates of the slash run). A proxy without this field traces
+  `body.anim=nil`.
+
 
 ---
 
@@ -6612,7 +6794,7 @@ class Player : Handle  -- A player handle. Reading p.<field> is the same as hod.
 .field con: number?  -- CON total with equipment and timed effects (hod.modifier can't change it).
 .field mnd: number?  -- MND total with equipment and timed effects (hod.modifier can't change it).
 .field playtime: integer  -- The save's play time.
-.field body: {frame: integer}?  -- p.body.frame: the frame the game last drew the body with; nil right after an animation restart.
+.field body: {frame: integer, anim: integer?}?  -- p.body.frame: the frame the game last drew the body with; nil right after an animation restart. p.body.anim (v0.75): the animation the body plays now (the anim event's clip).
 
 class Enemy : Handle  -- An enemy handle (any enemy; calls that change one take only the mod's own enemies).
 .field x: number  -- World x.
@@ -6648,7 +6830,7 @@ class Bytes  -- A read-only view of a `bins` file (hod.bytes).
 class DataView  -- A read-only view of a `data` JSON file: v.key, v[1], #v, pairs(v). Writes raise.
 class Vars  -- An object's own table (hod.vars): v.key, v.key = value; lives until the object is removed.
 
-alias FieldName = "hp"|"hp_max"|"mp"|"mp_max"|"is_local"|"alive"|"index"|"x"|"y"|"feet_x"|"feet_y"|"box_left"|"box_top"|"box_right"|"box_bottom"|"facing"|"scale_x"|"scale_y"|"guard"|"held"|"int"|"atk"|"weapon_atk"|"str"|"def"|"lck"|"con"|"mnd"|"character"|"body.frame"|"playtime"|"equip.0"|"equip.1"|"equip.2"|"equip.3"|"equip.4"|"equip.5"|"equip.6"|"equip.7"|"equip.8"|"equip.9"|"equip.10"|"equip.11"|"equip.12"|"equip.13"|"equip.14"|"velocity.x"|"velocity.y"|"grounded"|"crouching"|"seat"|"move.walk_speed"|"move.jump_velocity"|"move.gravity_scale"|"move.air_jumps_max"|"state"|"next_state"|"motion"|"vx"|"vy"|"target_x"|"target_y"|"death_ticks"|"on_floor"|"wall_left"|"wall_right"|"marker"|"owner"|"level"|"struck"|"ends"|string  -- A field name for hod.get / hod.set.
+alias FieldName = "hp"|"hp_max"|"mp"|"mp_max"|"is_local"|"alive"|"index"|"x"|"y"|"feet_x"|"feet_y"|"box_left"|"box_top"|"box_right"|"box_bottom"|"facing"|"scale_x"|"scale_y"|"guard"|"held"|"int"|"atk"|"weapon_atk"|"str"|"def"|"lck"|"con"|"mnd"|"character"|"body.frame"|"body.anim"|"playtime"|"equip.0"|"equip.1"|"equip.2"|"equip.3"|"equip.4"|"equip.5"|"equip.6"|"equip.7"|"equip.8"|"equip.9"|"equip.10"|"equip.11"|"equip.12"|"equip.13"|"equip.14"|"velocity.x"|"velocity.y"|"grounded"|"crouching"|"seat"|"move.walk_speed"|"move.jump_velocity"|"move.gravity_scale"|"move.air_jumps_max"|"state"|"next_state"|"motion"|"vx"|"vy"|"target_x"|"target_y"|"death_ticks"|"on_floor"|"wall_left"|"wall_right"|"marker"|"owner"|"level"|"struck"|"ends"|string  -- A field name for hod.get / hod.set.
   Players: the Player fields and "equip.0"-"equip.14" (item id in that slot, 0 empty). A host character of this mod
   adds its template's fields (state, next_state, motion, ...), velocity.x/y, grounded, crouching, seat, move.*.
   Enemies and shots: their class fields, then the catalogued fields of their base and template. Unknown names raise.
@@ -6788,6 +6970,7 @@ class StrikeOpts  -- hod.strike's table. Unknown keys raise.
 .field target?: Enemy  -- Re-centre on this enemy's nearest box each frame (not with regions).
 .field min_y?: number  -- With target: the box's top is clipped at this y.
 .field team?: "player"|"ally"  -- "ally" with power below 0: heals other players.
+.field status_seconds?: number  -- 0.1-3600, elements with stone: an enemy this strike stones is turned back after it (every machine).
 
 class HurtboxOpts  -- hod.hurtbox's table.
 .field owner: Player  -- Whose box.
@@ -6981,6 +7164,7 @@ fn hod.set(h: Player, field: FieldName, v: number) -> boolean  -- Writes a host 
 fn hod.players() -> Player[]  -- The stage's live players.
 fn hod.actors(opts: ActorsOpts) -> Handle[]?  -- The live objects of a kind from the game's table (nil without a stage). Order differs between machines.
 fn hod.is_host() -> boolean  -- False only on an online guest.
+fn hod.owns(e: Enemy) -> boolean?  -- True when this machine decides for enemy e (offline; the host on the proxy); nil when e is gone.
 fn hod.is_replay() -> boolean  -- True inside a display handler (a remote copy: draw and sounds only; the store is read-only).
 fn hod.stage() -> string?  -- The stage's name, e.g. "stage31_99"; nil between stages.
 fn hod.stage_size() -> number?, number?  -- The stage's width and height in pixels; nil without a stage.
@@ -7069,6 +7253,7 @@ fn hod.rule_uses(h: Rule) -> integer?  -- Hits a damage rule changed or swings a
 # ---------------------------------------------------------------- attacks and enemies
 fn hod.strike(opts: StrikeOpts) -> Handle?  -- An attack area the game resolves as its own; nil outside a hook that runs game code.
 fn hod.strike_touched(s: Handle) -> boolean  -- One of the strike's hits took HP from an enemy.
+fn hod.enemy_fill(e: Enemy, colour: integer?, seconds: number?) -> boolean  -- Draws any enemy as a flat 0xRRGGBB silhouette for seconds (0-3600) on this machine; nil colour or 0 s removes it.
 fn hod.nearest_enemy(x: number, y: number, r: number) -> Enemy?, number?, number?  -- The live enemy nearest (x, y) within r (at most 2000 px) and its position.
 fn hod.enemy_boxes(opts: EnemyBoxesOpts) -> EnemyBox[]?  -- Up to 64 enemy hurt shapes from the last 100 ms that meet the area, nearest first.
 fn hod.enemy_move(e: Enemy, vx: number, vy: number) -> boolean  -- Sets the velocity (px/s) of one of the mod's own enemies.
@@ -7100,7 +7285,7 @@ fn hod.solid_box(owner: Handle?, x0: number, y0: number, x1: number, y1: number,
 fn hod.solid_clear(owner: Handle?, x0?: number, y0?: number, x1?: number, y1?: number) -> integer  -- Empties this mod's cells of that owner, all or in a box.
 
 # ---------------------------------------------------------------- drawing
-fn hod.sprite(path: string, opts?: SpriteOpts) -> Sprite  -- A sprite file by game path ("data/....opd"); while the mod loads only (16 a mod).
+fn hod.sprite(path: string, opts?: SpriteOpts) -> Sprite  -- A sprite file by game path ("data/....opd"); while the mod loads only (999 a mod, 65536 in all; was 64 / 255 in 0.10.0; the game's file table must keep 128 records free, else not loaded: one log line).
 fn hod.sprite_ready(sprite: Sprite) -> boolean  -- The sprite is loaded for this stage (or the shown menu).
 fn hod.texture(id: string) -> Sprite, integer  -- One of the mod's assets.textures: its sprite and frame. Unknown ids raise.
 fn hod.body_sprite(p: Player) -> Sprite?  -- A sprite value meaning p's own body sprite as drawn; nil for a stale p.

@@ -5,7 +5,8 @@
 // the compiled glyphs' art. Lua:
 //   hod.sprite(path [, {names = {...}}]) -> sprite: a sprite file the game loads by its game path ("data/....opd",
 //     lower-case letters, digits, _ - . /; ≤95 bytes), e.g. one the Mod Loader serves. Only while the mod loads
-//     (16 per mod, 32 in all; two mods asking for the same file share it). names: the resource names the game's
+//     (64 per mod, 255 in all; two mods asking for the same file share it; each is
+//     loaded only while the game's file table keeps 128 records free: bh_art.h kArtFileReserve). names: the resource names the game's
 //     sprite lookup may know it by (1-4, ≤31 bytes each); default the file's stem, its upper case, the stem + ".opd"
 //     and the stem without "p_" (glyphs.h's order). Whether the file is there is decided at boot (the owner-draw
 //     hook's check: one log line); a missing file draws nothing, its sprite_ready stays false.
@@ -61,12 +62,21 @@
 #pragma once
 // (included by bh_api.h inside namespace bh)
 
-static const int kMaxSprites = 32, kMaxModSprites = 16, kMaxSpriteFrames = 256;
+// (0.10.0: 32 -> 255 in all, 16 -> 64 per mod, the M-308 Gunner author's notes. Since then no table of
+// fixed size. The engine's table grows in blocks of kSpriteBlock that never move (readers index it without a lock while
+// a load adds to it), up to kMaxSprites, past what any game's file table can load (2048 records stock, 8192 with the
+// file table raise; each sprite takes at least one, bh_art.h guards it); a mod's ids are a list that
+// grows too, up to kMaxModSprites, the values below the body sprites' kBodySpriteId.)
+static const int kSpriteBlockBits = 8, kSpriteBlock = 1 << kSpriteBlockBits, kSpriteBlocks = 256;
+static const int kMaxSprites = kSpriteBlock * kSpriteBlocks, kMaxSpriteFrames = 256;
 static const int kDrawCost = 16;   // instructions per draw (quads: + 2 per vertex)
 // Body sprites (G1): the mods' value kBodySpriteId + owner slot (owner_of_number); the engine index kBodyAsset + it
-static const int kBodySpriteId = 1000, kBodyAsset = 0x100, kBodyRectFrames = 1024;
+static const int kBodySpriteId = 1000, kBodyAsset = kMaxSprites, kBodyRectFrames = 1024;
+static const int kMaxModSprites = kBodySpriteId - 1;
 static const int kMaxDrawList = 6;   // the highest render list a draw may ask for (7-10: the sprite draw flips them)
 static inline bool sprite_is_body(int g) { return g >= kBodyAsset && g < kBodyAsset + kDrawOwners; }
+static_assert(kMaxSprites <= kBodyAsset, "engine sprite indices stay below the body sprites'");
+static_assert(kMaxModSprites <= 32767, "bh_mod.h ModTex::sprite (int16_t) holds a mod's sprite id");
 
 // Set at load when a mod names hod.body_sprite (Lua source or WASM import): the owner-draw hook and the lists'
 // publishing are wanted even with no hod.sprite file
@@ -126,8 +136,12 @@ struct SpriteAsset {
   uint8_t known[kMaxSpriteFrames / 8];
   float rect[kMaxSpriteFrames][4];
 };
-static SpriteAsset g_sprites[kMaxSprites];
-static std::atomic<int> g_nsprites{0};   // (grows only while mods load: the proxy reads the table after)
+// The table's blocks (made as it grows, never moved or freed) and its size; sprite_at(i) for i < g_nsprites
+static std::atomic<SpriteAsset*> g_sprite_blocks[kSpriteBlocks];
+static std::atomic<int> g_nsprites{0};   // (grows only while mods load: published after the entry is made)
+static inline SpriteAsset& sprite_at(int i) {
+  return g_sprite_blocks[i >> kSpriteBlockBits].load(std::memory_order_acquire)[i & (kSpriteBlock - 1)];
+}
 
 static bool sprite_path_ok(const char* p, size_t n) {
   if (n < 10 || n > 95 || memcmp(p, "data/", 5) || memcmp(p + n - 4, ".opd", 4)) return false;
@@ -161,7 +175,7 @@ static int sprite_add(Mod& m, const char* path, size_t n, const char (*names)[32
   }
   int g = -1, ng = g_nsprites.load();
   for (int i = 0; i < ng && g < 0; i++) {
-    const SpriteAsset& a = g_sprites[i];
+    const SpriteAsset& a = sprite_at(i);
     bool same = strlen(a.path) == n && !memcmp(a.path, path, n) && a.nnames == nnames;
     for (int k = 0; same && k < nnames; k++) same = !strcmp(a.names[k], names[k]);
     if (same) g = i;
@@ -169,9 +183,21 @@ static int sprite_add(Mod& m, const char* path, size_t n, const char (*names)[32
   for (int k = 0; k < m.nsprites; k++)
     if (m.sprites[k] == g) return k + 1;   // (asked twice: the same id)
   if (m.nsprites >= kMaxModSprites) return 0;
+  if (m.nsprites >= m.sprites_cap) {   // (the mod's list grows; freed with the mod, bh_loader.h)
+    int cap = m.sprites_cap ? (m.sprites_cap * 2 < kMaxModSprites ? m.sprites_cap * 2 : kMaxModSprites) : 16;
+    int32_t* p = (int32_t*)realloc(m.sprites, sizeof(int32_t) * (size_t)cap);
+    if (!p) return 0;
+    m.sprites = p, m.sprites_cap = cap;
+  }
   if (g < 0) {
     if (ng >= kMaxSprites) return 0;
-    SpriteAsset& a = g_sprites[ng];
+    std::atomic<SpriteAsset*>& blk = g_sprite_blocks[ng >> kSpriteBlockBits];
+    if (!blk.load(std::memory_order_acquire)) {
+      SpriteAsset* nb = new (std::nothrow) SpriteAsset[kSpriteBlock]();
+      if (!nb) return 0;
+      blk.store(nb, std::memory_order_release);
+    }
+    SpriteAsset& a = sprite_at(ng);
     memset(a.path, 0, sizeof a.path);
     memcpy(a.path, path, n);
     memset(a.names, 0, sizeof a.names);
@@ -183,9 +209,9 @@ static int sprite_add(Mod& m, const char* path, size_t n, const char (*names)[32
     InitializeSRWLock(&a.lk);
     memset(a.known, 0, sizeof a.known);
     g = ng;
-    g_nsprites.store(ng + 1);
+    g_nsprites.store(ng + 1, std::memory_order_release);
   }
-  m.sprites[m.nsprites++] = (int8_t)g;
+  m.sprites[m.nsprites++] = g;
   return m.nsprites;
 }
 // The engine-wide index of mod m's sprite id, or -1
@@ -198,20 +224,20 @@ static int sprite_index(const Mod& m, int64_t id) {
 // The proxy, at boot (the owner-draw hook's check): the file's verdict
 static void sprite_set_state(int i, bool on, uint32_t frames) {
   if (i < 0 || i >= g_nsprites.load()) return;
-  g_sprites[i].frames.store(on ? frames : 0);
-  g_sprites[i].state.store(on ? 1 : 2);
+  sprite_at(i).frames.store(on ? frames : 0);
+  sprite_at(i).state.store(on ? 1 : 2);
 }
 // The proxy, at each keep and draw: whether the game found it this stage
 static void sprite_set_ready(int i, bool ready) {
-  if (i >= 0 && i < g_nsprites.load() && g_sprites[i].ready.load(std::memory_order_relaxed) != ready)
-    g_sprites[i].ready.store(ready);
+  if (i >= 0 && i < g_nsprites.load() && sprite_at(i).ready.load(std::memory_order_relaxed) != ready)
+    sprite_at(i).ready.store(ready);
 }
 // The proxy, after drawing a frame unflipped and unrotated: its rectangle (frame pixels, y down)
 static void sprite_learn(int i, uint32_t frame, float x, float y, float w, float h) {
   if (i < 0 || i >= g_nsprites.load() || frame >= (uint32_t)kMaxSpriteFrames || !std::isfinite(x) || !std::isfinite(y) ||
       !std::isfinite(w) || !std::isfinite(h) || !(w >= 0) || !(h >= 0))
     return;
-  SpriteAsset& a = g_sprites[i];
+  SpriteAsset& a = sprite_at(i);
   if (a.known[frame / 8] & (1u << (frame % 8))) return;   // (an unlocked peek: learned once; a race just writes twice)
   AcquireSRWLockExclusive(&a.lk);
   a.rect[frame][0] = x, a.rect[frame][1] = y, a.rect[frame][2] = w, a.rect[frame][3] = h;
@@ -220,7 +246,7 @@ static void sprite_learn(int i, uint32_t frame, float x, float y, float w, float
 }
 static bool sprite_rect(int i, int64_t frame, float out[4]) {
   if (i < 0 || i >= g_nsprites.load() || frame < 0 || frame >= kMaxSpriteFrames) return false;
-  SpriteAsset& a = g_sprites[i];
+  SpriteAsset& a = sprite_at(i);
   AcquireSRWLockShared(&a.lk);
   bool ok = (a.known[frame / 8] & (1u << (frame % 8))) != 0;
   if (ok) memcpy(out, a.rect[frame], sizeof(float) * 4);
@@ -231,7 +257,7 @@ static bool sprite_rect(int i, int64_t frame, float out[4]) {
 // sprite_ready of an engine index
 static bool sprite_ready_now(int g) {
   if (sprite_is_body(g)) return g_body_live[g - kBodyAsset].load(std::memory_order_relaxed);
-  return g_sprites[g].state.load() == 1 && g_sprites[g].ready.load();
+  return sprite_at(g).state.load() == 1 && sprite_at(g).ready.load();
 }
 // frame_rect of an engine index
 static bool sprite_rect_any(int g, int64_t frame, float out[4]) {
@@ -279,7 +305,7 @@ static DrawCmd draw_cmd(int sprite, uint32_t frame, double x, double y) {
 // The frame check: a known frame count bounds it (not checked yet: up to the table's size)
 static bool draw_frame_ok(int g, int64_t frame) {
   if (sprite_is_body(g)) return frame >= 0 && frame <= 65535;   // (the game's draw skips frames past the file's count)
-  uint32_t n = g_sprites[g].frames.load(std::memory_order_relaxed);
+  uint32_t n = sprite_at(g).frames.load(std::memory_order_relaxed);
   return frame >= 0 && frame <= 65535 && (!n || frame < (int64_t)n);
 }
 static bool draw_finite(double v, double lim) { return std::isfinite(v) && std::fabs(v) <= lim; }
@@ -317,7 +343,7 @@ static int api_sprite(lua_State* L) {
   }
   int id = sprite_add(*lm->mod, path, n, names, nn);
   if (id < 0) return luaL_error(L, "%s: the file's name must be 1-27 bytes before .opd", fn);
-  if (!id) return luaL_error(L, "%s: no sprite left (16 per mod, 32 in all)", fn);
+  if (!id) return luaL_error(L, "%s: no sprite left (%d per mod, %d in all)", fn, kMaxModSprites, kMaxSprites);
   lua_pushinteger(L, id);
   return 1;
 }

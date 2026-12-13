@@ -1,7 +1,7 @@
 """The tools' version: the release package's name, the program's file properties, both pages and start-up messages,
 and the "made with" stamp every file the tools write carries (levels, share packs, .hodchapter, .hodmod)."""
-VERSION = "0.9.1-SUPERALPHA"
-NUMERIC = "0.9.1.0"   # (the Windows file version: four numbers)
+VERSION = "0.10.0-SUPERALPHA"
+NUMERIC = "0.10.0.0"   # (the Windows file version: four numbers)
 NAME = "HoD Level Editor and Mod Loader"
 
 EDITOR = "HoD Level Editor"
@@ -50,7 +50,7 @@ LOADER = "HoD Mod Loader"
 # The Survival layer (survival, survival_hard: hodlib/survivalarena.py) needs no number either: top-level keys an older
 # editor keeps; it only builds the level without the layer's two set files (no arena), and its share pack check skips
 # them.
-LEVEL_FORMAT = 11
+LEVEL_FORMAT = 12   # (12: a room number above 255, the project's collision layer is "hit32"; hodlib/roomids.py)
 
 # Share packs (.hodlevel.zip, "version" in their manifest; hodlib/sharepack.py): an importer refuses a higher version
 # than it knows as "made with a newer version of the tools".
@@ -67,7 +67,9 @@ LEVEL_FORMAT = 11
 #   8  patrol paths (the level is format 10): an older editor would drop them
 #   9  ROM tiles (the level is format 11): a ROM tileset comes as its recipe only (no tiles.png), drawn by the
 #      importer's own ROM; an older editor would skip it
-SHARE_PACK_VERSION = 9
+#  10  a room number above 255 (the level is format 12; its collision layer is "hit32"): an older editor would read the
+#      cells as 16 bits and lose the rooms
+SHARE_PACK_VERSION = 10
 
 
 def made_with(tool, **extra):

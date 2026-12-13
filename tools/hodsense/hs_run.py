@@ -32,7 +32,8 @@ STEP VERBS: hs "goto character" (any hodsense command, in process; must PASS unl
   (menu press, >= 1 s apart) | probe BTN (+times, gap s: a mod's own probe key, not a game ability) | pad "U+X:120,_:40" (timed holds, gameplay) | hold BTN + ms | sleep S | wait COND
   (+timeout) | read status|save|ctrl|scene|ui|drops|frame|mem|file|banks (+fields/addr/type/path, "as"; mem + "size" N:
   N raw bytes as a hex string, compared in an expr by slicing [2*from:2*to]) | watch ctrl|status
-  (+fields, seconds, every_ms, with_pad "D+X:120,D:300" played meanwhile, "as") | hits S ("as") | meter S (+hz, "as") | mark NAME | shot NAME | kitcase TITLE |
+  (+fields, seconds, every_ms, with_pad "D+X:120,D:300" played meanwhile, "as") | hits S ("as") | meter S (+hz, "as") | fps S (+window as_is|minimized,
+  "as": the game's frames a second from the stage clock, the window minimized first without focus; hs_fps.py) | mark NAME | shot NAME | kitcase TITLE |
   box LINE (sandbox agent) | box_pad STEPS | box_logs | box_hs "status" (a hodsense command run in the box on the
   box's game, through the agent's `hs` line; same rc rules as hs) | ml PATH (+body, loader host|box, "as") |
   run [argv] ("as") | end_stage S (or true = 5 s: the stage times up S s from now, the game's own time-up path; a
@@ -293,6 +294,8 @@ def poison_kill(sn, name, vt=None, wait=POISON_WAIT, sleep=None):
 
 
 STEP_KEYS |= {"until", "tries"}   # (press X until a wait condition holds: Runner.press_until)
+STEP_VERBS |= {"fps"}             # (the game's frames a second, window as is or minimized: hs_fps.py)
+STEP_KEYS |= {"window"}
 
 
 class KitError(Exception):
@@ -371,6 +374,11 @@ def validate(k):
                 if v == "listen" and (not st.get("as") or not (st["listen"] in ("start", "stop") or (
                         isinstance(st["listen"], (int, float)) and st["listen"] > 0))):
                     errs.append("%s: listen is \"start\", \"stop\" or seconds, with \"as\"" % where)
+                if v == "fps" and not (isinstance(st["fps"], (int, float)) and not isinstance(st["fps"], bool)
+                                       and 1 <= st["fps"] <= 600 and st.get("window", "as_is") in ("as_is", "minimized")):
+                    errs.append("%s: fps is seconds (1-600), window as_is or minimized" % where)
+                if "window" in st and v != "fps":
+                    errs.append("%s: window goes only on an fps step" % where)
                 if v == "end_stage" and not (st["end_stage"] is True or (
                         isinstance(st["end_stage"], (int, float)) and not isinstance(st["end_stage"], bool)
                         and 0 < st["end_stage"] <= END_STAGE_MAX)):
@@ -470,7 +478,7 @@ def validate(k):
 # LOOK shots (user, 2026-12-12: "100% for all LOOK shots"): a shot an eyes expect cites is taken at the full window
 # (scale 1); a shot no eyes expect cites keeps its navigation/state size (a shot step 0.5, overlay's own 0.5).
 LOOK_SCALE, NAV_SCALE = 1.0, 0.5
-SHOT_CMDS = ("overlay", "burst")
+SHOT_CMDS = ("overlay", "burst", "msgbox")   # (msgbox NAME: the native message box's picture, setup data none)
 STEP_KEYS |= {"scale"}   # (a shot step's own scale: {"shot": NAME, "scale": 0.5})
 STEP_KEYS |= {"names"}   # (read enemies: only these enemy names)
 _BURST_FRAME_RE = re.compile(r"(.+)_\d{2}_\d{2}")
@@ -1009,6 +1017,7 @@ class LiveBackend:
         self.hs_mod, self.pid, self.logs, self.player, self.pad_s, self.base = hs, pid, logs, player, pad, base
         self._pad = None
         self.meter = None
+        self.shots_dir = None   # (the run's own pictures folder: set by Runner.run_case; every hs command gets --shots-dir)
 
     @property
     def pid(self):
@@ -1052,6 +1061,8 @@ class LiveBackend:
         import io
         buf = io.StringIO()
         full = ["--pid", str(self.pid), "--pad", self.pad_s, "--base", self.base, "--player", str(self.player)] + argv
+        if self.shots_dir:
+            full = ["--shots-dir", self.shots_dir] + full
         if self._pad is not None:        # (hodsense opens its own pad connection: give the daemon a free socket)
             self._pad.close()
             self._pad = None
@@ -1074,6 +1085,25 @@ class LiveBackend:
             logs = [os.path.join(d, f) for f in os.listdir(d) if f.startswith("harmonyrecomp")] if os.path.isdir(d) else []
             return max(logs, key=os.path.getmtime, default="")
         return self.logs().get(src, "") if callable(self.logs) else self.logs.get(src, "")
+
+    def fps(self, seconds, window):
+        """The `fps` step on the real game: the window minimized first without focus when asked (hs_fps.py)."""
+        import time
+        import hs_fps
+        import hs_record
+        hwnd, _ = hs_record.find_window(pid=self.pid)
+        iconic = None
+        if window == "minimized" and hwnd:
+            iconic = hs_fps.minimize(hwnd)
+            time.sleep(hs_fps.SETTLE_S)
+        sn = self.sense()
+
+        def clock():
+            mg = sn.mem.u32(0x8291D9C8)   # (the stage manager; +0x50 elapsed game seconds: hs_scene.state)
+            c = sn.mem.f32(mg + 0x50) if self.hs_mod.is_ptr(mg) else None
+            return c if c is not None and self.hs_mod.fin(c) else None
+        r = hs_fps.measure(clock, time.time, time.sleep, seconds)
+        return dict(r, window=window, hwnd=bool(hwnd), iconic=iconic, power=hs_fps.state(self.pid))
 
     def peak(self):
         if self.meter is None:
@@ -1472,18 +1502,41 @@ class Runner:
             self.b.sleep(1.0 / hz)
         return {"t": t, "p": p}
 
+    @contextlib.contextmanager
+    def host_slot(self, st):
+        """In a multi-instance launch, instance 1's own player slot for this step only (online the host's slot is not 1
+        [live 12-07: p9 host, p10 guest; mi_widemap WM1 12-12: "player 1 not found"]), as hs_mi.step does for a step with
+        with_inst_hs. Covers hs, press_until, wait, read and watch steps; a step with its own "player" keeps it."""
+        mi = getattr(self.b, "mi", None)
+        if mi is None or "player" in st:
+            yield
+            return
+        keep = (getattr(self.b, "player", None), self.player)
+        pl = mi.player_of(1)
+        if hasattr(self.b, "player"):
+            self.b.player = pl
+        self.player = pl
+        try:
+            yield
+        finally:
+            if hasattr(self.b, "player"):
+                self.b.player = keep[0]
+            self.player = keep[1]
+
     def press_until(self, btn, st):
         """(ok, text): press btn, then `hs wait UNTIL` for "timeout" s (default 8); pressed again while it doesn't hold,
         at most "tries" presses (default 4). Each try's screen goes to the log. [live 2026-12-07 mod_save_data L2 (no
         save, fast start off): one START on the title, 5 s after it showed, was taken (book None -> closed) but stayed
         on the title for 38 s; hs_menu goto retries START there for the same reason (LK1/LK2 2026-12-06)]"""
         until, tries, timeout = st["until"], int(st.get("tries", 4)), st.get("timeout", 8)
-        rc, lines = self.b.hs(["wait", "expr:True", "--timeout", "0"])     # (the screen before the first press)
+        with self.host_slot(st):
+            rc, lines = self.b.hs(["wait", "expr:True", "--timeout", "0"])     # (the screen before the first press)
         self.out("      press %s until %s: before: %s" % (btn, until, lines[-1] if lines else "rc %d" % rc))
         last = ""
         for i in range(1, tries + 1):
             self.b.press(btn, st.get("ms", 100))
-            rc, lines = self.b.hs(["wait", until, "--timeout", str(timeout)])
+            with self.host_slot(st):
+                rc, lines = self.b.hs(["wait", until, "--timeout", str(timeout)])
             last = lines[-1] if lines else "rc %d" % rc
             self.out("      press %s try %d/%d: %s" % (btn, i, tries, last))
             if rc == 0:
@@ -1511,22 +1564,8 @@ class Runner:
                         res.append((1, ["box play failed: %s" % e]))
                 bth = threading.Thread(target=box_play, daemon=True)
                 bth.start()
-            mi = getattr(self.b, "mi", None)
-            keep = (getattr(self.b, "player", None), self.player)
-            if mi is not None and "player" not in st:
-                # (online the host's slot is not 1 [live 12-07: p9 host, p10 guest; mi_widemap WM1 12-12: "player 1 not
-                # found"]: instance 1's own slot for this step only, as hs_mi.step does for a step with with_inst_hs)
-                pl = mi.player_of(1)
-                if hasattr(self.b, "player"):
-                    self.b.player = pl
-                self.player = pl
-            try:
+            with self.host_slot(st):
                 rc, lines = self.b.hs(shlex.split(a))
-            finally:
-                if mi is not None and "player" not in st:
-                    if hasattr(self.b, "player"):
-                        self.b.player = keep[0]
-                    self.player = keep[1]
             ok = rc in st.get("ok_rc", [0])
             val, txt = lines, (lines[-1] if lines else "rc %d" % rc)
             if bth:   # (join the box's play: it ends within its own --minutes; its lines go to the var box_as)
@@ -1561,14 +1600,17 @@ class Runner:
         elif v == "sleep":
             self.b.sleep(float(a))
         elif v == "wait":
-            rc, lines = self.b.hs(["wait", a, "--timeout", str(st.get("timeout", 30))])
+            with self.host_slot(st):
+                rc, lines = self.b.hs(["wait", a, "--timeout", str(st.get("timeout", 30))])
             ok, txt = rc == 0, (lines[-1] if lines else "rc %d" % rc)
         elif v == "read":
-            val = self.read(st)
+            with self.host_slot(st):
+                val = self.read(st)
             ok = val is not None
             txt = "read %s %s" % (a, "ok" if ok else "unreadable")
         elif v == "watch":
-            val = self.watch(st)
+            with self.host_slot(st):
+                val = self.watch(st)
             ok, txt = bool(val), "%d samples" % len(val)
             if self.watch_gone:
                 ok, txt = False, "the %sgame closed or crashed during the %s play: %s" % (
@@ -1579,6 +1621,12 @@ class Runner:
         elif v == "meter":
             val = self.meter(float(a), st.get("hz", 20))
             txt = "%d samples, bursts %s" % (len(val["p"]), bursts(val)[:6])
+        elif v == "fps":
+            val = self.b.fps(float(a), st.get("window", "as_is"))
+            ok = val.get("fps") is not None
+            txt = "fps %s over %.1f s, window %s%s, throttling %s" % (
+                val.get("fps"), val.get("wall") or 0, val.get("window"), " (iconic)" if val.get("iconic") else "",
+                val.get("power"))
         elif v == "mark":
             marks[a] = self.mark()
         elif v == "shot":   # (a LOOK shot, one an eyes expect cites: the full window unless the step gives a scale)
@@ -1689,6 +1737,8 @@ class Runner:
             self.out("NEEDS %s %s" % (case["id"], case.get("title", "")))
             return r
         marks, vars_, logs, ev = {"launch": launch_marks}, self.vars, self.logs, []
+        if hasattr(self.b, "shots_dir"):    # (LOOK shots: into this run's folder, never over an earlier run's picture)
+            self.b.shots_dir = os.path.join(run_dir, "shots")
         vars_.pop("_shots", None)
         marks["case"] = self.mark()
         ok_all = True
@@ -2280,6 +2330,14 @@ class SimBackend:
             return os.path.join(self.tmp, src[5:])
         return ""
 
+    def fps(self, seconds, window):   # (the synthetic game: 60 frames a second as is, 40 minimized)
+        import hs_fps
+        rate = 1.0 if window == "as_is" else 2.0 / 3
+        c0 = self.t
+        r = hs_fps.measure(lambda: (self.t - c0) * rate, self.now, self.sleep, seconds)
+        return dict(r, window=window, hwnd=True, iconic=window == "minimized" or None,
+                    power=dict(control=5, state=0, timer_kept=True, speed_kept=True))
+
     def peak(self):
         # quiet 0.15; bursts 4 s after the first sample (0.4 s long), at 8 s (0.9 s), at 12 s (1.6 s): 50 ms ticks
         if self.p0 is None:
@@ -2355,8 +2413,11 @@ SIM_KIT = {
                                                                                    "fields": ["hp", "state"], "as": "c"},
             {"box": "logs"}, {"ml": "/api/online/state", "loader": "box", "as": "st"}, {"run": ["py", "x.py"]},
             {"box_hs": "status"}, {"read": "status", "on": "box", "as": "bst"}, {"read": "save", "on": "box", "as": "bsv"},
-            {"read": "frame", "on": "box", "as": "bfr"}],
+            {"read": "frame", "on": "box", "as": "bfr"}, {"fps": 10, "as": "f1"},
+            {"fps": 10, "window": "minimized", "as": "f2"}],
          "expect": [{"expr": "[round(l, 1) for s, l in bursts(mt)][:3] == [0.4, 0.9, 1.6]", "what": "burst lengths"},
+                    {"expr": "f1['fps'] == 60.0 and f2['fps'] == 40.0 and f2['iconic'] and f2['power']['timer_kept']",
+                     "what": "fps step (as is / minimized)"},
                     {"expr": "c['state'] == 1 and st['code'] == 'ABCD'", "what": "ctrl + loader reads"},
                     {"expr": "bst['hp'] > 0 and bst['slot'] == 1 and bsv['equipped'][1][0] == 0x33 and "
                              "len(enemies(bfr)) == 1", "what": "box reads (agent JSON)", "show": "round(bst['hp'])"},
@@ -2370,6 +2431,13 @@ def look_selftest(r, be, tmp):
     """LOOK shots (user, 2026-12-12): a shot an eyes expect cites is taken at scale 1, other shots keep their size;
     run --check warns (never fails) about a cited shot taken below 1, a cited one no step takes, an unnamed one."""
     assert be.shot_scales.get("hurt") == LOOK_SCALE, be.shot_scales   # (SIM_KIT K2: {"shot": "hurt"} + eyes "hurt")
+    seen = []     # (LiveBackend: every hs command carries the run's pictures folder once the runner set it)
+    lb = LiveBackend(1, {})
+    lb.hs_mod = type("M", (), {"main": staticmethod(lambda argv: seen.append(argv) or 0)})()
+    lb.hs(["status"])
+    lb.shots_dir = os.path.join(tmp, "run", "shots")
+    lb.hs(["overlay", "a"])
+    assert "--shots-dir" not in seen[0] and seen[1][:2] == ["--shots-dir", lb.shots_dir], seen
     r.step({"shot": "nav1"}, {}, {}, tmp)
     r.step({"shot": "hurt", "scale": 0.5}, {}, {}, tmp)
     assert be.shot_scales["nav1"] == NAV_SCALE and be.shot_scales["hurt"] == 0.5, be.shot_scales

@@ -91,7 +91,7 @@ FORMAT_MOD_ENEMIES = 9   # (the .hodchapter format a level with mod enemies need
 RECIPE_FORMAT_MOD = 2    # (the recipe's own format number when it holds mod enemies)
 KIT_FILE = "enemy.json"
 KIT_FORMAT = 1
-KIT_PROFILES = ("wrexxial",)   # (host libraries a kit may hold: Wrexxial only, Dojutsu is dropped)
+KIT_PROFILES = ("wrexxial",)   # (host libraries a kit may hold: Wrexxial's; Dojutsu is dropped)
 MOD_ENEMY_STORE = None    # (None: <tools root>/work/mod_enemies; the tests point it elsewhere)
 BUILTIN_MODS_DIR = None   # (None: <tools root>/tools/modloader/mods, the mods that come with the tools)
 # Base-game (exe) enemy classes that can be bases too: class name -> its record's index in the game's own
@@ -370,8 +370,8 @@ FIELDS = {
     "points": (0x18, ">I"), "common": (0x1C, ">I"), "rare": (0x20, ">I"), "soul": (0x24, ">I"),
     "soul_chance": (0x2C, ">H"), "common_chance": (0x46, ">H"), "rare_chance": (0x48, ">H"),
 }
-RESIST = (0x30, 11)   # s16 each: slash, strike, pierce, fire, ice, lightning, holy, dark, poison, curse, stone
-ELEMENTS = ("Slash", "Strike", "Pierce", "Fire", "Ice", "Lightning", "Holy", "Dark", "Poison", "Curse", "Stone")
+RESIST = (0x30, 11)   # s16 each: slash, strike, pierce, fire, ice, lightning, holy, dark, curse, stone, poison (B-em-resist-status-labels: the game tests 0x2000 vs +0x40, 0x8000 vs +0x42, 0x4000 vs +0x44)
+ELEMENTS = ("Slash", "Strike", "Pierce", "Fire", "Ice", "Lightning", "Holy", "Dark", "Curse", "Stone", "Poison")
 LIMITS = {"hp": (1, 999999), "attack": (0, 9999), "defense": (0, 999), "defense2": (0, 999), "points": (0, 999999),
           "common": (0, 0xFFFFFFFF), "rare": (0, 0xFFFFFFFF), "soul": (0, 0xFFFFFFFF), "soul_chance": (0, 1000),
           "common_chance": (0, 1000), "rare_chance": (0, 1000)}
@@ -1265,7 +1265,63 @@ def _check_project(project):
         vals = [str(m[k]).lower() for m in mods]
         if len(set(vals)) != len(vals):
             raise CustomEnemyError("two enemies with modules of their own share their %s" % ("game name" if k == "name" else "guest address"))
+    from .survivalarena import PLACEMENT_MODES
+    for diff in PLACEMENT_MODES:   # (each mode's placements, when the project carries them: the editor's level; one
+        # mode's set file is loaded at a time, and only placed custom enemies are built; finalize checks the set files)
+        d = project.get(diff)
+        names = [e["name"] for e in ((d.get("enemies") or []) + (d.get("spawners") or []) if isinstance(d, dict) else [])
+                 if isinstance(e, dict) and isinstance(e.get("name"), str)]
+        used = {n[1:].lower() for n in names if n.startswith("@")}
+        _stock_beside_variant([c for c in out if c["id"].lower() in used],
+                              [n for n in names if not n.startswith(("@", "~CE"))], "this level's %s mode" % diff)
     return out, art
+
+
+# A stock DLC enemy beside a plain copy of it (B-em-dlc-stock-beside-variant, GTC 12 2026-12-13): the copy's module is
+# a byte copy of the official one at the same fixed guest address, loaded from the level's package (another drive),
+# so Wrexxial v0.6.0's runtime does not reuse the loaded module: it decompresses the copy over the live one (resetting
+# its globals) before refusing the duplicate, and the stock enemy crashes the game. A clone (its own module at its own
+# address) has no such clash. A HoD proxy with the feature dlc-module-reuse (hodproxy/dlcreuse.h, docs/research/
+# proxy_notes/DLC_MODULE_REUSE_DESIGN.md) points the second drive's load at the loaded module, so the level is allowed
+# when the tools' proxy (the one they install, enemyproxy.PROXY) has it; refused otherwise.
+REUSE_MARK = b"dlc-module-reuse\0"   # (the feature's id as linked: features.h's kSpecs rows)
+
+
+def proxy_reuses_dlc_modules(proxy=None):
+    """Whether the HoD proxy the tools install (or `proxy`) has dlc-module-reuse: the feature hub and the id."""
+    if proxy is None:
+        from . import enemyproxy
+        proxy = enemyproxy.PROXY
+    try:
+        with open(proxy, "rb") as f:
+            b = f.read()
+    except OSError:
+        return False
+    return REUSE_MARK in b and b"HOD_FEATURES" in b
+
+
+def plain_copy_bases(enemies):
+    """{lower-cased base DLL name: base} of the checked custom enemies that run the official module (plain copies)."""
+    return {e["base"].lower(): e["base"] for e in enemies
+            if isinstance(e.get("base"), str) and e["base"] in BASES and not e.get("clone")}
+
+
+def _stock_beside_variant(enemies, names, where="this level"):
+    """Raise CustomEnemyError when one of `names` (placed official enemy names) is the base of a plain copy, unless the
+    tools' HoD proxy reuses the module (proxy_reuses_dlc_modules)."""
+    plain = plain_copy_bases(enemies)
+    if not plain or not any(str(n).lower() in plain for n in names):
+        return
+    if proxy_reuses_dlc_modules():
+        return
+    for n in names:
+        base = plain.get(str(n).lower())
+        if base:
+            who = next(e["name"] for e in enemies if e.get("base") == base and not e.get("clone"))
+            raise CustomEnemyError(
+                "%s places the official %s and %s, a plain copy of it: the game would load the same enemy module "
+                "twice and crash. Make %s a clone (its own module), or take the official %s out, or update the "
+                "tools (their HoD proxy shares the module)" % (where, base, who, who, base))
 
 
 def clean_gravity(label, v):
@@ -1432,6 +1488,52 @@ def rename_clone_sprites(folder, game_name, main):
     return rename_sprite_set(folder, main, lambda n: clone_sprite_name(n, game_name) or n, game_name, need_palette=False)
 
 
+# A recoloured DLC variant's own sprite names (B-em-dlc-variant-colours, 2026-12-13): a variant runs the official
+# module under a case flip of its name and loads its sprites from its own package (the stand-in prefixes the package's
+# mount), but under the stock file names; the game keys every sprite file by its bare name, so whatever loads that name
+# first in a stage wins: an official soul shot (a player's equipped soul loads its enemy's sprites from the official
+# package before any enemy spawns) or a stock copy placed in the same stage, and the level's colours never show. So the
+# recoloured folder also holds its main set under names of the same length made from the package and slot
+# (copy_sprite_name), and hodmods/baseclones.txt says which (enemyproxy "dlcopd" lines): the HoD proxy swaps the main
+# .opd's name in the variant's own loads (hodproxy/dlcspr.h). The stock-named recoloured files stay, so without the
+# proxy (or with one from before it) the variant draws as before.
+def dlc_sprite_set(folder_dir, dll, folder, code, label, made):
+    """In a DLC variant's recoloured sprite folder `folder_dir` (data/enemy/<folder>), a copy of the main set the
+    official module `dll` loads from it under names of its own (copy_sprite_name with `code`). made: {stock main .opd
+    (lower case): the result} of this package's sets so far (two bases sharing a folder and main set: one copy).
+    Returns (stock main .opd, own main .opd), or None when the set keeps the stock names only (no main .opd in the
+    DLL, a name too short to rename). Raises CustomEnemyError when the files can't be written."""
+    import tempfile
+    from . import enemyclone
+    try:
+        main = clone_main_opd(enemyclone.unpack(dll), folder)
+    except (enemyclone.CloneError, OSError):
+        return None
+    if not main:
+        return None
+    if main.lower() in made:
+        return made[main.lower()]
+    made[main.lower()] = None
+    tmp = tempfile.mkdtemp(prefix="dlcspr")   # (never inside the package: a crash leaves nothing there)
+    try:
+        work = os.path.join(tmp, "set")
+        shutil.copytree(folder_dir, work)
+        try:
+            own = rename_sprite_set(work, main, lambda n: copy_sprite_name(n, code), label, need_palette=False)
+        except (CustomEnemyError, UnicodeError):
+            return None   # (a name too short or clashing: the stock names only, as before)
+        have = {f.lower() for f in os.listdir(folder_dir)}
+        new = [f for f in os.listdir(work) if f.lower() not in have]
+        for f in new:
+            shutil.move(os.path.join(work, f), os.path.join(folder_dir, f))
+    except OSError as ex:
+        raise CustomEnemyError("%s: its own sprite names could not be written (%s)" % (label, ex))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    made[main.lower()] = (main, own)
+    return made[main.lower()]
+
+
 OFFICIAL_SHORT = ("dll_fcaxe", "dll_fcbat", "dll_fcskl")   # (official enemy DLLs with 5-character names)
 
 
@@ -1557,11 +1659,18 @@ def module_layout_ok(json_path):
         return False
 
 
-def module_profiles(name, store=None):
-    """{profile: folder} of the built modules of the clone `name`."""
+# Module profiles whose host libraries never leave this PC: their modules go into installed packages but never into a
+# shared file (.hodenemy, share packs, chapter packs). None in these tools.
+PRIVATE_PROFILES = ()
+
+
+def module_profiles(name, store=None, shared=False):
+    """{profile: folder} of the built modules of the clone `name` (shared: only those a shared file may carry)."""
     base = os.path.join(store or module_store(), name)
     out = {}
     for prof in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        if shared and prof in PRIVATE_PROFILES:
+            continue
         d = os.path.join(base, prof)
         if os.path.exists(os.path.join(d, "%s.%s.json" % (name, prof))) and os.path.exists(os.path.join(d, "harmonyrecomp_%s.dll" % name))                 and module_layout_ok(os.path.join(d, "%s.%s.json" % (name, prof))):
             out[prof] = d
@@ -2209,6 +2318,7 @@ def _finalize(dst, pkg, content_dir, game_data=None):
     for n in CLASS_NAMES:   # (the exe's classes: the game finds a type by the name's hash there first)
         taken.setdefault(fnv1(n), n)
     records, out, per_base, copied, voiced = [], [], {}, set(), set()
+    dlc_bases, dlc_sets = {}, {}   # (base: dlc_sprite_set's (stock main .opd, own main .opd) or None; its made sets)
     names, descs = [], []
     pages_dir = os.path.join(dst, *PAGES_DIR.split("/"))
     for k, e in enumerate(enemies):
@@ -2345,7 +2455,7 @@ def _finalize(dst, pkg, content_dir, game_data=None):
                 t = os.path.join(dst, "data", "enemy", clone["name"] if own else folder)   # (the path inside the clone's DLL)
                 if not os.path.isdir(s):
                     raise CustomEnemyError("%s: the DLC folder %s is missing" % (e["name"], os.path.relpath(s, content_dir)))
-                if own:
+                if own or i == 0:   # (a variant's folder: an earlier install's own-named set goes, dlc_sprite_set)
                     shutil.rmtree(t, ignore_errors=True)
                 shutil.copytree(s, t, dirs_exist_ok=True)
                 a = (e.get("art") if own else art.get(folder)) if i == 0 else None
@@ -2373,6 +2483,14 @@ def _finalize(dst, pkg, content_dir, game_data=None):
                                                if not isinstance(ex, CustomEnemyError) else "%s: %s" % (e["name"], ex))
                 else:
                     copied.add(folder)
+            folder0 = BASES[base][1][0]
+            if not clone and art.get(folder0):   # a recoloured DLC variant: its main set under names of its own too
+                if base not in dlc_bases:
+                    dlc_bases[base] = dlc_sprite_set(os.path.join(dst, "data", "enemy", folder0), src, folder0,
+                                                     sprite_code(pkg, k), e["name"], dlc_sets)
+                dlc_set = dlc_bases[base]
+            else:
+                dlc_set = None
             # its voice (three bosses load their banks from their own package's data/sound)
             if base in VOICES and base not in voiced:
                 for pre in ("VX_", "VXJ_"):
@@ -2423,6 +2541,8 @@ def _finalize(dst, pkg, content_dir, game_data=None):
                     out[-1][k] = e[k]
             if sound_tag:   # (its own sounds: a "sound" line in hodmods/baseclones.txt; the bank is in data/sound)
                 out[-1]["sounds"] = len(e["sounds"])
+        if not bg and dlc_set:   # (enemyproxy writes a "dlcopd" line for it into hodmods/baseclones.txt)
+            out[-1].update(dlc_folder=BASES[base][1][0], dlc_main=dlc_set[0], dlc_opd=dlc_set[1])
         if e.get("ai_note"):   # (said to the person installing it: hodlib/enemyai.py strip_spawn)
             out[-1]["note"] = e["ai_note"]
     write_records(os.path.join(dst, "data", "enemy", "EnemyParam%02d.dat" % pkg), records)
@@ -2448,6 +2568,12 @@ def _finalize(dst, pkg, content_dir, game_data=None):
         p = os.path.join(stage_dir, f)
         sf = SetFile.parse(open(p, "rb").read())
         changed = False
+        ours = {o.get("game_name") for o in out} | set(earlier)   # (our own case flips are not the official name)
+        names = [e.name for e in list(sf.enemies) + list(sf.spawners)]
+        ks = {earlier[n] if n in earlier else int(n[3:]) for n in names
+              if n in earlier or re.fullmatch(r"~CE\d+", n)}   # (only the copies this set file places)
+        _stock_beside_variant([enemies[k] for k in sorted(ks) if k < len(enemies)],
+                              [n for n in names if not n.startswith("~CE") and n not in ours], f)
         for e in list(sf.enemies) + list(sf.spawners):
             if e.name.startswith("~CE") or e.name in earlier:
                 if e.name not in by_placeholder:

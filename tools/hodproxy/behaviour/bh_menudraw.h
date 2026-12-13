@@ -33,7 +33,7 @@ struct MenuDrawRow {
   const Mod* mod;   // (null: free)
   uint8_t screen;
   char name[kMenuDrawNameBytes + 1];
-  int8_t sprite;    // the engine index (bh_draw_api.h g_sprites)
+  int32_t sprite;   // the engine index (bh_draw_api.h sprite_at)
   uint16_t frame;
   float x, y, scale_x, scale_y, angle, opacity, depth;   // (depth: added to the menu's own sprite depth)
   uint32_t tint;    // 0xRRGGBB
@@ -179,7 +179,7 @@ static int api_menu_draw(lua_State* L) {
   DrawCmd c = draw_cmd(g, (uint32_t)f, x, y);
   lua_draw_opts(L, 5, fn, c, false);   // (hod.draw's options and ranges; list / relative / palette_of raised above)
   r.screen = (uint8_t)s;
-  r.sprite = (int8_t)g;
+  r.sprite = g;
   r.frame = (uint16_t)f;
   r.x = c.x, r.y = c.y, r.scale_x = c.scale_x, r.scale_y = c.scale_y, r.angle = c.angle, r.opacity = c.opacity;
   r.depth = std::isfinite(c.depth) ? c.depth : 0;
@@ -255,7 +255,7 @@ m3ApiRawFunction(wapi_menu_draw) {
       !draw_finite(depth, 1e6) || palette < -1 || palette > 255)
     m3ApiTrap("hod.menu_draw: a value out of range");
   if (!wm_pay(runtime, kMenuDrawCost)) m3ApiTrap(wm_pay_trap(runtime));
-  r.sprite = (int8_t)g;
+  r.sprite = g;
   r.frame = (uint16_t)frame;
   r.x = (float)x, r.y = (float)y, r.scale_x = (float)sx, r.scale_y = (float)sy, r.angle = (float)angle;
   r.opacity = (float)opacity, r.depth = (float)depth;

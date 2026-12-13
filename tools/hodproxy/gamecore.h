@@ -9,6 +9,8 @@
 #include <string>
 
 #include "hubcore.h"   // (its SEH guest helpers)
+#include "ctxlayout.h"   // (f1's offset in the register file: HOD_CTX_F1)
+#include "gcfacts.h"     // (the game facts: gc::G, gc::F)
 
 namespace gc {
 
@@ -20,32 +22,61 @@ static void wrf(uint8_t* b, uint32_t a, float f) { hubcore::wrf(b, a, f); }
 static void wr(uint8_t* b, uint32_t a, uint32_t v) { hubcore::wr(b, a, v); }
 static bool gcopy(uint8_t* b, uint32_t dst, uint32_t src, uint32_t n) { return hubcore::gcopy(b, dst, src, n); }
 static uint64_t& r(void* ctx, int n) { return reg(ctx, n); }
-static double& f1(void* ctx) { return *(double*)((uint8_t*)ctx + 0x158); }
+static double& f1(void* ctx) { return *(double*)((uint8_t*)ctx + HOD_CTX_F1); }
 static uint64_t lr(void* ctx) { return *(uint64_t*)((uint8_t*)ctx + 0x100); }
 
-constexpr uint32_t kEntityManager = 0x8291D9F0;
 constexpr uint32_t kLauncherReturn = 0x8246FC40;   // (the hand-item launcher's return address into a skill cast)
 constexpr uint32_t kFnSpellPower = 0x82533878, kFnRecover = 0x8244E268, kFnAddMastery = 0x8245D008,
                    kFnLocalPlayer = 0x8245CCE8;
 
+// ---- the game facts the engine reads (gcfacts.h: one row per fact). global(g): the object (a slot's pointer; 0 none yet). get / getf: a field of obj, extra bytes on for an
+// array element (save_equip's character and slot ...); 0 when unreadable. setf / set: a writable field. addr_of: where
+// a field starts (0 without obj), for a block copy of a whole array (the mastery words).
+static uint32_t global(uint8_t* b, G g) {
+  const GlobalFact& x = kGlobalFacts[(int)g];
+  return x.slot ? rd(b, x.addr) : x.addr;
+}
+static uint32_t get(uint8_t* b, F f, uint32_t obj, uint32_t extra = 0) {
+  const FieldFact& x = kFieldFacts[(int)f];
+  uint32_t a = obj + x.at + extra;
+  switch (x.type) {
+    case FactType::U8: return hubcore::rd8(b, a);
+    case FactType::U16: return hubcore::rd16(b, a);
+    default: return rd(b, a);
+  }
+}
+static float getf(uint8_t* b, F f, uint32_t obj, uint32_t extra = 0) { return rdf(b, obj + kFieldFacts[(int)f].at + extra); }
+static void setf(uint8_t* b, F f, uint32_t obj, float v) { wrf(b, obj + kFieldFacts[(int)f].at, v); }
+static uint32_t addr_of(uint8_t*, F f, uint32_t obj) { return obj ? obj + kFieldFacts[(int)f].at : 0; }
+static void set(uint8_t* b, F f, uint32_t obj, uint32_t extra, uint32_t v) {
+  const FieldFact& x = kFieldFacts[(int)f];
+  uint32_t a = obj + x.at + extra;
+  if (x.type == FactType::U8) hubcore::wr8(b, a, (uint8_t)v);
+  else wr(b, a, v);
+}
 static uint32_t entity_of(uint8_t* b, uint32_t handle) {   // handle -> object (the entity manager's table)
-  uint32_t m = rd(b, kEntityManager);
+  uint32_t m = global(b, G::entity_manager);
   if (!m || !handle) return 0;
-  uint32_t table = rd(b, m + 0xAC), end = rd(b, m + 0xB0), off = (handle & 0xFFFF) << 4;
+  uint32_t table = get(b, F::entity_manager_table_begin, m), end = get(b, F::entity_manager_table_end, m),
+           off = (handle & 0xFFFF) << 4;
   if (!table || end < table || end - table > 65536 * 16 || end - table < 16 || off > end - table - 16) return 0;
   return rd(b, table + off) == handle ? rd(b, table + off + 4) : 0;
 }
-static uint32_t player_of(uint8_t* b, uint32_t owner) { return owner && (rd(b, owner + 8) & 2) ? rd(b, owner + 0x924) : 0; }
-static bool local(uint8_t* b, uint32_t owner) { return rd(b, owner + 0x930) == 1; }
+static bool is_player(uint8_t* b, uint32_t o) { return (get(b, F::entity_kind, o) & 2) != 0; }
+static bool is_enemy(uint8_t* b, uint32_t o) { return (get(b, F::entity_kind, o) & 4) != 0; }
+static int32_t number(uint8_t* b, uint32_t p) { return (int32_t)get(b, F::player_number, p); }   // (the player number)
+static uint32_t player_of(uint8_t* b, uint32_t owner) { return owner && is_player(b, owner) ? get(b, F::player_ctrl, owner) : 0; }
+static bool local(uint8_t* b, uint32_t owner) { return get(b, F::player_is_local, owner) == 1; }
 static uint32_t stats_of(uint8_t* b, uint32_t owner) {
   uint32_t p = player_of(b, owner);
-  return p ? rd(b, p + 88) : 0;
+  return p ? get(b, F::player_ctrl_stats, p) : 0;
 }
 static bool alive(uint8_t* b, uint32_t owner) {   // HP > 0 (stats +308 is not death: Dana found it cut buffs short)
   uint32_t s = stats_of(b, owner);
-  return s && rdf(b, s + 4) > 0;
+  return s && getf(b, F::player_stats_hp, s) > 0;
 }
-static float max_hp(uint8_t* b, uint32_t s) { return rdf(b, s + 16) + rdf(b, s + 28); }
+static float max_hp(uint8_t* b, uint32_t s) { return getf(b, F::player_stats_hp_max_base, s) + getf(b, F::player_stats_hp_max_bonus, s); }
+static float max_mp(uint8_t* b, uint32_t s) { return getf(b, F::player_stats_mp_max_base, s) + getf(b, F::player_stats_mp_max_bonus, s); }
 
 // ---- settings: "key value" lines from <data>\<id>\<id>.txt
 struct Settings {
@@ -120,7 +151,7 @@ static double opt(const char* id, const Settings& s, const char* const* keys, in
 
 static bool facing_left(uint8_t* b, uint32_t owner) {   // (player +0x250 == 1; the body's mirror flag lags a frame)
   uint32_t p = player_of(b, owner);
-  return p && rd(b, p + 0x250) == 1;
+  return p && get(b, F::player_ctrl_facing_left, p) == 1;
 }
 
 // the frame count of a sprite file on disk (sections at 0x24: the frames section is the 4th; its first u16 the count), 0

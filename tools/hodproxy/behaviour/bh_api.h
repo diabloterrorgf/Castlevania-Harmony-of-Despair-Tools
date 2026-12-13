@@ -660,6 +660,7 @@ enum MpSource : uint8_t { MPS_OTHER = 0, MPS_HIT, MPS_CURSE, MPS_ITEM, MPS_HEART
 #include "bh_sound.h"
 #include "bh_net.h"
 #include "bh_strike.h"
+#include "bh_fill.h"   // (v0.72 hod.enemy_fill: an enemy's flat-colour silhouette, draw-only)
 #include "bh_hurtbox.h"   // (hod.hurtbox: player hurt boxes, spec v0.48)
 #include "bh_history.h"   // (DSS G6: hod.body_history)
 #include "bh_menutext.h"   // (DSS G7: hod.menu_text, the Martial Arts rows)
@@ -1568,6 +1569,7 @@ static void api_open_lua(lua_State* L) {
                                   {"music", api_music}, {"music_now", api_music_now}, {"stage", api_stage},
                                   {"voice_language", api_voice_language},
                                   {"strike", api_strike}, {"strike_touched", api_strike_touched},
+                                  {"enemy_fill", api_enemy_fill},   // (v0.72)
                                   {"guard_box", api_guard_box}, {"hurtbox", api_hurtbox}, {"nearest_enemy", api_nearest_enemy},
                                   {"body_history", api_body_history}, {"menu_text", api_menu_text}, {"weapon_clip", api_weapon_clip}, {"anchor", api_anchor}, {"item_text", api_item_text}, {"item_name", api_item_name}, {"menu_footer", api_menu_footer}, {"menu_value", api_menu_value}, {"menu_draw", api_menu_draw}, {"menu_draw_clear", api_menu_draw_clear}, {"menu_palette", api_menu_palette},
                                   {"enemy_boxes", api_enemy_boxes}, {"owned", api_owned}, {"saved_equip", api_saved_equip}, {"mastery", api_mastery}, {"enemy_move", api_enemy_move}, {"enemy_kill", api_enemy_kill}, {"enemy_path", api_enemy_path},
@@ -1588,7 +1590,7 @@ static void api_open_lua(lua_State* L) {
                                   {"character", api_character}, {"grounded", api_grounded},
                                   {"native_off", api_native_off}, {"set", api_set},
                                   {"play_motion", api_play_motion}, {"mute_native_voice", api_mute_native_voice}, {"motion_map", api_motion_map},
-                                  {"facing", api_facing}, {"reset_attack", api_reset_attack}, {"is_replay", api_is_replay}, {"mirror", api_mirror}, {"mirrored", api_mirrored}, {"stream", api_stream}, {"streamed", api_streamed}, {"is_host", api_is_host},
+                                  {"facing", api_facing}, {"reset_attack", api_reset_attack}, {"is_replay", api_is_replay}, {"mirror", api_mirror}, {"mirrored", api_mirrored}, {"stream", api_stream}, {"streamed", api_streamed}, {"is_host", api_is_host}, {"owns", api_owns},
                                   {"cpu_ms", api_cpu_ms},   // (v0.57: debug mode only)
                                   {"last_stop", lm_api_last_stop}, {"clear_stop", lm_api_clear_stop},   // (Lua only)
                                   {nullptr, nullptr}};
@@ -2230,6 +2232,8 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"strike_touched", "i(i)", &wapi_strike_touched},
                               {"guard_box", "i(i*)", &wapi_guard_box}, {"hurtbox", "i(iiFFFFFFFF)", &wapi_hurtbox}, {"hurtbox_touch", "i(iFFFFiF)", &wapi_hurtbox_touch}, {"nearest_enemy", "i(FFF*)", &wapi_nearest_enemy},
                               {"strike_target", "i(iFFFFFiFiFiF)", &wapi_strike_target},
+                              {"strike_ex", "i(iFFFFFiFiFiF)", &wapi_strike_ex},   // (v0.73: status_seconds)
+                              {"enemy_fill", "i(iiF)", &wapi_enemy_fill},   // (v0.72)
                               {"body_history", "i(ii*)", &wapi_body_history},
                               {"menu_text", "i(*i*i)", &wapi_menu_text},
                               {"weapon_clip", "i(iii)", &wapi_weapon_clip},
@@ -2267,7 +2271,7 @@ static bool api_link_wasm(WasmMod* wm, void*) {
                               {"shot_keep", "i(ii)", &wapi_shot_keep},
                               {"shot_sprite", "i(iiiiiFFF)", &wapi_shot_sprite},
                               {"spawn_shot", "i(iiiFFii)", &wapi_spawn_shot}, {"shot_owner", "i(i)", &wapi_shot_owner},
-                              {"is_host", "i()", &wapi_is_host}, {"decl_id", "i(i*i)", &wapi_decl_id}, {"kind", "i(i)", &wapi_kind}, {"net_on", "i(*iii)", &wapi_net_on}, {"answer", "i(*iF)", &wapi_answer},
+                              {"is_host", "i()", &wapi_is_host}, {"owns", "i(i)", &wapi_owns}, {"decl_id", "i(i*i)", &wapi_decl_id}, {"kind", "i(i)", &wapi_kind}, {"net_on", "i(*iii)", &wapi_net_on}, {"answer", "i(*iF)", &wapi_answer},
                               {"enemy_boxes", "i(FFFFi*i)", &wapi_enemy_boxes}, {"owned", "i(iii)", &wapi_owned}, {"saved_equip", "i(ii)", &wapi_saved_equip}, {"mastery", "i(iiii)", &wapi_mastery},
                               {"has_status", "i(ii)", &wapi_has_status}, {"cure_status", "i(ii)", &wapi_cure_status},
                               {"add_status", "i(iiF)", &wapi_add_status},
@@ -2294,6 +2298,8 @@ static bool api_link_wasm(WasmMod* wm, void*) {
     if (!r && (i.fn == &wapi_body_override || i.fn == &wapi_body_override_palette || i.fn == &wapi_body_override_tint))
       wm->mod->rules.wants_body = true;   // (it imports it: the draw hooks)
     if (!r && i.fn == &wapi_strike) g_wants_strikes.store(true);   // (the strike thunks and the collision lock)
+    if (!r && i.fn == &wapi_strike_ex) g_wants_strikes.store(true);   // (v0.73: the same)
+    if (!r && i.fn == &wapi_enemy_fill) g_wants_fill.store(true);   // (v0.72: the sprite draw hook at boot)
     if (!r && i.fn == &wapi_guard_box) g_wants_guard.store(true);
     if (!r && i.fn == &wapi_hurtbox) g_wants_hurtbox.store(true);
     if (!r && i.fn == &wapi_hurtbox_touch) g_wants_hurtbox.store(true), g_wants_colview.store(true);   // (the capture)   // (the box 0 row at 823C4C40, at boot)

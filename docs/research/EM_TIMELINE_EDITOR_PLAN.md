@@ -309,7 +309,7 @@ Blocks and the calls they use (all already in HODMOD_REFERENCE_FOR_AI.md §10.3 
 | Input trigger: button (X, Y, B, Jump, RB, backdash), direction + button (forward, back, up, down; the runner's one-or-two-reads-early rule), hold (a button held N s, fires once per hold), where (ground, air, any) | the move's own `trigger = {consume, dir, test}`; hold: an `input` hook that keeps the press time in `hod.vars(p)` | `hod.on("input")` words (runner); `held` / `pressed` bits |
 | Enter the move / play an animation | the node's state `{id, motion}`; an anim span after the first: `hod.play_motion(p, name)` at its start | `hod.state{motion}`, `hod.play_motion`; the motions file maps names to the body's animations (`anims`, as library moves) |
 | Hit box window | each frame inside the span: `M.hit(p, dir, {ahead, up, hw, hh, power = M.power(p, scale), repeat})` | `hod.strike` |
-| Movement | inside the span: `M.vx(p, facing * vx)` / `M.vy(p, vy)` each frame (or once at its start: "impulse") | `hod.set(p, "velocity.x/y")` |
+| Movement | inside the span: `M.vx(p, facing * vx)` / `M.vy(p, vy)` each frame (or once at its start: "impulse"); a held span sets the speed it set back to 0 on the first frame after it (on the node's last frame when it runs to the node's end) unless it is `keep` or a held span setting that speed starts right at its end (T-charmods-custom-move-span-stop, 2026-12-13) | `hod.set(p, "velocity.x/y")` |
 | Cancel window into another move | inside the span the target move's trigger also fires from this move's state (its test reads `hod.vars(p).cm = {node, t}`) | runner dispatcher, `hod.set_state` |
 | MP cost | the trigger's test refuses below the cost (`p.mp`); the state's `enter` spends it | `hod.get(p, "mp")`, `hod.spend_mp` |
 | Cooldown | the trigger refuses until `v.t` passes the time the move set at its enter | `hod.vars`, the runner's clock |
@@ -370,3 +370,16 @@ the character track timeline is `tools/editor/static/bh_tracks.js`.
    timeline suite extended (62).
 5. Game check (row added 2026-12-12, owed): `C-charmods-behaviour-graph` (TEST_STATUS_INDEX.md), folded into a Game-sense autoplay run of a host
    character with a two-move graph (input, hit box window, cancel, MP cost) when game testing allows; no launch now.
+6. Done 2026-12-13 (offline): a held Movement span stops its speed at its end (`keep` opts out: "keep going after");
+   the preview slides the body frame by frame as the compiled move does (with about 600 px/s² of gravity while no held
+   span sets vy; a guess, ENEMY_AI.md "Gravity" is the enemies') and zooms to keep the node's path on the canvas; an
+   animation whose own frames carry an attack box (the opd's box 1; `charbuild.body_info` -> the plan's `strikes`) gets
+   a "hits by itself" warning, its box drawn orange in the preview, and a Build note (Simon's 7, 8, 9). Game check:
+   `C-charmods-custom-move-span-stop`.
+7. Done 2026-12-13 (offline): own animations (T-charmods-move-art, `docs/research/charhost/CUSTOM_MOVE_ART_DESIGN.md`):
+   the parts file's `body.art` (PNG strips), a move's animation `"art:<name>"` (resolved at build to after the donor
+   body's animations), the mod carries the PNGs and `move_art.json`, and `host-body-art` merges them into the player's
+   copy of the body (`hodlib/moveart.py`: new pages `f_mv<H>NN.csr`, palette `c_mv<H>.col` in the body's free rows,
+   frames with the stand frame's hurt box). Page: the Own animations box, the picker and the preview. Tests:
+   `test_moveart.py`, `test_charbuild.py` (a Simon with two own animations assembled), page suite charmoves.js 67/67.
+   Game check: `C-charmods-move-art` (kit `work/gtc7/make_charmod_art.py`, with the span-stop checks folded in).

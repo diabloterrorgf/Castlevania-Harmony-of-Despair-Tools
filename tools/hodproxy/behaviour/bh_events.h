@@ -346,7 +346,7 @@ static void ev_run(uint8_t ev, const EmitArg* args, int nargs, double dt, EmitMa
   ChainEntry* chain = s_chain[ev == EV_STAGE_START || ev == EV_STAGE_END ? 0 : 1];
   bool stage = ev == EV_STAGE_START || ev == EV_STAGE_END;
   if (ev == EV_STAGE_START) ev_players_release();   // (a stage that ended without stage_end leaves no players behind)
-  if (stage) strikes_clear(), hist_clear(), wclip_clear(), anchor_clear(), isup_clear(), solid_clear(), hurtbox_clear();   // (the last stage's strikes: their colliders die at their next
+  if (stage) strikes_clear(), hist_clear(), wclip_clear(), anchor_clear(), isup_clear(), solid_clear(), hurtbox_clear(), fill_clear();   // (the last stage's strikes: their colliders die at their next
                                                              //  prepare; G6: the body histories; the weapon clips)
   if (ev == EV_STAGE_START)
     for (int i = 0; i < g_nmods; i++) {

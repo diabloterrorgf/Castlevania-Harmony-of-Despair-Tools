@@ -176,7 +176,7 @@ ok("Start writes the kind file and names the hub row",
    "bossrules.text(boss_rows)" in mls and "boss_rows[s] = rows" in mls and 'plan["feats"][bossrules.HUB_ID]' in mls)
 
 # ---------------------------------------------------------------- the pause map's extra boss rooms
-ok("extra boss rooms: ids 1-255, each once", build_package.more_boss_rooms("3, 5,5 x 300 0") == [3, 5] and
+ok("extra boss rooms: editor room numbers (room-id reuse allows past 255), each once", build_package.more_boss_rooms("3, 5,5 x 300 0") == [3, 5, 300] and
    build_package.more_boss_rooms([2, "4", None]) == [2, 4] and build_package.more_boss_rooms(None) == [])
 hit = np.zeros(20 * 10, np.uint16)
 hit[:100] = 1 << 8

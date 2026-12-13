@@ -76,6 +76,20 @@ import ctrlmem as cm  # noqa: E402  (Live, Image, Recorder, players, entity_of)
 
 NOTES = os.path.join(HERE, "data")   # (learned menus.json / reach.json; the item-name cache)
 SHOTS = os.path.join(HERE, "shots")
+DEFAULT_SHOTS = SHOTS    # (--shots-dir DIR sets SHOTS: a kit run puts every picture in its own run folder, so a later
+#                           run's shot of the same name can never overwrite it; the default folder keeps a copy)
+
+
+def mirror_shot(path):
+    """A copy of a picture saved in a run's shots folder into the default folder (where older tools and notes look for
+    it). Never an error: the run folder's file is the record."""
+    try:
+        if os.path.normcase(os.path.abspath(os.path.dirname(path))) != os.path.normcase(os.path.abspath(DEFAULT_SHOTS)):
+            import shutil
+            os.makedirs(DEFAULT_SHOTS, exist_ok=True)
+            shutil.copy2(path, os.path.join(DEFAULT_SHOTS, os.path.basename(path)))
+    except OSError:
+        pass
 PAD_ADDR = ("127.0.0.1", 47615)
 PAD_BUTTONS = {"A", "B", "X", "Y", "RB", "LB", "R", "L", "D", "U", "START", "BACK", "LS", "RS", "LT", "RT", "LSU"}  # paddaemon
 GAME_STATE = 0x82933588   # GameData; +0xFC1 the local player's character id [proxy roster.h kGdCharId]
@@ -528,7 +542,16 @@ class Grid:
         import base64
         p = json.load(open(path, encoding="utf-8"))
         w, h = p["width"], p["height"]
-        hit = base64.b64decode(p["hit"])
+        if p.get("hit32"):   # a level with a room above 255: the game's ids (hodlib/roomids.py), as the export gives them
+            tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            if tools not in sys.path:
+                sys.path.insert(0, tools)
+            from hodlib import build_package, roomids
+            game, shape_src, _asg = build_package.apply_room_ids(p, roomids.project_hit(p, w * h), w, h)
+            hit = game.astype("<u2").tobytes()
+            p = dict(p, collision_shapes=shape_src.get("collision_shapes"))
+        else:
+            hit = base64.b64decode(p["hit"])
         g = Grid(w, h, bytearray(hit[0::2]), bytearray(hit[1::2]), os.path.basename(path))
         import hs_shapes   # (the level's collision shapes as stock stand-ins: hs_shapes.level_table)
         hs_shapes.apply_level(g, p)
@@ -693,6 +716,103 @@ def window_of_pid(pid):
         return True
     u.EnumWindows(cb, 0)
     return best[0]
+
+
+MSGBOX_CLASS = "#32770"   # (the class of every native dialog / MessageBox)
+
+
+def msgbox_windows(pid):
+    """The visible native message boxes (class #32770) of a process, owned or not, as dicts hwnd/title/text. No
+    focus, no input: only enumeration and GetWindowText."""
+    import ctypes
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    found = []
+
+    def text_of(h):
+        n = u.GetWindowTextLengthW(h)
+        b = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(h, b, n + 1)
+        return b.value
+
+    def cls_of(h):
+        b = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(h, b, 64)
+        return b.value
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def kid(h, _):
+        if cls_of(h) == "Static" and text_of(h):
+            found[-1]["statics"].append(text_of(h))
+        return True
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def top(h, _):
+        p = wt.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and u.IsWindowVisible(h) and cls_of(h) == MSGBOX_CLASS:
+            found.append({"hwnd": h, "title": text_of(h), "statics": []})
+            u.EnumChildWindows(h, kid, 0)
+        return True
+    u.EnumWindows(top, 0)
+    return [{"hwnd": f["hwnd"], "title": f["title"], "text": " | ".join(f["statics"])} for f in found]
+
+
+def msgbox_wait(pid, timeout, find=msgbox_windows, sleep=time.sleep, now=time.monotonic):
+    """The first native message box of the process, polled until timeout (None when none showed)."""
+    t0 = now()
+    while True:
+        w = find(pid)
+        if w:
+            return w[0]
+        if now() - t0 >= timeout:
+            return None
+        sleep(0.2)
+
+
+def cmd_msgbox(args):
+    """msgbox [NAME] [--close]: waits (--timeout s) for a native message box (class #32770) of the game's
+    process, prints its title and text, saves its picture (PrintWindow, no focus) to shots/NAME.png when NAME is given, and with
+    --close posts WM_CLOSE to it and waits until it is gone. For boxes no game memory read can see."""
+    import ctypes
+    import ctypes.wintypes as wt
+    if not args.pid:
+        sys.path.insert(0, os.path.join(REPO, "tools"))
+        from hodlib import procs
+        args.pid = procs.find_pid(args.exe or "harmonyrecomp.exe")
+    if not args.pid:
+        print("FAIL msgbox: no game process")
+        return 1
+    box = msgbox_wait(args.pid, args.timeout)
+    if not box:
+        print("FAIL msgbox: pid %s showed no native message box within %.0f s" % (args.pid, args.timeout))
+        return 1
+    print("PASS msgbox: pid %s title %s text %s" % (args.pid, json.dumps(box["title"]), json.dumps(box["text"])))
+    if args.name:
+        import winshot
+        os.makedirs(SHOTS, exist_ok=True)
+        p = os.path.join(SHOTS, args.name + ".png")
+        im = winshot.grab(box["hwnd"])
+        if args.scale != 1.0:
+            im = im.resize((max(1, round(im.width * args.scale)), max(1, round(im.height * args.scale))))
+        im.save(p)
+        mirror_shot(p)
+        print(p)
+    if args.close:
+        u = ctypes.windll.user32
+        u.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        u.PostMessageW.restype = wt.BOOL
+        if not u.PostMessageW(box["hwnd"], 0x0010, 0, 0):   # WM_CLOSE
+            print("FAIL msgbox: PostMessage WM_CLOSE failed (error %d)" % ctypes.GetLastError())
+            return 1
+        t0 = time.monotonic()
+        while any(w["hwnd"] == box["hwnd"] for w in msgbox_windows(args.pid)):
+            if time.monotonic() - t0 > 10:
+                print("FAIL msgbox: the box is still there 10 s after WM_CLOSE")
+                return 1
+            time.sleep(0.1)
+        print("PASS msgbox: closed by WM_CLOSE")
+    return 0
 
 
 def cmd_close(args):
@@ -1603,6 +1723,44 @@ def burst_selftest():
         with BURST_STATE["lock"]:
             BURST_STATE["busy"].discard("selftest_busy")
     assert left == ["selftest_busy"] and clock[0] >= 1.0, (left, clock)
+    # a run's pictures go to its own folder (--shots-dir), with a copy in the default folder
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        line = burst_save("zz_selftest_run", 1, [(0.0, Image.new("RGB", (8, 8), (200, 0, 0)), None)], td)
+        mine, copy = os.path.join(td, "zz_selftest_run_01_00.png"), os.path.join(DEFAULT_SHOTS, "zz_selftest_run_01_00.png")
+        try:
+            assert os.path.isfile(mine) and os.path.isfile(copy) and "1 frames" in line, (line, os.listdir(td))
+        finally:
+            if os.path.isfile(copy):
+                os.remove(copy)
+        mirror_shot(os.path.join(DEFAULT_SHOTS, "no_such.png"))   # (never an error)
+    # closed loop: --when-ctrl waits for the state, --at-ms times count from the moment it held
+    assert parse_when("state=28, motion!=0") == [("state", "=", 28.0), ("motion", "!=", 0.0)]
+    assert parse_when("hp=0x10") == [("hp", "=", 16.0)]
+    for bad in ("state", "=3", "state~3", "state>x"):
+        try:
+            parse_when(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    rng = parse_when("state>=37, state<=52")
+    assert rng == [("state", ">=", 37.0), ("state", "<=", 52.0)] and when_holds(rng, {"state": 37}) and \
+        when_holds(rng, {"state": 52}) and not when_holds(rng, {"state": 36}) and not when_holds(rng, {"state": 53})
+    assert when_holds(parse_when("hp>0"), {"hp": 1}) and not when_holds(parse_when("hp<1"), {"hp": 1})
+    conds = parse_when("state=28,motion!=0")
+    assert when_holds(conds, {"state": 28, "motion": 3}) and not when_holds(conds, {"state": 28, "motion": 0})
+    assert not when_holds(conds, {"state": None, "motion": 3}) and not when_holds(conds, {})
+    clock, seq = [0.0], []
+    def rd():
+        seq.append(1)
+        return {"state": 28 if len(seq) >= 4 else 1, "motion": 5}
+    ok, took, got = wait_when(rd, conds, 1.0, sleep=lambda d: clock.__setitem__(0, clock[0] + d), now=lambda: clock[0])
+    assert ok and len(seq) == 4 and 0.011 < took < 0.013 and got["state"] == 28, (ok, took, seq)
+    clock[0] = 0.0
+    ok, took, got = wait_when(lambda: {"state": 1, "motion": 5}, conds, 0.05, sleep=lambda d: clock.__setitem__(0, clock[0] + d), now=lambda: clock[0])
+    assert not ok and got["state"] == 1 and took >= 0.05
+    fr = burst_frames(1, 99, 9.0, 0.0, lambda _: Image.new("RGB", (4, 4)), 1.0, times=[0.0, 0.02, 0.05])
+    assert len(fr) == 3 and all(im is not None for _, im, _ in fr) and fr[2][0] >= 0.05 and fr[2][0] < 0.5, fr
 
 
 def selftest():
@@ -1753,6 +1911,14 @@ def selftest():
     os.remove(path)
     burst_selftest()
     aim_selftest()
+    clock = [0.0]
+    assert msgbox_wait(1, 5, find=lambda pid: [], sleep=lambda d: clock.__setitem__(0, clock[0] + d), now=lambda: clock[0]) is None
+    clock[0] = 0.0
+    seen = []
+    got = msgbox_wait(7, 5, find=lambda pid: seen.append(pid) or ([{"hwnd": 9, "title": "t", "text": "x"}] if len(seen) > 3 else []),
+                      sleep=lambda d: clock.__setitem__(0, clock[0] + d), now=lambda: clock[0])
+    assert got and got["hwnd"] == 9 and seen[0] == 7 and msgbox_windows(0x7FFFFFF0) == [], got   # (msgbox: waits, finds; no such pid = none)
+    print("msgbox: ok (waits for the box, none for a pid without one)")
     print("synthetic: ok (%s)" % out)
     level_math()
     print("selftest ok")
@@ -1933,6 +2099,7 @@ def cmd_overlay(args, sn):
     os.makedirs(SHOTS, exist_ok=True)
     p = os.path.join(SHOTS, args.name + ".png")
     im.save(p)
+    mirror_shot(p)
     print(p)
     for e in fr["entities"]:
         print(fmt_ent(e))
@@ -1957,18 +2124,22 @@ def burst_wait(timeout=BURST_MAX_S + 10.0, sleep=time.sleep, now=time.monotonic)
         sleep(0.1)
 
 
-def burst_frames(hwnd, n, every_s, delay_s, grab, scale=1.0):
+def burst_frames(hwnd, n, every_s, delay_s, grab, scale=1.0, times=None):
     """n plain PrintWindow frames, every_s apart after delay_s, scaled and held in memory: [(t, image or None, error)].
-    Stops at BURST_MAX_S + 5 s after the first frame even when grabs run slow (the cut-off is an error entry)."""
+    times (seconds after the start, ascending) replaces n/every_s: frame i is due at times[i] (the closed-loop burst:
+    the start is the moment its --when-ctrl condition held). Stops at BURST_MAX_S + 5 s after the first frame even when
+    grabs run slow (the cut-off is an error entry)."""
     from PIL import Image
     if delay_s > 0:
         time.sleep(delay_s)
+    if times:
+        n = len(times)
     t0, frames, empty = time.time(), [], 0
     for i in range(n):
         if time.time() - t0 > BURST_MAX_S + 5:
             frames.append((time.time() - t0, None, "cut off after %d frames (grabs too slow)" % i))
             break
-        due = t0 + i * every_s
+        due = t0 + (times[i] if times else i * every_s)
         if due > time.time():
             time.sleep(due - time.time())
         try:
@@ -1990,9 +2161,11 @@ def burst_frames(hwnd, n, every_s, delay_s, grab, scale=1.0):
     return frames
 
 
-def burst_save(name, k, frames):
-    """Saves frames as shots/NAME_KK_II.png; one summary line (frame count, black ones, errors, the span)."""
-    os.makedirs(SHOTS, exist_ok=True)
+def burst_save(name, k, frames, shots=None):
+    """Saves frames as shots/NAME_KK_II.png (in `shots`, the folder this burst started with); one summary line (frame
+    count, black ones, errors, the span)."""
+    shots = shots or SHOTS
+    os.makedirs(shots, exist_ok=True)
     saved, black, errs = 0, 0, []
     for i, (t, im, err) in enumerate(frames):
         if im is None:
@@ -2000,7 +2173,8 @@ def burst_save(name, k, frames):
             continue
         if im.convert("L").getextrema()[1] < 16:
             black += 1
-        im.save(os.path.join(SHOTS, "%s_%02d_%02d.png" % (name, k, i)))
+        im.save(os.path.join(shots, "%s_%02d_%02d.png" % (name, k, i)))
+        mirror_shot(os.path.join(shots, "%s_%02d_%02d.png" % (name, k, i)))
         saved += 1
     span = "%.2f-%.2f s" % (frames[0][0], frames[-1][0]) if frames else "-"
     return "burst %s #%d: %d frames -> shots/%s_%02d_00..%02d.png (%s; black %d%s)" % (
@@ -2008,7 +2182,52 @@ def burst_save(name, k, frames):
         "; errors: " + "; ".join(errs[:3]) if errs else "")
 
 
-def cmd_burst(args):
+WHEN_OPS = ("!=", ">=", "<=", "=", ">", "<")   # (two-character ones first)
+
+
+def parse_when(text):
+    """--when-ctrl "state=5,motion!=0,state>=37": [(field, op, number)] (ops = != >= <= > <; comma = and; fields as
+    `read ctrl` takes them)."""
+    out = []
+    for part in text.split(","):
+        part = part.strip()
+        op = next((o for o in WHEN_OPS if o in part), None)
+        if not op or not part.split(op)[0].strip():
+            raise ValueError("--when-ctrl %r: FIELD OP VALUE (OP: %s), comma separated" % (part, " ".join(WHEN_OPS)))
+        f, v = [x.strip() for x in part.split(op, 1)]
+        try:
+            n = float(int(v, 0)) if v.lower().lstrip("-").startswith("0x") or v.lstrip("-").isdigit() else float(v)
+        except ValueError:
+            raise ValueError("--when-ctrl %r: %r is not a number" % (part, v)) from None
+        out.append((f, op, n))
+    return out
+
+
+def when_holds(conds, got):
+    """True when every (field, op, number) holds in got ({field: value or None}; a missing value never holds)."""
+    ops = {"=": lambda x, v: x == v, "!=": lambda x, v: x != v, ">=": lambda x, v: x >= v, "<=": lambda x, v: x <= v,
+           ">": lambda x, v: x > v, "<": lambda x, v: x < v}
+    for f, op, v in conds:
+        x = got.get(f)
+        if x is None or not ops[op](x, v):
+            return False
+    return True
+
+
+def wait_when(read, conds, timeout, sleep=time.sleep, now=time.monotonic, step=0.004):
+    """Polls read() (a {field: value} dict or None) every `step` s until conds hold: (True, seconds, got) or (False,
+    seconds, last got) at the timeout."""
+    t0, got = now(), None
+    while True:
+        got = read()
+        if got and when_holds(conds, got):
+            return True, now() - t0, got
+        if now() - t0 >= timeout:
+            return False, now() - t0, got
+        sleep(step)
+
+
+def cmd_burst(args, sn=None):
     """`burst NAME`: a frame sequence of the game window (PrintWindow by its process id: no focus change, never the
     full screen), held in memory, then saved as shots/NAME_KK_II.png (KK: this name's firing in this process, so a
     play hook firing again never overwrites; II: the frame). The first firing of a name in a process removes that
@@ -2020,11 +2239,34 @@ def cmd_burst(args):
     if args.snapshot:
         print("FAIL burst: needs the live game (--pid), not a snapshot")
         return 1
+    times = None
+    if args.at_ms:
+        try:
+            times = [float(x) / 1000.0 for x in args.at_ms.split(",")]
+        except ValueError:
+            times = []
+        if not times or times != sorted(times) or times[0] < 0 or len(times) > BURST_MAX_N:
+            print("FAIL burst: --at-ms is ascending milliseconds after the start, e.g. 50,180,330 (1-%d of them)" %
+                  BURST_MAX_N)
+            return 1
+        args.n = len(times)
+    conds = None
+    if args.when_ctrl:
+        try:
+            conds = parse_when(args.when_ctrl)
+        except ValueError as e:
+            print("FAIL burst: %s" % e)
+            return 1
+        if sn is None:
+            print("FAIL burst: --when-ctrl reads the live game (--pid)")
+            return 1
+        for f, _, _ in conds:
+            cm.parse_field(f)     # (an unknown field is a SystemExit here, not a silent end of the --bg thread)
     if not 1 <= args.n <= BURST_MAX_N or args.every_ms < 1 or args.delay_ms < 0 or not 0.05 <= args.scale <= 1.0:
         print("FAIL burst: --n 1-%d, --every-ms >= 1, --delay-ms >= 0, --scale 0.05-1.0" % BURST_MAX_N)
         return 1
-    if (args.delay_ms + (args.n - 1) * args.every_ms) / 1000.0 > BURST_MAX_S:
-        print("FAIL burst: --delay-ms + (--n - 1) * --every-ms is over %d s" % BURST_MAX_S)
+    if ((times[-1] * 1000.0 if times else (args.n - 1) * args.every_ms) + args.delay_ms) / 1000.0 > BURST_MAX_S:
+        print("FAIL burst: --delay-ms + the frame span (--at-ms last, or (--n - 1) * --every-ms) is over %d s" % BURST_MAX_S)
         return 1
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.name):
         print("FAIL burst: NAME is letters, digits, _ . - only")
@@ -2048,18 +2290,30 @@ def cmd_burst(args):
         BURST_STATE["fired"][args.name] = k
         BURST_STATE["busy"].add(args.name)
 
+    shots_dir = SHOTS     # (a background burst saves where it started, whatever a later command's --shots-dir says)
+
     def job():
         try:
-            if k == 1 and os.path.isdir(SHOTS):   # (frames of earlier runs under this name would mix with this run's)
-                for f in os.listdir(SHOTS):
+            if k == 1 and os.path.isdir(shots_dir):   # (frames of earlier runs under this name would mix with this run's)
+                for f in os.listdir(shots_dir):
                     if re.fullmatch(re.escape(args.name) + r"_\d\d_\d\d\.png", f):
                         try:
-                            os.remove(os.path.join(SHOTS, f))
+                            os.remove(os.path.join(shots_dir, f))
                         except OSError:
                             pass   # (open in a viewer: this run's frame of that number overwrites it, or it stays)
+            note = ""
+            if conds:     # (closed loop: the frame times count from the moment the condition held)
+                import hs_run
+                fields = [f for f, _, _ in conds]
+                ok, took, got = wait_when(lambda: hs_run.Runner.ctrl(sn, fields, args.player), conds,
+                                          args.when_timeout)
+                if not ok:
+                    return "burst %s #%d failed: --when-ctrl %s never held in %.1f s (last %s)" % (
+                        args.name, k, args.when_ctrl, took, got)
+                note = " [after --when-ctrl %s held, %.3f s wait]" % (args.when_ctrl, took)
             frames = burst_frames(hwnd, args.n, args.every_ms / 1000.0, args.delay_ms / 1000.0, winshot.grab,
-                                  args.scale)
-            line = burst_save(args.name, k, frames)
+                                  args.scale, times)
+            line = burst_save(args.name, k, frames, shots_dir) + note
         except Exception as e:  # noqa: BLE001
             line = "burst %s #%d failed: %s: %s" % (args.name, k, type(e).__name__, e)
         finally:
@@ -2070,8 +2324,8 @@ def cmd_burst(args):
         def bg():
             line = job()
             with BURST_STATE["lock"]:
-                os.makedirs(SHOTS, exist_ok=True)
-                with open(os.path.join(SHOTS, "bursts.log"), "a", encoding="utf-8") as f:
+                os.makedirs(shots_dir, exist_ok=True)
+                with open(os.path.join(shots_dir, "bursts.log"), "a", encoding="utf-8") as f:
                     f.write(time.strftime("%H:%M:%S ") + line + "\n")
         threading.Thread(target=bg, name="burst-" + args.name).start()   # (not a daemon: the process waits for it)
         print("PASS burst %s #%d started in the background (%d frames, %d ms apart)" % (args.name, k, args.n,
@@ -2482,7 +2736,9 @@ def main(argv):
     if "--selftest" in argv:
         rest = [a for a in argv if not a.startswith("-")]
         return run_selftests(rest[0] if rest else "all")
+    global SHOTS
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--shots-dir", default=None, help="folder for this command's pictures (default: tools/hodsense/shots; a copy always goes there too)")
     ap.add_argument("--pid", type=int)
     ap.add_argument("--exe")
     ap.add_argument("--base", default="100000000")
@@ -2518,6 +2774,9 @@ def main(argv):
     s.add_argument("--delay-ms", type=int, default=0, help="ms before the first frame")
     s.add_argument("--scale", type=float, default=1.0, help="saved size (1.0: the full window)")
     s.add_argument("--bg", action="store_true", help="capture in a thread and return at once (log: shots/bursts.log)")
+    s.add_argument("--when-ctrl", default=None, metavar="F=V[,F!=V]", help="closed loop: wait until the player's control fields hold (FIELD OP VALUE, OP = != >= <= > <; comma = and; e.g. state>=37,state<=52), then count the frame times from that moment")
+    s.add_argument("--when-timeout", type=float, default=10.0, help="seconds --when-ctrl may wait (FAIL after)")
+    s.add_argument("--at-ms", default=None, metavar="T1,T2,..", help="frame times in ms after the start (after --when-ctrl held, else the burst's start; replaces --n/--every-ms)")
     for name in ("walk", "face", "strike", "calib-jump"):
         s = sub.add_parser(name)
         s.add_argument("--max-step", type=int, default=3)
@@ -2533,6 +2792,11 @@ def main(argv):
             s.add_argument("--move", default="x", choices=sorted(MOVES))
             s.add_argument("--seq")
             s.add_argument("--tries", type=int, default=1, help="swings at most, re-approaching after a miss")
+    s = sub.add_parser("msgbox", help="the game process's native message box (#32770): title, text, [NAME] = its picture, --close (WM_CLOSE)")
+    s.add_argument("--timeout", type=float, default=15.0)
+    s.add_argument("name", nargs="?", default=None, help="save the box's picture as shots/NAME.png")
+    s.add_argument("--scale", type=float, default=1.0)
+    s.add_argument("--close", action="store_true")
     s = sub.add_parser("close", help="WM_CLOSE to the game window (a normal exit that saves settings), wait for the end")
     s.add_argument("--timeout", type=float, default=30.0)
     s = sub.add_parser("press")
@@ -2638,6 +2902,7 @@ def main(argv):
     import hs_record
     hs_record.add_args(sub.add_parser("record", help="an MP4 of one game window with its own sound (WGC + process loopback)"))
     args = ap.parse_args(argv)
+    SHOTS = os.path.abspath(args.shots_dir) if args.shots_dir else DEFAULT_SHOTS
     if args.cmd == "record":
         return hs_record.run(args)
     if args.cmd == "run":
@@ -2671,6 +2936,8 @@ def main(argv):
         for n, where, tag in OFFSETS:
             print("%-26s %-70s %s" % (n, where, tag))
         return 0
+    if args.cmd == "msgbox":
+        return cmd_msgbox(args)
     if args.cmd == "close":
         return cmd_close(args)
     if args.cmd == "press":
@@ -2689,12 +2956,14 @@ def main(argv):
         return 0 if ok else 1
     if args.cmd == "walk" and args.to is None and args.enemy is None:
         raise SystemExit("walk needs --to X or --enemy SEL")
-    if args.cmd == "burst":     # (frames only: no memory reads)
+    if args.cmd == "burst" and not args.when_ctrl:     # (frames only: no memory reads)
         return cmd_burst(args)
     m = open_reader(args)
     if args.cmd == "hits" and args.sound:
         pass   # (args.pid is set by open_reader: the game's own audio session)
     sn = Sense(m)
+    if args.cmd == "burst":
+        return cmd_burst(args, sn)
     try:
         rc = {"sense": cmd_sense, "census": cmd_census, "map": cmd_map, "conv": cmd_conv, "overlay": cmd_overlay,
               "walk": cmd_walk, "calib-jump": cmd_calib_jump,

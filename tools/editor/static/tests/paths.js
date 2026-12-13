@@ -240,6 +240,8 @@
     ok('other layers still draw the paths', S.layer === 'far' && layerVisible('paths'));
     setTool('pan'); key('0', 'Digit0'); setTool('pan'); key('b', 'KeyB');
     ok('B picks the Patrol path tool here', S.layer === 'paths' && S.tool === 'path');
+    // ---- the caps (CAPS, from the server)
+    ok('the Wrex caps: 64 paths a layer, 512 enemies on paths a level', CAPS.patrol_paths === 64 && CAPS.patrol_links === 512, CAPS);
   } finally {
     window.confirm = realConfirm;
     S.dirty = false;

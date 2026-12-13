@@ -53,7 +53,7 @@ NONE = [0] * 11
 # Dana's rows (CVHDmods mods/catacombs/tools: poison_worm_module.STATS / ELEMENTS, cerberus_module.STATS,
 # catacombs_enemies.hod_stats of CotM enemy 7 for the bomber's framework row), with the Q9 soul rates: worm 40, bomber
 # 40 (skeleton_bomber_soul.RATE), Cerberus 0 (its soul comes from the boss chest, CATACOMBS_PORT.md C10). Items none,
-# drop rates 0, as Dana's rows. Resist: slash, strike, pierce, fire, ice, lightning, holy, dark, poison, curse, stone.
+# drop rates 0, as Dana's rows. Resist: slash, strike, pierce, fire, ice, lightning, holy, dark, curse, stone, poison (the worm row below puts its 100 at index 8 = curse: B-em-resist-status-labels, rebuild owed T-em-cotm-worm-resist-index).
 ENEMIES = {
     "DLL_PWorm": {
         "title": "Poison Worm", "boss": False, "template": "DLL_FCbat", "art": "cotm-worm-art", "voice": None,
@@ -387,23 +387,24 @@ def extra(name, spec=None):
         raise CotmKitError("the CotM module code for %s can't be built: %s" % (name, e)) from None
 
 
-def targets(package_folder, store=None, spec=None):
+def targets(package_folder, store=None, spec=None, prof=PROFILE):
     """[(module name, its module file, the folder its host library goes in, let in here)] of the kit's modules: the
-    enemies' in their kit folders, the kit modules' in the installed kit package (None: not installed)."""
+    enemies' in their kit folders, the kit modules' in the installed kit package (None: not installed). prof: the
+    recomp profile the host libraries are for (hodmods/<prof>/: playerhost.profile_for the game's runtime)."""
     spec = spec or cotm_spec()
     out = []
     for name in spec.enemies:
         d = os.path.join(_store(store, spec), name)
-        out.append((name, os.path.join(d, "module", name + ".dll"), os.path.join(d, "hodmods", PROFILE), False))
+        out.append((name, os.path.join(d, "module", name + ".dll"), os.path.join(d, "hodmods", prof), False))
     if package_folder:
         for name in spec.shots:
             out.append((name, os.path.join(package_folder, "dll", "shot", name + ".dll"),
-                        os.path.join(package_folder, "hodmods", PROFILE), True))
+                        os.path.join(package_folder, "hodmods", prof), True))
     return out
 
 
-def _info_path(out_dir, name):
-    return os.path.join(out_dir, "%s.%s.json" % (name, PROFILE))
+def _info_path(out_dir, name, prof=PROFILE):
+    return os.path.join(out_dir, "%s.%s.json" % (name, prof))
 
 
 def placed(name, xex, out_dir, runtime, xs, approve):
@@ -412,7 +413,7 @@ def placed(name, xex, out_dir, runtime, xs, approve):
     from . import enemyproxy
     lib = os.path.join(out_dir, "harmonyrecomp_%s.dll" % name)
     try:
-        with open(_info_path(out_dir, name), encoding="utf-8") as f:
+        with open(_info_path(out_dir, name, playerhost.profile_for(runtime)), encoding="utf-8") as f:
             info = json.load(f)
         return bool(isinstance(info, dict) and info.get("name") == name and os.path.isfile(lib) and
                     info.get("kit_xex_sha256") == playerhost._sha_file(xex) and info.get("kit_extra_sha256") == xs and
@@ -445,7 +446,8 @@ def find(name, runtime, xex_sha=None, xs=playerhost.ANY, cache=None):
     best = []
     for folder, e in _entries(cache):
         if e["name"] != name or (xex_sha and e["xex_sha256"] != xex_sha) or \
-                (xs is not playerhost.ANY and e.get("extra_sha256") != xs):
+                (xs is not playerhost.ANY and e.get("extra_sha256") != xs) or \
+                (e.get("profile") or PROFILE) != playerhost.profile_for(runtime):
             continue
         lib = os.path.join(folder, "harmonyrecomp_%s.dll" % name)
         try:
@@ -465,8 +467,9 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
     """Build the host library of the module file `xex` into the cache -> (folder, entry). Raises CotmKitError (no
     builder) or the build's error."""
     spec = spec or cotm_spec()
+    prof = playerhost.profile_for(runtime)
     if profile is None:
-        profile, why = playerhost.builder(fresh=True)
+        profile, why = playerhost.builder_for(runtime, fresh=True)
         if not profile:
             raise CotmKitError("needs clone building: %s" % why)
     cache = cache or HOSTS
@@ -475,6 +478,8 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
         data = f.read()
     xs = playerhost.extra_digest(ext)
     who = "checkout" if profile.get("source") == "root" else "kit-%s" % (profile.get("tag") or "unknown")
+    if prof != PROFILE:   # (another profile's: its own cache entries, as playerhost.cache_key)
+        who = "%s-%s" % (prof, who)
     final = os.path.join(cache, "%s-%s-x%s-%s-%s" % (name, _sha(data)[:16], xs[:8], who, playerhost.runtime_key(runtime)))
     tmp = "%s.tmp-%s" % (final, uuid.uuid4().hex[:8])
     os.makedirs(tmp)
@@ -482,13 +487,14 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
         src = os.path.join(tmp, name + ".dll")   # (the bytes hashed are the bytes built)
         with open(src, "wb") as f:
             f.write(data)
-        info = _moduleclone().build_module(PROFILE, name, src, tmp, extra=ext, log=log, spec=spec.module(name))
+        info = _moduleclone().build_module(prof, name, src, tmp, extra=ext, log=log, spec=spec.module(name))
         os.remove(src)
         lib = os.path.join(tmp, "harmonyrecomp_%s.dll" % name)
         why = playerhost.usable_with(lib, runtime)
         if why:
             raise CotmKitError("the host library of %s does not load with the game's runtime: %s" % (name, why))
         entry = {"name": name, "xex_sha256": _sha(data), "extra_sha256": xs, "library_sha256": playerhost._sha_file(lib),
+                 "profile": prof,
                  "source": profile.get("source"), "tag": profile.get("tag"), "runtime": playerhost.runtime_key(runtime),
                  "made": time.time(), "image_base": info.get("image_base"), "guest_path": info.get("guest_path")}
         with open(os.path.join(tmp, ENTRY), "w", encoding="utf-8", newline="\n") as f:
@@ -507,13 +513,14 @@ def place(cached, name, xex, out_dir, approve):
     from) and, for a kit module (approve), let the library in (enemyproxy.approve_files)."""
     from . import enemyproxy
     cdir, entry = cached
-    with open(_info_path(cdir, name), encoding="utf-8") as f:
+    prof = entry.get("profile") or PROFILE   # (entries without one: Wrexxial's)
+    with open(_info_path(cdir, name, prof), encoding="utf-8") as f:
         info = json.load(f)
     info.update(kit_xex_sha256=playerhost._sha_file(xex), kit_extra_sha256=entry.get("extra_sha256"))
     if info.get("kit_xex_sha256") != entry["xex_sha256"]:
         raise CotmKitError("the cached host library of %s was built from another module file" % name)
     os.makedirs(out_dir, exist_ok=True)
-    jp, lib = _info_path(out_dir, name), os.path.join(out_dir, "harmonyrecomp_%s.dll" % name)
+    jp, lib = _info_path(out_dir, name, prof), os.path.join(out_dir, "harmonyrecomp_%s.dll" % name)
     if os.path.exists(jp):   # (the description last: never a new one paired with an old library)
         os.remove(jp)
     enemyproxy._atomic_copy(os.path.join(cdir, "harmonyrecomp_%s.dll" % name), lib)
@@ -570,7 +577,7 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
     if clashes:   # (Start stops here: the kit's modules and that clone can't both load)
         return {"state": "unusable", "text": _clash_text(clashes)}
     todo = []
-    for name, xex, out_dir, approve in targets(package_folder, store, spec):
+    for name, xex, out_dir, approve in targets(package_folder, store, spec, prof=playerhost.profile_for(runtime)):
         if not os.path.isfile(xex):
             return {"state": "unusable", "text": "its module %s was not made (%s)" % (name, os.path.basename(xex))}
         ext = extra(name, spec)
@@ -594,7 +601,7 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
             if k == jkey and j["state"] == "failed":
                 _JOBS.pop(k)
                 return {"state": "failed", "text": "the enemy kit's game modules could not be built (%s)" % j["msg"]}
-    prof, why = playerhost.builder(fresh=True)
+    prof, why = playerhost.builder_for(runtime, fresh=True)
     if not prof:
         return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, playerhost._hint(why))}
     cache = cache or HOSTS
@@ -624,7 +631,7 @@ def pending(package_folder, exe, store=None, cache=None, spec=None):
         running = any(j["state"] == "running" for j in _JOBS.values())
     out = "placed"
     try:
-        for name, xex, out_dir, approve in targets(package_folder, store, spec):
+        for name, xex, out_dir, approve in targets(package_folder, store, spec, prof=playerhost.profile_for(runtime)):
             if not os.path.isfile(xex):
                 return None
             xs = playerhost.extra_digest(extra(name, spec))
@@ -798,7 +805,8 @@ def status(exe, packages_root, installed=None, store=None, cache=None, spec=None
         except (OSError, ValueError):
             installed = {}
     inst = installed.get(spec.key)
-    for name, xex, out_dir, approve in targets(inst["folder"] if inst else None, store, spec):
+    for name, xex, out_dir, approve in targets(inst["folder"] if inst else None, store, spec,
+                                               prof=playerhost.profile_for(runtime)):
         if not inst and approve:
             continue
         try:
@@ -813,7 +821,7 @@ def status(exe, packages_root, installed=None, store=None, cache=None, spec=None
             sha = None
         if find(name, runtime, sha, xs, cache=cache):
             continue
-        prof, why = playerhost.builder()
+        prof, why = playerhost.builder_for(runtime)
         if not prof:
             return (STATUS, "needs clone building: its enemies' game modules are compiled on this PC, and %s%s"
                     % (why[0].lower() + why[1:] if why else "clone building is not set up", playerhost._hint(why)))

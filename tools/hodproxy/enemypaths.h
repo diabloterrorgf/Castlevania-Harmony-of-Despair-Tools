@@ -44,7 +44,7 @@ constexpr int kMaxPaths = 1024, kMaxPts = 32, kMaxRows = 4096, kMaxRec = 128;   
 // §1.6: every machine runs the paths itself). The pause file field stays in 60ths of a second)
 constexpr float kStuckSecs = 2.f;   // (2 s without 1 px of progress: on to the next point)
 constexpr float kFrameDt = 1.f / 60.f;   // (a record's dt before its first integrate)
-constexpr uint32_t kCtxF1 = 0x158;   // (f1 in the guest context, as hodproxy.cpp bcx_call passes it)
+constexpr uint32_t kCtxF1 = HOD_CTX_F1;   // (f1 in the guest context, as hodproxy.cpp bcx_call passes it: ctxlayout.h)
 
 // The classes a path may move (read in each class's code, docs/research/ai_copies/*.md; ENEMY_PATROL_PATHS.md §4):
 // its vtable, the state field (u32), the idle states (bit n), a flyer (its vy follows the path too), its own walk

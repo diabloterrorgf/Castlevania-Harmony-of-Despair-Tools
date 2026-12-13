@@ -1946,7 +1946,25 @@ $('su-reveal').onclick = async (e) => {
   } catch (err) { $('su-reveal-msg').textContent = err.message; }
 };
 $('btn-settings').onclick = openSetup;
+// Game-mod changes not installed yet (a gear option, on/off, the order): the game starts as the last Install left it, so
+// Start says so and offers to install first (mod author's notes 2026-12-12: "Mod options need Install, silently").
+function hmPendingAsk() {
+  const hc = hmChanges();
+  if (!hc.length) return false;
+  const names = [...new Set(hc.filter((c) => c.id).map((c) => (hmOf(c.id) || { title: c.id }).title))];
+  const opts = hc.some((c) => c.kind === 'hm-opts');
+  return confirm(`Your changes to ${names.length ? 'the game mods ' + names.join(', ') : 'the game mods\' order'} are not ` +
+    `installed yet${opts ? ' (a changed option takes effect only after Install)' : ''}.\n\nInstall them now, then start ` +
+    `the game? Cancel starts the game as it was last installed.`);
+}
 $('btn-play').onclick = async () => {
+  if (L.state && !L.state.game_running && hmPendingAsk()) {
+    $('btn-play').disabled = true;
+    let r;
+    try { r = await runInstall(); } finally { $('btn-play').disabled = false; }
+    if (!r || !r.ok) return;   // (Install said why it stopped, as for its own button)
+    await refresh(true).catch(() => {});
+  }
   if (L.state && !L.state.game_running) {   // (content in the game that needs more sound memory than is free: asked first)
     $('btn-play').disabled = true;
     let f;

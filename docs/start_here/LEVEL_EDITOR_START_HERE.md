@@ -2,6 +2,7 @@
 
 **Status (HEAD 388752f9, 2026-12-06):** the editor, Extended collision, Hard-mode strength, survival layer, music zones, boss rules and ROM tiles are built and offline-tested; game-test rows are in `enemy_maker_scripts/game-test-results.md`.
 Last release: 0.8.1-SUPERALPHA (2026-12-06); work since is under `## Unreleased` in CHANGELOG.md (Behaviour API only, nothing editor-side).
+**2026-12-13:** room-id reuse built (T-le-room-id-reuse): levels past 255 rooms export with reused game ids (`hodlib/roomids.py`, level format 12); game check C-le-room-id-reuse owed (kit `work/room_ids_1213/kits/room_ids.json`).
 Open: `docs/start_here/TASKS.md` ## editor; checks: `C-editor-*` in `docs/research/TEST_STATUS_INDEX.md`; bugs and limits: `B-editor-*`. Two-player online for Extended collision and the survival layer passed 2026-12-05 (game-test-results.md). Music zones (version 3, whole-body trigger) game-checked 2026-12-05; see `MUSIC_SWITCH.md`.
 ROM tiles (shipped in 0.8.0): tilesets and a far background from the player's own DoS/AoS ROMs, recipe-only in levels, packs and chapters; see `docs/research/ROM_TILES.md`.
 

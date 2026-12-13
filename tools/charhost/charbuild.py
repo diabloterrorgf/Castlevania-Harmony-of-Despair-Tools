@@ -148,7 +148,10 @@ def motion_table(name, read):
 
 
 def body_info(name, read):
-    """(sha256 of the body .opd, [animation names]) of a base character's body art."""
+    """(sha256 of the body .opd, [animation names], {animation index: frames}) of a base character's body art; the
+    last: the animations whose own frames carry an attack box (the opd's box 1, as the Character Viewer's "attack"),
+    and how many of their keys do. Such an animation strikes in the game by itself (T-charmods-custom-move-anim-hitboxes:
+    Simon's 7 "sly", 8 "kick", 9 "kick naname")."""
     from hodlib import hostparts as hp
     from hodlib import sprites
     import tempfile
@@ -160,10 +163,17 @@ def body_info(name, read):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(b)
-        names = [a.name for a in sprites.Opd(tmp).anims]
+        o = sprites.Opd(tmp)
+        names = [a.name for a in o.anims]
+        strikes = {}
+        for i, a in enumerate(o.anims):
+            n = sum(1 for k in a.keys if 0 <= k[0] < len(o.frames) and any(
+                w > 0 and h > 0 for _x, _y, w, h in o.frames[k[0]].hitboxes[1:2]))
+            if n:
+                strikes[i] = n
     finally:
         os.unlink(tmp)
-    return hashlib.sha256(b).hexdigest(), names
+    return hashlib.sha256(b).hexdigest(), names, strikes
 
 
 def _stand_in(m, donor):
@@ -182,8 +192,9 @@ def plan(frame, donor, read, pick=None, cap=MAX_MOTIONS, native=None):
     donor code plays (movelib.make's native_motions): rows "native" (kept first; on the frame's own art only those that
     differ from its own)."""
     ftab = motion_table(frame, read)
-    sha, anims = body_info(donor, read)
-    out = {"remaps": [], "anims": anims, "sha256": sha, "dropped": [], "frame_motions": len(ftab)}
+    sha, anims, strikes = body_info(donor, read)
+    out = {"remaps": [], "anims": anims, "sha256": sha, "dropped": [], "frame_motions": len(ftab),
+           "strikes": {str(i): n for i, n in sorted(strikes.items())}}
     native = {int(k): int(v) for k, v in (native or {}).items()}
     if donor == frame:
         rows = [[m, a, "native"] for m, a in sorted(native.items()) if ftab.get(m) != a]
@@ -272,13 +283,20 @@ def check(parts):
     out["move"] = {k: (int(v) if t["move"][k].get("kind") != "scale" else float(v)) for k, v in move.items()
                    if not (t["move"][k].get("kind") == "scale" and float(v) == 1.0)}
     body = parts.get("body") or {}
-    if not isinstance(body, dict) or set(body) - {"from", "pick"} or body.get("from", frame) not in CHARACTERS:
-        raise BuildError("body: {\"from\": one of the 12, \"pick\": {motion id: animation}}")
+    if not isinstance(body, dict) or set(body) - {"from", "pick", "art"} or body.get("from", frame) not in CHARACTERS:
+        raise BuildError("body: {\"from\": one of the 12, \"pick\": {motion id: animation}, \"art\": [own animations]}")
     pick = body.get("pick") or {}
     if not isinstance(pick, dict) or any(not re.fullmatch(r"\d{1,3}", str(k)) or not isinstance(v, int) or
                                          isinstance(v, bool) or not 0 <= v <= 254 for k, v in pick.items()):
         raise BuildError("body.pick: {motion id: animation index 0-254}")
     out["body"] = {"from": body.get("from", frame), "pick": {str(int(k)): v for k, v in pick.items()}}
+    from hodlib import moveart   # (the character's own animations: docs/research/charhost/CUSTOM_MOVE_ART_DESIGN.md)
+    try:
+        art = moveart.check(body.get("art"))
+    except moveart.ArtError as e:
+        raise BuildError(str(e)) from None
+    if art:
+        out["body"]["art"] = art
     voice = parts.get("voice") or {}
     if not isinstance(voice, dict) or set(voice) - {"from"}:
         raise BuildError("voice: {\"from\": a voiced character} or none")
@@ -327,6 +345,12 @@ def check(parts):
         out["moves"] = movelib.check(parts.get("moves"), frame)
     except movelib.MoveError as e:
         raise BuildError(str(e)) from None
+    own = {a["name"] for a in out["body"].get("art", [])}
+    for m in out["moves"]:   # (a custom move's "art:<name>" must name one of the character's own animations)
+        for name, a in sorted(((m.get("anims") or {}) if isinstance(m, dict) and "custom" in m else {}).items()):
+            if isinstance(a, str) and a[4:] not in own:
+                raise BuildError("%s: %s plays the own animation %s, which the Own animations list lacks" % (
+                    m["custom"].get("name") or m["custom"].get("id"), name, a[4:]))
     return out
 
 
@@ -379,8 +403,23 @@ def build(parts, read):
     port = "files/%s/portrait.png" % slug
     notes = []
     from charhost import movelib
+    from hodlib import moveart
+    art = p["body"].get("art") or []
+    moves = p["moves"]
+    if art:   # ("art:<name>" -> its index once merged after the donor body's own animations: moveart.merge's order)
+        donor_anims = len(body_info(p["body"]["from"], read)[1])
+        if donor_anims + len(art) - 1 > moveart.MAX_ANIM_INDEX:
+            raise BuildError("%s's body has %d animations: %d own ones would pass %d" % (
+                NAMES[p["body"]["from"]], donor_anims, len(art), moveart.MAX_ANIM_INDEX))
+        for m in moves:   # (a number past the body's own would play an own animation by its index: name it instead)
+            for name, a in sorted((m.get("anims") or {}).items()):
+                if isinstance(a, int) and a >= donor_anims:
+                    raise BuildError("moves: %s plays animation %d, %s's body has 0-%d (own animations: \"art:<name>\")"
+                                     % (name, a, NAMES[p["body"]["from"]], donor_anims - 1))
+        moves =[dict(m, anims={k: (moveart.anim_index(donor_anims, art, a[4:]) if isinstance(a, str) else a)
+                                for k, a in m["anims"].items()}) if "custom" in m else m for m in moves]
     try:
-        mv = movelib.make(slug, p["moves"], p["frame"], motion_table(p["body"]["from"], read), slug)
+        mv = movelib.make(slug, moves, p["frame"], motion_table(p["body"]["from"], read), slug)
     except movelib.MoveError as e:
         raise BuildError(str(e)) from None
     notes += mv["notes"]
@@ -400,9 +439,17 @@ def build(parts, read):
     cap = MAX_MOTIONS - len(mv["motions"])
     pl = plan(p["frame"], p["body"]["from"], read, p["body"]["pick"], cap, native)
     for name, d in mv["motions"].items():   # (a move's animation must be one the chosen body's art has)
-        if d["anim"] >= len(pl["anims"]):
+        if d["anim"] >= len(pl["anims"]) + len(art):   # (own animations come after the body's)
             raise BuildError("moves: %s plays animation %d, %s's body has 0-%d" % (
                 name, d["anim"], NAMES[p["body"]["from"]], len(pl["anims"]) - 1))
+    for m in p["moves"]:   # (a custom move's animation that strikes by itself: its own attack boxes hit on top)
+        c = m.get("custom") if isinstance(m, dict) else None
+        if c:
+            for name, a in sorted((m.get("anims") or {}).items()):
+                if not isinstance(a, str) and str(a) in pl["strikes"]:
+                    notes.append("%s: %s plays animation %d (%s), whose own frames carry an attack box: it strikes in "
+                                 "the game on top of the move's hit boxes" % (c.get("name") or c.get("id"), name, a,
+                                                                              pl["anims"][a].strip()))
     stand = [r[0] for r in pl["remaps"] if r[2] == "stand-in"]
     if stand:
         notes.append("%d of the %s frame's motions have no %s animation of their own and show a stand-in (pick one "
@@ -444,6 +491,17 @@ def build(parts, read):
                 "lang": lang, "groups": TEXT_GROUPS, "strings": texts}}
     body = {"from": p["body"]["from"], "host": p["frame"], "sha256": pl["sha256"]}
     opd = hp_body_name(p["body"]["from"])
+    art_files = {}
+    if art:   # (the mod carries the PNGs and their spec; the recipe merges them into the player's copy of the body)
+        art_files = moveart.spec_files(art)
+        body["files"] = {n: "files/%s/move_art/%s" % (slug, n) for n in sorted(art_files)}
+        from hodlib import hostparts as hp
+        try:   # (here too, on the author's PC: the same merge refuses what the player's would, and gives its notes)
+            _merged, art_notes = moveart.merge(hp.body_files(p["body"]["from"], _under(read)), opd, art_files,
+                                               pl["sha256"])
+        except (moveart.ArtError, hp.HostPartsError) as e:
+            raise BuildError("own animations: %s" % e) from None
+        notes += ["own animations: %s" % n for n in art_notes]
     place = _patch(t, "body_sprite")["placeholder"]
     make[place] = {"kind": "host-body-art", "params": body, "take": opd}
     make[place.rpartition("/")[0] + "/"] = {"kind": "host-body-art", "params": body,
@@ -466,6 +524,7 @@ def build(parts, read):
     block = {"api": 1, "families": ["wrexxial"], "scripts": [{"id": slug, "lua": script}] + mv["scripts"],
              "characters": {slug: host}}
     files = {script: _lua(mod_id, p), port: bytes(p["portrait"] or portrait(p["name"]))}
+    files.update({body["files"][n]: b for n, b in art_files.items()})
     if mo:
         block["data"] = {"motions": motions}
         files[motions] = json.dumps(mo, indent=1).encode()
@@ -490,10 +549,19 @@ def build(parts, read):
          "packages": [{"id": pid, "uuid": pkg_uuid, "title": p["name"], "built_package": BUILT, "seat_names": True,
                        "make": make}],
          "behaviour": block,
-         "charparts": {k: v for k, v in p.items() if k != "portrait"}}
+         "charparts": _charparts(p)}
     if equip:
         m["overlays"] = equipment.bits_overlays(t, char_uuid, seat, read)
     return m, files, notes
+
+
+def _charparts(p):
+    """The checked parts as the manifest keeps them: no portrait, and the own animations without their PNG bytes (the
+    mod carries those as files)."""
+    out = {k: v for k, v in p.items() if k != "portrait"}
+    if out["body"].get("art"):
+        out["body"] = dict(out["body"], art=[{k: v for k, v in a.items() if k != "png"} for a in out["body"]["art"]])
+    return out
 
 
 def hp_body_name(donor):

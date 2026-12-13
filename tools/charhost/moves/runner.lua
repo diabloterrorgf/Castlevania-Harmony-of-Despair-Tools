@@ -20,6 +20,7 @@ local B = {left = 0x1, right = 0x2, up = 0x4, down = 0x8, jump = 0x10, x = 0x20,
 local function ground_state(s) return s ~= nil and ((s >= 1 and s <= 9) or s == 17 or s == 18 or s == 33) end
 local function air_state(s) return s ~= nil and s >= 11 and s <= 16 end       -- jump, double jump, rise, fall
 local function hurt_state(s) return s ~= nil and s >= 26 and s <= 30 end      -- the hurt reactions (TryHurt)
+local QUEUE_LIFE = 2.0   -- (s: a move queued in a hurt state is dropped when the knockback outlasts this)
 local function frame_dt(dt) return (type(dt) == "number" and dt > 0 and dt <= 0.1) and dt or 1 / 60 end
 
 -- The helpers a move gets (M). A move file is `return function(M) ... return {...} end`.
@@ -119,7 +120,7 @@ end
 
 hod.on("character_spawn", function(p)
   local v = hod.vars(p)
-  v.t, v.tap_t, v.hurt_t, v.back = 0, nil, nil, nil   -- (v.t: this player's seconds of play, the triggers' clock)
+  v.t, v.tap_t, v.hurt_t, v.back, v.queued = 0, nil, nil, nil, nil   -- (v.t: this player's seconds of play, the triggers' clock)
   for _, mv in ipairs(MOVES) do if mv.spawn then mv.spawn(p, v) end end
 end, BY)
 
@@ -163,6 +164,16 @@ hod.on("input", function(p, held, pressed, released)
         end
         break
       end
+      -- (in a hurt state the engine refuses hod.set_state: the game's state update would send the player straight
+      -- back into the knockback. A move that may start there, the counter, waits for the knockback to end:
+      -- after_update starts it on the first frame out of the hurt states, its press consumed now)
+      if target and hurt_state(s) then
+        v.queued = {target = target, t = now}
+        if t.consume ~= 0 then
+          return {buttons = held & ~t.consume, pressed = pressed & ~t.consume}
+        end
+        break
+      end
     end
   end
   if narrowed then return {buttons = held, pressed = pressed} end
@@ -171,6 +182,16 @@ end, BY)
 hod.on("after_update", function(p, dt)
   local v = hod.vars(p)
   v.t = (v.t or 0) + frame_dt(dt)
+  local q = v.queued
+  if q then   -- (a move pressed during the knockback: start it once the game has left the hurt states)
+    local s = hod.get(p, "state")
+    if v.t - q.t > QUEUE_LIFE then
+      v.queued = nil
+    elseif not hurt_state(s) then
+      v.queued = nil
+      if ground_state(s) or air_state(s) or s == 19 or s == 20 then hod.set_state(p, q.target) end
+    end
+  end
   for _, mv in ipairs(MOVES) do if mv.after_update then mv.after_update(p, v, dt) end end
 end, BY)
 

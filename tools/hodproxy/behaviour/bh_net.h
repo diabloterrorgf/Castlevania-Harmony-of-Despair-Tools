@@ -32,6 +32,32 @@ m3ApiRawFunction(wapi_is_host) {
   m3ApiReturn(g_net_role.load(std::memory_order_relaxed) != 2 ? 1 : 0);
 }
 
+// hod.owns(e) -> bool (spec v0.74, T-api-owner-not-host): true when this machine decides for enemy e. Offline: always.
+// Online: on the session's host (as hod.is_host), so a script makes an enemy's choice there and sends it with
+// hod.net. nil when e is gone. WASM: owns(e) -> i32 1 / 0, -1 gone (a non-enemy traps).
+static int api_owns(lua_State* L) {
+  uint64_t h = lm_to_handle(L, 1, K_ENEMY);
+  if (!h) return luaL_error(L, "hod.owns: the argument must be an enemy");
+  lm_charge(L, kGetCost);
+  bh_engine_enter(L);
+  uint32_t g = enemy_guest(h);
+  int r = g ? game_enemy_owned(g) : -1;
+  bh_engine_leave(L);
+  if (r < 0) lua_pushnil(L);
+  else lua_pushboolean(L, r != 0);
+  return 1;
+}
+m3ApiRawFunction(wapi_owns) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, we);
+  uint64_t eh = we ? handle_of_wasm(we) : 0;
+  if (!we || (eh && handle_kind(eh) != K_ENEMY)) m3ApiTrap("hod.owns: the argument must be an enemy");
+  if (!wm_pay(runtime, kGetCost)) m3ApiTrap(wm_pay_trap(runtime));
+  uint32_t g = eh ? enemy_guest(eh) : 0;
+  int r = g ? game_enemy_owned(g) : -1;
+  m3ApiReturn(r < 0 ? -1 : r);
+}
+
 static uint32_t net_hash16(const char* s, size_t n) {   // (FNV-1a 32, folded)
   uint32_t h = 2166136261u;
   for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;

@@ -49,6 +49,16 @@ PROXY_MARK = b"dxgi.dll proxy for HarmonyRecomp enemy modules"   # (in every ver
 CHAIN = "dxgi.chain.dll"
 FOLDER = "hodmods"
 RUNTIMES = {"rexruntimerd.dll": "dojutsu", "rexruntime.dll": "wrexxial"}
+IMPORT_PREFIX = {}   # (profile -> which imported dlls count as its runtime, when that is not the runtime dll alone)
+
+
+def foreign_runtime(imports, prof):
+    """Whether a module's runtime imports ({dll: [symbol]}, read with the profile's IMPORT_PREFIX) are not the
+    profile's: none at all, or one of them another recomp's runtime (rexruntime.dll, rexruntimerd.dll); without a
+    prefix, every import must be the runtime `rt`."""
+    if not imports:
+        return True
+    return any(RUNTIMES.get(k.lower(), prof) != prof for k in imports)
 NAME_RE = re.compile(r"^DLL_[A-Za-z0-9]{5}\Z")
 OFFICIAL_SHORT = {"dll_fcaxe", "dll_fcbat", "dll_fcskl"}   # (official DLC enemy DLLs with 5-character names)
 # dll/shot/ modules (a built-in game mod's kit package: shots, souls and spells, hodlib/moduleclone.py KIT): dllshot and
@@ -198,15 +208,16 @@ def can_read_pe():
         return False
 
 
-def _imports(path):
-    """{runtime dll: [symbol]} the module DLL itself imports (its import table, not what its JSON says), cached."""
-    key = _stat_key(path)
+def _imports(path, prefix="rexruntime"):
+    """{runtime dll: [symbol]} the module DLL itself imports (its import table, not what its JSON says), cached.
+    prefix: which dlls count (IMPORT_PREFIX)."""
+    key = (_stat_key(path), prefix)
     if key not in _IMPORTS:
         from .enemymodule import runtime_imports
         with open(path, "rb") as f:   # (unreadable now: an OSError, not cached)
             f.read(1)
         try:
-            v = runtime_imports(path)
+            v = runtime_imports(path, prefix)
         except OSError:
             raise
         except Exception as e:  # noqa: BLE001  (not a PE file: damaged)
@@ -217,7 +228,7 @@ def _imports(path):
             _IMPORTS.clear()
         _IMPORTS[key] = v
         return v
-    return _IMPORTS[key] if key in _IMPORTS else _imports(path)
+    return _IMPORTS[key] if key in _IMPORTS else _imports(path, prefix)
 
 
 def runtime_of(exe):
@@ -661,6 +672,7 @@ EXE_ENGINE = 3                # (tools/enemyai/hodai_exe.h kEngine: the proxy re
 MODE_NUM = {"extend": 1, "replace": 2}
 MAX_BASE_CLONES = 64           # (hodproxy.cpp kMaxClones: the proxy takes the first 64 lines, refuses the rest)
 MAX_BASE_CLONES_BYTES = (8 << 20) - 4096   # (bcx_read_settings refuses a baseclones.txt of 8 MB or more, whole)
+MAX_DLC_SPRITES = 256          # (hodproxy/dlcspr.h kMax: "dlcopd" lines past it are refused)
 
 
 def _cap_bytes(lines, notes, cap=None):
@@ -724,7 +736,9 @@ def base_clone_settings(market):
     their RoomScope (ALWAYS_LINE_BASES). The AI is compiled again from the package's recipe (as checked when it was installed); sprites only
     when the package holds the folder its install made (one installed before the renaming: the stock names, and a note
     to install it again). At most MAX_BASE_CLONES clones
-    (the proxy's limit): those past it are named in a note."""
+    (the proxy's limit): those past it are named in a note. After them, one "dlcopd <game name> <folder> <stock .opd>
+    <own .opd>" line per recoloured DLC variant with sprite names of its own (dlc_sprite_variants; not a base clone:
+    the file may hold only these); a proxy from before them refuses those lines alone."""
     from . import bossbyte, enemyai
     from .customenemies import (BASE_GAME_BOSS_BYTE, BASE_GAME_FALL_DONE, BASE_GAME_NO_COLLISION, BASE_GAME_SPRITES, RECIPE, CustomEnemyError, basegame_folder, basegame_has_main_opd,
                                 basegame_main_opd, basegame_modes, basegame_parts, check_project, copy_main_opd, sprite_code)
@@ -801,12 +815,18 @@ def base_clone_settings(market):
                      "proxy runs at most %d: these run as their bases, in the stock colours: %s (uninstall some levels to "
                      "free places)" % (len(lines), MAX_BASE_CLONES, ", ".join(lost)))
         lines = lines[:MAX_BASE_CLONES]
-    lines = _cap_bytes(lines, notes)
-    if not lines:
+    dlc = ["dlcopd %s %s %s %s" % v[1:] for v in dlc_sprite_variants(market)]
+    if len(dlc) > MAX_DLC_SPRITES:   # (the proxy would refuse the rest)
+        notes.append("%d installed recoloured DLC variants have sprite names of their own; the HoD proxy takes at most %d: "
+                     "these may draw in another enemy's colours: %s" % (len(dlc), MAX_DLC_SPRITES, ", ".join(
+                         x.split()[1] for x in dlc[MAX_DLC_SPRITES:])))
+        dlc = dlc[:MAX_DLC_SPRITES]
+    lines = _cap_bytes(lines, notes, MAX_BASE_CLONES_BYTES - sum(len(x) + 1 for x in dlc))
+    if not lines and not dlc:
         return None, notes
     head = ["# Written by the HoD editor / mod loader: AI and sprites of custom enemies made from base-game enemies.",
             "engine %d" % EXE_ENGINE]
-    return "\n".join(head + [ln for one in lines for ln in one]) + "\n", notes
+    return "\n".join(head + [ln for one in lines for ln in one] + dlc) + "\n", notes
 
 
 def base_clones(market):
@@ -827,6 +847,69 @@ def base_clones(market):
             if isinstance(gn, str) and o.get("basegame") and basegame_parts(gn):
                 nm = re.sub(r"[^\w .,'!?&-]", "", o.get("name") if isinstance(o.get("name"), str) else "")[:40].strip()
                 out.append((d, gn, nm or gn))
+    return out
+
+
+def dlc_plain_copies(market):
+    """[(package folder name, game name, enemy name)] of the installed plain copies of official DLC enemies (a DLC
+    base, not a clone, not a base-game copy: they run the official module itself). Each wants the HoD proxy next to the
+    game, not as best effort: a stage may place the stock enemy beside its copy (customenemies._stock_beside_variant
+    lets that through for a proxy with dlc-module-reuse), and without the proxy Wrexxial v0.6.0 loads the module twice
+    and crashes (B-em-dlc-stock-beside-variant); a stock enemy may also spawn that official enemy itself."""
+    from .customenemies import BASES, RECIPE
+    out = []
+    for d in sorted(os.listdir(market)) if os.path.isdir(market) else []:
+        if d.endswith((".old", ".tmp")):
+            continue
+        try:
+            with open(os.path.join(market, d, *RECIPE.split("/")), encoding="utf-8") as f:
+                inst = (safejson.load(f).get("installed") or {}).get("enemies") or []
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+        for o in inst if isinstance(inst, list) else []:
+            if not isinstance(o, dict) or o.get("basegame") or o.get("clone"):
+                continue
+            gn, base = o.get("game_name"), o.get("base")
+            if isinstance(gn, str) and isinstance(base, str) and base in BASES:
+                nm = re.sub(r"[^\w .,'!?&-]", "", o.get("name") if isinstance(o.get("name"), str) else "")[:40].strip()
+                out.append((d, gn, nm or gn))
+    return out
+
+
+DLC_NAME_RE = re.compile(r"DLL_[A-Za-z0-9_]{1,12}\Z")    # (hodproxy/dlcspr.h parse: the variant's record name,
+DLC_FOLDER_RE = re.compile(r"DLL_[A-Za-z0-9_]{1,28}\Z")  # its sprite folder, and word characters then ".opd" of at
+DLC_FILE_RE = re.compile(r"[A-Za-z0-9_]{1,36}\.opd\Z")   # most 40, no "_arc", the own name lower-case)
+
+
+def dlc_sprite_variants(market):
+    """[(package folder name, game name, sprite folder, stock main .opd, own main .opd)] of the installed recoloured DLC
+    variants whose sprite folder holds their main set under names of its own (customenemies.dlc_sprite_set; the file
+    there). The HoD proxy draws them from those names ("dlcopd" lines of hodmods/baseclones.txt); without it they draw
+    from the stock-named recoloured files, which a stock enemy or a player's soul loaded first may win."""
+    from .customenemies import RECIPE
+    out, seen = [], set()
+    for d in sorted(os.listdir(market)) if os.path.isdir(market) else []:
+        if d.endswith((".old", ".tmp")):
+            continue
+        try:
+            with open(os.path.join(market, d, *RECIPE.split("/")), encoding="utf-8") as f:
+                inst = (safejson.load(f).get("installed") or {}).get("enemies") or []
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+        for o in inst if isinstance(inst, list) else []:
+            if not isinstance(o, dict) or o.get("basegame") or o.get("clone"):
+                continue
+            gn, fo, st, own = (o.get(k) for k in ("game_name", "dlc_folder", "dlc_main", "dlc_opd"))
+            if not all(isinstance(x, str) for x in (gn, fo, st, own)) or gn in seen:
+                continue
+            if not (DLC_NAME_RE.match(gn) and DLC_FOLDER_RE.match(fo) and DLC_FILE_RE.match(st)
+                    and DLC_FILE_RE.match(own) and len(st) == len(own) and own == own.lower()
+                    and "_arc" not in st.lower() + "/" + own and st.lower() != own):
+                continue
+            if not os.path.isfile(os.path.join(market, d, "data", "enemy", fo, own)):
+                continue
+            seen.add(gn)
+            out.append((d, gn, fo, st, own))
     return out
 
 
@@ -889,6 +972,8 @@ def plan(exe, market):
     "unusable": {package folder names whose cloned enemies can't run in this game: their stages would stop it},
     "why": {package folder name: [the problems that are that package's own]},
     "base_clones": base_clones(market) (they need the proxy, no module),
+    "dlc_sprites": dlc_sprite_variants(market) (the proxy keeps their colours beside stock copies: best effort),
+    "dlc_copies": dlc_plain_copies(market) (the proxy shares their official module with a stock one: needed),
     "player_modules": [(folder, info, lib)]: game mods' player modules, at most one per seat (package_player_modules;
     two packages with one seat's module: neither is used),
     "player_unbuilt": [(folder, the problem's text)]: packages with a player module file but no host library there}.
@@ -896,10 +981,12 @@ def plan(exe, market):
     chapter's, Play's copy is the one left out (Play refuses), never the chapter."""
     rt, prof = runtime_of(exe)
     res = {"profile": prof, "runtime": rt, "modules": [], "problems": [], "unusable": set(), "why": {}, "base_clones": [],
-           "player_modules": [], "player_unbuilt": []}
+           "dlc_sprites": [], "dlc_copies": [], "player_modules": [], "player_unbuilt": []}
     if not prof:
         return res
     res["base_clones"] = base_clones(market)
+    res["dlc_sprites"] = dlc_sprite_variants(market)   # (the proxy when it can be placed: best effort, as a keep file)
+    res["dlc_copies"] = dlc_plain_copies(market)   # (the proxy, no module: as base clones, not best effort)
 
     def problem(d, text):
         res["problems"].append(text)
@@ -920,12 +1007,16 @@ def plan(exe, market):
                     "and its stage would stop the game: %s" % (who, why))
         if not can_read_pe():
             return None
-        if "have" not in cache:
-            cache["have"] = _exports(os.path.join(os.path.dirname(exe), rt))
-        imp = _imports(lib)
-        if not imp or any(k.lower() != rt.lower() for k in imp):
+        prefix = IMPORT_PREFIX.get(prof)
+        imp = _imports(lib, prefix) if prefix else _imports(lib)
+        if not imp or (foreign_runtime(imp, prof) if prefix else any(k.lower() != rt.lower() for k in imp)):
             return "%s is damaged or built for another recomp, so its stage would stop the game: its author must build it again" % who
-        lacking = [s for v in imp.values() for s in v if s not in cache["have"]]
+        lacking = []
+        for k, v in imp.items():   # (each library it imports from, beside the game)
+            if ("have", k.lower()) not in cache:
+                f = os.path.join(os.path.dirname(exe), k)
+                cache[("have", k.lower())] = _exports(f) if os.path.isfile(f) else set()
+            lacking += [s for s in v if s not in cache[("have", k.lower())]]
         if lacking:
             return ("%s was built for another version of this game's runtime (%d functions missing), so its stage would "
                     "stop the game: its author must build it again" % (who, len(lacking)))
@@ -1442,12 +1533,14 @@ def _tidy_lock(hm, exe):
 
 def _removal_only(p, todo):
     """Only taking the proxy (and its list) away, no module wanted or stale: that can wait while the game runs."""
-    return not p["modules"] and not p.get("player_modules") and not p.get("base_clones") and bool(todo) and {t if isinstance(t, str) else "module" for t in todo} <= {"unproxy", "unchain", "unlist", "unsettings"}
+    return not p["modules"] and not p.get("player_modules") and not p.get("base_clones") and not p.get("dlc_sprites") and not p.get("dlc_copies") and bool(todo) and {t if isinstance(t, str) else "module" for t in todo} <= {"unproxy", "unchain", "unlist", "unsettings"}
 
 
 def _keep_only(hm, p):
-    """Only a keep file wants the proxy (Play's fast start or Extended collision: _kept), no module: best effort."""
-    return not p["modules"] and not p.get("player_modules") and not p.get("base_clones") and _kept(hm)
+    """Only a keep file wants the proxy (Play's fast start or Extended collision: _kept), or recoloured DLC variants'
+    own sprite names (dlc_sprites: they draw without it, as before), no module: best effort. Plain DLC copies
+    (dlc_copies) need it, as base clones do."""
+    return not p["modules"] and not p.get("player_modules") and not p.get("base_clones") and not p.get("dlc_copies") and bool(_kept(hm) or p.get("dlc_sprites"))
 
 
 def _needs_cleanup(todo):
@@ -1469,11 +1562,15 @@ def _sync(exe, market, dry=False):
     want.update((info["library"], lib) for _, info, lib in p.get("player_modules") or [])
     # (Play's fast start uses the proxy too: it stays once Play put it, unless fastplay.off says otherwise; so does the
     # game mod Extended collision while collision-shapes.keep is there; for those alone it is best effort)
-    keep = _kept(hm)
+    # (recoloured DLC variants' own sprite names too: they draw without the proxy, so they want it only as a keep file does)
+    keep = _kept(hm) or bool(p.get("dlc_sprites"))
     bc = p.get("base_clones")   # (enemies made from base-game enemies: the proxy, no module)
+    # (plain copies of official DLC enemies: the proxy, no module; its dlc-module-reuse keeps a stock one beside the
+    # copy from crashing the game, B-em-dlc-stock-beside-variant)
+    bc = bc or p.get("dlc_copies")
     keep_only = keep and not want and not bc
     st = os.path.join(hm, SETTINGS)
-    st_text, p["notes"] = base_clone_settings(market) if bc else (None, [])
+    st_text, p["notes"] = base_clone_settings(market) if bc or p.get("dlc_sprites") else (None, [])
     # (an AI that no longer compiles, a damaged recipe: said where problems are said, by Install, Play and the loader)
     p["problems"].extend(n for n in p["notes"] if n not in p["problems"])
     # what has to change

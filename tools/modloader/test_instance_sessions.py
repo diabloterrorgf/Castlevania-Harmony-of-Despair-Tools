@@ -27,7 +27,7 @@ def check(c, what):
 class FakeProc:
     images = {}   # pid -> image path
 
-    def __init__(self, pid):
+    def __init__(self, pid, write=True):
         if pid not in self.images:
             raise OSError("no such process %s" % pid)
         self.pid = pid

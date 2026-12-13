@@ -20,7 +20,7 @@
 //     (each text one), within the draw list's 512 draws and 2048 quad corners; past them false and one limit line.
 // The art: the debug-font-art sprite (data/opd/skill/dbg/p_dbg00.opd: an 8x8 white block, a 5x7 font), which the Mod
 // Loader serves whenever a script mod that is on has its Debug switch on (hodmods.py add_debug_art). The engine takes
-// it at the mod's load as one of its 16 sprites (bh_loader.h); until the stage has it loaded, the calls return false.
+// it at the mod's load as one of its sprites (bh_loader.h); until the stage has it loaded, the calls return false.
 // WASM: debug_box(f64 x, y, w, h, i32 color, i32 flags, f64 width) / debug_line(f64 x1, y1, x2, y2, i32 color,
 //   i32 flags, f64 width) / debug_point(f64 x, y, i32 color, i32 flags, f64 size) / debug_text(f64 x, y, ptr, len,
 //   i32 color, i32 flags, f64 scale) / debug_watch(name ptr, len, text ptr, len) -> i32 (1 drawn): flags bit 0 screen

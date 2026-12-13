@@ -520,8 +520,8 @@
       <label class="fl">Upload</label><input id="l-far-upload" type="file" accept="image/png,image/jpeg">
       <label class="fl">…or ROM layer</label><span><span id="l-far-rom">(none)</span> <button id="l-far-rom-clear" type="button" class="ghost tiny" title="Stop using the ROM layer as the parallax background">Clear</button></span>
       <label class="fl">Area style</label><input id="l-area" type="number" min="0" max="4">
-      <label class="fl">Boss room</label><input id="l-boss" type="number" min="0" max="255" title="Room id marked on the pause-menu map">
-          <label class="fl">More boss rooms</label><input id="l-boss-more" type="text" placeholder="e.g. 3, 5" title="More room ids painted red on the pause-menu map (decoys, or several bosses); the marker stays on Boss room">
+      <label class="fl">Boss room</label><input id="l-boss" type="number" min="0" max="65535" title="Room number marked on the pause-menu map">
+          <label class="fl">More boss rooms</label><input id="l-boss-more" type="text" placeholder="e.g. 3, 5" title="More room numbers painted red on the pause-menu map (decoys, or several bosses); the marker stays on Boss room">
       <label class="fl">Share</label><div class="pair"><button id="btn-pack-export" type="button" class="ghost" title="One zip with the level, its custom tilesets, picture and music">Export share pack</button>
         <button id="btn-image" type="button" class="ghost" title="Save the whole level as a PNG picture">Save level image</button></div>
       <label class="fl">Pause map</label><div><canvas id="l-minimap" width="511" height="399" title="The map players see when pausing. Click a room to make it the boss room."></canvas>
