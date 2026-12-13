@@ -1095,6 +1095,17 @@ Research: `docs/research/OBJECT_HEAP.md` §2-5 and 8.
 - `late_if_set` on 0x8291A0BC (the heap's size field) and `then_nonzero: 0x8291A0D4` (its base). No `equals`: the
   write is a little-endian immediate and the guest stores the size big-endian, while the loader compares raw bytes.
 
+### 16.3b The same mod's file table (option `files`): one group, two functions, both writes or none
+
+Research: `tools/make_hodmods.py` `file_table_parts`.
+
+- Group `file-table`: two `host-func` writes, each a 4-byte immediate: heap A's size in `sub_82220BD8` (`lis r4,
+  0x40` at 0x82220E04, 4 -> 8 MiB) first, then the table's record count in `sub_82221030` (`li r4, 0x800` at
+  0x822210EC, 2048 -> 8192). Values only for `files=8192` (the default); `files=2048`, the game's, writes nothing.
+  The group is all or nothing: a bigger count without the bigger heap could fail its allocation.
+- `late_if_set` on 0x8291A154 (heap A's size field; the boot setup makes the heaps before the table) and
+  `then_nonzero: 0x8291A16C` (its base). No `equals`, as 16.3a.
+
 ### 16.4 Extended collision (`collision-shapes`): a release proxy feature (built-in only)
 
 Research: `docs/research/COLLISION_SHAPES.md`.

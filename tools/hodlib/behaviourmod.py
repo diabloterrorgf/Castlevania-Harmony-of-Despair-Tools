@@ -36,10 +36,10 @@ not in those tables (spec v0.9, v0.10, v0.12; the decisions: BEHAVIOUR_API_SPEC.
 
 "assets" (spec §1): ids for the game paths the scripts load, written as the data file "assets" ({"sprites": {id:
 {"path", "names"}}, "sounds": {id: {"xsb", "xwb"}}}, read with hod.data("assets")): sprites "data/....opd" (at most
-16, the proxy's hod.sprite rules), sound banks "data/sound/<name>.xsb" (+ "wave", default the same name's .xwb; at
+999, the proxy's hod.sprite rules), sound banks "data/sound/<name>.xsb" (+ "wave", default the same name's .xwb; at
 most 4, hod.sound_bank's), and the mod's own pictures "textures": [{"id", "png": "files/....png"}] (1-16; spec
 v0.52): the loader makes them one sprite (hodlib/texture_art.py, at the check) and the data file gets "textures":
-{id: {"path", "frame", "w", "h"}}; the proxy registers it at load (one of the mod's 16 sprites) for hod.texture and
+{id: {"path", "frame", "w", "h"}}; the proxy registers it at load (one of the mod's sprites) for hod.texture and
 draw_quads' source = {texture = id}.
 
 "characters" (spec §10, CHARACTER_SLOTS_DESIGN.md): {local name: a character reference (charseats.py: the mod's own
@@ -156,7 +156,7 @@ SRCMAP_MAX = 1 << 20                                 # a wasm script's source ma
 SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 MAX_STORE_FROM = 4                                   # (mod save data: other mods' stores to take over, by UUID)
 UUID32_RE = re.compile(r"^[0-9a-f]{32}\Z")
-MAX_SPRITES, MAX_BANKS = 16, 4                       # (bh_draw_api.h kMaxModSprites, bh_sound.h kMaxModBanks)
+MAX_SPRITES, MAX_BANKS = 999, 4                      # (bh_draw_api.h kMaxModSprites, bh_sound.h kMaxModBanks)
 SPRITE_PATH_RE = re.compile(r"^data/[a-z0-9_\-./]{1,86}\.opd\Z")   # (bh_draw_api.h sprite_path_ok: 10-95 bytes)
 SPRITE_NAME_RE = re.compile(r"^[!-~]{1,31}\Z")      # (sprite_name_ok: 1-31 bytes, no space or control)
 BANK_PATH_RE = re.compile(r"^data/sound/([A-Za-z0-9_]{1,40})\.(xsb|xwb)\Z")   # (bh_sound.h bank_path)

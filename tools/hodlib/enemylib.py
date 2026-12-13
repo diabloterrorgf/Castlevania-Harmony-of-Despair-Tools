@@ -1085,7 +1085,7 @@ def export_pack(eid, out_dir):
     if e["kind"] == "clone" or own_built:   # (modules built before paths were mapped away hold the user folder: not shared)
         from .enemymodule import PrivatePathError, check_shareable
         try:
-            check_shareable(os.path.join(d, f) for d in customenemies.module_profiles(_module_name(e)).values()
+            check_shareable(os.path.join(d, f) for d in customenemies.module_profiles(_module_name(e), shared=True).values()
                             for f in os.listdir(d) if f.endswith((".dll", ".json")))
         except PrivatePathError as ex:
             raise EnemyLibError("not exported: its %s, then export again" % ex)
@@ -1108,7 +1108,7 @@ def export_pack(eid, out_dir):
             for rel in ownkind.shared_files(st, ownkind.read_store(st)):   # (only the files its build lists, M4d)
                 z.write(os.path.join(st, *rel.split("/")), "own/" + rel)
         if e["kind"] == "clone" or own_built:
-            for prof, d in customenemies.module_profiles(_module_name(e)).items():
+            for prof, d in customenemies.module_profiles(_module_name(e), shared=True).items():
                 for f in os.listdir(d):
                     if f.endswith((".dll", ".json")):
                         z.write(os.path.join(d, f), "modules/%s/%s" % (prof, f))

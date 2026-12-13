@@ -104,6 +104,20 @@
     const dropped = sanitizeProject(raw);
     ok('loading leaves out bad zones', raw.music_zones.length === 3 && dropped >= 3, { n: raw.music_zones.length, dropped });
 
+    // ---- the cap comes from the server (hodlib/toolcaps.py: 64 on the Wrex route)
+    ok('the cap is the server\'s', CAPS.music_zones === (S.index.caps || {}).music_zones && CAPS.music_zones >= 64, CAPS.music_zones);
+    const capWas = CAPS.music_zones;
+    try {
+      CAPS.music_zones = 70;
+      const big = { music_zones: Array.from({ length: 80 }, (_, k) => ({ x: k * 16, y: 0, w: 16, h: 16, cue: T1 })) };
+      sanitizeProject(big);
+      ok('a higher cap keeps more zones on loading', big.music_zones.length === 70, big.music_zones.length);
+      CAPS.music_zones = 64;
+      const big2 = { music_zones: Array.from({ length: 80 }, (_, k) => ({ x: k * 16, y: 0, w: 16, h: 16, cue: T1 })) };
+      sanitizeProject(big2);
+      ok('the Wrex cap cuts at 64', big2.music_zones.length === 64, big2.music_zones.length);
+    } finally { CAPS.music_zones = capWas; }
+
     // ---- delete with the key, Escape, B
     S.mzSel = 2; key('Delete');
     ok('Delete removes the selected zone', zones().length === 2 && S.mzSel === null);

@@ -1,7 +1,7 @@
 ---@meta
 -- hod.* API for LuaLS (sumneko Lua) and EmmyLua: made by tools/hodlib/luals_gen.py from the "API index" at the end of
 -- docs/research/behaviour_api/BEHAVIOUR_API_SPEC.md. Do not edit: change the spec's index and run the generator again.
--- Spec version: v0.71
+-- Spec version: v0.75
 
 
 ---A sprite value from hod.sprite, hod.texture or hod.body_sprite.
@@ -38,7 +38,7 @@
 ---@alias Box {x0: number, y0: number, x1: number, y1: number}|{x: number, y: number, w: number, h: number}|number[]
 
 ---A field name for hod.get / hod.set. Players: the Player fields and "equip.0"-"equip.14" (item id in that slot, 0 empty). A host character of this mod adds its template's fields (state, next_state, motion, ...), velocity.x/y, grounded, crouching, seat, move.*. Enemies and shots: their class fields, then the catalogued fields of their base and template. Unknown names raise.
----@alias FieldName "hp"|"hp_max"|"mp"|"mp_max"|"is_local"|"alive"|"index"|"x"|"y"|"feet_x"|"feet_y"|"box_left"|"box_top"|"box_right"|"box_bottom"|"facing"|"scale_x"|"scale_y"|"guard"|"held"|"int"|"atk"|"weapon_atk"|"str"|"def"|"lck"|"con"|"mnd"|"character"|"body.frame"|"playtime"|"equip.0"|"equip.1"|"equip.2"|"equip.3"|"equip.4"|"equip.5"|"equip.6"|"equip.7"|"equip.8"|"equip.9"|"equip.10"|"equip.11"|"equip.12"|"equip.13"|"equip.14"|"velocity.x"|"velocity.y"|"grounded"|"crouching"|"seat"|"move.walk_speed"|"move.jump_velocity"|"move.gravity_scale"|"move.air_jumps_max"|"state"|"next_state"|"motion"|"vx"|"vy"|"target_x"|"target_y"|"death_ticks"|"on_floor"|"wall_left"|"wall_right"|"marker"|"owner"|"level"|"struck"|"ends"|string
+---@alias FieldName "hp"|"hp_max"|"mp"|"mp_max"|"is_local"|"alive"|"index"|"x"|"y"|"feet_x"|"feet_y"|"box_left"|"box_top"|"box_right"|"box_bottom"|"facing"|"scale_x"|"scale_y"|"guard"|"held"|"int"|"atk"|"weapon_atk"|"str"|"def"|"lck"|"con"|"mnd"|"character"|"body.frame"|"body.anim"|"playtime"|"equip.0"|"equip.1"|"equip.2"|"equip.3"|"equip.4"|"equip.5"|"equip.6"|"equip.7"|"equip.8"|"equip.9"|"equip.10"|"equip.11"|"equip.12"|"equip.13"|"equip.14"|"velocity.x"|"velocity.y"|"grounded"|"crouching"|"seat"|"move.walk_speed"|"move.jump_velocity"|"move.gravity_scale"|"move.air_jumps_max"|"state"|"next_state"|"motion"|"vx"|"vy"|"target_x"|"target_y"|"death_ticks"|"on_floor"|"wall_left"|"wall_right"|"marker"|"owner"|"level"|"struck"|"ends"|string
 
 ---An engine object handle (opaque userdata). A stale handle reads nil and most calls answer false or nil.
 ---@class Handle
@@ -75,7 +75,7 @@
 ---@field con number? CON total with equipment and timed effects (hod.modifier can't change it).
 ---@field mnd number? MND total with equipment and timed effects (hod.modifier can't change it).
 ---@field playtime integer The save's play time.
----@field body {frame: integer}? p.body.frame: the frame the game last drew the body with; nil right after an animation restart.
+---@field body {frame: integer, anim: integer?}? p.body.frame: the frame the game last drew the body with; nil right after an animation restart. p.body.anim (v0.75): the animation the body plays now (the anim event's clip).
 
 ---An enemy handle (any enemy; calls that change one take only the mod's own enemies).
 ---@class Enemy : Handle
@@ -273,6 +273,7 @@
 ---@field target? Enemy Re-centre on this enemy's nearest box each frame (not with regions).
 ---@field min_y? number With target: the box's top is clipped at this y.
 ---@field team? "player"|"ally" "ally" with power below 0: heals other players.
+---@field status_seconds? number 0.1-3600, elements with stone: an enemy this strike stones is turned back after it (every machine).
 
 ---hod.hurtbox's table.
 ---@class HurtboxOpts
@@ -921,6 +922,13 @@ function hod.enemy_boss_start(e) end
 ---@return EnemyBox[]?
 function hod.enemy_boxes(opts) end
 
+---Draws any enemy as a flat 0xRRGGBB silhouette for seconds (0-3600) on this machine; nil colour or 0 s removes it.
+---@param e Enemy
+---@param colour integer?
+---@param seconds number?
+---@return boolean
+function hod.enemy_fill(e, colour, seconds) end
+
 ---The mod's own live enemy dies the game's way (drops, kill count).
 ---@param e Enemy
 ---@return boolean
@@ -1424,6 +1432,11 @@ function hod.overlay.text_width(str, opts) end
 ---@return integer?
 function hod.owned(p, item_or_kind, index) end
 
+---True when this machine decides for enemy e (offline; the host on the proxy); nil when e is gone.
+---@param e Enemy
+---@return boolean?
+function hod.owns(e) end
+
 ---Plays one of the character's motions on any copy of p.
 ---@param p Player
 ---@param name string
@@ -1634,7 +1647,7 @@ function hod.spawn_shot(s, opts) end
 ---@return boolean
 function hod.spend_mp(p, mp) end
 
----A sprite file by game path ("data/....opd"); while the mod loads only (16 a mod).
+---A sprite file by game path ("data/....opd"); while the mod loads only (999 a mod, 65536 in all; was 64 / 255 in 0.10.0; the game's file table must keep 128 records free, else not loaded: one log line).
 ---@param path string
 ---@param opts? SpriteOpts
 ---@return Sprite

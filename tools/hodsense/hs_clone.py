@@ -8,7 +8,9 @@ enemyclone.py 157-159, selftest_m3.py 360):
 - side floats: f32(d + 17608) (Warg and most), f32(d + 17612) (Kyokotsu);
 - a shot is a table object with u32(obj + 16) == 0x30000 and u32(obj + 0xA4) == the owner's handle.
 """
+import json
 import math
+import os
 import time
 
 STAND_VTABLE = 0x821E1960
@@ -71,6 +73,27 @@ def _ptr_word(mem, o, off, typ):
 
 # {custom enemy id: game name} of the level the run installed (hs_setup.enemy_names_in; hs_run sets it after setup.level)
 NAMES = {}
+NAMES_ENV = "HODSENSE_ENEMY_NAMES"   # (the same map as JSON for a hodsense process of another instance: hs_mi's hs() sets it)
+
+
+def names_env(env=None):
+    """The environment for a hodsense subprocess (another instance's `inst_hs`): this process's environment plus NAMES as
+    JSON in NAMES_ENV, so "@id" resolves there too (T-sense-inst-hs-at-id)."""
+    out = dict(os.environ if env is None else env)
+    if NAMES:
+        out[NAMES_ENV] = json.dumps(NAMES)
+    return out
+
+
+def _names():
+    """NAMES, or (a subprocess started by names_env) the map in NAMES_ENV."""
+    if NAMES:
+        return NAMES
+    try:
+        got = json.loads(os.environ.get(NAMES_ENV) or "{}")
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
 def _by_name(es, name):
@@ -79,14 +102,14 @@ def _by_name(es, name):
     entry it falls back to the id as a substring. A plain name is a substring of the game name (case-insensitive); when
     none matches and it is an id in NAMES, that id's game name (kits written before "@id")."""
     if name.startswith("@"):
-        gn = NAMES.get(name[1:])
+        gn = _names().get(name[1:])
         if gn:
             return [e for e in es if e["name"].lower() == gn.lower()]
         name = name[1:]
     n = name.lower()
     got = [e for e in es if n in e["name"].lower()]
-    if not got and NAMES.get(name):
-        gn = NAMES[name].lower()
+    if not got and _names().get(name):
+        gn = _names()[name].lower()
         got = [e for e in es if e["name"].lower() == gn]
     return got
 

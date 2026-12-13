@@ -108,12 +108,19 @@ def body_files(donor, read):
     return out
 
 
-def body_art(p, read):
-    """host-body-art's run: {name: bytes} (BODY_FOLDER outputs)."""
+def body_art(p, read, mine=None):
+    """host-body-art's run: {name: bytes} (BODY_FOLDER outputs). With "files" (the character's own animations, the
+    mod's files in mine): those merged in by hodlib/moveart.py (a changed copy of the body, new pages and palette)."""
     files = body_files(p["from"], read)
     opd = body_path(p["from"]).rpartition("/")[2]
     if hashlib.sha256(files[opd]).hexdigest() != p["sha256"]:
         raise HostPartsError("the game's %s is another version than the one this character was made with" % opd)
+    if p.get("files"):
+        from . import moveart
+        try:
+            files, _notes = moveart.merge(files, opd, mine or {}, p["sha256"])
+        except moveart.ArtError as e:
+            raise HostPartsError(str(e)) from None
     return files
 
 

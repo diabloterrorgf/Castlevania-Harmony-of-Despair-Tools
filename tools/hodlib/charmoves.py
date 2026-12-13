@@ -78,6 +78,8 @@ def _node_fields(n, x, what, names):
         if s.get("vx") is None and s.get("vy") is None:
             raise MoveError(w + ": a vx (forward, px/s) or a vy (px/s, negative is up), or both")
         o = {"once": bool(s.get("once", False))}
+        if s.get("keep") and not o["once"]:
+            o["keep"] = True   # (no stop at its end: the speed carries on, as the game's own physics take it)
         for k in ("vx", "vy"):
             if s.get(k) is not None:
                 o[k] = B.num(s[k], -MAX_V, MAX_V, w + "." + k)
@@ -298,6 +300,26 @@ def compile_move(slug, model):
         for e in tr["events"]:
             if e["at"] > 0:
                 a("      if cross(t0, t, %s) then %s end" % (_f(e["at"]), _event(e)))
+        # A held span's speed stops at its end (the library moves zero it themselves; the game would keep it): the
+        # component it set goes back to 0 on the first frame after the span (inside() is false there), or on the
+        # node's last frame when the span runs to the node's end, unless the span keeps it ("keep") or a span (held or
+        # once) setting that component starts right at its end. A cancel out of the node mid-span stops it too
+        # (STOP below); a hurt does not (the game's knockback must stay).
+        last = []
+        for s in tr["move"]:
+            if s["once"] or s.get("keep"):
+                continue
+            end = s["at"] + s["len"]
+            stops = [k for k in ("vx", "vy") if k in s and not any(
+                k in o and o is not s and abs(o["at"] - end) < 1e-9 for o in tr["move"])]
+            z = " ".join("M.vx(p, 0)" if k == "vx" else "M.vy(p, 0)" for k in stops)
+            if not stops:
+                continue
+            if end >= n["length"] - 1e-9:
+                last.append(z)
+            else:
+                a("      if t0 <= %s + 1e-6 and t > %s + 1e-6 then %s end   -- (the span's end: its speed stops)" % (
+                    _f(end), _f(end), z))
         for s in tr["move"]:
             test = "cross(t0, t, %s) or (t0 == 0 and %s == 0)" % (_f(s["at"]), _f(s["at"])) if s["once"] else \
                 "inside(t, %s, %s)" % (_f(s["at"]), _f(s["len"]))
@@ -316,7 +338,8 @@ def compile_move(slug, model):
                   _f(s["at"]), _f(s["len"]), _f(s["ahead"]), _f(s["up"]), _f(s["hw"]), _f(s["hh"]), _f(s["power"]),
                   _f(min(max(s["len"], 2 / 60), MAX_REPEAT)), key[0]))
         to = n["end"]["to"]
-        a("      if t >= %s - 1e-6 then done(p, %s) end" % (_f(n["length"]), "nil" if to == "idle" else _s(sids[to])))
+        a("      if t >= %s - 1e-6 then %sdone(p, %s) end" % (_f(n["length"]), "".join(z + " " for z in last),
+                                                          "nil" if to == "idle" else _s(sids[to])))
         a("    end,")
         a("    exit = function(p) local c = C(p) if c.node == %s then c.node = nil end end," % _s(nm))
         a("  }")
@@ -329,6 +352,17 @@ def compile_move(slug, model):
             _f(on["hold"]), _s(on["where"]),
             ", at = %s, len = %s" % (_f(e["window"][0]), _f(e["window"][1])) if "window" in e else ""))
     a("  }")
+    # a cancel leaving a node inside a held span: the speeds it set stop (the next node's spans set their own)
+    a("  local STOP = {}")
+    for n in m["nodes"]:
+        held = [s for s in n["tracks"]["move"] if not s["once"] and not s.get("keep")]
+        if not held:
+            continue
+        parts = []
+        for s in held:
+            z = " ".join(("M.vx(p, 0)" if k == "vx" else "M.vy(p, 0)") for k in ("vx", "vy") if k in s)
+            parts.append("if inside(t, %s, %s) then %s end" % (_f(s["at"]), _f(s["len"]), z))
+        a("  STOP[%s] = function(p, t) %s end" % (_s(n["name"]), " ".join(parts)))
     a("  local function place_ok(p, s, c, e)")
     a("    if e.from == '*' then")
     a("      if c.node then return false end")
@@ -372,7 +406,9 @@ def compile_move(slug, model):
     a("    for _, e in ipairs(EDGES) do")
     a("      if place_ok(p, s, c, e) then")
     a("        local ok, h = pressed_ok(p, e, held, pressed, bv, now)")
+    a("        local t_from = c.t or 0")
     a("        if ok and can_enter(p, c, e, now) and hod.set_state(p, NODE[e.to].sid) then")
+    a("          if e.from ~= '*' and STOP[e.from] then STOP[e.from](p, t_from) end")
     a("          if h then h.fired = true end")
     a("          v[KB] = nil")
     a("          return {buttons = held & ~(e.button | strip), pressed = pressed & ~(e.button | strip)}")

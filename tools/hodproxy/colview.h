@@ -28,7 +28,7 @@ static void colview_attacker(uint8_t* b, uint32_t source, uint32_t owner, bhcv::
   if (so && behaviour_strike_ours(b, so)) {
     uint32_t p = gc::entity_of(b, gc::rd(b, so + 0xA4));
     r->cls = bhcv::kClsStrike;
-    if (p && p == gc::rd(b, so + 0x194) && (gc::rd(b, p + 8) & 2)) r->who = p, r->who_kind = 1;
+    if (p && p == gc::rd(b, so + 0x194) && gc::is_player(b, p)) r->who = p, r->who_kind = 1;
     return;
   }
   r->cls = (uint8_t)behaviour_hit_class(b, source);

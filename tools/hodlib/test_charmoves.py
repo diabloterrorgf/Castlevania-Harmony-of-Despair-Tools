@@ -196,6 +196,29 @@ def test_lua_text():
           "a hit longer than 2 s: repeat capped at hod.strike's 2 s, the span kept")
     check(has("if inside(t, 0, 0.2) then M.vx(p, c.dir * 120) end") and has("if t0 == 0 then M.vy(p, -300) end"),
           "movement: held through a span, or once")
+    check(has("if t0 <= 0.2 + 1e-6 and t > 0.2 + 1e-6 then M.vx(p, 0) end"),
+          "a held span's speed stops on the first frame after it (T-charmods-custom-move-span-stop)")
+    check("M.vy(p, 0)" not in lua, "a once span (an impulse) is not stopped")
+    sp = copy.deepcopy(COMBO)
+    sp["nodes"][2]["tracks"]["move"] = [{"at": 0, "len": 0.1, "vx": 50, "vy": -10}, {"at": 0.1, "len": 0.1, "vx": 80},
+                                        {"at": 0.2, "len": 0.1, "vy": 30, "keep": True},
+                                        {"at": 0.3, "len": 0.1, "vx": 40}]
+    slua = C.compile_move("combo", sp)["lua"]
+    check("if t0 <= 0.1 + 1e-6 and t > 0.1 + 1e-6 then M.vy(p, 0) end" in slua,
+          "a span followed right away by one setting vx: only its vy stops there")
+    check("t > 0.2 + 1e-6 then M.vx(p, 0) end" in slua and "t > 0.3 + 1e-6" not in slua,
+          "the next span's vx stops at its end; a keep span is not stopped")
+    check("if t >= 0.4 - 1e-6 then M.vx(p, 0) done(p, nil) end" in slua,
+          "a span that runs to the node's end stops on the node's last frame")
+    check('STOP["slash"] = function(p, t) if inside(t, 0, 0.2) then M.vx(p, 0) end end' in lua and
+          "if e.from ~= '*' and STOP[e.from] then STOP[e.from](p, t_from) end" in lua,
+          "a cancel out of a node inside a held span stops its speed")
+    on = copy.deepcopy(COMBO)
+    on["nodes"][0]["tracks"]["move"].append({"at": 0.2, "len": 0.05, "vx": 400, "once": True})
+    check("then M.vx(p, 0) end   --" not in C.compile_move("combo", on)["lua"],
+          "a once span starting at a held span's end: no stop there (the impulse wins)")
+    check(C.check(sp)["nodes"][2]["tracks"]["move"][2].get("keep") is True and
+          "keep" not in C.check(sp)["nodes"][2]["tracks"]["move"][0], "keep is kept in the model only when set")
     check(has('{from = "slash", to = "slash2", button = 32, dir = nil, hold = 0, where = "ground", at = 0.35, len = 0.2}'),
           "a cancel edge with its window")
     check(has('if c.node == "slash" and inside(c.t or 0, 0, 0.1) then return {cancel = true} end'), "invulnerable window")
@@ -345,6 +368,7 @@ for i = 1, 8 do frame() end
 ok("after 0.1 s hits land again", handlers.hurt(P, nil, 5) == nil)
 ok("no strike before its window", count("strike") == 0)
 for i = 1, 10 do frame() end     -- t = 0.3+
+ok("the 0-0.2 s movement stopped at its end (no stop span)", P.vx == 0, P.vx)
 ok("at 0.3 s: the swing motion, reset_attack, strikes with key 1", has("motion mv_cm_combo_2_swing") and has("reset_attack") and has("strike key=1 power=15"), table.concat(log, "|"))
 local strikes_at_03 = count("strike")
 frame(0x20, 0x20)                -- t ~ 0.33: before the cancel window

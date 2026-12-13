@@ -13,6 +13,7 @@ hod.on("frame", function(p, dt)
   ch, chg = p.character, hod.get(p, "character")
   bt = p.body
   bf, bfg = bt and bt.frame, hod.get(p, "body.frame")
+  ba, bag = bt and bt.anim, hod.get(p, "body.anim")
   pt = hod.get(p, "playtime")
   for _, q in ipairs(hod.players()) do if q.index == 1 then pt1 = hod.get(q, "playtime") end end
   ready = hod.sprite_ready(B0)
@@ -52,8 +53,8 @@ static void frame_body(double dt = 1.0 / 60) {
 
 static void test_body_art() {
   players_reset();
-  g_p[0].character = 10, g_p[0].body_frame = 42;
-  g_p[1].character = 2, g_p[1].body_frame = 3;
+  g_p[0].character = 10, g_p[0].body_frame = 42, g_p[0].body_anim = 28;
+  g_p[1].character = 2, g_p[1].body_frame = 3, g_p[1].body_anim = -1;
   std::string d = mod_dir("gbody");
   write_text(d + "\\behaviour.txt", "api 1\nlua main\n");
   write_text(d + "\\main.lua", kBodyLua);
@@ -83,6 +84,7 @@ static void test_body_art() {
   frame();
   CHECK(num("ch") == 10 && num("chg") == 10, "character: p.character and hod.get (G9)");
   CHECK(num("bf") == 42 && num("bfg") == 42, "body.frame: p.body.frame and hod.get(p, \"body.frame\") (G1)");
+  CHECK(num("ba") == 28 && num("bag") == 28, "body.anim: p.body.anim and hod.get(p, \"body.anim\") (v0.75)");
   CHECK(num("pt") == 5400 && num("pt1") == -999, "playtime: this machine's player only, nil for a remote copy (K7 C4 prep)");
   CHECK(boolean("ready") == 0, "body sprite_ready: false before an update saw the body");
   frame_body();

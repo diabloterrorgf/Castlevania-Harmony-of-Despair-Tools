@@ -41,6 +41,7 @@ struct FakeP {
   uint32_t held;
   double int_total;
   int character, body_frame;   // (G9, G1: body_frame -1 unreadable)
+  int body_anim;               // (v0.75 body.anim: -1 unreadable)
 };
 static FakeP g_p[2];
 static uint8_t g_fake_base[16];
@@ -157,6 +158,7 @@ static bool mock_field(uint8_t* base, uint32_t g, int f, double* out) {
     case PF_HELD: *out = p->local ? p->held : 0; return true;
     case PF_CHARACTER: *out = p->character; return true;
     case PF_BODY_FRAME: return p->body_frame >= 0 && (*out = p->body_frame, true);
+    case PF_BODY_ANIM: return p->body_anim >= 0 && (*out = p->body_anim, true);
     case PF_PLAYTIME: return p->local && (*out = 5400, true);   // (this machine's save: its own player only)
     default:
       if (f >= PF_EQUIP0 && f < PF_COUNT) return *out = p->equip[f - PF_EQUIP0], true;
@@ -693,6 +695,7 @@ int main() {
   test_package_row();
   CHECK(g_open_during_call == 0 && !g_calls.empty(), "game_call: the scope is closed while the game runs");
   test_draw();
+  test_many_sprites();
   test_body_art();
   test_body_wasm();
   test_proof_art();

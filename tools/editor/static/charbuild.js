@@ -44,7 +44,7 @@ function parts() {
   document.querySelectorAll('#cb-picks select').forEach(s => { if (s.dataset.auto !== s.value) pick[s.dataset.m] = parseInt(s.value, 10); });
   const p = {schema: 'hod-charparts/1', name: $('cb-name').value.trim(), seat: parseInt($('cb-seat').value, 10),
              frame: f.key, bio: $('cb-bio').value.trim(), stats, move, native_off: off,
-             body: {from: $('cb-body').value, pick}, voice: $('cb-voice').value ? {from: $('cb-voice').value} : null};
+             body: Object.assign({from: $('cb-body').value, pick}, CharCustom.art().length ? {art: CharCustom.art()} : {}), voice: $('cb-voice').value ? {from: $('cb-voice').value} : null};
   const w = {};
   if ($('cb-wname').value.trim()) w.name = $('cb-wname').value.trim();
   if ($('cb-wdesc').value.trim()) w.description = $('cb-wdesc').value.trim();
@@ -115,8 +115,8 @@ async function replan(keepPick) {
   opts($('cb-pv-motion'), (rows.length ? rows.map(r => r[0]) : Object.keys(await motionsOf(f.key)).map(Number)).map(m => [m, 'motion ' + m]), $('cb-pv-motion').value || 0);
   if (!$('cb-pv-motion').value && $('cb-pv-motion').options.length) $('cb-pv-motion').selectedIndex = 0;
   CharMoves.refresh();   // (the body's animation names for the moves' pickers)
-  CharCustom.refresh();
   await preview();
+  CharCustom.refresh();   // (after preview(): it reads the new body's art and attack boxes)
 }
 
 // ------------------------------------------------------------------------------------------------ preview
@@ -156,25 +156,29 @@ async function preview() {
     const mm = +td.id.slice(7); td.textContent = own[mm] !== undefined && fv && fv.d.anims[own[mm]] ? fv.d.anims[own[mm]].name : '';
   });
 }
-function drawOne(cv, p, t) {
+function drawOne(cv, p, t, o) {   // o: {x, y, z} the pivot on the canvas and the zoom (the move editor's; it clears)
   const g = cv.getContext('2d');
-  g.clearRect(0, 0, cv.width, cv.height);
-  if (!p || !p.a || !p.a.keys.length) return;
+  if (!o) g.clearRect(0, 0, cv.width, cv.height);
+  if (!p || !p.a || !p.a.keys.length) return null;
   const keys = p.a.keys, total = keys.reduce((s, k) => s + Math.max(1, k[1]), 0);
   let at = Math.floor(t * 60) % total, k = 0;
   while (at >= Math.max(1, keys[k][1])) { at -= Math.max(1, keys[k][1]); k++; }
   const fr = p.v.d.frames[keys[k][0]];
-  if (!fr || !p.v.img.complete) return;
+  if (!fr || !p.v.img.complete) return null;
   g.imageSmoothingEnabled = false;
-  const z = 1.5;
-  g.drawImage(p.v.img, fr.x, fr.y, fr.w, fr.h, cv.width / 2 + fr.ox * z, cv.height * 0.8 + fr.oy * z, fr.w * z, fr.h * z);
+  const z = o ? o.z : 1.5, x0 = o ? o.x : cv.width / 2, y0 = o ? o.y : cv.height * 0.8;
+  g.drawImage(p.v.img, fr.x, fr.y, fr.w, fr.h, x0 + fr.ox * z, y0 + fr.oy * z, fr.w * z, fr.h * z);
+  return fr;
 }
-function drawAnim(cv, anim, t) {   // the move editor's preview: the body's animation `anim` at t seconds; false when not drawn
+// the move editor's preview: the body's animation `anim` at t seconds, its pivot at o {x, y, z}; the frame drawn (its
+// boxes from the pivot: {role, x, y, w, h}) or false when not drawn
+function drawAnim(cv, anim, t, o) {
   const v = CB.bodyView, a = v && v.d.anims[anim];
   if (!a || !a.keys.length || !v.img.complete) return false;
-  drawOne(cv, {v, a}, t);
-  return true;
+  return drawOne(cv, {v, a}, t, o) || false;
 }
+// how many keys of the body's animation `anim` carry an attack box of their own (the plan's "strikes": 0 when none)
+function animStrikes(anim) { return CB.plan && CB.plan.strikes ? CB.plan.strikes[String(anim)] || 0 : 0; }
 function tick(now) {
   const t = (now - (CB.pv.t0 || now)) / 1000;
   drawOne($('cb-pv-frame'), CB.pv.frame, t);
@@ -222,6 +226,7 @@ async function load(file) {
   if (typeof p.body.pick !== 'object' || Array.isArray(p.body.pick)) p.body.pick = undefined;
   fillFrame(p);
   CharMoves.set(Array.isArray(p.moves) ? p.moves : []);
+  CharCustom.setArt(Array.isArray(p.body.art) ? p.body.art : []);   // (before the moves: their "art:<name>" picks)
   CharCustom.set(Array.isArray(p.moves) ? p.moves.filter(m => m && m.custom) : []);
   $('cb-body').value = (p.body && p.body.from) || p.frame;
   msg('');
@@ -238,7 +243,7 @@ async function init() {
   opts($('cb-body'), CB.chars.map(c => [c.key, c.name]), 'jonathan');
   opts($('cb-stats-from'), CB.chars.map(c => [c.key, c.name]), 'jonathan');
   fillFrame(null);
-  CharCustom.mount($('cb-custom'), {anims: () => (CB.plan ? CB.plan.anims : []), change: () => CharMoves.refresh(), drawAnim});
+  CharCustom.mount($('cb-custom'), {anims: () => (CB.plan ? CB.plan.anims : []), change: () => CharMoves.refresh(), drawAnim, animStrikes});
   await CharMoves.mount($('cb-moves-lib'), {frame: () => frame().key, anims: () => (CB.plan ? CB.plan.anims : []),
                                          extra: () => CharCustom.states(),
                                          names: () => Object.fromEntries(CB.chars.map(c => [c.key, c.name]))});

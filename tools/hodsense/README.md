@@ -38,6 +38,7 @@ ctrlmem format), `--save FILE`.
 | `ui explore [--rows 1,2] [--depth N]` | from the open page: follows each row with A (a message box is answered B, never A; a row that starts a stage ends the walk), learns each new page's cursor and row count, comes back with B; saves the edges (`_edges`) and row counts in `menus.json`, which `goto` and `ui` then use |
 | `ui learn-chat` | in a stage: snapshots of the game's window objects, BACK, B; the word that opens and closes with the chat wheel -> `menus.json` `_chat_wheel`; `ui` then says `type chat` while it is open |
 | `compendium [--last\|--index N\|--pos P]` | the Monster Compendium (Gear row 3 -> list page 25 -> entry page 26): no option reads the open page as JSON; with one it goes to the list, puts the cursor on that entry, presses A and checks page 28 shows it (hidden = never-defeated entries are refused). Offsets are [code], not live-confirmed: `hs_comp.LIVE_CHECKS` |
+| `msgbox [NAME] [--close] [--timeout S]` | the game process's native message box (class #32770): title and text, its picture as shots/NAME.png (PrintWindow, no focus), `--close` posts WM_CLOSE |
 | `windows [--words]` | the game's window objects (heap scan for 15 window vtables [code], tagged) |
 | `read KIND [--step JSON]` | one kit `read` (status, save, ctrl, scene, ui, drops, frame, mem, banks) as JSON: what the box agent's `hs` line runs for a kit's box-side reads |
 | `goto title/main/single/character/stage/<page>` | drives the known edges (main row 0 -> single player; SP rows -> pages 30/32/17/59/34; B -> back), re-reading after each press; one retry per dropped press; PASS/FAIL with the screen reached |
@@ -135,3 +136,12 @@ from a level file are world px (both ends sit on floors in five levels). The liv
 - Boxes come from the game's registration lists. A box the game only queries with (never registers) is not seen;
   `census` shows what is there.
 - The overlay scales the capture to the back buffer; a letterboxed window would be off by the bars.
+- **Pictures go to the run's own folder** (2026-12-13): `hodsense.py --shots-dir DIR ...` saves every overlay, burst
+  and msgbox picture in DIR; `hodsense run` passes `<run folder>/shots` for each case, so a later run's shot of the
+  same name never overwrites an earlier run's. The printed path
+  is the run-folder file; a copy is also written to `tools/hodsense/shots/` (the default folder, where older notes
+  look; that copy is overwritten by the next shot of the same name).
+- **Closed-loop burst:** `burst NAME --when-ctrl "state=28" --at-ms 50,180,330` waits (`--when-timeout`, default 10 s)
+  until the player's control fields hold (`FIELD OP VALUE`, OP one of `=` `!=` `>=` `<=` `>` `<`, comma = and, e.g. `state>=37,state<=52`; the fields `read ctrl` takes),
+  then shoots at those milliseconds after that moment, so a shot "0.18 s into the move" is tied to the move's start
+  frame, not to the pad press. Without `--when-ctrl`, `--at-ms` counts from the burst's start.

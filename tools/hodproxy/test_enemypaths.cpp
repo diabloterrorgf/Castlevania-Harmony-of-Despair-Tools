@@ -82,7 +82,7 @@ static void make_world() {
   for (uint32_t a : {kEM, kTable, kStageMgr, kStageList, kStageEntry, kStageStr, kName, kSprite, kSprList, kSpriteVt})
     commit(a, 0x1000);
   commit(kSkel, 0x10000), commit(kOther, 0x10000);
-  w32(gc::kEntityManager, kEM), w32(kEM + 0xAC, kTable), w32(kEM + 0xB0, kTable + 16 * 16);
+  w32(gc::kGlobalFacts[(int)gc::G::entity_manager].addr, kEM), w32(kEM + 0xAC, kTable), w32(kEM + 0xB0, kTable + 16 * 16);
   // handles 0x00010001 (the Skeleton), 0x00010002 (another enemy)
   w32(kTable + 16, 0x00010001), w32(kTable + 16 + 4, kSkel);
   w32(kTable + 32, 0x00010002), w32(kTable + 32 + 4, kOther);

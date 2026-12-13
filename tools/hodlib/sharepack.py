@@ -108,11 +108,11 @@ def _own_enemies(project):
 def _ext_collision(project):
     """Whether a saved level has half or quarter blocks (Extended collision: cell codes 0x11-0x16 in its hit layer)."""
     try:
-        import base64
         import numpy as np
-        hit = np.frombuffer(base64.b64decode(project.get("hit") or ""), "<u2")
+        from . import roomids
+        hit = roomids.project_hit(project, int(project["width"]) * int(project["height"]))
         return bool(np.isin(hit & 0xFF, (0x11, 0x12, 0x13, 0x14, 0x15, 0x16)).any())
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, AttributeError, KeyError):
         return False
 
 
@@ -121,6 +121,11 @@ def _shape_table(project):
     a level whose shapes are only Extended collision's six at their default codes keeps no table)."""
     from . import chapterpack
     return bool(chapterpack.clean_shape_table(project.get("collision_shapes") if isinstance(project, dict) else None))
+
+
+def _room_wide(project):
+    """Whether a saved level has a room number above 255 (its collision layer is "hit32", hodlib/roomids.py)."""
+    return bool(isinstance(project, dict) and project.get("hit32"))
 
 
 def _rom_used(project):
@@ -145,6 +150,8 @@ def _level_format(project):
     f = project.get("format") if isinstance(project, dict) else None
     f = f if isinstance(f, int) and not isinstance(f, bool) and f > 0 else 1
     from . import ownwalls, enemypaths
+    if _room_wide(project):   # (a room number above 255, "hit32": format 12)
+        return max(f, 12)
     if _rom_used(project):   # (ROM tiles or a ROM far background: format 11)
         return max(f, 11)
     if enemypaths.project_data(project):   # (patrol paths: format 10)
@@ -162,6 +169,8 @@ def pack_version_of(project):
     """The share pack version for this level (version.SHARE_PACK_VERSION's notes): 3 with custom enemies of the newer
     kinds, 2 with plain variants only, else 1; 4 with the kinds 0.1.1-ALPHA would strip; 5 with own wall pictures."""
     from . import ownwalls, enemypaths
+    if _room_wide(project):   # (a room number above 255: older editors would read the cells as 16 bits)
+        return 10
     if _rom_used(project):   # (ROM tiles: older editors would skip the recipe-only tilesets)
         return 9
     if enemypaths.project_data(project):   # (patrol paths: older editors would drop them)
@@ -363,7 +372,7 @@ def _check_modules_shareable(project):
         name = _module_name(c)
         if not customenemies.clone_letters_ok(name):
             continue
-        files = [os.path.join(d, f) for prof, d in customenemies.module_profiles(name).items()
+        files = [os.path.join(d, f) for prof, d in customenemies.module_profiles(name, shared=True).items()
                  for n in _module_names(name, d) for f in ("harmonyrecomp_%s.dll" % n, "%s.%s.json" % (n, prof))]
         try:
             enemymodule.check_shareable(files)
@@ -450,7 +459,7 @@ def export(name, out=None, notes=None):
             if c.get("base") == "own":   # (made from scratch: its build, never its game pictures: _own_store_files)
                 for rel, full in _own_store_files(name, " ".join(str(c.get("name") or name).split())[:40], notes):
                     z.write(full, "enemymods/%s/own/%s" % (name, rel))
-            for prof, d in customenemies.module_profiles(name).items():
+            for prof, d in customenemies.module_profiles(name, shared=True).items():
                 for n in _module_names(name, d):   # (M5: an own enemy's shot module beside its own)
                     for f in ("harmonyrecomp_%s.dll" % n, "%s.%s.json" % (n, prof)):
                         z.write(os.path.join(d, f), "enemymods/%s/%s/%s" % (name, prof, f))

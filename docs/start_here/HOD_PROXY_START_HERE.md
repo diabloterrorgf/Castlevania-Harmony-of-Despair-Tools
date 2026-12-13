@@ -174,8 +174,7 @@ Sections 8.1-8.4 (the engine's file table, the 3 review MAJORs, steps 2+ and bui
   - It asserts that the tables' raw fingerprints match the exe and that every hook row was parsed.
 - **After adding a hook row:** re-run `python -I tools/hodproxy/gen_hubmasks.py`. Check another build with
   `--check <other harmonyrecomp.exe>` (exit 1 if any masked fingerprint differs). Functions are read at the other
-  build's map RVAs (`--check-map`, default the `.map` next to it), so a build whose code moved (+0x20)
-  checks too.
+  build's map RVAs (`--check-map`, default the `.map` next to it), so a build whose code moved checks too.
 - **Tests:** `python -I work/proxy_dev/test_hubmasks.py [player exe]` (our build, Dana's Setup build, a 1-byte change).
 - **At boot:** `hub.h`'s `fingerprint_ok` takes the raw FNV-1a 64, else the masked one. A difference only warns (the
   lines in §2).

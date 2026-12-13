@@ -9,6 +9,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 from hodlib import customenemies as ce
 from hodlib import enemyproxy, library
@@ -412,6 +413,285 @@ class CloneDlc(unittest.TestCase):
                     self.assertFalse(any(f.lower() == main.lower() for f in os.listdir(t)), base)
                 done += 1
         self.assertGreater(done, 3 * len(unnamed), unnamed)
+
+
+@unittest.skipUnless(_dlc_folders(), "no DLC content")
+class DlcVariantNames(unittest.TestCase):
+    """B-em-dlc-variant-colours: a recoloured DLC variant's folder also holds its main set under names of its own
+    (dlc_sprite_set), and baseclones.txt gets its "dlcopd" line."""
+
+    def test_every_dlc_base(self):
+        folders = _dlc_folders()
+        done = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, base in enumerate(sorted(ce.BASES)):
+                try:
+                    _, dlc = ce.base_record(base, folders)
+                except ce.CustomEnemyError:
+                    continue
+                dll = os.path.join(dlc, "dll", "enemy", base + ".dll")
+                folder0 = ce.BASES[base][1][0]
+                src = os.path.join(dlc, "data", "enemy", folder0)
+                if not os.path.exists(dll) or not os.path.isdir(src):
+                    continue
+                t = os.path.join(tmp, "p%d" % i, folder0)
+                shutil.copytree(src, t)
+                before = sorted(os.listdir(t))
+                made = {}
+                got = ce.dlc_sprite_set(t, dll, folder0, ce.sprite_code(20, i % ce.MAX_ENEMIES), base, made)
+                if got is None:   # (no main .opd in the DLL, as Beelzebub's: the stock names only, nothing added)
+                    self.assertEqual(sorted(os.listdir(t)), before, base)
+                    continue
+                main, own = got
+                self.assertEqual(len(own), len(main), base)
+                self.assertEqual(own, own.lower(), base)
+                self.assertNotEqual(own, main.lower(), base)
+                self.assertTrue(set(before) <= set(os.listdir(t)), base)   # (the stock-named files stay)
+                s = Sprite(os.path.join(t, own))
+                self.assertTrue(all(p is not None for p in s.pages), base)
+                for _, kind, x in Opd(os.path.join(t, own)).name_fields:   # (its palette and pages: the new names)
+                    if kind != "label":
+                        self.assertTrue(any(f == x.lower() or f == x.lower() + ".csr" for f in os.listdir(t)), (base, x))
+                        self.assertNotIn(x, before, (base, x))
+                self.assertIs(ce.dlc_sprite_set(t, dll, folder0, "zz", base, made), got)   # (once per set)
+                done += 1
+        self.assertGreater(done, 3)
+
+    def test_finalize_and_line(self):
+        folders = _dlc_folders()
+        try:
+            ce.base_record("DLL_FCskl", folders)
+        except ce.CustomEnemyError:
+            self.skipTest("no Origins pack")
+        with tempfile.TemporaryDirectory() as tmp:
+            market = os.path.join(tmp, "market")
+            dst = os.path.join(market, "lvl")
+            os.makedirs(os.path.join(dst, "data", "enemy"))
+            stale = os.path.join(dst, "data", "enemy", "DLL_FCskl")
+            os.makedirs(stale)
+            open(os.path.join(stale, "zzfcskl.opd"), "wb").close()   # (an earlier install's own-named set: goes)
+            en = [{"id": "e%d" % k, "base": "DLL_FCskl", "name": "Skel %d" % k, "desc": "", "bestiary": False}
+                  for k in range(2)]
+            with open(os.path.join(dst, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+                json.dump({"enemies": en, "art": {"DLL_FCskl": {"hue": 120}}}, f)
+            out = ce.finalize(dst, 20, library.CONTENT)
+            own = ce.copy_sprite_name("p_FCskl.opd", ce.sprite_code(20, 0))
+            for o in out:
+                self.assertEqual((o["dlc_folder"], o["dlc_main"], o["dlc_opd"]), ("DLL_FCskl", "p_FCskl.opd", own))
+            names = os.listdir(stale)
+            self.assertIn(own, names)
+            self.assertIn("p_FCskl.opd", names)
+            self.assertNotIn("zzfcskl.opd", names)
+            got = enemyproxy.dlc_sprite_variants(market)
+            self.assertEqual(got, [("lvl", o["game_name"], "DLL_FCskl", "p_FCskl.opd", own) for o in out])
+            text, notes = enemyproxy.base_clone_settings(market)
+            lines = text.splitlines()
+            self.assertEqual(lines[1], "engine %d" % enemyproxy.EXE_ENGINE)
+            self.assertEqual(lines[2:], ["dlcopd %s DLL_FCskl p_FCskl.opd %s" % (o["game_name"], own) for o in out])
+            self.assertEqual(notes, [])
+            os.remove(os.path.join(stale, own))   # (its file gone: no line, the stock-named recoloured set as before)
+            self.assertEqual(enemyproxy.dlc_sprite_variants(market), [])
+            self.assertEqual(enemyproxy.base_clone_settings(market), (None, []))
+
+    def test_no_colours_no_set(self):
+        folders = _dlc_folders()
+        try:
+            ce.base_record("DLL_FCskl", folders)
+        except ce.CustomEnemyError:
+            self.skipTest("no Origins pack")
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "market", "lvl")
+            os.makedirs(os.path.join(dst, "data", "enemy"))
+            with open(os.path.join(dst, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+                json.dump({"enemies": [{"id": "e0", "base": "DLL_FCskl", "name": "Skel", "desc": "", "bestiary": False}],
+                           "art": {}}, f)
+            out = ce.finalize(dst, 20, library.CONTENT)
+            self.assertNotIn("dlc_opd", out[0])
+
+
+_REAL_REUSE = ce.proxy_reuses_dlc_modules   # (before any test patches it)
+
+
+class StockBesideVariant(unittest.TestCase):
+    """B-em-dlc-stock-beside-variant: an official DLC enemy placed beside a plain copy of it is refused (the runtime
+    would load the same fixed-address module twice and crash); a clone, another base or the copy alone is fine."""
+
+    def _project(self, enemies, placed, spawners=()):
+        d = {"enemies": [{"x": 0, "y": 0, "name": n, "flags": 0, "params": "0" * 16} for n in placed],
+             "spawners": [{"name": n} for n in spawners]}
+        return {"custom_enemies": enemies, "enemy_art": {}, "normal": d, "hard": {"enemies": [], "spawners": []}}
+
+    V = {"id": "v", "base": "DLL_FCskl", "name": "Red Skeleton", "desc": "", "bestiary": False}
+
+    def setUp(self):   # (a tools' proxy without dlc-module-reuse: the guard refuses)
+        p = mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_refused(self):
+        for placed, spawners in ((["DLL_FCskl", "@v"], ()), (["dll_fcskl", "@v"], ()), (["@v"], ["DLL_FCskl"])):
+            with self.assertRaises(ce.CustomEnemyError) as cm:
+                ce.check_project(self._project([dict(self.V)], placed, spawners))
+            self.assertIn("clone", str(cm.exception))
+
+    def test_allowed(self):
+        ce.check_project(self._project([dict(self.V)], ["@v", "DLL_FCzombi"]))   # (another base)
+        ce.check_project(self._project([dict(self.V), dict(self.V, id="w")], ["@v", "@w"]))   # (two copies, one package)
+        ce.check_project({"custom_enemies": [dict(self.V)], "enemy_art": {}})   # (no placements: the recipe alone)
+        ce.check_project(self._project([], ["DLL_FCskl"]))   # (the official enemy alone)
+
+    def test_allowed_with_reuse_proxy(self):
+        """A tools' proxy with dlc-module-reuse (hodproxy/dlcreuse.h) lets the stock enemy beside its copy through."""
+        with mock.patch.object(ce, "proxy_reuses_dlc_modules", lambda proxy=None: True):
+            ce.check_project(self._project([dict(self.V)], ["DLL_FCskl", "@v"]))
+            ce.check_project(self._project([dict(self.V)], ["@v"], ["DLL_FCskl"]))
+
+    def test_reuse_mark(self):
+        """proxy_reuses_dlc_modules reads the proxy file: the hub's variable and the feature id with its NUL."""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "dxgi.dll")
+            for body, want in ((b"x HOD_FEATURES\0 dlc-module-reuse\0 y", True), (b"HOD_FEATURES dlc-module-reuse-x", False),
+                               (b"dlc-module-reuse\0", False), (b"HOD_FEATURES", False)):
+                open(p, "wb").write(body)
+                self.assertIs(_REAL_REUSE(p), want, body)
+            self.assertFalse(_REAL_REUSE(os.path.join(tmp, "none.dll")))
+
+    @unittest.skipUnless(_dlc_folders(), "no DLC content")
+    def test_finalize_refuses_set_file(self):
+        from hodlib import stage
+        try:
+            ce.base_record("DLL_FCskl", _dlc_folders())
+        except ce.CustomEnemyError:
+            self.skipTest("no Origins pack")
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "lvl")
+            os.makedirs(os.path.join(dst, "data", "stage"))
+            os.makedirs(os.path.join(dst, "data", "enemy"))
+            with open(os.path.join(dst, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+                json.dump({"enemies": [dict(self.V)], "art": {}}, f)
+            sf = stage.SetFile(players=[(10, 10)], enemies=[stage.Enemy(5, 5, "DLL_FCskl"), stage.Enemy(9, 5, ce.PLACEHOLDER % 0)])
+            p = os.path.join(dst, "data", "stage", "s9_00_set.dat")
+            open(p, "wb").write(sf.serialize())
+            with self.assertRaises(ce.CustomEnemyError):
+                ce.finalize(dst, 20, library.CONTENT)
+            sf.enemies = [stage.Enemy(9, 5, ce.PLACEHOLDER % 0)]   # (the copy alone: installed)
+            open(p, "wb").write(sf.serialize())
+            out = ce.finalize(dst, 20, library.CONTENT)
+            self.assertEqual(stage.SetFile.parse(open(p, "rb").read()).enemies[0].name, out[0]["game_name"])
+            ce.finalize(dst, 20, library.CONTENT)   # (installed again: its own case flip is not the official name)
+            open(os.path.join(dst, "data", "stage", "s9_00_set_hard.dat"), "wb").write(
+                stage.SetFile(players=[(10, 10)], enemies=[stage.Enemy(5, 5, "DLL_FCskl")]).serialize())
+            ce.finalize(dst, 20, library.CONTENT)   # (the official one in another set file: no clash)
+
+
+class DlcLines(unittest.TestCase):
+    """dlc_sprite_variants keeps only lines the proxy takes (hodproxy/dlcspr.h parse), and they want the proxy only
+    as a keep file does (best effort)."""
+
+    def _market(self, tmp, entries, files=()):
+        d = os.path.join(tmp, "lvl")
+        os.makedirs(os.path.join(d, "data", "enemy", "DLL_FCskl"))
+        for f in files:
+            open(os.path.join(d, "data", "enemy", "DLL_FCskl", f), "wb").close()
+        with open(os.path.join(d, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+            json.dump({"enemies": [], "installed": {"package": 20, "enemies": entries}}, f)
+        return tmp
+
+    def test_filter(self):
+        good = {"game_name": "DLL_fCSkl", "dlc_folder": "DLL_FCskl", "dlc_main": "p_FCskl.opd", "dlc_opd": "1afcskl.opd"}
+        bad = [dict(good, game_name="XLL_fCSkl"), dict(good, dlc_opd="1Afcskl.opd"), dict(good, dlc_opd="1afcskl1.opd"),
+               dict(good, dlc_opd="p_fcskl.opd"), dict(good, dlc_opd="1_arckl.opd"), dict(good, basegame=True),
+               dict(good, clone=True), dict(good, dlc_folder="DLL_FC skl"), dict(good, game_name="DLL_" + "x" * 13)]
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self._market(tmp, [dict(b, game_name=b["game_name"]) for b in bad] + [good, dict(good)],
+                             ["1afcskl.opd", "1afcskl1.opd", "1Afcskl.opd", "p_fcskl.opd", "1_arckl.opd"])
+            self.assertEqual(enemyproxy.dlc_sprite_variants(m),
+                             [("lvl", "DLL_fCSkl", "DLL_FCskl", "p_FCskl.opd", "1afcskl.opd")])   # (once)
+
+    def test_best_effort(self):
+        p = {"modules": [], "player_modules": [], "base_clones": [], "dlc_sprites": [("lvl", "DLL_fCSkl", "", "", "")]}
+        with tempfile.TemporaryDirectory() as hm:
+            self.assertTrue(enemyproxy._keep_only(hm, p))
+            self.assertFalse(enemyproxy._removal_only(p, ["unproxy"]))
+            self.assertFalse(enemyproxy._keep_only(hm, dict(p, dlc_sprites=[])))
+            self.assertFalse(enemyproxy._keep_only(hm, dict(p, base_clones=[("lvl", "x", "y")])))
+
+
+class DlcCopiesWantProxy(unittest.TestCase):
+    """Plain copies of official DLC enemies want the HoD proxy, not as best effort (release review: a stock enemy beside
+    its plain copy is let through for a proxy with dlc-module-reuse, so Install and the Mod Loader's Start must place
+    that proxy, and never take it away, while such a level is installed). Dry runs of the sync on a fake game."""
+
+    COPY = {"id": "v", "name": "Strong Skeleton", "game_name": "DLL_fCSkl", "index": 0, "base": "DLL_FCskl", "clone": False}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="dlccopies_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        g = os.path.join(self.tmp, "game")
+        os.makedirs(g)
+        self.exe = os.path.join(g, "harmonyrecomp.exe")
+        open(self.exe, "wb").write(b"MZ fake exe importing rexruntime.dll")
+        b = bytearray(0x400)   # (enough of a PE for enemyproxy.stamp)
+        b[0:2] = b"MZ"
+        struct.pack_into("<I", b, 0x3C, 0x80)
+        struct.pack_into("<I", b, 0x88, 0x6AF3B5DA)
+        struct.pack_into("<I", b, 0x80 + 24 + 56, 0x00D40000)
+        open(os.path.join(g, "rexruntime.dll"), "wb").write(bytes(b))
+        self.dxgi = os.path.join(g, "dxgi.dll")
+        self.market = os.path.join(self.tmp, "market")
+        os.makedirs(self.market)
+        proxy = os.path.join(self.tmp, "proxy", "dxgi.dll")
+        os.makedirs(os.path.dirname(proxy))
+        open(proxy, "wb").write(enemyproxy.PROXY_MARK + b"\0 HOD_FEATURES dlc-module-reuse\0")
+        for name, value in (("PROXY", proxy), ("_game_running", lambda exe: False),
+                            ("package_modules", lambda market, prof: []),
+                            ("package_player_modules", lambda market, prof: [])):
+            p = mock.patch.object(enemyproxy, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        enemyproxy._SHA.clear()
+        self.addCleanup(enemyproxy._SHA.clear)
+
+    def _install(self, *entries):
+        d = os.path.join(self.market, "lvl")
+        os.makedirs(os.path.join(d, *ce.RECIPE.split("/")[:-1]), exist_ok=True)
+        with open(os.path.join(d, *ce.RECIPE.split("/")), "w", encoding="utf-8") as f:
+            json.dump({"enemies": [], "installed": {"package": 20, "enemies": list(entries)}}, f)
+
+    def _todo(self):
+        p, todo = enemyproxy._sync(self.exe, self.market, dry=True)
+        return p, [t if isinstance(t, str) else t[0] for t in todo]
+
+    def test_plain_copy_wants_proxy(self):
+        self._install(dict(self.COPY))
+        p, todo = self._todo()
+        self.assertEqual(p["dlc_copies"], [("lvl", "DLL_fCSkl", "Strong Skeleton")])
+        self.assertIn("proxy", todo)   # (placed by the sync)
+        self.assertNotIn("unproxy", todo)
+        with tempfile.TemporaryDirectory() as hm:
+            self.assertFalse(enemyproxy._keep_only(hm, p))   # (needed, not best effort)
+        self.assertFalse(enemyproxy._removal_only(p, ["unproxy"]))
+        open(self.dxgi, "wb").write(open(enemyproxy.PROXY, "rb").read())   # (ours already there: it stays)
+        _, todo = self._todo()
+        self.assertNotIn("unproxy", todo)
+        self.assertNotIn("proxy", todo)
+        os.remove(enemyproxy.PROXY)   # (no proxy built: said, never skipped quietly as for a keep file)
+        with self.assertRaises(enemyproxy.SyncError):
+            self._todo()
+
+    def test_nothing_no_proxy(self):
+        _, todo = self._todo()
+        self.assertEqual(todo, [])
+        open(self.dxgi, "wb").write(open(enemyproxy.PROXY, "rb").read())
+        _, todo = self._todo()
+        self.assertEqual(todo, ["unproxy"])   # (no such level installed: the proxy goes)
+
+    def test_not_plain_copies(self):
+        """Clones (own module), mod-kit copies, base-game copies and unknown bases don't count."""
+        self._install(dict(self.COPY, clone=True), dict(self.COPY, base="mod:kit/DLL_Abcde", clone=True),
+                      dict(self.COPY, base="zombi", basegame=True, game_name="zombi_20_0"),
+                      dict(self.COPY, base="DLL_Nothing"), dict(self.COPY, base=None), "x")
+        self.assertEqual(enemyproxy.dlc_plain_copies(self.market), [])
 
 
 class GameFolderForArt(unittest.TestCase):

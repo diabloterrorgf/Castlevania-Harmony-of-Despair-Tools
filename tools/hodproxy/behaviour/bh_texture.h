@@ -55,13 +55,13 @@ static bool texture_config(Mod& m, char* why, size_t whyn) {
     int id = sprite_add(m, path, pn, nullptr, 0);
     if (id <= 0) {
       snprintf(why, whyn, "assets.textures: %s", id < 0 ? "the sprite file's name must be 1-27 bytes before .opd"
-                                                          : "no sprite left for the textures (16 per mod, 32 in all)");
+                                                          : "no sprite left for the textures");
       return false;
     }
     ModTex& x = m.tex[m.ntex++];
     memcpy(x.id, k, kn);
     x.id[kn] = 0;
-    x.sprite = (int8_t)id;
+    x.sprite = (int16_t)id;
     x.frame = (uint8_t)f;
   }
   return true;

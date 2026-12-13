@@ -11,6 +11,8 @@ set /p W3FLAGS=<"%ROOT%tools\hodproxy\behaviour\vendor\flags.txt"
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\castfire.c" -o "%~dp0out\castfire.wasm" || exit /b 1
 "%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -Wl,--no-entry -Wl,--allow-undefined ^
   -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\missmod.c" -o "%~dp0out\missmod.wasm" || exit /b 1
+"%LLVM%\clang.exe" --target=wasm32 -mcpu=mvp -O2 -nostdlib -Wl,--no-entry -Wl,--allow-undefined ^
+  -Wl,--initial-memory=131072 -Wl,--max-memory=16777216 "%~dp0wasm_test\fillstone.c" -o "%~dp0out\fillstone.wasm" || exit /b 1
 "%LLVM%\clang++.exe" -O1 -std=c++20 -fuse-ld=lld -Wall -Wno-unused-function %W3FLAGS% -D_CRT_SECURE_NO_WARNINGS ^
   "%~dp0test_bh_castfire.cpp" "%~dp0out\lua\*.o" "%~dp0out\wasm3\*.o" -o "%~dp0out\test_bh_castfire.exe" -lkernel32 || exit /b 1
 del "%~dp0out\*.lib" "%~dp0out\*.exp" 2>nul

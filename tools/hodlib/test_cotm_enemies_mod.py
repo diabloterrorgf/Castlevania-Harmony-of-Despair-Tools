@@ -176,7 +176,7 @@ def status_checks(tmp):
             st = cotmkit.status(EXE, empty, installed={})
             check(st and st[0] == "incompatible" and "02" in st[1] and "04" in st[1], "without DLC 02/04: %s" % (st,))
             old = playerhost.builder
-            playerhost.builder = lambda fresh=False: (None, "no clone kit here")
+            playerhost.builder = lambda fresh=False, prof=None: (None, "no clone kit here")
             try:
                 st = cotmkit.status(EXE, CONTENT, installed={}, store=os.path.join(tmp, "nostore"),
                                     cache=os.path.join(tmp, "nocache"))
@@ -225,7 +225,7 @@ def pending_checks(tmp):
         return d
     saved = (cotmkit.targets, cotmkit.extra, playerhost.runtime_of, playerhost.usable_with)
     try:
-        cotmkit.targets = lambda folder, store=None, spec=None: list(tg)
+        cotmkit.targets = lambda folder, store=None, spec=None, prof=None: list(tg)
         cotmkit.extra = lambda name, spec=None: None
         playerhost.runtime_of = lambda exe: rt
         playerhost.usable_with = lambda lib, runtime: "" if open(lib, "rb").read().startswith(b"MZ host") else "old"

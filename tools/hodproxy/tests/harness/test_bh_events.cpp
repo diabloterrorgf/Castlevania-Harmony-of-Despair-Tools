@@ -1706,12 +1706,12 @@ static void test_debugx() {
   upd();
   in(0x1000, 16);
   lua_State* L = dx->lua->L;
-  CHECK(lua_eval_str(L, "#F") == "46", "fields: 31 player fields (v0.60 con, mnd last) and equip.0-14");
+  CHECK(lua_eval_str(L, "#F") == "47", "fields: 32 player fields (v0.60 con, mnd last; v0.75 body.anim) and equip.0-14");
   CHECK(lua_eval_str(L, "F[1].name .. '=' .. tostring(F[1].value) .. ' ' .. tostring(F[1].writable)") == "hp=100.0 false",
         "fields: hp first, its value, not writable");
   CHECK(lua_eval_str(L, "F[14].name .. '=' .. tostring(F[14].value)") == "int=33.0", "fields: int by the game's getter");
-  CHECK(lua_eval_str(L, "F[30].name .. '=' .. tostring(F[30].value)") == "con=nil", "fields: con, a game call that fails: nil");
-  CHECK(lua_eval_str(L, "F[32].name .. '=' .. tostring(F[32].value)") == "equip.0=nil", "fields: equip.0, unreadable: nil");
+  CHECK(lua_eval_str(L, "F[31].name .. '=' .. tostring(F[31].value)") == "con=nil", "fields: con, a game call that fails: nil");
+  CHECK(lua_eval_str(L, "F[33].name .. '=' .. tostring(F[33].value)") == "equip.0=nil", "fields: equip.0, unreadable: nil");
   CHECK(lua_eval_str(L, "H.base .. ' ' .. H.module .. ' ' .. #H.entries") == "host:charlotte seat 13 6",
         "hooks: Charlotte's module from its file name, the seat's clone, 6 entries (no slot_accept)");
   CHECK(lua_eval_str(L, "H.entries[1].name .. '=' .. H.entries[1].status .. ' ' .. H.entries[3].name .. '=' .. "
@@ -1758,7 +1758,7 @@ static void test_debugx() {
   // not in debug mode: mark / measure / net no-ops; fields and stats work
   lua_State* L2 = dy->lua->L;
   CHECK(lua_eval_str(L2, "tostring(N) .. tostring(MK) .. tostring(MS)") == "falsefalsenil", "debug off: net, mark, measure no-ops");
-  CHECK(lua_eval_str(L2, "#F .. ' ' .. type(S.handlers)") == "46 table", "debug off: fields and stats work");
+  CHECK(lua_eval_str(L2, "#F .. ' ' .. type(S.handlers)") == "47 table", "debug off: fields and stats work");
   CHECK(lua_eval_str(L2, "tostring(CN)") == "nil", "v0.57 hod.cpu_ms: nil outside debug mode");
   CHECK(lua_eval_str(L, "tostring(type(C0) == 'number' and C0 >= 0 and C1 >= C0 and C1 < 1000) .. ' ' .. type(CPU_LOAD)") ==
             "true number",

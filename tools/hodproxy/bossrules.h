@@ -79,7 +79,7 @@
 #include "musicstate.h"
 #include "bossbyte.h"   // (the one list of classes that get the boss byte: P2 here, the tools' copy path and notes)
 namespace bossrules {
-constexpr uint32_t kEnemyMgr = 0x8291D8F4, kStageList = 0x8291D9C8;
+constexpr uint32_t kEnemyMgr = 0x8291D8F4;   // (the stage manager, the music manager, the stage world and the player list: gcfacts.h)
 constexpr uint32_t kSlot = 652, kDying = 466, kBeaten = 467;
 constexpr uint32_t kDifficulty = 0x82933588 + 4036;   // (GameData: 0 Normal, 1 Hard)
 constexpr int kMaxRows = 256;
@@ -107,7 +107,7 @@ static const char kGatesMark[] = "hodgates 1";
 // ... and this one before it writes boss rows ("kinds 3"; bossrules.BOSS_MARK); an older proxy gets tag + need rows
 static const char kBossMark[] = "hodboss 1";
 constexpr uint32_t kGameState = 0x82933588, kModeOff = 0xFB8;   // (+0xFB8: 1 co-op, 2 Survival)
-constexpr uint32_t kMusicMgr = 0x8291D9D0, kFnMusicSwitchBoss = 0x82599F08, kStageMgr = 0x8291D918, kPlayerList = 0x8291D968;
+constexpr uint32_t kFnMusicSwitchBoss = 0x82599F08;
 constexpr uint32_t kFnHpSetter = 0x82240538, kHpSetterRet = 0x8224C74C;   // (the spawn's HP setter call returns there)
 constexpr uint32_t kStandinVt = 0x821E1960, kHonebVt = 0x821E4450;
 // the base update sub_82241300 (vt+20 of 54 of the 56 exe classes, Dullahan and 8 of the 9 boss classes too): with +236
@@ -218,9 +218,9 @@ static bool survival(uint8_t* b) { return gc::rd(b, kGameState + kModeOff) == 2;
 // the running stage's name (the stage list manager +12 into its list +0xCC/+0xD0, entry +0x10), "" between stages
 static void stage_name(uint8_t* b, char* out, size_t n) {
   out[0] = 0;
-  uint32_t mgr = gc::rd(b, kStageList);
+  uint32_t mgr = gc::global(b, gc::G::stage_manager);
   if (mgr < 0x10000 || !hubcore::block_ok(b, mgr, 0xD4)) return;
-  uint32_t idx = gc::rd(b, mgr + 12), lo = gc::rd(b, mgr + 0xCC), hi = gc::rd(b, mgr + 0xD0);
+  uint32_t idx = gc::get(b, gc::F::stage_manager_stage_index, mgr), lo = gc::rd(b, mgr + 0xCC), hi = gc::rd(b, mgr + 0xD0);
   if (lo < 0x10000 || hi < lo || (hi - lo) / 4 > 256 || idx >= (hi - lo) / 4) return;
   uint32_t e = gc::rd(b, lo + 4 * idx), s = e >= 0x10000 && hubcore::block_ok(b, e, 0x14) ? gc::rd(b, e + 0x10) : 0;
   size_t i = 0;
@@ -383,24 +383,24 @@ static void view(uint8_t* b, View& v) {
 // P1: the map area at a point (the stage cell's high byte, as sub_823C3150 reads it: [0x8291D918] +0x10 the header
 // (u16 width / height at +4 / +6), +0x14 the u16 layer, 16 px cells); -1 out of the map or no stage
 static int area_at(uint8_t* b, float x, float y) {
-  uint32_t s = gc::rd(b, kStageMgr);
+  uint32_t s = gc::global(b, gc::G::stage_world);
   if (s < 0x10000 || !hubcore::block_ok(b, s, 0x18) || !(x >= 0) || !(y >= 0) || x > 1e6f || y > 1e6f) return -1;
-  uint32_t hdr = gc::rd(b, s + 0x10), l1 = gc::rd(b, s + 0x14);
+  uint32_t hdr = gc::get(b, gc::F::stage_world_map, s), l1 = gc::get(b, gc::F::stage_world_cells, s);
   if (hdr < 0x10000 || l1 < 0x10000 || !hubcore::block_ok(b, hdr, 8)) return -1;
-  uint32_t w = hubcore::rd16(b, hdr + 4), h = hubcore::rd16(b, hdr + 6), cx = (uint32_t)(x / 16), cy = (uint32_t)(y / 16);
+  uint32_t w = gc::get(b, gc::F::map_header_width, hdr), h = gc::get(b, gc::F::map_header_height, hdr), cx = (uint32_t)(x / 16), cy = (uint32_t)(y / 16);
   if (cx >= w || cy >= h) return -1;
   return hubcore::rd8(b, l1 + 2 * (cy * w + cx));   // (big-endian u16: its high byte first; a fault reads 0)
 }
 // a player stands where the boss object o is: in its map area, or (area 0, a stage without areas) within 400 x 240 px
 static bool player_near(uint8_t* b, uint32_t o) {
-  float ox = gc::rdf(b, o + 88), oy = gc::rdf(b, o + 92);
+  float ox = gc::getf(b, gc::F::enemy_x, o), oy = gc::getf(b, gc::F::enemy_y, o);
   int area = area_at(b, ox, oy);
   if (area < 0) return false;
-  uint32_t list = gc::rd(b, kPlayerList), handles = list >= 0x10000 ? gc::rd(b, list + 0x14) : 0;
+  uint32_t list = gc::global(b, gc::G::char_table), handles = list >= 0x10000 ? gc::get(b, gc::F::player_list_handles, list) : 0;
   for (uint32_t i = 0; handles >= 0x10000 && i < 6; i++) {
     uint32_t p = gc::entity_of(b, gc::rd(b, handles + 4 * i));
-    if (!p || !(gc::rd(b, p + 8) & 2)) continue;
-    float px = gc::rdf(b, p + 0x8D4), py = gc::rdf(b, p + 0x8D8);   // (a player's position; +88/+92 is an enemy's: AB-2 live 2026-12-07)
+    if (!p || !gc::is_player(b, p)) continue;
+    float px = gc::getf(b, gc::F::player_x, p), py = gc::getf(b, gc::F::player_y, p);   // (a player's position; +88/+92 is an enemy's: AB-2 live 2026-12-07)
     if (area ? area_at(b, px, py) == area : std::fabs(px - ox) <= 400 && std::fabs(py - oy) <= 240) return true;
   }
   return false;
@@ -453,7 +453,7 @@ static void boss_music(void* ctx, uint8_t* b, const View& v) {
   run = g_run;
   ReleaseSRWLockShared(&g_lock);
   if (g_music_run != run) g_music_run = run, g_music = 0;
-  uint32_t m = gc::rd(b, kMusicMgr);
+  uint32_t m = gc::global(b, gc::G::music_manager);
   if (m < 0x10000 || !hubcore::block_ok(b, m, 80)) return;
   if (g_music == 0 && v.nmusic && !v.bosses_beaten) {
     uint32_t o = 0;
@@ -496,7 +496,7 @@ static uint32_t carrier(uint8_t* b, const View& v) {
       if (gc::entity_of(b, g_ring[i])) found = g_ring[i];
   ReleaseSRWLockShared(&g_lock);
   if (found) return found;
-  uint32_t m = gc::rd(b, gc::kEntityManager), t = m ? gc::rd(b, m + 0xAC) : 0, e = m ? gc::rd(b, m + 0xB0) : 0;
+  uint32_t m = gc::global(b, gc::G::entity_manager), t = m ? gc::get(b, gc::F::entity_manager_table_begin, m) : 0, e = m ? gc::get(b, gc::F::entity_manager_table_end, m) : 0;
   if (!t || e < t || e - t > 65536 * 16) return 0;
   for (uint32_t a = t; a + 16 <= e; a += 16) {
     uint32_t h = gc::rd(b, a), o = gc::rd(b, a + 4);

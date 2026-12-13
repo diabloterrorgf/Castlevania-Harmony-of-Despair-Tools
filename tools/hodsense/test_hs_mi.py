@@ -169,7 +169,7 @@ class FakeLevel:
 FAKE_SERVER = '''import json, os
 class sharepack:
     PROJECTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "projects")
-def export_chapter(p, out):
+def export_chapter(p, out, private_modules=False):
     path = os.path.join(out, "%s-%s.hodchapter" % (p["name"], p["id"]))
     json.dump(p, open(path, "w"))
     return path
@@ -746,6 +746,53 @@ class Tunnel(unittest.TestCase):
         r.step({"hs": "status"}, {}, {}, self.tmp)
         self.assertEqual(be.seen[-1], 1)                                  # (one game: as before)
 
+    def test_press_until_wait_read_watch_use_host_slot(self):
+        """press_until, wait, read and watch steps of a multi-instance launch also run as instance 1's own slot
+        [T-sense-mi-host-slot-steps]."""
+        class Be:
+            player = 1
+
+            def __init__(self):
+                self.seen = []
+
+            def hs(self, argv):
+                self.seen.append((argv[0], self.player))
+                return 0, ["PASS"]
+
+            def press(self, btn, ms):
+                pass
+
+            pad_seq = box_pad = box_hs = staticmethod(lambda x: None)
+
+            def sleep(self, s):
+                pass
+
+            def now(self):
+                return 0.0
+
+        class Mi:
+            def player_of(self, n):
+                return 9 if n == 1 else None
+        be = Be()
+        be.mi = Mi()
+        r = hs_run.Runner({"kit": "k", "title": "t", "launches": []}, be, lambda m: None)
+        got = []
+        r.read = lambda st: got.append(st.get("player", r.player)) or {"x": 1}
+        r._watch = lambda st, end, every, outl, t0: got.append(st.get("player", r.player)) or [{"x": 1}]
+        self.assertTrue(r.step({"wait": "title"}, {}, {}, self.tmp)[0])
+        self.assertTrue(r.step({"press": "A", "until": "title"}, {}, {}, self.tmp)[0])
+        self.assertEqual(be.seen, [("wait", 9), ("wait", 9), ("wait", 9)])
+        self.assertTrue(r.step({"read": "status"}, {}, {}, self.tmp)[0])
+        self.assertTrue(r.step({"watch": "status", "seconds": 0}, {}, {}, self.tmp)[0])
+        self.assertEqual(got, [9, 9])
+        self.assertEqual((be.player, r.player), (1, 1))
+        be.seen.clear()
+        got.clear()
+        r.step({"watch": "status", "seconds": 0, "player": 10}, {}, {}, self.tmp)    # (what hs_mi.step passes on for "inst": 2)
+        self.assertEqual(got, [10])
+        r.step({"wait": "title", "player": 2}, {}, {}, self.tmp)
+        self.assertEqual(be.seen[-1], ("wait", 1))                        # (an explicit player: left as it is)
+
     def test_wide_maps_kit_check(self):
         """Enhanced Level Editor Features in instances.mods: a kit Mod Loader from before wide-maps is refused."""
         def kit_ml(h, text):
@@ -896,6 +943,17 @@ class Setup(unittest.TestCase):
         su.drive(4, "A:100,_:50")
         self.assertIn("owner 4 4", h.pad.lines)
         self.assertIn("set 4 A", h.pad.lines)
+        # (the bridge thread sends "owner 4 4" + "reset 4" when drive(4)'s connection closes, a moment after drive returns,
+        # in more than one burst: wait until the lines end with that reset and stay quiet, or they land after the clear
+        # [T-sense-test-flow-flaky])
+        deadline, quiet_since, seen = time.time() + 5, time.time(), -1
+        while time.time() < deadline:
+            if len(h.pad.lines) != seen:
+                seen, quiet_since = len(h.pad.lines), time.time()
+            elif h.pad.lines[-1:] == ["reset 4"] and time.time() - quiet_since >= 0.3:
+                break
+            time.sleep(0.01)
+        self.assertEqual(h.pad.lines[-1:], ["reset 4"])
         h.pad.lines.clear()
         su.drive(2, "D+A:100")
         self.assertEqual(h.pad.lines[:1], ["set 2 A,D"])

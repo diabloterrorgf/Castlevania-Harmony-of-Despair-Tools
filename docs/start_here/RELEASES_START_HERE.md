@@ -1,12 +1,11 @@
 # Releases and release fixes: start here
 
-**Status 2026-12-10 ~15:45 KST: latest published release is 0.9.0-SUPERALPHA** (GitHub `v0.9.0-SUPERALPHA`,
-prerelease; snapshot a923b3f; assets zip (sha256 772dbc6f...4318), 7z (sha256 19369a66...eecd), HODMOD_REFERENCE_FOR_AI,
-MARKUP_AND_BUILD). Branch `release/0.9.0-superalpha` (worktree `work/release090`, junctions inside: unlink before
-removing) = main 2c939d73 + 5b3f1819 (version, CHANGELOG, PDFs) + 2636fe65 (recorder source not packaged) + the
-game-test-results scrub (f45d50cb on main). Proxy md5 8715d0dc boot-checked by GTC 6 (b4533744). Opus max review
-0794697f..4a022ab4: 5 MAJOR fixed (1a15913b, 388a26e4, 2c939d73). Dana PRs #2-#6 got release comments.
-Main's CHANGELOG has the 0.9.0 section under a new `## Unreleased` (9d562523). v0.7.2 stays on GitHub.
+**Status 2026-12-12 ~23:00 KST: latest published release is 0.9.1-SUPERALPHA** (GitHub `v0.9.1-SUPERALPHA`,
+prerelease; snapshot d6f99c1; zip sha256 8c895b77...d4db, 7z 2d508365...090c). Branch `release/0.9.1-superalpha`
+50f958e9 (worktree `work/release0100`, junctions inside: unlink before removing) = main 126866bc + the release
+changes. Proxy md5 7cfc9c39 boot-checked by GTC 11 (68f58cc2). Details: RELEASES_HISTORY.md.
+**Resource files per mod stay 256 on the Wrexxial track** (user 2026-12-12, coordinator 33: "Keep 256").
+Main's CHANGELOG has the 0.9.1 section under `## Unreleased` (fc011a90). v0.7.2 stays on GitHub.
 Open: `docs/start_here/TASKS.md` ## release; checks: `C-release-*` and the `C-online-*` rows; bugs: `KNOWN_BUGS.md`. Git Bash `sed -i` strips CHANGELOG.md's CRLF.
 A new release needs a new OK from the user.
 Test status of every feature once called untested: `docs/research/TEST_STATUS_INDEX.md` (check it before re-testing).

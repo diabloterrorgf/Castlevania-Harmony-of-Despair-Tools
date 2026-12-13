@@ -6,7 +6,8 @@
       stage (in a stage, players present, clock running) | loading | title | menu | page:N | presence:N |
       room-settled (the player's room changed and nothing moved for 0.5 s) | running (clock advancing) |
       frozen (clock stopped in a stage: paused, cutscene or a menu) | result | result-or-lobby | msgbox | no-msgbox |
-      expr:PYTHON (a Python expression over the state dict s, e.g. "expr:s['elapsed'] > 5")
+      expr:PYTHON (a Python expression over the state dict s, e.g. "expr:s['elapsed'] > 5"; s['zoom'] is the
+      camera zoom, e.g. press RS until "expr:(s['zoom'] or 0) >= 2.5" to zoom in)
   hodsense.py scene tree                         the scene task tree under the root [guess root]
   hodsense.py scene --selftest
 
@@ -50,6 +51,9 @@ def state(sn, grid=None):
     if hs.is_ptr(mg):
         s.update(mgr_state=mem.u32(mg + 4), stage_index=mem.u32(mg + 0x0C), result=mem.s32(mg + 0x4C),
                  elapsed=mem.f32(mg + 0x50), penalty=mem.f32(mg + 0x60), limit=mem.f32(mg + 0x64))
+    cam = mem.u32(hs.CAMERA)                          # (camera zoom: R3/RS cycles 1.0 -> 3.0 -> 0.68 -> 1.0)
+    z = mem.f32(cam + 664) if hs.is_ptr(cam) else None
+    s["zoom"] = z if z is not None and hs.fin(z) else None
     pl = hs.cm.players(sn.m)
     s["players"] = len(pl)
     if pl:
@@ -61,8 +65,9 @@ def state(sn, grid=None):
                 s["room"] = grid.room(hs.cell(x), hs.cell(y - 1))
     in_stage = s["presence"] in (4, 5) and s["players"] > 0
     page_up = s["book"] not in (None, "closed")       # (a closed book's slot can still hold the last page)
+    boot = s["presence"] == 0 and s["book"] is None and not scr.get("unreadable")   # (no UI object yet: boot, not the title)
     loading = (page_up and s["page"] in (34, 35)) or (s["presence"] == 4 and not s["players"]) or \
-        (in_stage and s["mgr_state"] not in (None, 3))
+        (in_stage and s["mgr_state"] not in (None, 3)) or boot
     s["kind"] = ("unreadable" if scr.get("unreadable") else "loading" if loading else "stage" if in_stage else
                  "title" if s["presence"] == 0 else "result" if page_up and s["page"] == 37 else "menu")
     return s
@@ -229,6 +234,19 @@ def selftest():
     sn = hs.Sense(m)
     s = state(sn)
     assert s["kind"] == "title", s
+    ui_p = sn.mem.u32(hs_menu.UI_PTR)
+    m.put(hs_menu.UI_PTR, ">I", 0)                  # boot: presence 0 but no UI object yet = loading, not title
+    s = state(sn)
+    assert s["kind"] == "loading" and not check("title", s) and check("loading", s), s
+    ok, _ = wait_until(sn, "title", 0.3, sleep=lambda d: None, now=iter(i * 0.1 for i in range(100)).__next__)
+    assert not ok
+    m.put(hs_menu.UI_PTR, ">I", ui_p)
+    assert state(sn)["kind"] == "title"
+    assert s["zoom"] == 1.0 and check("expr:(s['zoom'] or 0) < 2.5", s), s     # (synth's camera: zoom 1.0)
+    cam = sn.mem.u32(hs.CAMERA)
+    m.put(cam + 664, ">f", 3.0)
+    assert check("expr:(s['zoom'] or 0) >= 2.5", state(sn))
+    m.put(cam + 664, ">f", 1.0)
     sim.open(39)
     assert state(sn)["kind"] == "menu"
     mg = 0x52000000

@@ -319,7 +319,8 @@ int main(int argc, char** argv) {
   enter(40);
   run(40);
   leave(40);
-  // counter: X during the knockback (28)
+  // counter: X during the knockback (28). The engine refuses hod.set_state in a hurt state (the game would send the
+  // player straight back), so the press is taken and the counter starts on the first frame after the knockback
   st() = 1, next() = 1;
   frames(70);
   amt = 30;
@@ -327,12 +328,28 @@ int main(int argc, char** argv) {
   st() = 28, next() = 28;
   frame();
   r = input(0x20, 0x20);
-  CHECK(next() == 42, "counter: X during the knockback (28) -> state 42");
+  CHECK(next() == 28 && !(r.pressed & 0x20), "counter: X during the knockback (28) is taken, no state change yet");
+  frames(5);
+  CHECK(next() == 28, "counter: waits while the knockback lasts");
+  st() = 1, next() = 1;
+  frame();
+  CHECK(next() == 42, "counter: X during the knockback -> state 42 once it ends");
   enter(42);
   g_floor = -1;
   run(42);
   leave(42);
   g_floor = 0;
+  st() = 1, next() = 1;
+  frames(70);
+  amt = 30;
+  hurt(&amt);
+  st() = 28, next() = 28;
+  frame();
+  input(0x20, 0x20);
+  frames(130);   // (over the runner's 2 s queue life)
+  st() = 1, next() = 1;
+  frame();
+  CHECK(next() == 1, "counter: a press queued in a knockback that outlasts 2 s is dropped");
 
   // ground pound: Down + X in the air -> 41; hang, drop, land with a wide hit, recover, stand
   st() = 14, next() = 14;

@@ -31,6 +31,7 @@
 #include "../../../../tools/hodproxy/behaviour/bh_handles.h"   // (v0.45 hod.actors: the object kinds)
 #include "../../../../tools/hodproxy/behaviour/bh_enemies.h"
 #include "../../../../tools/hodproxy/behaviour/bh_enemy_templates.h"
+#include "../../../../tools/hodproxy/gcfacts.h"   // (gamecore.h's fact rows: the mock gc:: reads them as the proxy does)
 
 // --- fake guest memory ---------------------------------------------------------------------------------------------------
 static std::vector<uint8_t> g_low(0x400000), g_slot(0x200000), g_exe(0x10000), g_exe2(0x10000), g_data(0x10000);
@@ -191,18 +192,48 @@ constexpr uint32_t kFnSpellPower = 0x82533878, kFnRecover = 0x8244E268, kFnAddMa
                    kFnIntTotal = 0x824526D0, kFnHearts = 0x8244E3C8, kFnFloorPush = 0x823C2D80, kFnWallLeft = 0x823C2468,
                    kFnWallRight = 0x823C2720, kFnSpawnEvent = 0x8244CA98;
 static const uint32_t kStageManager = 0x3E0010;
-static bool local(uint8_t*, uint32_t owner) { return get32(owner + 0x930) == 1; }   // (gamecore.h's)
 // (bh_gamefacts.h's: the game object, here a fixed block or none; its save model and the inventory bytes in it)
 constexpr uint32_t kSaveModel = 0x1018, kSaveInventory = 0x3E8;
 static uint32_t g_game_obj = 0x340000;
 static uint32_t game_object(uint8_t*) { return g_game_obj; }
+static uint32_t save(uint8_t*) { return g_game_obj ? g_game_obj + kSaveModel : 0; }   // (bh_gamefacts.h's)
+// (gamecore.h's fact accessors over the fake memory: the entity manager's and the stage world's slots are the words
+//  above in g_low, the game object g_game_obj; every other global its real address (g_data holds 0x8291xxxx))
+static uint32_t global(uint8_t* b, G g) {
+  if (g == G::entity_manager) return get32(kEntityManager);
+  if (g == G::stage_world) return get32(kStageManager);
+  if (g == G::game_data) return g_game_obj;
+  if (g == G::save) return save(b);
+  const GlobalFact& x = kGlobalFacts[(int)g];
+  return x.slot ? get32(x.addr) : x.addr;
+}
+static uint32_t get(uint8_t*, F f, uint32_t obj, uint32_t extra = 0) {
+  const FieldFact& x = kFieldFacts[(int)f];
+  uint32_t a = obj + x.at + extra;
+  if (x.type == FactType::U8) return gp(a, 1) ? *gp(a, 1) : 0;
+  if (x.type == FactType::U16) return gp(a, 2) ? (uint32_t)(gp(a, 2)[0] << 8 | gp(a, 2)[1]) : 0;
+  return get32(a);
+}
+static float getf(uint8_t*, F f, uint32_t obj, uint32_t extra = 0) { return ::getf(obj + kFieldFacts[(int)f].at + extra); }
+static void setf(uint8_t* b, F f, uint32_t obj, float v) { wrf(b, obj + kFieldFacts[(int)f].at, v); }
+static void set(uint8_t* b, F f, uint32_t obj, uint32_t extra, uint32_t v) {
+  const FieldFact& x = kFieldFacts[(int)f];
+  uint32_t a = obj + x.at + extra;
+  if (x.type != FactType::U8) return wr(b, a, v);
+  if (uint8_t* q = gp(a, 1)) *q = (uint8_t)v, rec(a, 1);
+}
+static uint32_t addr_of(uint8_t*, F f, uint32_t obj) { return obj ? obj + kFieldFacts[(int)f].at : 0; }
+static bool is_player(uint8_t* b, uint32_t o) { return (get(b, F::entity_kind, o) & 2) != 0; }
+static bool is_enemy(uint8_t* b, uint32_t o) { return (get(b, F::entity_kind, o) & 4) != 0; }
+static int32_t number(uint8_t* b, uint32_t p) { return (int32_t)get(b, F::player_number, p); }
+static bool local(uint8_t* b, uint32_t owner) { return get(b, F::player_is_local, owner) == 1; }   // (gamecore.h's)
 // (bh_art.h, for hod.menu_draw's game side: the resource manager and registry words in the fake memory; the art's
 //  keep / lookup / draw recorded: each lookup answers 0x500000 + 0x100 x the art's index, a draw records its
 //  arguments and the template copy's depth)
 constexpr uint32_t kSpriteBytes = 192, kScrBytes = 0x280, kResourceManager = 0x3F0000, kResourceRegistry = 0x3F0004;
 struct Art {
   std::atomic<bool> on;
-  uint32_t frames, found_for;
+  uint32_t frames, found_for, stage_for;
 };
 static std::string g_art_log;
 static void art_keep(Art& a, void*, uint8_t*, uint32_t body, float, uint32_t stage) {
@@ -210,6 +241,7 @@ static void art_keep(Art& a, void*, uint8_t*, uint32_t body, float, uint32_t sta
   snprintf(l, sizeof l, "keep body %X stage %u\n", (unsigned)body, (unsigned)stage);
   g_art_log += l;
   a.found_for = get32(kResourceManager);
+  a.stage_for = stage;
 }
 static uintptr_t g_art_base;   // (g_bh_art's address: the art's index)
 static uint32_t art_resource(Art& a, void*, uint8_t*, uint32_t body) {
@@ -218,6 +250,10 @@ static uint32_t art_resource(Art& a, void*, uint8_t*, uint32_t body) {
   g_art_log += l;
   return 0x500000 + 0x100 * (uint32_t)((&a - (const Art*)g_art_base));
 }
+static uint32_t art_resource_found(Art& a, void* c, uint8_t* b, uint32_t body, uint32_t stage) {   // (bh_art.h's gate)
+  uint32_t manager = get32(kResourceManager);
+  return manager && a.found_for == manager && a.stage_for == stage ? art_resource(a, c, b, body) : 0;
+}
 static uint32_t copy_draw(void*, uint8_t*, uint32_t scr, uint32_t body, uint32_t res, uint32_t frame, float x, float y,
                           float sx, float sy, float opacity, bool additive, float rotation, bool flip, uint32_t rgb,
                           int16_t pivot_x, int16_t pivot_y, float depth, uint32_t list, int palette_row) {
@@ -225,21 +261,21 @@ static uint32_t copy_draw(void*, uint8_t*, uint32_t scr, uint32_t body, uint32_t
   snprintf(l, sizeof l,
            "draw scr %X body %X (depth %g, list %u) res %X frame %u at %g %g scale %g %g opacity %g add %d angle %g "
            "flip %d rgb %06X pivot %d %d depth %g list %X row %d\n",
-           (unsigned)scr, (unsigned)body, getf(body + 0x60), (unsigned)get32(body + 0x78), (unsigned)res,
+           (unsigned)scr, (unsigned)body, ::getf(body + 0x60), (unsigned)get32(body + 0x78), (unsigned)res,
            (unsigned)frame, x, y, sx, sy, opacity, (int)additive, rotation, (int)flip, (unsigned)rgb, (int)pivot_x,
            (int)pivot_y, depth, (unsigned)list, palette_row);
   g_art_log += l;
   return 0;
 }
 
-static uint32_t player_of(uint8_t*, uint32_t owner) { return owner && (get32(owner + 8) & 2) ? get32(owner + 0x924) : 0; }
+static uint32_t player_of(uint8_t* b, uint32_t owner) { return owner && is_player(b, owner) ? get(b, F::player_ctrl, owner) : 0; }
 static uint32_t stats_of(uint8_t* b, uint32_t owner) {
   uint32_t p = player_of(b, owner);
-  return p ? get32(p + 88) : 0;
+  return p ? get(b, F::player_ctrl_stats, p) : 0;
 }
 static bool facing_left(uint8_t* b, uint32_t owner) {
   uint32_t p = player_of(b, owner);
-  return p && get32(p + 0x250) == 1;
+  return p && get(b, F::player_ctrl_facing_left, p) == 1;
 }
 }  // namespace gc
 static bool gok(uint8_t*, uint32_t a, uint32_t n, uint32_t = 4) { return gp(a, n) != nullptr; }   // (hodproxy.cpp's)
@@ -444,14 +480,14 @@ static bool ev_pure_path(int, double t, double* dx, double* dy) {
   return true;
 }
 // (hod.menu_draw, bh_menudraw.h / bh_draw_api.h: the rows the menu's draw is given, a copy of bh_menudraw.h's struct)
-static const int kMaxSprites = 32, kMenuDrawMax = 64, kMenuDrawNameBytes = 31;
+static const int kMaxSprites = 255, kMenuDrawMax = 64, kMenuDrawNameBytes = 31;
 enum MenuScreen : uint8_t { MS_SELECT = 0, MS_EQUIP, MS_823E6340, MS_823F4090, MS_82434480, MS_8243A600, MS_MARTIAL };
 struct Mod;
 struct MenuDrawRow {
   const Mod* mod;
   uint8_t screen;
   char name[kMenuDrawNameBytes + 1];
-  int8_t sprite;
+  int16_t sprite;
   uint16_t frame;
   float x, y, scale_x, scale_y, angle, opacity, depth;
   uint32_t tint;
@@ -487,6 +523,9 @@ static bool behaviour_martial_host(uint8_t*, uint32_t ctrl, int32_t cmd, int32_t
   if (ctrl != 0x3A0000 || cmd != 0) return false;
   return *ty = 10, *art = 9, true;
 }
+// (charhost.h's stock-command-into-a-script-slot test: the host ctrl's command g_slot_cmd starts a script slot)
+static int g_slot_cmd = -1;
+static bool behaviour_martial_slot(uint8_t*, uint32_t ctrl, int32_t cmd) { return ctrl == 0x3A0000 && cmd == g_slot_cmd; }
 static bh::Kind behaviour_kind(uint8_t* b, uint32_t obj);   // (features.h declares it before hod.actors' walk)
 static int g_cancelled_asks;
 static bool behaviour_cancelled_hit(uint8_t*, uint32_t) { return ++g_cancelled_asks, false; }
@@ -495,6 +534,13 @@ static bool behaviour_heal_rules(uint32_t, double*) { return true; }
 static bool behaviour_nathan_collider(uint8_t*, uint32_t) { return false; }
 #include "../../../../tools/hodproxy/srwwait.h"   // (the art lock's bounded wait, features.h g_bh_art_wait)
 #include "out/a2_extract.inc"
+
+// (features.h makes g_bh_art and g_bh_art_res at boot, n = the sprites the mods asked for: the tests' own n)
+static void art_table(int n) {
+  static gc::Art arts[8];
+  g_bh_art = arts;
+  g_bh_art_res.assign((size_t)n, 0u);
+}
 
 // --- fixtures -----------------------------------------------------------------------------------------------------------
 static int g_ok, g_fail;
@@ -1698,6 +1744,11 @@ static void martial_bridge() {
   check(op(p, 0, 9, &r3, &f1) && (int64_t)r3 == 0, "martial: a host seat's commands answer art 9 at command 0");
   check(op(p, 0, 3, &r3, &f1) && (int64_t)r3 == 1, "martial: ... and its other commands the stock table");
   check(op(p, 0, 4, &r3, &f1) && (int64_t)r3 == -2, "martial: ... the stock answer at command 0 is replaced");
+  g_slot_cmd = 1;   // (T-api-script-only-states: Maria's stock command 0 -> 37, here command 1, into a script slot)
+  check(op(p, 0, 3, &r3, &f1) && (int64_t)r3 == -2, "martial: a host's stock command into a script slot is skipped");
+  check(op(p, 1, 3, &r3, &f1) && r3 == 0, "martial: ... and never placed (no script state entered by cast_skill)");
+  check(op(p, 0, 9, &r3, &f1) && (int64_t)r3 == 0, "martial: ... the mod's own answer still goes");
+  g_slot_cmd = -1;
   g_call_hook = [](uint32_t fn, const uint64_t*, int, uint64_t* r3) { return fn == 0x82100000u ? (*r3 = 1, true) : false; };
   put32(p + 0x924, ctrl);
   check(!op(p, 0, 3, &r3, &f1), "martial: the row getter can't be called: false (no game call now)");
@@ -1778,6 +1829,7 @@ static void menu_draw_rows() {
         "menu_draw: the template is the instance at menu +212");
   putf(tmpl + 0x60, 2.5f);
   put32(tmpl + 0x78, 10);
+  art_table(3);
   gc::g_art_base = (uintptr_t)g_bh_art;
   for (int i = 0; i < 3; i++) g_bh_art[i].on = i < 2, g_bh_art[i].frames = 8, g_bh_art[i].found_for = 0;
   g_bh_nart = 3;
@@ -1908,6 +1960,7 @@ static void menu_draw_pages() {
             behaviour_page_gate(bh::MS_8243A600) == 429 && behaviour_page_gate(bh::MS_MARTIAL) == 189 &&
             behaviour_page_gate(bh::MS_SELECT) == 0,
         "menu_draw pages: each draw's shown byte");
+  art_table(3);
   gc::g_art_base = (uintptr_t)g_bh_art;
   g_bh_art[0].on = true, g_bh_art[0].frames = 8, g_bh_art[0].found_for = 0;
   g_bh_nart = 1;

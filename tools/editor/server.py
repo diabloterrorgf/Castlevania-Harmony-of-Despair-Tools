@@ -61,7 +61,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
-from hodlib import apprun, build_package, procs, chapterpack, customenemies, gamepaths, identity, items, library, music, musicpack, objheap, room_prefabs, sharepack, soundfonts, tile_prefabs, tilesets, version  # noqa: E402
+from hodlib import apprun, build_package, procs, chapterpack, customenemies, gamepaths, identity, items, library, music, musicpack, objheap, room_prefabs, roomids, sharepack, soundfonts, tile_prefabs, tilesets, version  # noqa: E402
 from hodlib import levelrefs  # noqa: E402
 from hodlib import modview  # noqa: E402
 from hodlib import savebackups  # noqa: E402  (Play backs up the save and puts it back once the game closes)
@@ -125,11 +125,12 @@ EXPORTS = os.path.join(ROOT, "work", "exports")     # packs made by Export chapt
 CHAPTER_EDITOR_PART = sharepack.CHAPTER_EDITOR_PART   # inside a .hodchapter: the level as the editor opens it
 
 
-def export_chapter(project, folder=CHAPTERS, warnings=None):
+def export_chapter(project, folder=CHAPTERS, warnings=None, private_modules=False):
     """Build the level into a scratch folder and pack it as <folder>/<name>.hodchapter. Levels have no package
     or chapter number of their own: the pack is built as package 31 and renumbered by the mod loader on install.
     The build's notes (an AI's spawn actions left out, ...) are added to `warnings` when a list is given: the pack
-    holds the changed level, so installing it says nothing more."""
+    holds the changed level, so installing it says nothing more. private_modules: a pack only installed here (Install,
+    Game-sense kits) keeps private enemy modules (chapterpack.export_package); a pack to share never does."""
     name = project.get("name") or ""
     if not (sharepack.NAME_RE.match(name) and os.path.exists(os.path.join(sharepack.PROJECTS, name + ".json"))):
         raise ValueError("save the level first (the chapter package carries the saved level)")
@@ -175,7 +176,8 @@ def export_chapter(project, folder=CHAPTERS, warnings=None):
             **({"boss_rules": r["boss_rules"]} if r.get("boss_rules") else {}),
             # (patrol paths of placed enemies: the enemy_paths kind, hodlib/enemypaths.py)
             **({"enemy_paths": r["enemy_paths"]} if r.get("enemy_paths") else {}),
-            "made_with": version.made_with(version.EDITOR, level_format=sharepack._level_format(project))}, extra_files=extra)
+            "made_with": version.made_with(version.EDITOR, level_format=sharepack._level_format(project))}, extra_files=extra,
+            private_modules=private_modules)
         return out
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -217,7 +219,7 @@ def play_shape_mods(stage):
     try:
         rows = build_package.shape_table(copy)
         ml = mod_loader()
-        kinds_ok = ml.HODMODS.hub_ready("kinds")
+        kinds_ok = ml.HODMODS.runs_feature("kinds", {"exe": library.PATHS.get("exe")})
         want = set()
         if kinds_ok:
             known = shape_mods() if rows else {}
@@ -774,7 +776,7 @@ def install_level(project):
     scratch = os.path.join(ROOT, "work", "chapter_tmp", "pack_" + uuid.uuid4().hex[:8])
     notes = []
     try:
-        pack = export_chapter(project, scratch, notes)
+        pack = export_chapter(project, scratch, notes, private_modules=True)   # (installed here: private modules stay in)
         needs = chapterpack.read_manifest(pack).get("needs_hodmods") or []   # (the game mods it needs: said after Install)
         r = _install_level(project, pack)
         r["warnings"] = notes + [w for w in r.get("warnings") or [] if w not in notes]
@@ -1308,6 +1310,8 @@ def build_index():
     index["level_format"] = version.LEVEL_FORMAT   # (a saved level's "format"; levels without one are format 1)
     index["prunes_dlc"] = gamepaths.prunes_unlisted_dlc(library.PATHS.get("exe"))   # (its dlc_packages.txt must list ours)
     index["prune_note"] = gamepaths.PRUNE_NOTE
+    from hodlib import toolcaps   # (the editor's caps: Wrex / proxy numbers)
+    index["caps"] = toolcaps.limits()
     try:
         gamepaths.keep_listed(library.PATHS.get("exe"), library.CONTENT)   # (put right after an update of that game)
     except OSError as e:
@@ -1918,8 +1922,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w, h = int(req["width"]), int(req["height"])
                 if not (1 <= w <= 512 and 1 <= h <= 512):
                     return self.send_json({"error": "bad size"}, 400)
-                hit = np.frombuffer(base64.b64decode(req["hit"]), "<u2")
-                if hit.size != w * h:
+                hit = roomids.project_hit(req, w * h) if (req.get("hit32") or req.get("hit")) else None
+                if hit is None or hit.size != w * h:
                     return self.send_json({"error": "collision layer size mismatch"}, 400)
                 img, marker, boxes, grid = build_package.minimap_image(hit, w, h, int(req.get("boss_room") or 0),
                                                                            build_package.more_boss_rooms(req.get("boss_rooms_more")))
@@ -2090,6 +2094,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send_json({"error": "Play can't start this level: its custom enemies made from base-game "
                                                     "enemies need the HoD proxy (dxgi.dll) next to the game, set up for "
                                                     "this game version, and it is not (%s)" % why}, 400)
+                # Plain copies of official DLC enemies share the official module: the HoD proxy (dlc-module-reuse) keeps
+                # a stock one beside the copy from crashing the game (B-em-dlc-stock-beside-variant); without this tools'
+                # proxy next to a HarmonyRecomp game, Play refuses as above
+                gx = gamepaths.game_exe(library.PATHS.get("exe"))
+                if own and enemyproxy.runtime_of(gx or "")[1] and not enemyproxy.proxy_current(gx) \
+                        and any(d == own for d, _, _ in enemyproxy.dlc_plain_copies(library.CONTENT)):
+                    return self.send_json({"error": "Play can't start this level: its plain copies of official DLC enemies "
+                                                    "need the HoD proxy (dxgi.dll) next to the game, and it is not (%s)"
+                                                    % (sync_err or "it could not be put there")}, 400)
                 # Extended collision runs in the HoD proxy: without this tools' proxy next to the game, a level with
                 # half or quarter blocks is not started (as above), and installed chapters with them are named
                 if "--collision-shapes" in args:

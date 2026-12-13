@@ -814,11 +814,13 @@ static void loaded_free(LoadedMod* lm) {
   menu_palette_drop(&lm->mod);   // (bh_menupal.h: its seats' rows)
   wclip_clear(0, &lm->mod);   // (bh_weaponclip.h: its players' clips)
   anchor_clear(0, &lm->mod);   // (bh_anchor.h: its anchors)
+  fill_clear(&lm->mod);   // (bh_fill.h: its enemy fills)
   hurtbox_clear(0, &lm->mod);   // (bh_hurtbox.h: its hurt boxes)
   isup_clear(0, &lm->mod);   // (bh_inputsup.h: its masks)
   solid_clear(&lm->mod);   // (bh_solid.h: its solid cells)
   base_motion_drop(&lm->mod);   // (bh_basemotions.h: its motion lines)
   rules_free(lm->mod.rules);
+  free(lm->mod.sprites);   // (bh_draw_api.h sprite_add)
   store_free(lm->mod.store);
   lm->mod.store = nullptr;
   for (DrawList& d : lm->mod.draws)   // (no reader left: the mods are freed only after the game is done with them)
@@ -889,10 +891,10 @@ static LoadedMod* load_one_in(const wchar_t* dir, const char* id, uint16_t index
   }
   lm->mod.debug = man.debug == 1;
   if (lm->mod.debug) {   // (debug mode: the debug-font art for hod.debug.box/line/point/text/watch, bh_debugdraw.h; the
-    // Mod Loader serves it then. One of the mod's 16 sprites; none left: the calls return false, one line)
+    // Mod Loader serves it then. One of the mod's sprites; none left: the calls return false, one line)
     int id = sprite_add(lm->mod, kDebugArtPath, sizeof kDebugArtPath - 1, nullptr, 0);
-    if (id > 0) lm->mod.dbg_art = (int8_t)id;
-    else mod_log(lm->mod, "debug draws off: no sprite left for the debug art (16 per mod, 32 in all)");
+    if (id > 0) lm->mod.dbg_art = (int16_t)id;
+    else mod_log(lm->mod, "debug draws off: no sprite left for the debug art");
   }
   if (man.uuid[0]) {   // (mod save data: the store's key and settings, v0.22 A)
     bool dbg = man.debug_store == 1 && lm->mod.debug;
@@ -1109,6 +1111,7 @@ static bool load_runtimes(LoadedMod* lm, const wchar_t* dir, const Manifest& man
       if (!memcmp(buf + j, "body_override", 13)) lm->mod.rules.wants_body = true;
     if (lua_names(buf, len, "strike")) g_wants_strikes.store(true);   // (bh_strike.h: their hooks at boot)
     if (lua_names(buf, len, "guard_box")) g_wants_guard.store(true);
+    if (lua_names(buf, len, "enemy_fill")) g_wants_fill.store(true);   // (bh_fill.h: the sprite draw hook at boot)
     if (lua_names(buf, len, "hurtbox")) g_wants_hurtbox.store(true);   // (bh_hurtbox.h: the box 0 row)
     if (lua_names(buf, len, "hurtbox") && lua_names(buf, len, "touch"))
       g_wants_colview.store(true);   // (hod.hurtbox's touch boxes read the collision capture: colview.h's rows)

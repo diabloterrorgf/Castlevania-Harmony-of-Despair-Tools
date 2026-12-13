@@ -95,20 +95,20 @@ static void make_world() {
   uint32_t vts[] = {kSkelVt, kZombVt, kDulaVt, bossrules::kStandinVt, bossrules::kHonebVt, 0x821E2C68, 0x821E2658, 0x821E2748,
                     0x821E1F38, 0x821E29E0, 0x821E1AE8, 0x821E22E0, 0x821E2478, 0x821E1CD8};
   for (uint32_t i = 0; i < sizeof vts / 4; i++) w32(vts[i], 0x82300000 + 0x100 * i), w32(vts[i] + 20, 0x82241300);
-  w32(gc::kEntityManager, kEM), w32(kEM + 0xAC, kTable), w32(kEM + 0xB0, kTable + 16 * 16);
+  w32(gc::kGlobalFacts[(int)gc::G::entity_manager].addr, kEM), w32(kEM + 0xAC, kTable), w32(kEM + 0xB0, kTable + 16 * 16);
   w32(kTable + 16, hBoss), w32(kTable + 16 + 4, kBoss);
   w32(kTable + 32, hZomb), w32(kTable + 32 + 4, kZomb);
   w32(kTable + 48, hPlayer), w32(kTable + 48 + 4, kPlayer);
   w32(kTable + 64, hBoss2), w32(kTable + 64 + 4, kBoss2);
-  w32(bossrules::kStageList, kStageMgr), w32(kStageMgr + 12, 0), w32(kStageMgr + 0xCC, kStageList),
+  w32(gc::kGlobalFacts[(int)gc::G::stage_manager].addr, kStageMgr), w32(kStageMgr + 12, 0), w32(kStageMgr + 0xCC, kStageList),
       w32(kStageMgr + 0xD0, kStageList + 4);
   w32(kStageList, kStageEntry), w32(kStageEntry + 0x10, kStageStr);
   wstr(kStageStr, "stage31_99");
   w32(bossrules::kEnemyMgr, kMgr);
-  w32(bossrules::kMusicMgr, kMusic), w32(kMusic + 4, 2), w32(kMusic + 76, 5), w32(kMusic + 44, 9);   // (stage music on)
-  w32(bossrules::kStageMgr, kMap), w32(kMap + 0x10, kHdr), w32(kMap + 0x14, kLayer), w16(kHdr + 4, kW), w16(kHdr + 6, kH);
+  w32(gc::kGlobalFacts[(int)gc::G::music_manager].addr, kMusic), w32(kMusic + 4, 2), w32(kMusic + 76, 5), w32(kMusic + 44, 9);   // (stage music on)
+  w32(gc::kGlobalFacts[(int)gc::G::stage_world].addr, kMap), w32(kMap + 0x10, kHdr), w32(kMap + 0x14, kLayer), w16(kHdr + 4, kW), w16(kHdr + 6, kH);
   set_area(0, 31, 1), set_area(32, 63, 3);   // (two rooms: x < 512 px area 1, the rest area 3)
-  w32(bossrules::kPlayerList, kPList), w32(kPList + 0x14, kPHandles), w32(kPHandles, hPlayer);
+  w32(gc::kGlobalFacts[(int)gc::G::char_table].addr, kPList), w32(kPList + 0x14, kPHandles), w32(kPHandles, hPlayer);
   w32(kPlayer + 8, 2), wf(kPlayer + 0x8D4, 100.f), wf(kPlayer + 0x8D8, 100.f);   // (a player in area 1)
   w32(kBoss, kSkelVt), wf(kBoss + 88, 700.f), wf(kBoss + 92, 100.f);      // (the boss in area 3)
   w32(kZomb, kZombVt), wf(kZomb + 88, 300.f), wf(kZomb + 92, 100.f);

@@ -186,6 +186,9 @@ try:
         def hub_ready(self, fid):
             return self.kinds_ready
 
+        def runs_feature(self, fid, cfg):
+            return self.kinds_ready
+
     class FakeLoader:
         def __init__(self, ready):
             self.HODMODS = FakeMods(ready)

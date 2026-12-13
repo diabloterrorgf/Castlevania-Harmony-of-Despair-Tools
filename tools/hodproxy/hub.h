@@ -52,6 +52,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include <vector>
 
@@ -822,7 +823,7 @@ static void boot(GetFn get, void* disp, PortOf port_of, const Spec* specs, int n
   auto off = [&](const char* fmt, auto... a) {
     g_nhooks = 0;
     g_nthunks = 0;
-    VirtualProtect(g_exec, g_exec_size, PAGE_EXECUTE_READ, &old);
+    if (g_exec) VirtualProtect(g_exec, g_exec_size, PAGE_EXECUTE_READ, &old);
     std::string m = std::string("features: off (") + fmt + ")";
     logf(m.c_str(), a...);
   };

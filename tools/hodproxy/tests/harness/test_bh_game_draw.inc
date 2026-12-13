@@ -117,8 +117,8 @@ static void test_texture() {
     lua_pop(L, 1);
     return v;
   };
-  CHECK(g_nsprites == 2 && !strcmp(g_sprites[0].path, "data/opd/skill/p_txab12cd.opd") && m->mod.ntex == 2 &&
-            !strcmp(g_sprites[0].names[3], "txab12cd"),
+  CHECK(g_nsprites == 2 && !strcmp(sprite_at(0).path, "data/opd/skill/p_txab12cd.opd") && m->mod.ntex == 2 &&
+            !strcmp(sprite_at(0).names[3], "txab12cd"),
         "texture: the textures' sprite joins the mod's sprites at load (one file, default names), before the scripts");
   CHECK(num("ts") == 1 && num("tf") == 0 && num("ds") == 1 && num("df") == 1 && num("S1") == 2,
         "texture: hod.texture gives the sprite and the frame");
@@ -189,11 +189,11 @@ static void test_draw() {
     lua_setglobal(L, "mode");
   };
   CHECK(num("S1") == 1 && num("S1b") == 1 && num("S2") == 2 && g_nsprites == 2, "sprite: ids per mod, one per file");
-  CHECK(!strcmp(g_sprites[0].names[0], "p_rfx00") && !strcmp(g_sprites[0].names[1], "P_RFX00") &&
-            !strcmp(g_sprites[0].names[2], "p_rfx00.opd") && !strcmp(g_sprites[0].names[3], "rfx00") &&
-            g_sprites[0].nnames == 4,
+  CHECK(!strcmp(sprite_at(0).names[0], "p_rfx00") && !strcmp(sprite_at(0).names[1], "P_RFX00") &&
+            !strcmp(sprite_at(0).names[2], "p_rfx00.opd") && !strcmp(sprite_at(0).names[3], "rfx00") &&
+            sprite_at(0).nnames == 4,
         "sprite: the default names (glyphs.h's)");
-  CHECK(g_sprites[1].nnames == 2 && !strcmp(g_sprites[1].names[1], "ACX"), "sprite: names given");
+  CHECK(sprite_at(1).nnames == 2 && !strcmp(sprite_at(1).names[1], "ACX"), "sprite: names given");
   CHECK(gstr(m, "e_path").find("game path") != std::string::npos && gstr(m, "e_path2").find("game path") != std::string::npos &&
             gstr(m, "e_names").find("printable") != std::string::npos,
         "sprite: bad paths and names raise");
@@ -355,7 +355,7 @@ static void test_proof_art() {
   CHECK(run("proof-refectio") == 1, "art: refectio loads");
   LoadedMod* m = find("proof-refectio");
   if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
-  CHECK(g_nsprites == 1 && !strcmp(g_sprites[0].path, "data/opd/skill/rfx/p_rfx00.opd"), "art: refectio's sprite");
+  CHECK(g_nsprites == 1 && !strcmp(sprite_at(0).path, "data/opd/skill/rfx/p_rfx00.opd"), "art: refectio's sprite");
   sprite_set_state(0, true, 106);   // (26 + 8 x 10 bands)
   ev_stage_start();
   frame();
@@ -435,7 +435,7 @@ static void test_refectio_wasm() {
   CHECK(run("proof-refectio-wasm") == 1, "wasm: the proof mod loads");
   LoadedMod* m = find("proof-refectio-wasm");
   if (!m || m->mod.off.load() || !m->nwasm) return (void)printf("%s", g_log.c_str());
-  CHECK(g_nsprites == 1 && !strcmp(g_sprites[0].path, "data/opd/skill/rfx/p_rfx00.opd"), "wasm: its sprite (hod.sprite)");
+  CHECK(g_nsprites == 1 && !strcmp(sprite_at(0).path, "data/opd/skill/rfx/p_rfx00.opd"), "wasm: its sprite (hod.sprite)");
   sprite_set_state(0, true, 106);
   ev_stage_start();
   frame();
@@ -544,4 +544,45 @@ static void test_stats() {
   CHECK(gstr(m, "e_con").find("not in this engine build") != std::string::npos, "stats: con not in this build");
   CHECK(gstr(m, "e_src").find("mp_gain only") != std::string::npos, "stats: source is mp_gain's only");
   ev_stage_end();
+}
+
+// No fixed sprite table. One mod with more sprites than the old 64 per mod and 255 in all
+// gets them all (the table's blocks grow, the mod's list grows), up to kMaxModSprites, then "no sprite left".
+static const char kManySpritesLua[] = R"(
+ids = {}
+for i = 1, 300 do ids[i] = hod.sprite(string.format("data/opd/many/p_m%03d.opd", i)) end
+again = hod.sprite("data/opd/many/p_m150.opd")
+n = 300
+for i = 301, 999 do ids[i] = hod.sprite(string.format("data/opd/many/p_m%03d.opd", i)) n = i end
+local ok, e = pcall(function() return hod.sprite("data/opd/many/p_over.opd") end)
+e_full = ok and "" or tostring(e)
+)";
+static void test_many_sprites() {
+  players_reset();
+  std::string d = mod_dir("gmany");
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\n");
+  write_text(d + "\\main.lua", kManySpritesLua);
+  CHECK(run("gmany") == 1, "many sprites: the mod loads");
+  LoadedMod* m = find("gmany");
+  const int before = 0;   // (run() empties the table: the earlier tests' blocks stay, reused)
+  if (!m || !m->lua) return (void)printf("%s", g_log.c_str());
+  lua_State* L = m->lua->L;
+  auto num = [&](const char* n) {
+    lua_getglobal(L, n);
+    double v = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return v;
+  };
+  lua_getglobal(L, "ids");
+  lua_rawgeti(L, -1, 300);
+  double id300 = lua_tonumber(L, -1);
+  lua_pop(L, 2);
+  CHECK(id300 == 300 && num("again") == 150 && num("n") == 999 && m->mod.nsprites == kMaxModSprites,
+        "many sprites: 999 ids in one mod (300 past the old 255), a path asked twice keeps its id");
+  CHECK(g_nsprites.load() == before + kMaxModSprites && !strcmp(sprite_at(before + 299).path, "data/opd/many/p_m300.opd") &&
+            sprite_of(m->mod, 300) == before + 299 && sprite_of(m->mod, 999) == before + 998,
+        "many sprites: the engine table holds them all, in blocks");
+  CHECK(gstr(m, "e_full").find("no sprite left (999 per mod") != std::string::npos, "many sprites: past kMaxModSprites raises");
+  CHECK(sprite_index(m->mod, kBodySpriteId) == kBodyAsset && sprite_is_body(kBodyAsset) && !sprite_is_body(kMaxSprites - 1),
+        "many sprites: the body sprites' values and indexes stay apart from the table's");
 }

@@ -37,6 +37,8 @@
 #include "bossrules.h"   // (boss-rules: Target tags and required enemies by placement: the engine kind boss_rules)
 #include "enemypaths.h"  // (enemy-paths: patrol paths for placed stock enemies while idle: the engine kind enemy_paths)
 #include "behaviour/bh_boxes.h"   // (Familiars G3/G11: the enemy hurt-box table, filled at 823C4C40)
+#include "dlcreuse.h"   // (dlc-module-reuse: one official DLC enemy module across drives, dlcmod below)
+#include <cstdarg>
 
 namespace features {
 
@@ -116,7 +118,7 @@ static volatile LONG g_frame, g_seq;
 static void send(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
   next(c, b);
-  if (!p || gc::rd(b, p + 0x930) != 1) return;   // (this machine's player only)
+  if (!p || !gc::local(b, p)) return;   // (this machine's player only)
   LONG f = InterlockedIncrement(&g_frame);   // (counted offline too: the receive side's clock)
   uint64_t net = 0;   // (8243F6D0: a net game, the same test 8244CA98 queues on; no record and no log offline)
   if (!hub::call(c, b, 0x8243F6D0, nullptr, 0, &net) || !(net & 0xFF)) return;
@@ -167,7 +169,7 @@ static volatile LONG g_full, g_calls;
 static void side(uint8_t* b, uint32_t handle, uint32_t* vt, uint32_t* w8) {
   *vt = 0, *w8 = 0;
   if (!handle) return;
-  uint32_t o = hubcore::entity_of(b, handle);
+  uint32_t o = gc::entity_of(b, handle);
   if (!o) {
     *vt = 0xFFFFFFFFu, *w8 = handle;
     return;
@@ -276,7 +278,7 @@ static BehaviourNetResend* behaviour_net_resend_slot(uint32_t p, bool make) {
   return nullptr;   // (more than 8 local players: none here)
 }
 static void behaviour_net_resend_mark(uint8_t* b, uint32_t p) {
-  if (!p || !hubcore::block_ok(b, p, 0x9CC) || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p)) return;
+  if (!p || !hubcore::block_ok(b, p, 0x9CC) || !gc::is_player(b, p) || !gc::local(b, p)) return;
   if (BehaviourNetResend* x = behaviour_net_resend_slot(p, true)) x->marked.store(true);
 }
 static void behaviour_net_resend_flush(void* c, uint8_t* b, uint32_t p) {
@@ -287,7 +289,7 @@ static void behaviour_net_resend_flush(void* c, uint8_t* b, uint32_t p) {
   if (!x || !x->marked.load(std::memory_order_relaxed)) return;
   if (now - g_bh_net_stage_t.load() < 2000 || now - x->last.load() < 1000) return;   // (a later frame sends it)
   x->marked.store(false);
-  if (!hubcore::block_ok(b, p, 0x9CC) || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || !gc::rd(b, p + 0x9C8)) return;
+  if (!hubcore::block_ok(b, p, 0x9CC) || !gc::is_player(b, p) || !gc::local(b, p) || !gc::rd(b, p + 0x9C8)) return;
   uint64_t net = 0;
   if (!hub::call(c, b, 0x8243F6D0, nullptr, 0, &net) || !(net & 0xFF)) return;   // (offline: nothing to send)
   x->last.store(now);
@@ -297,7 +299,7 @@ static void behaviour_net_resend_flush(void* c, uint8_t* b, uint32_t p) {
     uint64_t l = s_log.load();
     if (now - l >= 10000 && s_log.compare_exchange_strong(l, now))
       logf("behaviour: online: player %d's equipment and abilities sent again (type 2)",
-           (int)(int32_t)ld32(b, p + 0x938));
+           (int)gc::number(b, p));
   }
 }
 // The behaviour engine's game bridge (behaviour/bh_game.h): its fixed list of game functions (hub::call, with a copy of
@@ -314,7 +316,7 @@ static void behaviour_net_resend_flush(void* c, uint8_t* b, uint32_t p) {
 static bool behaviour_equip(void* c, uint8_t* b, uint32_t p, uint32_t character, uint32_t slot, uint32_t item,
                             uint64_t* r3) {
   if (r3) *r3 = 0;
-  if (!p || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || character < 1 || character > 15 || slot > 14 || item > 0x208A)
+  if (!p || !gc::is_player(b, p) || !gc::local(b, p) || character < 1 || character > 15 || slot > 14 || item > 0x208A)
     return false;
   uint32_t eq = gc::rd(b, p + 0x9C8);
   if (!eq) return false;
@@ -333,11 +335,10 @@ static bool behaviour_equip(void* c, uint8_t* b, uint32_t p, uint32_t character,
   if (slot == 14) {   // (B-proxy-equip-consumable-no-count: the menu's commit writes the save's per-character slot-14
                       //  count byte, min(the item's count, 255), before the setter; the setter only copies that byte
                       //  into equipment +76 for a consumable, which the item button needs non-zero. 0 on a remove)
-    uint32_t game = gc::game_object(b);
-    if (!game) return false;
-    uint32_t save = game + gc::kSaveModel;
-    uint8_t n = removing ? 0 : (uint8_t)(hubcore::rd8(b, save + gc::kSaveInventory + item) >> 4);
-    hubcore::wr8(b, save + 12984 + (character - 1), n);
+    uint32_t save = gc::save(b);
+    if (!save) return false;
+    uint8_t n = removing ? 0 : (uint8_t)(gc::get(b, gc::F::save_inventory, save, item) >> 4);
+    gc::set(b, gc::F::save_slot14_count, save, character - 1, n);
   }
   uint64_t s[3] = {eq, item, slot};
   got = 0;
@@ -358,19 +359,23 @@ static bool behaviour_equip(void* c, uint8_t* b, uint32_t p, uint32_t character,
 // ctrl is the player object's +0x924 (the matcher's +2340).
 constexpr uint32_t kBhMartialRow = 0x8246E8E8;   // (the base martialartsset row getter)
 static bool behaviour_martial_host(uint8_t* b, uint32_t ctrl, int32_t cmd, int32_t* ty, int32_t* art);   // (charhost.h)
+static bool behaviour_martial_slot(uint8_t* b, uint32_t ctrl, int32_t cmd);   // (charhost.h)
 // The command of p's character that answers art (the martial query's answer: a host seat's `commands`, else the stock
 // query's ctrl+344 type and (ctrl+348)[i] art), its cost and whether it may go now. 0 or more: the command index (cost
 // in *cost); -1 the character asks no commands (ctrl+528 bit 1 off) or isn't readable; -2 no type-10 command answers
 // art; -3 the art isn't usable (ctrl+836); -4 a request is pending (ctrl+356 set); -5 no call could be made.
 static int behaviour_martial_find(void* c, uint8_t* b, uint32_t p, int32_t art, uint32_t* ctrl_out, double* cost) {
-  uint32_t ctrl = p && (gc::rd(b, p + 8) & 2) ? gc::rd(b, p + 0x924) : 0, vt = ctrl ? gc::rd(b, ctrl) : 0;
+  uint32_t ctrl = p && gc::is_player(b, p) ? gc::get(b, gc::F::player_ctrl, p) : 0, vt = ctrl ? gc::rd(b, ctrl) : 0;
   if (!vt || !(gc::rd(b, ctrl + 528) & 1)) return -1;
   uint32_t count = gc::rd(b, ctrl + 340), table = gc::rd(b, ctrl + 348);
   int32_t stock_ty = (int32_t)gc::rd(b, ctrl + 344), cmd = -1;
   if (count > 64) count = 64;   // (the host data's command range: 0-63)
   for (uint32_t i = 0; i < count && cmd < 0; i++) {
     int32_t ty = 0, a = -1;
-    if (!behaviour_martial_host(b, ctrl, (int32_t)i, &ty, &a)) ty = stock_ty, a = table ? (int32_t)gc::rd(b, table + 4 * i) : -1;
+    if (!behaviour_martial_host(b, ctrl, (int32_t)i, &ty, &a)) {
+      if (behaviour_martial_slot(b, ctrl, (int32_t)i)) continue;   // (a stock command into a script slot: never, as the
+      ty = stock_ty, a = table ? (int32_t)gc::rd(b, table + 4 * i) : -1;   // martial query thunk; T-api-script-only-states)
+    }
     if (ty == 10 && a == art) cmd = (int32_t)i;
   }
   if (cmd < 0) return -2;
@@ -432,13 +437,12 @@ static bool behaviour_martial(void* c, uint8_t* b, const uint64_t* args, int n, 
 static bool behaviour_modify_item(void* c, uint8_t* b, uint32_t p, uint32_t character, uint32_t item, int32_t change,
                                  uint64_t* r3) {
   if (r3) *r3 = 0;
-  if (!p || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || character < 1 || character > 15 || !item || item > 0x208A ||
+  if (!p || !gc::is_player(b, p) || !gc::local(b, p) || character < 1 || character > 15 || !item || item > 0x208A ||
       !change || change < -9 || change > 9)
     return false;
-  uint32_t inv = gc::rd(b, p + 0x9CC), eq = gc::rd(b, p + 0x9C8), game = gc::game_object(b);
-  if (!inv || !eq || !game) return false;
-  uint32_t save = game + gc::kSaveModel, count_at = save + gc::kSaveInventory + item;
-  int have = hubcore::rd8(b, count_at) >> 4;
+  uint32_t inv = gc::rd(b, p + 0x9CC), eq = gc::rd(b, p + 0x9C8), save = gc::save(b);
+  if (!inv || !eq || !save) return false;
+  int have = (int)(gc::get(b, gc::F::save_inventory, save, item) >> 4);
   uint64_t q[1] = {item}, mx = 0;
   if (!hub::call(c, b, 0x823C9800, q, 1, &mx)) return false;
   int max = (int)(int32_t)(uint32_t)mx;
@@ -460,18 +464,18 @@ static bool behaviour_modify_item(void* c, uint8_t* b, uint32_t p, uint32_t char
   hub::call(c, b, 0x8245ABE8, e, 1);
   behaviour_net_resend_mark(b, p);   // (after the unequips below too: sent at p's update)
   if (r3) *r3 = 1;
-  uint32_t left = (uint32_t)(hubcore::rd8(b, count_at) >> 4);   // (the game's own count after the take)
-  uint32_t per_char = save + 12984 + (character - 1), slot14 = save + 0x28 + (character - 1) * 60 + 56;
+  uint32_t left = gc::get(b, gc::F::save_inventory, save, item) >> 4;   // (the game's own count after the take)
+  uint32_t per_char = character - 1, slot14 = (character - 1) * 60 + 4 * 14;   // (save_slot14_count / save_equip)
   if (gc::rd(b, eq + 4 * 14) == item) {   // (slot 14: the consumable's own counts and remove)
     if (!left) {
       gc::wr(b, eq + 76, 0);
-      hubcore::wr8(b, per_char, 0);
-      gc::wr(b, slot14, 0);
+      gc::set(b, gc::F::save_slot14_count, save, per_char, 0);
+      gc::set(b, gc::F::save_equip, save, slot14, 0);
       uint64_t s[2] = {eq, 14};
       hub::call(c, b, 0x8245A7D0, s, 2);
     } else {
       if (gc::rd(b, eq + 76) > left) gc::wr(b, eq + 76, left);
-      if (hubcore::rd8(b, per_char) > left) hubcore::wr8(b, per_char, (uint8_t)left);
+      if (gc::get(b, gc::F::save_slot14_count, save, per_char) > left) gc::set(b, gc::F::save_slot14_count, save, per_char, left);
     }
   }
   if (!left)
@@ -494,13 +498,13 @@ constexpr float kSelfHurtSide = 16.0f, kSelfHurtUp = 24.0f;   // [unchecked] (ga
 static bool behaviour_hurt_self(void* c, uint8_t* b, const uint64_t* args, int n, const double* f1_in, uint64_t* r3) {
   uint32_t p = n >= 3 ? (uint32_t)args[0] : 0, opts = n >= 3 ? (uint32_t)args[1] : 0;
   uint32_t elements = n >= 3 ? (uint32_t)args[2] & 0x1FE0 : 0;
-  if (!p || !f1_in || !(*f1_in > 0) || (opts & ~bh::kHurtOpts) || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p))
+  if (!p || !f1_in || !(*f1_in > 0) || (opts & ~bh::kHurtOpts) || !gc::is_player(b, p) || !gc::local(b, p))
     return false;
   bool reaction = (opts & bh::kHurtReaction) != 0, lethal = reaction && (opts & bh::kHurtLethal);
   if (reaction && !lethal && !bh::g_self_hp_on.load()) return false;   // (no clamp: a non-lethal hit could kill)
   uint32_t s = gc::stats_of(b, p);
   if (!s) return false;
-  float hp = gc::rdf(b, s + 4);
+  float hp = gc::getf(b, gc::F::player_stats_hp, s);
   if (!(hp > 0) || !std::isfinite(hp)) return false;
   if (!reaction && hp <= 1) {   // (the poison form leaves 1 HP itself: nothing to do)
     if (r3) *r3 = 0;
@@ -510,7 +514,7 @@ static bool behaviour_hurt_self(void* c, uint8_t* b, const uint64_t* args, int n
   uint32_t blk = hub::block("hurt-self", 16, c, b);
   if (!blk) return false;   // (no guest block now: the next call tries again)
   float face = gc::facing_left(b, p) ? -1.0f : 1.0f, side = (opts & bh::kHurtFromBack) ? -face : face;
-  float x = gc::rdf(b, p + 0x8D4) + side * kSelfHurtSide, y = gc::rdf(b, p + 0x8D8) - kSelfHurtUp;
+  float x = gc::getf(b, gc::F::player_x, p) + side * kSelfHurtSide, y = gc::getf(b, gc::F::player_y, p) - kSelfHurtUp;
   if (!std::isfinite(x) || !std::isfinite(y)) return false;
   gc::wrf(b, blk, x), gc::wrf(b, blk + 4, y), gc::wrf(b, blk + 8, x), gc::wrf(b, blk + 12, y);
   uint64_t a[8] = {p, blk, 0, 0, elements, 0, 0, blk + 8}, got = 0;
@@ -547,7 +551,7 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
   if (fn == bh::GF_HURT_SELF) return behaviour_hurt_self(c, b, args, n, f1_in, r3);
   if (fn == bh::GF_WEAPON_BASE_ATK) {   // (8245D178 takes the player's +0x92C, as nathan_uranus_guest.h WhipAttack)
     uint32_t p = n >= 2 ? (uint32_t)args[0] : 0;
-    if (!p || !(gc::rd(b, p + 8) & 2)) return false;
+    if (!p || !gc::is_player(b, p)) return false;
     uint32_t coll = gc::rd(b, p + 0x92C);
     if (!coll) return false;
     uint64_t a[2] = {coll, args[1]};
@@ -555,24 +559,24 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
   }
   if (fn == bh::GF_DRAIN_HP) {   // (stats +4 down, at least 1: the compiled Jupiter + Black Dog's own write)
     uint32_t p = n >= 1 ? (uint32_t)args[0] : 0;
-    uint32_t s = p && (gc::rd(b, p + 8) & 2) ? gc::stats_of(b, p) : 0;
+    uint32_t s = p && gc::is_player(b, p) ? gc::stats_of(b, p) : 0;
     if (!s || !f1_in || !(*f1_in > 0)) return false;
-    float hp = gc::rdf(b, s + 4);
+    float hp = gc::getf(b, gc::F::player_stats_hp, s);
     if (!(hp > 1) || !std::isfinite(hp)) return true;
-    gc::wrf(b, s + 4, (float)(std::max)(1.0, (double)hp - *f1_in));
+    gc::setf(b, gc::F::player_stats_hp, s, (float)(std::max)(1.0, (double)hp - *f1_in));
     return true;
   }
   if (fn == bh::GF_CLEAR_SHOTS) {   // (the compiled HolyBarrier: the manager's active list, 16-byte rows {key, entity})
     uint32_t p = n >= 4 ? (uint32_t)args[0] : 0;
-    if (!p || !(gc::rd(b, p + 8) & 2)) return false;
-    uint32_t m = gc::rd(b, gc::kEntityManager), first = m ? gc::rd(b, m + 0xAC) : 0, end = m ? gc::rd(b, m + 0xB0) : 0;
+    if (!p || !gc::is_player(b, p)) return false;
+    uint32_t m = gc::global(b, gc::G::entity_manager), first = m ? gc::get(b, gc::F::entity_manager_table_begin, m) : 0, end = m ? gc::get(b, gc::F::entity_manager_table_end, m) : 0;
     // (both ends of the table probed, not block_ok: a stage's table is far over its 4096 bytes; an unreadable row
     //  would still be a swallowed fault, which the game's crash logger records)
     if (!first || end < first + 16 || end - first > 65536 * 16 || hubcore::off_limits(first, end - first) ||
         !hubcore::readable4(b, first) || !hubcore::readable4(b, end - 4))
       return false;
-    double r = (double)(int32_t)args[1], x = gc::rdf(b, p + 0x8D4) + (double)(int32_t)args[2],
-           y = gc::rdf(b, p + 0x8D8) + (double)(int32_t)args[3];
+    double r = (double)(int32_t)args[1], x = gc::getf(b, gc::F::player_x, p) + (double)(int32_t)args[2],
+           y = gc::getf(b, gc::F::player_y, p) + (double)(int32_t)args[3];
     if (!std::isfinite(x) || !std::isfinite(y) || !(r > 0)) return false;
     uint32_t cleared = 0;
     for (uint32_t at = first; at + 16 <= end; at += 16) {
@@ -593,8 +597,8 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
     return n >= 4 && behaviour_equip(c, b, (uint32_t)args[0], (uint32_t)args[1], (uint32_t)args[2], (uint32_t)args[3], r3);
   if (fn == bh::GF_HAS_STATUS) {   // (the player component's own query, vtable +328, as familiars.h's status_active)
     uint32_t p = n >= 2 ? (uint32_t)args[0] : 0;
-    if (!p || !(gc::rd(b, p + 8) & 2)) return false;
-    uint32_t comp = gc::rd(b, p + 0x924), vt = comp ? gc::rd(b, comp) : 0, method = vt ? gc::rd(b, vt + 328) : 0;
+    if (!p || !gc::is_player(b, p)) return false;
+    uint32_t comp = gc::get(b, gc::F::player_ctrl, p), vt = comp ? gc::rd(b, comp) : 0, method = vt ? gc::rd(b, vt + 328) : 0;
     if (method < 0x82000000 || method >= 0x90000000) return false;
     uint64_t a[2] = {comp, args[1]};
     return hub::call(c, b, method, a, 2, r3);
@@ -604,8 +608,8 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
     //  summed as the physical DEF 82451AA8 does inline (vt+788 then vt+716 for CON; vt+792 / vt+720 for MND). The
     //  vtable is the character DLL's own: each method read now and checked as GF_HAS_STATUS's
     uint32_t p = n >= 1 ? (uint32_t)args[0] : 0;
-    if (!p || !(gc::rd(b, p + 8) & 2) || !f1_out) return false;
-    uint32_t comp = gc::rd(b, p + 0x924), vt = comp ? gc::rd(b, comp) : 0;
+    if (!p || !gc::is_player(b, p) || !f1_out) return false;
+    uint32_t comp = gc::get(b, gc::F::player_ctrl, p), vt = comp ? gc::rd(b, comp) : 0;
     if (!vt) return false;
     const uint32_t slots[2] = {fn == bh::GF_CON_TOTAL ? 788u : 792u, fn == bh::GF_CON_TOTAL ? 716u : 720u};
     double sum = 0;
@@ -621,34 +625,34 @@ static bool behaviour_game_call(void* c, uint8_t* b, bh::GameFn fn, const uint64
     return true;
   }
   if ((fn == bh::GF_STR_TOTAL || fn == bh::GF_DEF_TOTAL || fn == bh::GF_LCK_TOTAL) &&
-      (n < 1 || !(gc::rd(b, (uint32_t)args[0] + 8) & 2)))
+      (n < 1 || !gc::is_player(b, (uint32_t)args[0])))
     return false;   // (a player object only: the getters read its component)
-  if (fn == bh::GF_CURE_STATUS && (n < 1 || !(gc::rd(b, (uint32_t)args[0] + 8) & 2))) return false;
+  if (fn == bh::GF_CURE_STATUS && (n < 1 || !gc::is_player(b, (uint32_t)args[0]))) return false;
   if ((fn == bh::GF_FLOOR_PUSH || fn == bh::GF_WALL_LEFT || fn == bh::GF_WALL_RIGHT || fn == bh::GF_CEILING_PUSH) &&
-      !gc::rd(b, gc::kStageManager))
+      !gc::global(b, gc::G::stage_world))
     return false;   // (the stage collision probes need a stage, as shieldrod.h's probe)
   return hub::call(c, b, kFns[fn], args, n, r3, f1_in, f1_out);
 }
 static int charhost_seat_of_id_vt(uint32_t vt);   // (charhost.h: the seat whose id word is on the char_id thunk)
 static bool behaviour_game_field(uint8_t* b, uint32_t p, int field, double* out) {
-  if (!(gc::rd(b, p + 8) & 2)) return false;   // (not a player object any more)
+  if (!gc::is_player(b, p)) return false;   // (not a player object any more)
   uint32_t s = gc::stats_of(b, p);
   switch (field) {
-    case bh::PF_HP: return s && (*out = gc::rdf(b, s + 4), true);
+    case bh::PF_HP: return s && (*out = gc::getf(b, gc::F::player_stats_hp, s), true);
     case bh::PF_HP_MAX: return s && (*out = gc::max_hp(b, s), true);
-    case bh::PF_MP: return s && (*out = gc::rdf(b, s + 8), true);
-    case bh::PF_MP_MAX: return s && (*out = gc::rdf(b, s + 20) + gc::rdf(b, s + 32), true);   // (v0.58)
-    case bh::PF_ALIVE: return s && (*out = gc::rdf(b, s + 4) > 0 ? 1 : 0, true);
+    case bh::PF_MP: return s && (*out = gc::getf(b, gc::F::player_stats_mp, s), true);
+    case bh::PF_MP_MAX: return s && (*out = gc::max_mp(b, s), true);   // (v0.58)
+    case bh::PF_ALIVE: return s && (*out = gc::getf(b, gc::F::player_stats_hp, s) > 0 ? 1 : 0, true);
     case bh::PF_LOCAL: return *out = gc::local(b, p) ? 1 : 0, true;
-    case bh::PF_NUMBER: return *out = (double)(int32_t)gc::rd(b, p + 0x938), true;
-    case bh::PF_X: return *out = gc::rdf(b, p + 0x8EC), true;   // (NaN when unreadable: the engine answers nil)
-    case bh::PF_Y: return *out = gc::rdf(b, p + 0x8F0), true;
-    case bh::PF_FEET_X: return *out = gc::rdf(b, p + 0x8EC), true;   // (the box's bottom middle: bh_game.h)
-    case bh::PF_FEET_Y: return *out = gc::rdf(b, p + 0x8D8) + gc::rdf(b, p + 0x98C), true;
-    case bh::PF_BOX_LEFT: return *out = gc::rdf(b, p + 0x8D4) + gc::rdf(b, p + 0x980), true;   // (the body box,
-    case bh::PF_BOX_TOP: return *out = gc::rdf(b, p + 0x8D8) + gc::rdf(b, p + 0x984), true;    //  world pixels:
-    case bh::PF_BOX_RIGHT: return *out = gc::rdf(b, p + 0x8D4) + gc::rdf(b, p + 0x988), true;  //  bh_game.h)
-    case bh::PF_BOX_BOTTOM: return *out = gc::rdf(b, p + 0x8D8) + gc::rdf(b, p + 0x98C), true;
+    case bh::PF_NUMBER: return *out = (double)gc::number(b, p), true;
+    case bh::PF_X: return *out = gc::getf(b, gc::F::player_centre_x, p), true;   // (NaN when unreadable: the engine answers nil)
+    case bh::PF_Y: return *out = gc::getf(b, gc::F::player_centre_y, p), true;
+    case bh::PF_FEET_X: return *out = gc::getf(b, gc::F::player_centre_x, p), true;   // (the box's bottom middle: bh_game.h)
+    case bh::PF_FEET_Y: return *out = gc::getf(b, gc::F::player_y, p) + gc::getf(b, gc::F::player_hurt_y1, p), true;
+    case bh::PF_BOX_LEFT: return *out = gc::getf(b, gc::F::player_x, p) + gc::getf(b, gc::F::player_hurt_x0, p), true;   // (the body box,
+    case bh::PF_BOX_TOP: return *out = gc::getf(b, gc::F::player_y, p) + gc::getf(b, gc::F::player_hurt_y0, p), true;    //  world pixels:
+    case bh::PF_BOX_RIGHT: return *out = gc::getf(b, gc::F::player_x, p) + gc::getf(b, gc::F::player_hurt_x1, p), true;  //  bh_game.h)
+    case bh::PF_BOX_BOTTOM: return *out = gc::getf(b, gc::F::player_y, p) + gc::getf(b, gc::F::player_hurt_y1, p), true;
     case bh::PF_FACING: return gc::player_of(b, p) && (*out = gc::facing_left(b, p) ? -1 : 1, true);
     case bh::PF_SCALE_X:
     case bh::PF_SCALE_Y: {
@@ -682,12 +686,16 @@ static bool behaviour_game_field(uint8_t* b, uint32_t p, int field, double* out)
       int v = body ? (int16_t)hubcore::rd16(b, body + 86) : -1;
       return v >= 0 && (*out = v, true);
     }
+    case bh::PF_BODY_ANIM: {   // (v0.75: the body sprite's +100, the animation it plays: the anim event's clip)
+      uint32_t body = gc::rd(b, p + 0x2C);
+      return body && (*out = (double)gc::rd(b, body + 100), true);
+    }
     case bh::PF_PLAYTIME: {   // (this machine's save: its own player only; save model +0x2474 + id x 4, u32 seconds,
                               //  SAVE_NUMBER_KEYED_FIELDS.md row 0x2478 + c*4; 0x2474 itself is the gold)
       double id = 0;
-      uint32_t game = gc::game_object(b);
-      if (!game || !gc::local(b, p) || !behaviour_game_field(b, p, bh::PF_CHARACTER, &id) || id < 1 || id > 15) return false;
-      return *out = (double)gc::rd(b, game + gc::kSaveModel + 0x2474 + 4 * (uint32_t)id), true;
+      uint32_t save = gc::save(b);
+      if (!save || !gc::local(b, p) || !behaviour_game_field(b, p, bh::PF_CHARACTER, &id) || id < 1 || id > 15) return false;
+      return *out = (double)gc::get(b, gc::F::save_playtime, save, 4 * ((uint32_t)id - 1)), true;
     }
     case bh::PF_HANDLE: {   // (the equipment object's +104: the player's entity handle, as the equip setter reads it)
       uint32_t eq = gc::rd(b, p + 0x9C8), h = eq ? gc::rd(b, eq + 104) : 0;
@@ -702,26 +710,26 @@ static bool behaviour_game_field(uint8_t* b, uint32_t p, int field, double* out)
   }
 }
 static bool behaviour_game_set_mp(uint8_t* b, uint32_t p, double mp) {
-  if (!(gc::rd(b, p + 8) & 2) || !std::isfinite(mp)) return false;
+  if (!gc::is_player(b, p) || !std::isfinite(mp)) return false;
   uint32_t s = gc::stats_of(b, p);
-  return s && (gc::wrf(b, s + 8, (float)mp), true);   // (the game has no MP spend for this: as shieldrod.h's cast)
+  return s && (gc::setf(b, gc::F::player_stats_mp, s, (float)mp), true);   // (the game has no MP spend for this: as shieldrod.h's cast)
 }
 // The stage's player list (*(0x8291D968) +0x14: 6 entity handles, shieldrod.h's share_buff) as live player objects
 static int behaviour_game_players(uint8_t* b, uint32_t* out, int max) {
-  uint32_t list = gc::rd(b, gc::kPlayerList), handles = list ? gc::rd(b, list + 0x14) : 0;
+  uint32_t list = gc::global(b, gc::G::char_table), handles = list ? gc::get(b, gc::F::player_list_handles, list) : 0;
   int n = 0;
   for (uint32_t i = 0; handles && i < 6 && n < max; i++) {
     uint32_t o = gc::entity_of(b, gc::rd(b, handles + 4 * i));
     bool seen = false;
     for (int k = 0; k < n; k++) seen = seen || out[k] == o;
-    if (o && (gc::rd(b, o + 8) & 2) && !seen) out[n++] = o;
+    if (o && gc::is_player(b, o) && !seen) out[n++] = o;
   }
   return n;
 }
 static bool behaviour_game_stage_size(uint8_t* b, double* w, double* h) {   // (shieldrod.h's stage_size)
-  uint32_t m = gc::rd(b, gc::kStageManager), map = m >= 0x10000 ? gc::rd(b, m + 16) : 0;
+  uint32_t m = gc::global(b, gc::G::stage_world), map = m >= 0x10000 ? gc::get(b, gc::F::stage_world_map, m) : 0;
   if (map < 0x10000) return false;
-  *w = hubcore::rd16(b, map + 4) * 16.0, *h = hubcore::rd16(b, map + 6) * 16.0;
+  *w = gc::get(b, gc::F::map_header_width, map) * 16.0, *h = gc::get(b, gc::F::map_header_height, map) * 16.0;
   return *w > 0 && *h > 0;
 }
 // hod.camera (Dana's request 7b; static reading of v0.6.0, 2026-12-02, not yet game-checked): the camera object
@@ -730,12 +738,12 @@ static bool behaviour_game_stage_size(uint8_t* b, double* w, double* h) {   // (
 // sy = y * zoom + [+740] (its projection 82472F08 adds the shake: [+744] / [+748], and divides x by the width int, y by
 // the height int), so the view is x in [+736, +736 + width] / zoom, y in [-[+740], height - [+740]] / zoom (stage
 // pixels, y down). r: x0, y0, x1, y1. false: no camera, or a value out of range (a view under 16 px or over 1e5 px).
-constexpr uint32_t kBhCamera = 0x8291D9B8, kBhBackWidth = 0x8291CFB8, kBhBackHeight = 0x8291CFAC;
 static bool behaviour_game_camera(uint8_t* b, double* r) {
-  uint32_t cam = gc::rd(b, kBhCamera);
+  uint32_t cam = gc::global(b, gc::G::camera);
   if (cam < 0x10000 || !hubcore::block_ok(b, cam, 752)) return false;
-  double zoom = gc::rdf(b, cam + 664), sx = gc::rdf(b, cam + 736), sy = gc::rdf(b, cam + 740);
-  double w = (double)(int32_t)gc::rd(b, kBhBackWidth), h = (double)(int32_t)gc::rd(b, kBhBackHeight);
+  double zoom = gc::getf(b, gc::F::camera_zoom, cam), sx = gc::getf(b, gc::F::camera_scroll_x, cam), sy = gc::getf(b, gc::F::camera_scroll_y, cam);
+  uint32_t bb = gc::global(b, gc::G::backbuffer);
+  double w = (double)(int32_t)gc::get(b, gc::F::backbuffer_width, bb), h = (double)(int32_t)gc::get(b, gc::F::backbuffer_height, bb);
   if (!(zoom > 1e-3 && zoom < 1e3) || !std::isfinite(sx) || !std::isfinite(sy) || !(w > 0) || !(h > 0)) return false;
   r[0] = sx / zoom, r[1] = -sy / zoom, r[2] = (sx + w) / zoom, r[3] = (h - sy) / zoom;
   double vw = r[2] - r[0], vh = r[3] - r[1];
@@ -758,12 +766,12 @@ static BhScreenCam behaviour_screen_cam(uint8_t* b) {
   BhScreenCam s = {};
   double r[4];
   if (!behaviour_game_camera(b, r)) return s;
-  uint32_t cam = gc::rd(b, kBhCamera);
-  s.zoom = gc::rdf(b, cam + 664), s.sx = gc::rdf(b, cam + 736), s.sy = gc::rdf(b, cam + 740);
-  s.shx = gc::rdf(b, cam + 744), s.shy = gc::rdf(b, cam + 748);
+  uint32_t cam = gc::global(b, gc::G::camera);
+  s.zoom = gc::getf(b, gc::F::camera_zoom, cam), s.sx = gc::getf(b, gc::F::camera_scroll_x, cam), s.sy = gc::getf(b, gc::F::camera_scroll_y, cam);
+  s.shx = gc::getf(b, gc::F::camera_shake_x, cam), s.shy = gc::getf(b, gc::F::camera_shake_y, cam);
   if (!std::isfinite(s.shx) || std::fabs(s.shx) > 4096) s.shx = 0;   // (a shake is a few pixels: anything else ignored)
   if (!std::isfinite(s.shy) || std::fabs(s.shy) > 4096) s.shy = 0;
-  s.k = (double)(int32_t)gc::rd(b, kBhBackWidth) / 1280.0;
+  s.k = (double)(int32_t)gc::get(b, gc::F::backbuffer_width, gc::global(b, gc::G::backbuffer)) / 1280.0;
   s.ok = s.k > 0 && std::isfinite(s.k);
   return s;
 }
@@ -786,7 +794,8 @@ static double behaviour_snap_scale(const BhScreenCam& s, double scale) {   // (w
 static bool behaviour_overlay_cam(uint8_t* b, ovl::Cam* c) {
   BhScreenCam s = b ? behaviour_screen_cam(b) : BhScreenCam{};
   if (!s.ok || !(s.zoom > 0) || !std::isfinite(s.zoom)) return false;
-  double gw = (double)(int32_t)gc::rd(b, kBhBackWidth), gh = (double)(int32_t)gc::rd(b, kBhBackHeight);
+  uint32_t bb = gc::global(b, gc::G::backbuffer);
+  double gw = (double)(int32_t)gc::get(b, gc::F::backbuffer_width, bb), gh = (double)(int32_t)gc::get(b, gc::F::backbuffer_height, bb);
   if (!(gw >= 16 && gw <= 16384 && gh >= 16 && gh <= 16384)) return false;
   *c = {s.zoom, s.sx, s.sy, s.shx, s.shy, gw, gh, true};
   return true;
@@ -803,7 +812,6 @@ static bool behaviour_overlay_cam(uint8_t* b, ovl::Cam* c) {
 // the switch and puts the stage's own value back once the updater has taken the track (state 3 left); while it waits
 // it answers "not now". Fixed 2026-12-04 (the sweep: stage music plays in state 2): the stage flow starts the stage's
 // cue itself and leaves the state at 2, so a switch is taken in 5 or in 2 once +76 >= 0 (musicstate.h: the states).
-constexpr uint32_t kBhMusicMgr = 0x8291D9D0, kBhStageList = 0x8291D9C8;
 constexpr uint32_t kFnMusicKey = 0x825992C0, kFnMusicTrack = 0x82599228, kFnMusicSwitch = 0x82599F08;
 static SRWLOCK g_bh_music_lk = SRWLOCK_INIT;
 static uint32_t g_bh_music_held, g_bh_music_saved;   // (M while the extra slot is borrowed, 0 none; its own value)
@@ -827,7 +835,7 @@ static uint32_t behaviour_music_entry(uint8_t* b, uint32_t m, int32_t track) {  
 // (under the lock) the borrowed slot back once the updater has left state 3; true: nothing borrowed now
 static bool behaviour_music_settle(uint8_t* b) {
   if (!g_bh_music_held) return true;
-  uint32_t m = gc::rd(b, kBhMusicMgr);
+  uint32_t m = gc::global(b, gc::G::music_manager);
   if (m != g_bh_music_held) return g_bh_music_held = 0, true;   // (another stage's manager: nothing to put back)
   musicstate::Settle what = musicstate::settle(gc::rd(b, m + 4));
   if (what == musicstate::kWait) return false;
@@ -842,7 +850,7 @@ static int behaviour_game_music(void* c, uint8_t* b, const char* cue) {
   uint32_t s = n && n < 64 ? hub::block("behaviour-music", 64, c, b) : 0;
   if (!s || !TryAcquireSRWLockExclusive(&g_bh_music_lk)) return -1;
   int r = -1;
-  uint32_t m = gc::rd(b, kBhMusicMgr);
+  uint32_t m = gc::global(b, gc::G::music_manager);
   if (m >= 0x10000 && hubcore::block_ok(b, m, 80) && behaviour_music_settle(b)) {
     memcpy(b + s, cue, n + 1);
     uint64_t a[1] = {s}, key = 0, track = 0;
@@ -877,7 +885,7 @@ static void behaviour_music_keep(uint8_t* b) {
 // borrowed one included; 4: +76); false none (no manager, the intro, a jingle)
 static bool behaviour_game_music_now(uint8_t* b, char* out, size_t n) {
   out[0] = 0;
-  uint32_t m = gc::rd(b, kBhMusicMgr);
+  uint32_t m = gc::global(b, gc::G::music_manager);
   if (m < 0x10000 || !hubcore::block_ok(b, m, 80)) return false;
   int32_t track = musicstate::now_track(gc::rd(b, m + 4), (int32_t)gc::rd(b, m + 76), (int32_t)gc::rd(b, m + 52),
                                         (int32_t)gc::rd(b, m + 40), (int32_t)gc::rd(b, m + 44), (int32_t)gc::rd(b, m + 48));
@@ -888,9 +896,9 @@ static bool behaviour_game_music_now(uint8_t* b, char* out, size_t n) {
 // between stages) into its list (+0xCC / +0xD0; entry +0x10 -> the name, e.g. "stage31_99"); false none
 static bool behaviour_game_stage_name(uint8_t* b, char* out, size_t n) {
   out[0] = 0;
-  uint32_t mgr = gc::rd(b, kBhStageList);
+  uint32_t mgr = gc::global(b, gc::G::stage_manager);
   if (mgr < 0x10000 || !hubcore::block_ok(b, mgr, 0xD4)) return false;
-  uint32_t idx = gc::rd(b, mgr + 12), lo = gc::rd(b, mgr + 0xCC), hi = gc::rd(b, mgr + 0xD0);
+  uint32_t idx = gc::get(b, gc::F::stage_manager_stage_index, mgr), lo = gc::rd(b, mgr + 0xCC), hi = gc::rd(b, mgr + 0xD0);
   if (lo < 0x10000 || hi < lo || (hi - lo) / 4 > 256 || idx >= (hi - lo) / 4) return false;
   uint32_t e = gc::rd(b, lo + 4 * idx), s = e >= 0x10000 && hubcore::block_ok(b, e, 0x14) ? gc::rd(b, e + 0x10) : 0;
   size_t i = 0;
@@ -907,10 +915,12 @@ static int behaviour_game_cell(uint8_t* b, int op, int32_t cx, int32_t cy, uint3
   uint8_t code = (uint8_t)(op >> 8);   // (the fill's byte: bh_solid.h kSolidCodes; 0 = 0x03, as before shapes)
   if (!code) code = 3;
   op &= 0xFF;
-  uint32_t m = gc::rd(b, gc::kStageManager);
+  uint32_t m = gc::global(b, gc::G::stage_world);
   if (m < 0x10000) return -1;
-  uint32_t hdr = gc::rd(b, m + 16), grid = gc::rd(b, m + 20), lay = gc::rd(b, m + 24);
-  uint32_t w = hdr >= 0x10000 ? hubcore::rd16(b, hdr + 4) : 0, h = hdr >= 0x10000 ? hubcore::rd16(b, hdr + 6) : 0;
+  uint32_t hdr = gc::get(b, gc::F::stage_world_map, m), grid = gc::get(b, gc::F::stage_world_cells, m),
+           lay = gc::get(b, gc::F::stage_world_overlay, m);
+  uint32_t w = hdr >= 0x10000 ? gc::get(b, gc::F::map_header_width, hdr) : 0,
+           h = hdr >= 0x10000 ? gc::get(b, gc::F::map_header_height, hdr) : 0;
   bool on = cx >= 0 && cy >= 0 && (uint32_t)cx < w && (uint32_t)cy < h;
   uint32_t at = on ? (uint32_t)cy * w + (uint32_t)cx : 0;
   uint32_t main = on && grid >= 0x10000 ? hubcore::rd16(b, grid + at * 2) & 0xFF : 3;
@@ -1255,12 +1265,19 @@ static uint32_t behaviour_strike_one(void* c, uint8_t* b, const bh::StrikeReq& q
   gc::wr(b, col + 0x1A0, (uint32_t)-hw), gc::wr(b, col + 0x1A4, (uint32_t)-hh);
   gc::wr(b, col + 0x1A8, (uint32_t)hw), gc::wr(b, col + 0x1AC, (uint32_t)hh);
   gc::wr(b, col + 0x19C, q.target ? gc::rd(b, q.target + 4) : 0), gc::wrf(b, col + 0x1B0, q.min_y);
-  if (q.target) return col;   // (G11: the prepare aims and submits)
+  if (q.target) {   // (G11: its +0x10 step aims and submits, B-strike-submit-race; without that thunk, the prepare)
+    if (uint32_t step = hub::thunk("behaviour", "strike_step")) {
+      gc::wr(b, tbl + 0x10, step);
+      static volatile LONG once;
+      if (!InterlockedExchange(&once, 1)) logf("behaviour: target strikes submit in their +0x10 step (before the enemies' queries)");
+    }
+    return col;
+  }
   if (submit) gc::submit_area(c, b, col);   // (now: enemies read the lists in their own update)
   return col;
 }
 static int behaviour_game_strike(void* c, uint8_t* b, const bh::StrikeReq& q) {
-  if (!q.owner || !(gc::rd(b, q.owner + 8) & 2)) return 0;
+  if (!q.owner || !gc::is_player(b, q.owner)) return 0;
   if (q.target && (q.regions || !hubcore::guest_object(q.target) || !gc::rd(b, q.target + 4))) return 0;
   if (!q.regions) return behaviour_strike_one(c, b, q, q.x, q.y, q.hw, q.hh, true) ? 1 : 0;
   // (shieldrod.h's area_hit: clipped to the stage, one copy per collision region it touches)
@@ -1270,7 +1287,7 @@ static int behaviour_game_strike(void* c, uint8_t* b, const bh::StrikeReq& q) {
   float right = (std::min)(width - 1, q.x + q.hw), bottom = (std::min)(height - 1, q.y + q.hh);
   if (!(right - left >= 2) || !(bottom - top >= 2)) return 0;
   int count = 0;
-  uint32_t regions = gc::rd(b, gc::rd(b, gc::kStageManager) + 20);
+  uint32_t regions = gc::get(b, gc::F::stage_world_cells, gc::global(b, gc::G::stage_world));
   auto emit = [&](float x, float y) {
     uint32_t col = behaviour_strike_one(c, b, q, x, y, (std::max)(1, (int)((right - left) * .5f)),
                                         (std::max)(1, (int)((bottom - top) * .5f)), false);
@@ -1306,19 +1323,19 @@ static void behaviour_guard_seen(uint8_t* b, uint32_t handle, const float bd[4])
   for (int i = 0; i < 4; i++)
     if (!std::isfinite(bd[i])) return;
   float w = bd[2] - bd[0], h = bd[3] - bd[1];
-  uint32_t owner = gc::entity_of(b, handle), pl = owner && (gc::rd(b, owner + 8) & 2) ? gc::player_of(b, owner) : 0;
+  uint32_t owner = gc::entity_of(b, handle), pl = owner && gc::is_player(b, owner) ? gc::player_of(b, owner) : 0;
   if (!pl || w <= 0 || h <= 0 || w > 256 || h > 256) return;
-  float x = gc::rdf(b, owner + 0x8EC), y = gc::rdf(b, owner + 0x8F0);
+  float x = gc::getf(b, gc::F::player_centre_x, owner), y = gc::getf(b, gc::F::player_centre_y, owner);
   uint32_t gen = bh::g_stage_gen.load(std::memory_order_relaxed);
   AcquireSRWLockExclusive(&g_bh_guard_lk);
   BehaviourGuard* e = nullptr;
   for (BehaviourGuard& g : g_bh_guard)
     if (g.owner == owner || (!e && (!g.owner || g.gen != gen))) e = &g;
-  if (e) *e = {owner, gen, {bd[0] - x, bd[1] - y, bd[2] - x, bd[3] - y}, gc::rd(b, pl + 0x250) ? -1 : 1};
+  if (e) *e = {owner, gen, {bd[0] - x, bd[1] - y, bd[2] - x, bd[3] - y}, gc::get(b, gc::F::player_ctrl_facing_left, pl) ? -1 : 1};
   ReleaseSRWLockExclusive(&g_bh_guard_lk);
 }
 static bool behaviour_game_guard_box(uint8_t* b, uint32_t p, double out[4]) {
-  uint32_t pl = (gc::rd(b, p + 8) & 2) ? gc::player_of(b, p) : 0;
+  uint32_t pl = gc::is_player(b, p) ? gc::player_of(b, p) : 0;
   if (!pl || gc::rd(b, pl + 0x2F0) >= 2) return false;   // (no guard hand now)
   uint32_t gen = bh::g_stage_gen.load(std::memory_order_relaxed);
   BehaviourGuard g = {};
@@ -1328,11 +1345,11 @@ static bool behaviour_game_guard_box(uint8_t* b, uint32_t p, double out[4]) {
   ReleaseSRWLockShared(&g_bh_guard_lk);
   if (!g.owner) return false;
   float r[4] = {g.rel[0], g.rel[1], g.rel[2], g.rel[3]};
-  if ((gc::rd(b, pl + 0x250) ? -1 : 1) != g.dir) {   // (turned since: mirrored, as held_shield_bounds)
+  if ((gc::get(b, gc::F::player_ctrl_facing_left, pl) ? -1 : 1) != g.dir) {   // (turned since: mirrored, as held_shield_bounds)
     float l = r[0];
     r[0] = -r[2], r[2] = -l;
   }
-  float x = gc::rdf(b, p + 0x8EC), y = gc::rdf(b, p + 0x8F0);
+  float x = gc::getf(b, gc::F::player_centre_x, p), y = gc::getf(b, gc::F::player_centre_y, p);
   if (!std::isfinite(x) || !std::isfinite(y)) return false;
   out[0] = r[0] + x, out[1] = r[1] + y, out[2] = r[2] + x, out[3] = r[3] + y;
   return true;
@@ -1348,7 +1365,7 @@ static BehaviourTarget g_bh_targets[512];
 static SRWLOCK g_bh_target_lk = SRWLOCK_INIT;   // (a leaf lock: taken under the collision lock)
 static void behaviour_target_seen(uint8_t* b, uint32_t handle, float x, float y) {
   uint32_t o = gc::entity_of(b, handle);
-  if (!o || !(gc::rd(b, o + 8) & 4) || (gc::rd(b, o + 8) & 0x1A) || !std::isfinite(x) || !std::isfinite(y)) return;
+  if (!o || !gc::is_enemy(b, o) || (gc::get(b, gc::F::entity_kind, o) & 0x1A) || !std::isfinite(x) || !std::isfinite(y)) return;
   uint64_t now = GetTickCount64();
   AcquireSRWLockExclusive(&g_bh_target_lk);
   BehaviourTarget* oldest = &g_bh_targets[0];
@@ -1370,7 +1387,7 @@ static bool behaviour_game_nearest_enemy(uint8_t* b, double x, double y, double 
   for (BehaviourTarget& t : g_bh_targets) {
     if (!t.handle || now - t.seen > 250) continue;
     uint32_t o = gc::entity_of(b, t.handle);
-    if (!o || !(gc::rd(b, o + 8) & 4) || hubcore::rd8(b, o + 0x17)) {
+    if (!o || !gc::is_enemy(b, o) || gc::get(b, gc::F::enemy_dead, o)) {
       t = {};
       continue;
     }
@@ -1384,7 +1401,7 @@ static bool behaviour_game_nearest_enemy(uint8_t* b, double x, double y, double 
 // gone, is not an enemy now or is dead (+0x17) is left out
 static bool behaviour_box_alive(uint8_t* b, uint32_t handle) {
   uint32_t o = gc::entity_of(b, handle);
-  return o && (gc::rd(b, o + 8) & 4) && !(gc::rd(b, o + 8) & 0x1A) && !hubcore::rd8(b, o + 0x17);
+  return o && gc::is_enemy(b, o) && !(gc::get(b, gc::F::entity_kind, o) & 0x1A) && !gc::get(b, gc::F::enemy_dead, o);
 }
 static int behaviour_game_enemy_boxes(uint8_t* b, double x, double y, double hw, double hh, uint32_t only,
                                       bh::EnemyBox* out, int max) {
@@ -1504,7 +1521,7 @@ struct BhEnemyState {
 static BhEnemyState g_bh_enemy_map[kBhEnemyMap];
 static bool behaviour_enemy_pair_ok(uint8_t* b, uint32_t obj, uint32_t standin) {
   return obj && standin && hubcore::block_ok(b, standin + kBhModuleObjAt, 4) && gc::rd(b, standin + kBhModuleObjAt) == obj &&
-         (gc::rd(b, standin + 8) & 4);
+         gc::is_enemy(b, standin);
 }
 static void behaviour_enemy_map_put(uint8_t* b, uint32_t obj, uint32_t standin) {   // (under g_bh_enemy_lk)
   uint32_t h = (obj >> 2) * 2654435761u % kBhEnemyMap;
@@ -1860,26 +1877,29 @@ static void behaviour_enemy_death_beside(void* c, uint8_t* b, uint32_t obj, int 
   if (keep != re) gc::wr(b, obj + 0x1D0, keep);
 }
 #include "enemysync.h"   // (scripted enemies online: the position record)
-// Scripted enemies online (enemysync.h; spec "Scripted enemies online"): after an `instead` enemy's script think, the
-// host notes its position for the record and a guest steers its copy to the host's record through the module's
-// velocity (+0xAC/+0xB0, what hod.move writes). Offline (or before the role is known): nothing.
+// Scripted enemies online (enemysync.h; spec "Scripted enemies online", v0.74): after an `instead` enemy's script think,
+// its owner (the host: esync::owns) notes its position for the record and every
+// other machine steers its copy to the owner's record through the module's velocity (+0xAC/+0xB0, what hod.move
+// writes). Offline (or before the role is known): nothing.
 static void behaviour_enemy_sync(uint8_t* b, uint32_t obj, uint32_t standin, double dt) {
   int role = esync::g_role.load(std::memory_order_relaxed);
   if (role == esync::ROLE_OFFLINE || !hubcore::block_ok(b, standin, 556) || !hubcore::block_ok(b, obj, 0xB4)) return;
-  uint32_t id = hubcore::rd16(b, standin + 552), gen = bh::g_stage_gen.load(std::memory_order_relaxed);
+  uint32_t id = gc::get(b, gc::F::enemy_net_id, standin), gen = bh::g_stage_gen.load(std::memory_order_relaxed);
   if (!esync::id_ok(id)) {   // (0 is a real net id: a stage's first enemy; esync::id_ok)
     static volatile LONG s_said = 0;
     if (!InterlockedExchange(&s_said, 1)) logf("behaviour: enemy net id %u is above %d: not kept in step online", id, esync::kMaxId - 1);
     return;
   }
-  float x = gc::rdf(b, standin + 88), y = gc::rdf(b, standin + 92);
+  float x = gc::getf(b, gc::F::enemy_x, standin), y = gc::getf(b, gc::F::enemy_y, standin);
   uint64_t now = GetTickCount64();
-  if (role == esync::ROLE_HOST) return esync::note(id, gen, x, y, now);
+  if (esync::owns(id, role)) return esync::note(id, gen, x, y, now);
+  esync::forget(id);   // (owned here before a handoff: no more records from this machine)
   double vx = 0, vy = 0;
   if (!esync::steer(id, gen, x, y, now, dt, &vx, &vy)) return;
   gc::wrf(b, obj + 0xAC, (float)vx), gc::wrf(b, obj + 0xB0, (float)vy);
   static volatile LONG s_first = 0;
-  if (!InterlockedExchange(&s_first, 1)) logf("behaviour: first enemy following the host's record (net id %u)", id);
+  if (!InterlockedExchange(&s_first, 1))
+    logf("behaviour: first enemy following the %s record (net id %u)", esync::g_owner_fn.load() ? "owner's" : "host's", id);
 }
 // Any declared enemy line with think "instead" (shot lines aside): the records' work is skipped without one
 static bool behaviour_enemy_any_instead() {
@@ -1888,10 +1908,11 @@ static bool behaviour_enemy_any_instead() {
   return false;
 }
 // A local player's update, after the game's (r3 was owner): ask the role every 500 ms (esync::role_of, the game's own
-// check: 8243F6D0, 82441B00, 82441F48; read-only calls, for hod.is_host too); on the host, while a declared `instead` enemy line
-// exists, send up to 2 due records on this player's spawn-event channel
+// check: 8243F6D0, 82441B00, 82441F48; read-only calls, for hod.is_host too); online, while a declared `instead` enemy
+// line exists, send up to 2 due records (of the enemies this machine owns: only those are noted) on this player's
+// spawn-event channel
 static void behaviour_enemy_sync_send(void* c, uint8_t* b, uint32_t owner) {
-  if (!owner || gc::rd(b, owner + 0x930) != 1) return;
+  if (!owner || !gc::local(b, owner)) return;
   uint64_t now = GetTickCount64(), asked = esync::g_role_asked.load(std::memory_order_relaxed);
   if (!asked || now - asked >= 500) {
     esync::g_role_asked.store(now ? now : 1, std::memory_order_relaxed);
@@ -1905,7 +1926,9 @@ static void behaviour_enemy_sync_send(void* c, uint8_t* b, uint32_t owner) {
       logf("behaviour: online role %s (scripted enemies: %s)", role == esync::ROLE_HOST ? "host" : role == esync::ROLE_GUEST ? "guest" : "offline",
            role == esync::ROLE_HOST ? "this machine sends their positions" : role == esync::ROLE_GUEST ? "following the host's positions" : "not synced");
   }
-  if (esync::g_role.load(std::memory_order_relaxed) != esync::ROLE_HOST || !behaviour_enemy_any_instead()) return;
+  int role = esync::g_role.load(std::memory_order_relaxed);
+  if (role == esync::ROLE_OFFLINE || (role != esync::ROLE_HOST && !esync::g_owner_fn.load()) || !behaviour_enemy_any_instead())
+    return;
   esync::Out out[2];
   int n = esync::pick(bh::g_stage_gen.load(std::memory_order_relaxed), now, out, 2);
   for (int i = 0; i < n; i++) {
@@ -1914,6 +1937,212 @@ static void behaviour_enemy_sync_send(void* c, uint8_t* b, uint32_t owner) {
     hub::call(c, b, gc::kFnSpawnEvent, args, 8, nullptr, &p.f1);
   }
 }
+
+// --- v0.73 hod.strike's status_seconds: a timed enemy stone (enemystone.h; spec v0.73) --------------------------------
+#include "enemystone.h"
+// Enemy fields (base enemy class; 82246DF0 the take, 82241300 the base update, 82257160 the cure-all): +544 the stone
+// byte (frozen: no update, no think), +466 dying, +552 the net id (u16), +264/+268 and +248/+252 the two part vectors
+// (begin / end of part pointers; part +0 its method table, +4 its sprite, +76 the animate word)
+constexpr uint32_t kEnStone = 544, kEnDying = 466, kEnNetId = 552, kEnPartsA = 264, kEnPartsB = 248;
+// The parts of one part vector of enemy e (valid pointers only; at most cap)
+static int behaviour_enemy_parts(uint8_t* b, uint32_t e, uint32_t at, uint32_t* out, int cap) {
+  uint32_t beg = gc::rd(b, e + at), end = gc::rd(b, e + at + 4);
+  if (beg < 0x10000 || end <= beg || end - beg > 4u * 256 || ((end - beg) & 3) || !hubcore::block_ok(b, beg, end - beg))
+    return 0;
+  int n = 0;
+  for (uint32_t a = beg; a < end && n < cap; a += 4) {
+    uint32_t p = gc::rd(b, a);
+    if (p >= 0x10000 && hubcore::block_ok(b, p, 80)) out[n++] = p;
+  }
+  return n;
+}
+// A part's virtual call (vt +off; r4 when two): the game's own function, through hub::call. False: not made
+static bool behaviour_part_call(void* c, uint8_t* b, uint32_t part, uint32_t off, uint64_t r4, int n, uint64_t* ret) {
+  uint32_t vt = gc::rd(b, part);
+  if (vt < 0x10000 || !hubcore::block_ok(b, vt + off, 4)) return false;
+  uint32_t fn = gc::rd(b, vt + off);
+  uint64_t a[2] = {part, r4};
+  return fn && hub::call(c, b, fn, a, n, ret);
+}
+// The stone part of the game's cure-all 82257160, copied (recomp.29.cpp, sub_82257160; its poison / curse part and the
+// +548 effect left alone): +544 = 0; each +264-vector part whose vt+36 answers true gets +76 = 1 (animates again) and
+// vt+148(part, 0) (8225C4A0: the sprite's shader +92 back to 0, as the take's vt+148(1) made it grayscale); each
+// +248-vector part whose vt+36 answers true gets vt+148(part, 0). (The design read the second loop as ungated: the code
+// gates it by vt+36 too.) False: the enemy is not stoned (nothing done)
+static bool behaviour_stone_end(void* c, uint8_t* b, uint32_t e) {
+  if (!hubcore::block_ok(b, e, 0x234) || !hubcore::rd8(b, e + kEnStone)) return false;
+  hubcore::wr8(b, e + kEnStone, 0);
+  uint32_t parts[256];
+  int n = behaviour_enemy_parts(b, e, kEnPartsA, parts, 256);
+  for (int i = 0; i < n; i++) {
+    uint64_t r = 0;
+    if (!behaviour_part_call(c, b, parts[i], 36, 0, 1, &r) || !(r & 0xFF)) continue;
+    gc::wr(b, parts[i] + 76, 1);
+    behaviour_part_call(c, b, parts[i], 148, 0, 2, nullptr);
+  }
+  n = behaviour_enemy_parts(b, e, kEnPartsB, parts, 256);
+  for (int i = 0; i < n; i++) {
+    uint64_t r = 0;
+    if (behaviour_part_call(c, b, parts[i], 36, 0, 1, &r) && (r & 0xFF)) behaviour_part_call(c, b, parts[i], 148, 0, 2, nullptr);
+  }
+  return true;
+}
+// The take (behaviour_enemy_hp, around 82246DF0 on the attacker's machine): `src` the hit's collider. A collider of a
+// mod's strike with status_seconds that turned e to stone now (was 0, is 1), or hit e while its timer runs (the strike
+// carried stone and e is still stoned): armed or extended; online, the record queued for the other machines
+static void behaviour_stone_take(uint8_t* b, uint32_t e, uint32_t src, uint8_t was, uint32_t elements) {
+  if (!src || !(elements & 0x8000) || gc::rd(b, src + 0x190) != kBhStrikeTag || gc::rd(b, src) != src + gc::kColliderTable)
+    return;
+  uint8_t now_st = hubcore::rd8(b, e + kEnStone);
+  if (now_st != 1) return;
+  uint32_t gen = bh::g_stage_gen.load(std::memory_order_relaxed), handle = gc::rd(b, e + 4);
+  bool take = was == 0;
+  if (!take && !estone::armed(gen, e, handle)) return;   // (stoned some other way: left alone)
+  float s = 0;
+  const bh::Mod* mod = nullptr;
+  if (!bh::strike_status_of(gc::rd(b, src + 0x184), &s, &mod) || !(s > 0)) return;
+  uint32_t id = hubcore::rd16(b, e + kEnNetId), ds = estone::tenths(s);
+  uint64_t now = GetTickCount64();
+  if (!estone::arm_local(gen, e, handle, id, mod, now + (uint64_t)ds * 100, take)) {
+    static volatile LONG s_full = 0;
+    if (take && !InterlockedExchange(&s_full, 1)) logf("behaviour: status_seconds: %d timed stones at once: a later one lasts", estone::kMaxArms);
+    return;
+  }
+  static volatile LONG s_first = 0;
+  if (!InterlockedExchange(&s_first, 1)) logf("behaviour: first timed enemy stone (%u.%u s, net id %u)", ds / 10, ds % 10, id);
+  if (esync::g_role.load(std::memory_order_relaxed) != esync::ROLE_OFFLINE && id < 0x1000) estone::queue(gen, id, ds);
+}
+// A local player's update (after the game's): the queued records sent on this player's spawn-event channel (r4 = net id,
+// r7 / r8 = the tenths, r10 = estone::kRecordTag), then the timers' tick: a receiver's timer finds its copy (an enemy
+// with that net id, stoned), a timer whose enemy is gone, dying, no longer stoned or whose mod is off goes, and a due one
+// ends its stone (behaviour_stone_end)
+static void behaviour_stone_tick(void* c, uint8_t* b, uint32_t owner) {
+  if (!owner || !gc::local(b, owner)) return;
+  if (!estone::g_n.load(std::memory_order_relaxed) && !estone::g_nout_any.load(std::memory_order_relaxed)) return;
+  uint32_t gen = bh::g_stage_gen.load(std::memory_order_relaxed);
+  estone::Out out[estone::kSendPerUpdate];
+  int n = estone::take_out(gen, out, estone::kSendPerUpdate);
+  if (esync::g_role.load(std::memory_order_relaxed) == esync::ROLE_OFFLINE) n = 0;   // (offline: nobody to tell)
+  for (int i = 0; i < n; i++) {
+    estone::Packed p = estone::pack(out[i].id, out[i].ds);
+    uint64_t args[8] = {owner, p.r4, 11, 1, p.r7, p.r8, 0, estone::kRecordTag};
+    double f1 = 0;
+    hub::call(c, b, gc::kFnSpawnEvent, args, 8, nullptr, &f1);
+  }
+  struct Ops {
+    void* c;
+    uint8_t* b;
+    bool find(uint32_t id, uint32_t* obj, uint32_t* handle) {   // (the entity table, as bossrules.h's carrier walks it)
+      uint32_t m = gc::global(b, gc::G::entity_manager), t = m ? gc::get(b, gc::F::entity_manager_table_begin, m) : 0, e = m ? gc::get(b, gc::F::entity_manager_table_end, m) : 0;
+      if (!t || e < t || e - t > 65536 * 16) return false;
+      for (uint32_t a = t; a + 16 <= e; a += 16) {
+        uint32_t h = gc::rd(b, a), o = gc::rd(b, a + 4);
+        if (!h || o < 0x10000 || !hubcore::block_ok(b, o, 0x234) || !gc::is_enemy(b, o)) continue;
+        if (hubcore::rd16(b, o + kEnNetId) != id || hubcore::rd8(b, o + kEnStone) != 1 || hubcore::rd8(b, o + kEnDying)) continue;
+        if (gc::entity_of(b, h) != o) continue;
+        *obj = o, *handle = h;
+        return true;
+      }
+      return false;
+    }
+    int state(uint32_t obj, uint32_t handle) {
+      if (!handle || gc::entity_of(b, handle) != obj || !hubcore::block_ok(b, obj, 0x234)) return 0;
+      return hubcore::rd8(b, obj + kEnStone) == 1 && !hubcore::rd8(b, obj + kEnDying) ? 1 : 0;
+    }
+    bool mod_on(const void* mod) { return !((const bh::Mod*)mod)->off.load(std::memory_order_relaxed); }
+    bool end(uint32_t obj) { return behaviour_stone_end(c, b, obj); }
+  } ops = {c, b};
+  int ended = estone::tick(gen, GetTickCount64(), ops);
+  static volatile LONG s_first = 0;
+  if (ended && !InterlockedExchange(&s_first, 1)) logf("behaviour: first timed enemy stone ended");
+}
+
+// --- v0.72 hod.enemy_fill: the filled enemies' part sprites (bh_fill.h; spec v0.72) ----------------------------------
+// Gathered at each local player's update (after the game's): every live fill's enemy, both part vectors (+264, +248),
+// each part's sprite (part +4), sorted by address for the draw hook's binary search (behaviour_frame_draw). The draw
+// hook reads the set under the shared lock only while it is not empty.
+struct BhFillSprite {
+  uint32_t sprite, rgb;
+};
+constexpr int kBhFillSprites = 1024, kBhFillPartsPerEnemy = 64;
+static BhFillSprite g_bh_fill_spr[kBhFillSprites];
+static int g_bh_fill_nspr = 0;              // (under g_bh_fill_lk)
+static std::atomic<int> g_bh_fill_any{0};   // (the draw hook's quick skip)
+static SRWLOCK g_bh_fill_lk = SRWLOCK_INIT;
+static void behaviour_fill_gather(uint8_t* b, uint32_t owner) {
+  if (!owner || !gc::local(b, owner) || !bh::g_wants_fill.load(std::memory_order_relaxed)) return;
+  bh::FillLive live[bh::kMaxFills];
+  int nl = bh::fill_live(live, bh::kMaxFills, bh::now_ms());
+  if (!nl && !g_bh_fill_any.load(std::memory_order_relaxed)) return;
+  BhFillSprite set[kBhFillSprites];
+  int n = 0;
+  uint32_t parts[kBhFillPartsPerEnemy];
+  for (int i = 0; i < nl && n < kBhFillSprites; i++) {
+    uint32_t e = live[i].guest;
+    if (!hubcore::block_ok(b, e, 0x234) || !gc::is_enemy(b, e)) continue;
+    for (uint32_t at : {kEnPartsA, kEnPartsB}) {
+      int np = behaviour_enemy_parts(b, e, at, parts, kBhFillPartsPerEnemy);
+      for (int k = 0; k < np && n < kBhFillSprites; k++) {
+        uint32_t s = gc::rd(b, parts[k] + 4);
+        if (s >= 0x10000 && hubcore::block_ok(b, s, 0xA8)) set[n++] = {s, live[i].rgb};
+      }
+    }
+  }
+  std::sort(set, set + n, [](const BhFillSprite& x, const BhFillSprite& y) { return x.sprite < y.sprite; });
+  AcquireSRWLockExclusive(&g_bh_fill_lk);
+  memcpy(g_bh_fill_spr, set, sizeof(BhFillSprite) * (size_t)n);
+  g_bh_fill_nspr = n;
+  g_bh_fill_any.store(n, std::memory_order_relaxed);
+  ReleaseSRWLockExclusive(&g_bh_fill_lk);
+}
+// The fill colour of a sprite about to be drawn (the draw hook); false: not a filled enemy's
+static bool behaviour_fill_of(uint32_t sprite, uint32_t* rgb) {
+  // (no live fill, as fill_clear leaves it at stage start / end and mod off: the gathered set may name sprites already
+  //  freed, and only a local player's update gathers again, so it is not trusted then)
+  if (!g_bh_fill_any.load(std::memory_order_relaxed) || !bh::g_fill_n.load(std::memory_order_relaxed)) return false;
+  bool hit = false;
+  AcquireSRWLockShared(&g_bh_fill_lk);
+  int lo = 0, hi = g_bh_fill_nspr - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    uint32_t s = g_bh_fill_spr[mid].sprite;
+    if (s == sprite) {
+      *rgb = g_bh_fill_spr[mid].rgb, hit = true;
+      break;
+    }
+    if (s < sprite) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  ReleaseSRWLockShared(&g_bh_fill_lk);
+  return hit;
+}
+// 823D2648 for a filled enemy's sprite: the game's constant-colour pixel shader (+92 = 3, 823D1938 reads +92 at every
+// draw, after the packet cache) and the fill colour in the vertex colour (0xRRGGBBAA; the game's alpha kept) for
+// this draw only; +92 put back after it. Shaders 5-7 (optcam, mask, edge: not a body's look) are left as they are.
+// colour_reg: the draw's vertex-colour register, r8 for 823D2648, r10 for the one-cell draws (behaviour_fill_cell_draw)
+static void behaviour_fill_draw(const hub::Next& next, void* c, uint8_t* b, uint32_t sprite, uint32_t rgb, int colour_reg = 8) {
+  uint16_t was = hubcore::rd16(b, sprite + 92);
+  if (was >= 5 && was <= 7) return next(c, b);
+  hubcore::wr16(b, sprite + 92, 3);
+  reg(c, colour_reg) = (uint64_t)(((rgb & 0xFFFFFF) << 8) | ((uint32_t)reg(c, colour_reg) & 0xFF));
+  next(c, b);
+  if (hubcore::block_ok(b, sprite, 0xA8)) hubcore::wr16(b, sprite + 92, was);
+}
+// The one-cell sprite draws (B-api-enemy-fill-death, read 2026-12-13): 823D5008 (r3 sprite, r5 the cell, r10 the vertex
+// colour 0xRRGGBBAA; a part's vt+0x18 8225BD48, the animated part's vt+0xD4 8225CA18 through 823D5A80) and 823D5BE8 (the
+// same registers; the animated part's vt+0xD8 8225CB20 through 823D6208). Both read +92 and call 823D1938 as 823D2648
+// does. They draw an enemy's frame cell by cell, each with its own place and alpha, where its own code moves the cells
+// apart. The Skeleton's death (ya_skl state 5 from its vt+0x88 8236DA80, which sets enemy +0x24C = 1 at 8236E0EC): its
+// +248 [0] death sprite's cells fly apart and fade by 82247F68's per-cell alpha, then state 6 ends it. With +0x24C set
+// the base enemy draw 82241BA0 (its vt+0x24 82316718) skips the parts' vt+0xC draws and calls the class's vt+0xA8
+// 822483F8, a per-cell loop over the +248 parts through part vt+0x18 (82248648). (8225A480 is the same kind of loop for
+// another class, vtable 821E1960, via 82253D50.) A filled enemy's sprite gets the same fill there.
+static void behaviour_fill_cell_draw(const hub::Next& next, void* c, uint8_t* b) {
+  uint32_t sprite = (uint32_t)reg(c, 3), rgb = 0;
+  if (sprite && behaviour_fill_of(sprite, &rgb)) return behaviour_fill_draw(next, c, b, sprite, rgb, 10);
+  next(c, b);
+}
+static bool behaviour_fill_cell_when() { return bh::g_wants_fill.load(); }
 // A declared enemy's death start: a log line the first time each enemy line starts dying in a stage run, then at each
 // power of two of its count in that run (test evidence that this enemy died and how often; the "first dying" / "first
 // death" lines are once per process for every kind of object). Stage runs are bh::g_stage_gen's (bumped at stage start
@@ -1927,7 +2156,7 @@ static void behaviour_enemy_death_note(uint8_t* b, uint32_t standin, int d) {
   uint32_t n = (uint32_t)nv;
   if (n & (n - 1)) return;
   logf("behaviour: enemy %s dying (%u this stage run; x %.0f, y %.0f)", bh::g_enemy_decls[d].id, n,
-       gc::rdf(b, standin + 88), gc::rdf(b, standin + 92));
+       gc::getf(b, gc::F::enemy_x, standin), gc::getf(b, gc::F::enemy_y, standin));
 }
 static void behaviour_enemy_think(void* c, uint8_t* b) {
   uint32_t obj = (uint32_t)reg(c, 3), standin = 0;
@@ -2043,12 +2272,19 @@ static void behaviour_enemy_absorb(uint8_t* b, uint32_t standin) {
 static int behaviour_game_enemy_decl(uint8_t* b, uint32_t standin) {
   AcquireSRWLockShared(&g_bh_enemy_lk);
   uint32_t obj = behaviour_enemy_obj_of(b, standin);   // (no read of a base enemy's +62424: see there)
-  int d = obj && (gc::rd(b, standin + 8) & 4) && hubcore::block_ok(b, obj, 4) ? behaviour_enemy_copy_of(gc::rd(b, obj), nullptr) : -1;
+  int d = obj && gc::is_enemy(b, standin) && hubcore::block_ok(b, obj, 4) ? behaviour_enemy_copy_of(gc::rd(b, obj), nullptr) : -1;
   ReleaseSRWLockShared(&g_bh_enemy_lk);
   return d >= 0 && !bh::g_enemy_decls[d].shot ? d : -1;
 }
+// hod.owns (v0.74, T-api-owner-not-host; bh_net.h): who decides for enemy e (esync::owns: offline this machine, the
+// host online); an enemy without a net id (0xFFFF: never shared) is this machine's
+static int behaviour_game_enemy_owned(uint8_t* b, uint32_t e) {
+  if (!hubcore::block_ok(b, e, 556) || !gc::is_enemy(b, e)) return -1;   // (not an enemy object any more)
+  uint32_t id = gc::get(b, gc::F::enemy_net_id, e);
+  return id == 0xFFFF || esync::owns(id, esync::g_role.load(std::memory_order_relaxed)) ? 1 : 0;
+}
 static bool behaviour_game_enemy_field(uint8_t* b, uint32_t e, int field, double* out) {
-  if (!hubcore::block_ok(b, e, 0x1D4) || !(gc::rd(b, e + 8) & 4)) return false;   // (not an enemy object any more)
+  if (!hubcore::block_ok(b, e, 0x1D4) || !gc::is_enemy(b, e)) return false;   // (not an enemy object any more)
   if (field >= bh::kTmplFieldCode) {   // (spec v0.30 D: a catalogued field of a declared enemy)
     int d = behaviour_game_enemy_decl(b, e);
     uint32_t obj = d >= 0 ? gc::rd(b, e + kBhModuleObjAt) : 0;
@@ -2059,16 +2295,16 @@ static bool behaviour_game_enemy_field(uint8_t* b, uint32_t e, int field, double
     return mine && behaviour_tmpl_field_read(b, obj, d, cp.tmpl_ok, field, out);
   }
   switch (field) {
-    case bh::EF_X: return *out = gc::rdf(b, e + 88), true;
-    case bh::EF_Y: return *out = gc::rdf(b, e + 92), true;
-    case bh::EF_VX: return *out = gc::rdf(b, e + 128), true;
-    case bh::EF_VY: return *out = gc::rdf(b, e + 132), true;
-    case bh::EF_FACING: return *out = gc::rdf(b, e + 120) < 0 ? -1 : 1, true;
-    case bh::EF_HP: return *out = gc::rdf(b, e + 152), true;
-    case bh::EF_HP_MAX: return *out = gc::rdf(b, e + 156), true;
-    case bh::EF_ALIVE: return *out = !hubcore::rd8(b, e + 466) && gc::rdf(b, e + 152) > 0 ? 1 : 0, true;
-    case bh::EF_TARGET_X: return *out = gc::rdf(b, e + 96), true;
-    case bh::EF_TARGET_Y: return *out = gc::rdf(b, e + 100), true;
+    case bh::EF_X: return *out = gc::getf(b, gc::F::enemy_x, e), true;
+    case bh::EF_Y: return *out = gc::getf(b, gc::F::enemy_y, e), true;
+    case bh::EF_VX: return *out = gc::getf(b, gc::F::enemy_vx, e), true;
+    case bh::EF_VY: return *out = gc::getf(b, gc::F::enemy_vy, e), true;
+    case bh::EF_FACING: return *out = gc::getf(b, gc::F::enemy_facing, e) < 0 ? -1 : 1, true;
+    case bh::EF_HP: return *out = gc::getf(b, gc::F::enemy_hp, e), true;
+    case bh::EF_HP_MAX: return *out = gc::getf(b, gc::F::enemy_hp_max, e), true;
+    case bh::EF_ALIVE: return *out = !gc::get(b, gc::F::enemy_dying, e) && gc::getf(b, gc::F::enemy_hp, e) > 0 ? 1 : 0, true;
+    case bh::EF_TARGET_X: return *out = gc::getf(b, gc::F::enemy_target_x, e), true;
+    case bh::EF_TARGET_Y: return *out = gc::getf(b, gc::F::enemy_target_y, e), true;
     case bh::EF_DEATH_TICKS: {
       AcquireSRWLockShared(&g_bh_enemy_lk);
       int s = behaviour_enemy_state_of(b, e);
@@ -2389,7 +2625,7 @@ static bool behaviour_game_shot_field(uint8_t* b, uint32_t wrapper, int field, d
     }
     case bh::SF_OWNER: {
       uint32_t e = gc::entity_of(b, gc::rd(b, wrapper + 0xA4));
-      *out = e && hubcore::block_ok(b, e, 0x1D4) && (gc::rd(b, e + 8) & 4) ? (double)e : 0;
+      *out = e && hubcore::block_ok(b, e, 0x1D4) && gc::is_enemy(b, e) ? (double)e : 0;
       return true;
     }
     case bh::SF_CASTER: {
@@ -2553,7 +2789,7 @@ static uint32_t behaviour_game_spawn_shot(void* c, uint8_t* b, uint32_t from, co
 // Familiars G7: the skill factory's object for a player (its own entity handle, +4, as the owner: familiars.h's Faerie
 // heal), xy in the spawn slots; the new object (entity_of the handle the factory answers), or 0
 static uint32_t behaviour_game_cast_skill(void* c, uint8_t* b, uint32_t player, const bh::ShotSpawn& r) {
-  if (!player || !(gc::rd(b, player + 8) & 2)) return 0;
+  if (!player || !gc::is_player(b, player)) return 0;
   uint32_t owner = gc::rd(b, player + 4);
   if (!owner || owner == 0xFFFFFFFFu || gc::entity_of(b, owner) != player) return 0;
   uint32_t block = hub::block("behaviour-spawn", 64 * 16, c, b);
@@ -2574,7 +2810,7 @@ static uint32_t behaviour_game_cast_skill(void* c, uint8_t* b, uint32_t player, 
 // Familiars G8: the game's soul-steal orb 8253D6D0 (enemy handle, player handle, &xy, 1, 0), as familiars.h's
 // soul_steal; and a game object's liveness: its own handle (+4) still names it in the game's handle table
 static uint32_t behaviour_game_soul_orb(void* c, uint8_t* b, uint32_t enemy, uint32_t player, double x, double y) {
-  if (!enemy || !player || !(gc::rd(b, player + 8) & 2) || !(gc::rd(b, enemy + 8) & 4)) return 0;
+  if (!enemy || !player || !gc::is_player(b, player) || !gc::is_enemy(b, enemy)) return 0;
   uint32_t eh = gc::rd(b, enemy + 4), ph = gc::rd(b, player + 4);
   if (!eh || !ph || gc::entity_of(b, eh) != enemy || gc::entity_of(b, ph) != player) return 0;
   uint32_t block = hub::block("behaviour-spawn", 64 * 16, c, b);
@@ -2601,9 +2837,9 @@ static int behaviour_game_actors(uint8_t* b, int kind, uint32_t* out, int max, u
   char stage[8];
   *walked = 0;
   if (!behaviour_game_stage_name(b, stage, sizeof stage)) return -1;
-  uint32_t m = gc::rd(b, gc::kEntityManager);
+  uint32_t m = gc::global(b, gc::G::entity_manager);
   if (!m || !hubcore::block_ok(b, m, 0xB4)) return 0;
-  uint32_t table = gc::rd(b, m + 0xAC), end = gc::rd(b, m + 0xB0);
+  uint32_t table = gc::get(b, gc::F::entity_manager_table_begin, m), end = gc::get(b, gc::F::entity_manager_table_end, m);
   if (!table || end < table || end - table > 65536 * 16 || end - table < 16) return 0;
   uint32_t n = (end - table) / 16, i = 0;
   int got = 0;
@@ -2650,7 +2886,8 @@ static struct BehaviourGameInit {
                   &behaviour_game_saved_equip,
                   &behaviour_game_sound_h, &behaviour_game_stop_sound, &behaviour_game_sound_alive,   // (v0.45)
                   &behaviour_game_actors, &behaviour_game_shot_preload, &behaviour_game_hurtbox_site,
-                  &behaviour_game_saved_mastery};   // (v0.69)
+                  &behaviour_game_saved_mastery,   // (v0.69)
+                  &behaviour_game_enemy_owned};    // (v0.74 hod.owns)
   }
 } g_behaviour_game_init;
 
@@ -2659,7 +2896,8 @@ static struct BehaviourGameInit {
 // sprite draw on a scratch copy of the player's body sprite), all sharing one guest scratch block ("behaviour-art")
 // under one lock. The files are checked at boot (the owner-draw hook's when: after the redirects are installed): a game
 // file or one the Mod Loader serves, else the one HoD package that holds it (loaded from its device: bh_art.h).
-static gc::Art g_bh_art[bh::kMaxSprites];
+static gc::Art* g_bh_art;                     // one per engine sprite (made at boot: behaviour_art_init)
+static std::vector<uint32_t> g_bh_art_res;    // (an art pass's lookups, g_bh_nart of them: g_bh_art_lk held)
 static SRWLOCK g_bh_art_lk = SRWLOCK_INIT;   // (every use of g_bh_art and the scratch block; then an Art's own lock)
 // (held across game calls: every wait for it is bounded, srwwait.h; a timed-out draw is drawn without the mod's art)
 static srwwait::Wait g_bh_art_wait = {"behaviour-art", srwwait::kDrawMs, 0};
@@ -2682,8 +2920,20 @@ static void behaviour_art_init() {
   done = true;
   int n = bh::g_nsprites.load();
   bool any = false;
+  if (n) {
+    g_bh_art = new (std::nothrow) gc::Art[n]();
+    try {
+      g_bh_art_res.assign((size_t)n, 0);
+    } catch (...) {
+      delete[] g_bh_art, g_bh_art = nullptr;
+    }
+    if (!g_bh_art) {
+      logf("behaviour-art: no memory for %d sprites: mod sprites are not drawn", n);
+      n = 0;
+    }
+  }
   for (int i = 0; i < n; i++) {
-    bh::SpriteAsset& s = bh::g_sprites[i];
+    bh::SpriteAsset& s = bh::sprite_at(i);
     gc::Art& a = g_bh_art[i];
     a.id = "behaviour-art";
     a.rel = s.path;
@@ -2700,7 +2950,7 @@ static void behaviour_art_init() {
 // After a player's update (before the engine's game scope opens: these are the proxy's own game calls): every sprite
 // that is there loaded with the stage, and the engine told which ones the game has found
 static void behaviour_art_keep(void* c, uint8_t* b, uint32_t owner, double dt) {
-  if (!g_bh_art_on.load(std::memory_order_relaxed) || !owner || !(gc::rd(b, owner + 8) & 2) || !(dt > 0)) return;
+  if (!g_bh_art_on.load(std::memory_order_relaxed) || !owner || !gc::is_player(b, owner) || !(dt > 0)) return;
   if (!srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this update's art loads skipped (the next one retries)")) return;
   uint32_t manager = gc::rd(b, gc::kResourceManager), stage = bh::g_stage_gen.load(std::memory_order_relaxed);
   for (int i = 0; i < g_bh_nart; i++) {
@@ -2717,7 +2967,7 @@ struct BehaviourArtPass {
   uint8_t* b;
   uint32_t body;
   int index;                       // the drawing player's number
-  uint32_t res[bh::kMaxSprites];   // (this pass's lookups: 0 not yet, 1 not found)
+  uint32_t* res;                   // (this pass's lookups, g_bh_art_res: 0 not yet, 1 not found)
   int npal;                        // (this pass's palette_of lookups, found or not: never kept past the pass, as res)
   uint32_t pal_hash[8], pal_val[8];
   int cam_state;                   // (screen-space draws: 0 the camera not read yet this pass, 1 read, -1 none)
@@ -2745,8 +2995,8 @@ static uint32_t behaviour_pal_of(BehaviourArtPass& p, uint32_t blk, uint32_t has
     gc::wr(p.b, lookup + 8, hash);
     gc::wr(p.b, lookup + 12, 0);
     gc::wr(p.b, lookup + 0xA0, 0);
-    uint64_t a[1] = {lookup};
-    if (hub::call(p.c, p.b, gc::kFnSpriteLookup, a, 1)) res = gc::rd(p.b, lookup + 12);
+    uint64_t a[1] = {lookup}, busy = 1;   // (a resource still loading answers 1: bh_art.h, above art_resource)
+    if (hub::call(p.c, p.b, gc::kFnSpriteLookup, a, 1, &busy) && !(uint32_t)busy) res = gc::rd(p.b, lookup + 12);
   }
   uint32_t pal = res ? gc::rd(p.b, res + 0x24) : 0;
   if (p.npal < 8) p.pal_hash[p.npal] = hash, p.pal_val[p.npal++] = pal;
@@ -2779,10 +3029,10 @@ static void behaviour_art_rect(uint8_t* b, uint32_t v, float r[4]) {
 // The body sprite *(player +0x2C) of the stage's player in that owner slot (bh::owner_of_number of its number:
 // hod.body_sprite's values, G1), or 0
 static uint32_t behaviour_body_of(uint8_t* b, int number) {
-  uint32_t list = gc::rd(b, gc::kPlayerList), handles = list ? gc::rd(b, list + 0x14) : 0;
+  uint32_t list = gc::global(b, gc::G::char_table), handles = list ? gc::get(b, gc::F::player_list_handles, list) : 0;
   for (uint32_t i = 0; handles && i < 6; i++) {
     uint32_t o = gc::entity_of(b, gc::rd(b, handles + 4 * i));
-    if (o && (gc::rd(b, o + 8) & 2) && bh::owner_of_number((int32_t)gc::rd(b, o + 0x938)) == number) return gc::rd(b, o + 0x2C);
+    if (o && gc::is_player(b, o) && bh::owner_of_number(gc::number(b, o)) == number) return gc::rd(b, o + 0x2C);
   }
   return 0;
 }
@@ -2809,9 +3059,11 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
     if (g < 0 || g >= g_bh_nart || !g_bh_art[g].on.load(std::memory_order_relaxed)) return;
     a = &g_bh_art[g];
     if (!p.res[g]) {
-      uint32_t r = gc::art_resource(*a, p.c, p.b, p.body);
+      // (only once the art keeper found it, bh_art.h art_resource_found: a draw made earlier left the texture invisible
+      //  for the rest of the stage: the W3b observer drawing from the stage's first frame, game runs 2026-12-13 05:04
+      //  and 17:32, while the same draws made once hod.sprite_ready was true showed, w3d_split 17:27)
+      uint32_t r = gc::art_resource_found(*a, p.c, p.b, p.body, bh::g_stage_gen.load(std::memory_order_relaxed));
       p.res[g] = r ? r : 1;
-      bh::sprite_set_ready(g, r != 0);
     }
     res = p.res[g];
     if (res == 1 || d.frame >= a->frames) return;
@@ -2909,9 +3161,23 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
     if (!v || !hubcore::block_ok(p.b, v, 160)) continue;
     learn(v);
     float u0 = gc::rdf(p.b, v + 32), u1 = u0, v0 = gc::rdf(p.b, v + 36), v1 = v0;
+    float fx0 = gc::rdf(p.b, v), fx1 = fx0, fy0 = gc::rdf(p.b, v + 4), fy1 = fy0;   // (the frame at scale 1: its size)
     for (uint32_t i = 1; i < 4; i++) {
       u0 = (std::min)(u0, gc::rdf(p.b, v + 40 * i + 32)), u1 = (std::max)(u1, gc::rdf(p.b, v + 40 * i + 32));
       v0 = (std::min)(v0, gc::rdf(p.b, v + 40 * i + 36)), v1 = (std::max)(v1, gc::rdf(p.b, v + 40 * i + 36));
+      fx0 = (std::min)(fx0, gc::rdf(p.b, v + 40 * i)), fx1 = (std::max)(fx1, gc::rdf(p.b, v + 40 * i));
+      fy0 = (std::min)(fy0, gc::rdf(p.b, v + 40 * i + 4)), fy1 = (std::max)(fy1, gc::rdf(p.b, v + 40 * i + 4));
+    }
+    // (B-api-screen-quads-uv-zoom, 2026-12-13: the packet's u / v carry the game's half-pixel move for the frame at
+    //  scale 1 (bh_screenfit.h quad_uv_game_move); the quad spans 0..1 and gets that move at the size it lands:
+    //  per axis the edge (top or left) where the u / v changes most per world pixel)
+    double ub = u0, us = u1 - u0, vb = v0, vs = v1 - v0, gmu = 0, gmv = 0;
+    if (bh::quad_uv_game_move(u0, u1, v0, v1, &gmu, &gmv)) {
+      auto len = [](const bh::QuadVert& e0, const bh::QuadVert& e1) { return std::hypot((double)e1.x - e0.x, (double)e1.y - e0.y); };
+      double top = len(m[0], m[1]), left = len(m[0], m[3]), fw = (double)fx1 - fx0, fh = (double)fy1 - fy0;
+      ub = (std::max)(bh::quad_uv_move(gmu, fw, top, (double)m[1].u - m[0].u), bh::quad_uv_move(gmu, fw, left, (double)m[3].u - m[0].u));
+      vb = (std::max)(bh::quad_uv_move(gmv, fh, top, (double)m[1].v - m[0].v), bh::quad_uv_move(gmv, fh, left, (double)m[3].v - m[0].v));
+      us = vs = 1;
     }
     for (uint32_t i = 0; i < 4; i++) {
       const bh::QuadVert& s = m[kCorner[i]];
@@ -2919,16 +3185,18 @@ static void behaviour_art_one(void* ud, const bh::DrawCmd& d, const bh::QuadVert
       gc::wrf(p.b, at, (float)(s.x - rx));
       gc::wrf(p.b, at + 4, (float)-(s.y - ry));
       gc::wr(p.b, at + 28, s.color << 8 | s.color >> 24);   // (0xAARRGGBB -> the vertex's RRGGBBAA)
-      gc::wrf(p.b, at + 32, u0 + (u1 - u0) * s.u);
-      gc::wrf(p.b, at + 36, v0 + (v1 - v0) * s.v);
+      gc::wrf(p.b, at + 32, (float)(ub + us * s.u));
+      gc::wrf(p.b, at + 36, (float)(vb + vs * s.v));
     }
   }
 }
 // pass 0 before the game's drawing of the player, 1 after
 static void behaviour_art_pass(void* c, uint8_t* b, uint32_t player, int index, int pass) {
-  BehaviourArtPass p = {c, b, gc::rd(b, player + 0x2C), index, {}, 0, {}, {}};
+  BehaviourArtPass p = {c, b, gc::rd(b, player + 0x2C), index, nullptr, 0, {}, {}};
   if (!p.body) return;
   if (!srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this frame's mod art pass not drawn")) return;
+  std::fill(g_bh_art_res.begin(), g_bh_art_res.end(), 0u);   // (the shared lookups: g_bh_art_lk held from here)
+  p.res = g_bh_art_res.data();
   bh::ev_owner_draws(index, pass, &behaviour_art_one, &p);
   ReleaseSRWLockExclusive(&g_bh_art_lk);
 }
@@ -3127,7 +3395,7 @@ static const ::charhost::Template* behaviour_move_tmpl(uint8_t* b, uint32_t ctrl
 // it), without their log lines; then a field of it by name, or "grounded" (as hod.grounded: air_mode in the
 // template's grounded list). Plain guest reads.
 static bool behaviour_player_tmpl(uint8_t* b, uint32_t player, const char* name, size_t n, double* out, int* type) {
-  uint32_t ctrl = player && hubcore::block_ok(b, player, 0x928) ? gc::rd(b, player + 0x924) : 0;
+  uint32_t ctrl = player && hubcore::block_ok(b, player, 0x928) ? gc::get(b, gc::F::player_ctrl, player) : 0;
   const ::charhost::Template* t = behaviour_tmpl_quiet(b, ctrl);
   if (!t) return false;
   bool grounded = n == 8 && !memcmp(name, "grounded", 8);
@@ -3416,7 +3684,7 @@ static void behaviour_move_before(uint8_t* b, uint32_t owner, double dt, Behavio
   bh::Kind kind = bh::K_NONE;
   uint64_t h = bh::obj_find(owner, &kind);
   uint32_t ctrl = h && kind == bh::K_PLAYER ? gc::player_of(b, owner) : 0;
-  uint32_t body = ctrl && hubcore::block_ok(b, ctrl, 712) ? gc::rd(b, ctrl + 0x58) : 0;
+  uint32_t body = ctrl && hubcore::block_ok(b, ctrl, 712) ? gc::get(b, gc::F::player_ctrl_stats, ctrl) : 0;
   if (!body || !hubcore::block_ok(b, body, 396)) return;
   float b388 = gc::rdf(b, body + 388), b392 = gc::rdf(b, body + 392);
   double v = 100.0 + b388 + b392, j = 100;
@@ -3500,7 +3768,7 @@ static void behaviour_move_after(uint8_t* b, uint32_t owner, double dt, const Be
   if (m.dash && hubcore::block_ok(b, m.body, 404) && bh::move_bits(gc::rdf(b, m.body + 400)) == bh::move_bits(m.new400))
     gc::wrf(b, m.body + 400, m.old400);   // (backdash: +400 back, as +388)
   if (m.kk != 1 && gc::player_of(b, owner) == m.ctrl && hubcore::block_ok(b, m.ctrl, 712) &&
-      gc::rd(b, m.ctrl + 0x58) == m.body && hubcore::block_ok(b, m.body, 396)) {   // (kick: on the update that entered it)
+      gc::get(b, gc::F::player_ctrl_stats, m.ctrl) == m.body && hubcore::block_ok(b, m.body, 396)) {   // (kick: on the update that entered it)
     uint32_t st = gc::rd(b, m.ctrl + 572);
     bool kicking = st == 22 && gc::rd(b, m.ctrl + 308) == 3;
     if (kicking && !(st != m.state || gc::rdf(b, m.ctrl + 568) < m.time)) {   // (a later update of the same kick:
@@ -3520,7 +3788,7 @@ static void behaviour_move_after(uint8_t* b, uint32_t owner, double dt, const Be
         static std::atomic<uint64_t> s_kick;   // (dev check, at most every 3 s)
         uint64_t now = GetTickCount64(), last = s_kick.load(std::memory_order_relaxed);
         if (now - last >= 3000 && s_kick.compare_exchange_strong(last, now))
-          logf("behaviour: dive kick of player %d: vx %.1f vy %.1f (k %.2f)", (int)(int32_t)ld32(b, owner + 0x938), vx,
+          logf("behaviour: dive kick of player %d: vx %.1f vy %.1f (k %.2f)", (int)gc::number(b, owner), vx,
                vy, m.kk);
       }
     }
@@ -3536,7 +3804,7 @@ static void behaviour_move_after(uint8_t* b, uint32_t owner, double dt, const Be
     if (w >= 0) hubcore::wr8(b, m.ctrl + 598, (uint8_t)w);
   }
   if (m.abt && gc::player_of(b, owner) == m.ctrl && hubcore::block_ok(b, m.ctrl, 728) &&
-      gc::rd(b, m.ctrl + 0x58) == m.body && hubcore::block_ok(b, m.body, 404)) {   // (air_backdash)
+      gc::get(b, gc::F::player_ctrl_stats, m.ctrl) == m.body && hubcore::block_ok(b, m.body, 404)) {   // (air_backdash)
     int cur = (int)gc::rd(b, m.ctrl + 572);
     uint32_t mode = gc::rd(b, m.ctrl + 308);
     // A press in an air state (mode 2 rising, 3 falling: FAIL EM13, a press while falling never counted; 0/1 ground,
@@ -3556,12 +3824,12 @@ static void behaviour_move_after(uint8_t* b, uint32_t owner, double dt, const Be
       static std::atomic<uint64_t> s_dash;   // (dev check, at most every 3 s)
       uint64_t now = GetTickCount64(), last = s_dash.load(std::memory_order_relaxed);
       if (now - last >= 3000 && s_dash.compare_exchange_strong(last, now))
-        logf("behaviour: air backdash of player %d (state %d): vx %.1f ax %.1f", (int)(int32_t)ld32(b, owner + 0x938),
+        logf("behaviour: air backdash of player %d (state %d): vx %.1f ax %.1f", (int)gc::number(b, owner),
              cur, vx, ax);
     }
   }
   if (m.k == 1 || gc::player_of(b, owner) != m.ctrl || !hubcore::block_ok(b, m.ctrl, 712) ||
-      gc::rd(b, m.ctrl + 0x58) != m.body || !hubcore::block_ok(b, m.body, 396))
+      gc::get(b, gc::F::player_ctrl_stats, m.ctrl) != m.body || !hubcore::block_ok(b, m.body, 396))
     return;   // (a new body or ctrl inside the update: no take-off of ours to read)
   uint32_t state = gc::rd(b, m.ctrl + 572), obj = state < 128 ? gc::rd(b, m.ctrl + 92 + 4 * state) : 0;
   if (state == m.state && !(gc::rdf(b, m.ctrl + 568) < m.time)) return;   // (no state entered in this update)
@@ -3576,7 +3844,7 @@ static void behaviour_move_after(uint8_t* b, uint32_t owner, double dt, const Be
       std::atomic<uint64_t>& sl = s_last[off == 36];   //  never hides the double jump's right after it)
       uint64_t now = GetTickCount64(), last = sl.load(std::memory_order_relaxed);
       if (now - last >= 3000 && sl.compare_exchange_strong(last, now))
-        logf("behaviour: jump of player %d (state %u, +%u): vy %.1f -> %.1f (k %.2f)", (int)(int32_t)ld32(b, owner + 0x938),
+        logf("behaviour: jump of player %d (state %u, +%u): vy %.1f -> %.1f (k %.2f)", (int)gc::number(b, owner),
              (unsigned)state, (unsigned)off, vy, nvy, m.k);
       break;
     }
@@ -3729,9 +3997,9 @@ static void behaviour_gravity(uint8_t* b, uint32_t owner) {
 // +0x8D4, +0x8DC, +0x8EC; y: +0x8D8, +0x8E0, +0x8F0), before after_update and the body history read it
 static void behaviour_anchor(uint8_t* b, uint32_t owner, double dt) {
   float x = 0, y = 0;
-  if (!bh::anchor_take(owner, dt, &x, &y) || !hubcore::block_ok(b, owner + 0x8D4, 0x20)) return;
-  for (uint32_t o : {0x8D4u, 0x8DCu, 0x8ECu}) gc::wrf(b, owner + o, x);
-  for (uint32_t o : {0x8D8u, 0x8E0u, 0x8F0u}) gc::wrf(b, owner + o, y);
+  if (!bh::anchor_take(owner, dt, &x, &y) || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_x, owner), 0x20)) return;
+  for (gc::F f : {gc::F::player_x, gc::F::player_x_mid, gc::F::player_centre_x}) gc::setf(b, f, owner, x);
+  for (gc::F f : {gc::F::player_y, gc::F::player_y_mid, gc::F::player_centre_y}) gc::setf(b, f, owner, y);
 }
 // behaviour: the behaviour engine's global frame (behaviour/bh_events.h), after each player update (f1 = the frame's
 // seconds, read before the game's update clobbers it). Implied when behaviour mods loaded (hodproxy.cpp): the hub's
@@ -3768,19 +4036,19 @@ static void behaviour_base_motions(uint8_t* b, uint32_t owner) {
     uint64_t now = GetTickCount64(), last = s_said.load(std::memory_order_relaxed);
     if (w && now - last >= 3000 && s_said.compare_exchange_strong(last, now))
       logf("behaviour: base motions: %d word(s) of player %d's motion table (template %s) written", w,
-           (int)(int32_t)ld32(b, owner + 0x938), t->name);
+           (int)gc::number(b, owner), t->name);
   }
   ReleaseSRWLockExclusive(&g_bmo_rec_lk);
 }
 static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) {
   // (game scopes, bh_game.h: only around the engine's calls, never across next(): a hook nested in the game's update
   //  must not call the game with this entry's context, whose stack frames are live below it)
-  double dt = *(double*)((uint8_t*)c + 0x158);
+  double dt = *(double*)((uint8_t*)c + HOD_CTX_F1);
   uint32_t owner = (uint32_t)reg(c, 3);   // (the player object: read before the game's update clobbers r3)
   int host_seat = owner ? charhost_before(c, b, owner) : -1;   // (a host character's player: charhost.h)
   if (owner) {
     bh::GameScope scope(c, b);
-    bh::ev_before_update(dt, owner, bh::owner_of_number((int32_t)ld32(b, owner + 0x938)));
+    bh::ev_before_update(dt, owner, bh::owner_of_number(gc::number(b, owner)));
   }
   if (owner) behaviour_mp_regen(b, owner);   // (after before_update: a modifier made there holds this frame)
   if (owner) behaviour_gravity(b, owner);   // (the same: this update's state enters copy the held ctrl+708)
@@ -3790,16 +4058,18 @@ static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) 
   if (host_seat >= 0) charhost_after(c, b, owner, host_seat);   // (its state changes: outside any scope)
   if (owner) behaviour_anchor(b, owner, dt);   // (hod.anchor: after the native update moved it)
   behaviour_art_keep(c, b, owner, dt);   // (the mods' sprites with the stage: the proxy's own calls, outside the scope)
-  if (owner && (gc::rd(b, owner + 8) & 2)) behaviour_banks_keep(c, b);   // (the mods' sound banks: the same)
+  if (owner && gc::is_player(b, owner)) behaviour_banks_keep(c, b);   // (the mods' sound banks: the same)
   if (owner) behaviour_music_keep(b);   // (hod.music's borrowed music slot back once the switch has begun)
   behaviour_enemy_sync_send(c, b, owner);   // (scripted enemies online: the role, and the host's position records)
+  behaviour_stone_tick(c, b, owner);   // (v0.73 status_seconds: timed stones' records and ends; after the role)
+  behaviour_fill_gather(b, owner);   // (v0.72 hod.enemy_fill: the filled enemies' part sprites for the draw hook)
   bh::GameScope scope(c, b);   // (its handlers, timers and drains may call the game: heal, mastery, skill power)
   bh::sound_stops_drain();   // (a failed or reloaded mod's live cues, stopped here: bh_sound.h)
   // HP after the update (player +0x924 -> stats +88 -> HP float +4, glyphs.h; NaN when unreadable): the engine
   // turns its >0 -> <=0 and <=0 -> >0 changes into death and revive (no game function marks either, research
   // 2026-11-29)
   uint32_t s = owner ? gc::stats_of(b, owner) : 0;
-  float hp = s ? gc::rdf(b, s + 4) : std::nanf("");
+  float hp = s ? gc::getf(b, gc::F::player_stats_hp, s) : std::nanf("");
   // the equipment (15 item words at *(player +0x9C8)) and the body sprite *(player +0x2C) (+100 clip, +86 the drawn
   // frame, +88 its change counter; player +56 the motion): the engine's equip and anim are their changes
   bh::PlayerReads rd = {};
@@ -3812,7 +4082,7 @@ static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) 
     rd.clip = gc::rd(b, body + 100), rd.anim_count = gc::rd(b, body + 88);
     rd.frame = (int16_t)hubcore::rd16(b, body + 86), rd.motion = (int32_t)gc::rd(b, owner + 56);
   }
-  bh::ev_player_update(dt, owner, owner ? bh::owner_of_number((int32_t)ld32(b, owner + 0x938)) : -1, hp, &rd);   // (+0x938: the player number)
+  bh::ev_player_update(dt, owner, owner ? bh::owner_of_number(gc::number(b, owner)) : -1, hp, &rd);   // (+0x938: the player number)
   behaviour_ability_keep(c, b, owner);   // (equipment abilities: after the handlers, so a grant made there sums now)
   behaviour_net_resend_flush(c, b, owner);   // (online: a changed loadout or grant sent again, B-online-midstage-abilities)
 }
@@ -3825,8 +4095,8 @@ static void behaviour_player_update(const hub::Next& next, void* c, uint8_t* b) 
 static void behaviour_input(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);   // (read before the builder's own work clobbers r3)
   next(c, b);
-  if (!p || gc::rd(b, p + 0x930) != 1) return;
-  uint32_t ch = gc::rd(b, p + 0x924), blk = ch ? gc::rd(b, ch + 0x2C0) : 0;
+  if (!p || !gc::local(b, p)) return;
+  uint32_t ch = gc::get(b, gc::F::player_ctrl, p), blk = ch ? gc::rd(b, ch + 0x2C0) : 0;
   if (!blk) return;
   uint32_t held = gc::rd(b, blk), pressed = gc::rd(b, blk + 4), released = gc::rd(b, blk + 8);
   bool consume = false;
@@ -3834,7 +4104,7 @@ static void behaviour_input(const hub::Next& next, void* c, uint8_t* b) {
   //  own think 82446AD8 before it acts on the buttons; heal, cure, equip and the like only queue for the update's
   //  drain. Missing until 2026-12-05: every game call from an input handler failed, "the game call can't be made now")
   bh::GameScope scope(c, b);
-  bool answered = bh::ev_input(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), &held, &pressed, &released, &consume);
+  bool answered = bh::ev_input(p, bh::owner_of_number(gc::number(b, p)), &held, &pressed, &released, &consume);
   uint32_t mask = bh::isup_take(p);   // (hod.input.suppress: after the handlers, one read used)
   if (consume) held = pressed = released = 0;
   else held &= ~mask, pressed &= ~mask, released &= ~mask;
@@ -3844,7 +4114,7 @@ static void behaviour_input(const hub::Next& next, void* c, uint8_t* b) {
   // (hod.cast_skill{kind = "martial_art"}: a pending request goes in now, after the input handlers (one made there
   //  lands this frame) and right before the think's own matcher 82449A40, where a pressed command's goes; the scope
   //  above is open, the matcher's entry-89 call then finds ctrl+356 set and leaves it)
-  bh::martial_take(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)));
+  bh::martial_take(p, bh::owner_of_number(gc::number(b, p)));
   if (!answered && !mask && !injected) return;
   if (consume) {
     for (uint32_t o = 0xC; o < 0x10; o += 4) gc::wr(b, blk + o, 0);
@@ -3856,7 +4126,7 @@ static void behaviour_input(const hub::Next& next, void* c, uint8_t* b) {
 }
 
 // ---- blocking events and hit (research 2026-11-29, static reading of v0.6.0)
-static double& behaviour_f1(void* c) { return *(double*)((uint8_t*)c + 0x158); }
+static double& behaviour_f1(void* c) { return *(double*)((uint8_t*)c + HOD_CTX_F1); }
 static bh::Kind behaviour_kind(uint8_t* b, uint32_t obj);
 static bool behaviour_cancelled_hit(uint8_t* b, uint32_t src);   // (an attack answer's cancel: behaviour_attack)
 // The hurt event's `by` (request 7a): the player behind a hurt's source: the source when it is a player, else the
@@ -3868,7 +4138,7 @@ static uint32_t behaviour_hurt_by(uint8_t* b, uint32_t src) {
   if (f & 2) return src;
   if (f & 4) return 0;
   uint32_t o = gc::entity_of(b, gc::rd(b, src + 0xA4));
-  return o && o != src && hubcore::block_ok(b, o, 12) && (gc::rd(b, o + 8) & 2) ? o : 0;
+  return o && o != src && hubcore::block_ok(b, o, 12) && gc::is_player(b, o) ? o : 0;
 }
 
 // A damage rule's absorb must not turn a hit from a compiled Nathan collider into a heal (its E13 hook, later on this
@@ -3935,9 +4205,9 @@ static void behaviour_player_hurt(const hub::Next& next, void* c, uint8_t* b) {
     reg(c, 7) = (reg(c, 7) & ~(uint64_t)0xFFFFFFFF) | bits;
   }
   uint32_t s = gc::stats_of(b, p);
-  float before = s ? gc::rdf(b, s + 4) : 0;
+  float before = s ? gc::getf(b, gc::F::player_stats_hp, s) : 0;
   next(c, b);
-  float after = s ? gc::rdf(b, s + 4) : 0;
+  float after = s ? gc::getf(b, gc::F::player_stats_hp, s) : 0;
   if (s && after < before) {
     bh::ev_note_hurt(p, bh::K_PLAYER);   // (damage rules' after_hit_seconds: before the hit event's handlers)
     bh::ev_obj_hit(src, sk, p, bh::K_PLAYER, before - after, bits & 0xFFE0);
@@ -3956,7 +4226,7 @@ static void behaviour_self_hp(const hub::Next& next, void* c, uint8_t* b) {
   if (ret != kSelfHurtHpRet || !bh::self_hurt_on(p) || bh::g_self_hurt.lethal || !(behaviour_f1(c) < 0))
     return next(c, b);
   const uint32_t s = gc::stats_of(b, p);
-  const float hp = s ? gc::rdf(b, s + 4) : 0;
+  const float hp = s ? gc::getf(b, gc::F::player_stats_hp, s) : 0;
   if (!std::isfinite(hp)) return next(c, b);
   const double room = std::floor((double)hp) - 1;   // (the most this hit may take and leave 1 HP)
   if (!(room >= 1)) return;   // (consumed)
@@ -3986,7 +4256,14 @@ static int behaviour_hurt_find(DWORD tid) {
 static void behaviour_enemy_hp(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t e = (uint32_t)reg(c, 3), pair = (uint32_t)reg(c, 5);
   uint32_t desc = pair ? gc::rd(b, pair) : 0;
-  if (!e || !desc || !((uint32_t)reg(c, 4) & 1) || !(gc::rd(b, e + 8) & 4)) return next(c, b);
+  if (!e || !desc || !gc::is_enemy(b, e)) return next(c, b);
+  if (!((uint32_t)reg(c, 4) & 1)) {   // (no HP transaction; v0.73: a timed stone's take is still watched)
+    uint8_t was = hubcore::rd8(b, e + kEnStone);
+    next(c, b);
+    if (bh::g_wants_strikes.load(std::memory_order_relaxed) && hubcore::rd8(b, e + kEnStone) == 1)
+      behaviour_stone_take(b, e, gc::entity_of(b, gc::rd(b, desc + 0x10)), was, gc::rd(b, desc + 4));
+    return;
+  }
   DWORD tid = GetCurrentThreadId();
   int slot = -1;
   if (behaviour_hurt_find(tid) < 0) {   // (the outermost transaction of this thread only)
@@ -3998,20 +4275,23 @@ static void behaviour_enemy_hp(const hub::Next& next, void* c, uint8_t* b) {
       }
     ReleaseSRWLockExclusive(&g_bh_hurt_lk);
   }
-  float before = gc::rdf(b, e + 152);
+  float before = gc::getf(b, gc::F::enemy_hp, e);
+  uint8_t stone_was = hubcore::rd8(b, e + kEnStone);   // (v0.73: the take of a timed stone, behaviour_stone_take)
   next(c, b);
-  float after = gc::rdf(b, e + 152);
+  float after = gc::getf(b, gc::F::enemy_hp, e);
   if (slot >= 0) {
     AcquireSRWLockExclusive(&g_bh_hurt_lk);
     g_bh_hurt[slot] = {};
     ReleaseSRWLockExclusive(&g_bh_hurt_lk);
   }
+  if (bh::g_wants_strikes.load(std::memory_order_relaxed) && hubcore::rd8(b, e + kEnStone) == 1)   // (taken or held:
+    behaviour_stone_take(b, e, gc::entity_of(b, gc::rd(b, desc + 0x10)), stone_was, gc::rd(b, desc + 4));   //  no HP needed)
   if (after < before) {
     uint32_t src = gc::entity_of(b, gc::rd(b, desc + 0x10)), strike = 0;
     bh::Kind sk = src ? behaviour_kind(b, src) : bh::K_NONE;
     if (src && gc::rd(b, src + 0x190) == kBhStrikeTag && gc::rd(b, src) == src + gc::kColliderTable) {
       uint32_t owner = gc::rd(b, src + 0x194);   // (a mod's strike: its owner is the attacker)
-      if (owner && gc::entity_of(b, gc::rd(b, src + 0xA4)) == owner && (gc::rd(b, owner + 8) & 2))
+      if (owner && gc::entity_of(b, gc::rd(b, src + 0xA4)) == owner && gc::is_player(b, owner))
         strike = gc::rd(b, src + 0x184), src = owner, sk = bh::K_PLAYER;
     if (strike) bh::strike_touch(strike);   // (its hit took HP: touched, as the hit event's strike says)
     }
@@ -4052,7 +4332,7 @@ static void behaviour_mp_gain(const hub::Next& next, void* c, uint8_t* b) {
     int src = ret == 0x8244C6BC ? bh::MPS_HIT : ret == 0x8244E138 ? bh::MPS_CURSE : ret == 0x8245BA38 ? bh::MPS_ITEM
             : ret == 0x8245BD64 ? bh::MPS_HEARTS : bh::MPS_OTHER;
     double amount = behaviour_f1(c);
-    if (bh::ev_mp_gain(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), src, &amount)) behaviour_f1(c) = amount;
+    if (bh::ev_mp_gain(p, bh::owner_of_number(gc::number(b, p)), src, &amount)) behaviour_f1(c) = amount;
   }
   next(c, b);
 }
@@ -4135,7 +4415,7 @@ static void behaviour_attack(const hub::Next& next, void* c, uint8_t* b) {
   if (hit) behaviour_cancel_mark(b, hit, false);   // (each swing decides again)
   if (ret == kBhRetWeaponQuery) behaviour_query_take(GetCurrentThreadId());   // (a stale arm never outlives a call)
   uint32_t owner = w ? gc::entity_of(b, gc::rd(b, w + 0x2C)) : 0;
-  if (!owner || !(gc::rd(b, owner + 8) & 2)) return;
+  if (!owner || !gc::is_player(b, owner)) return;
   uint32_t add = 0;
   double k = 1;
   bool cancel = false;
@@ -4172,9 +4452,9 @@ static void behaviour_mastery(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t owner = bh::ev_mastery_wanted() && bh::ev_mastery_cast_kind((int)kind) && index < 0x10000
                        ? gc::entity_of(b, h) : 0;
   uint32_t block = 0;
-  if (owner && (gc::rd(b, owner + 8) & 2) && gc::local(b, owner)) {
+  if (owner && gc::is_player(b, owner) && gc::local(b, owner)) {
     uint64_t none[1] = {0}, g = 0;
-    if (hub::call(c, b, 0x82223348, none, 0, &g) && (uint32_t)g) block = (uint32_t)g + 0x1018 + 0x98E * 4;
+    if (hub::call(c, b, 0x82223348, none, 0, &g) && (uint32_t)g) block = gc::addr_of(b, gc::F::save_mastery, gc::save(b));
     if (block && !hubcore::block_ok(b, block, kBhMasteryWords * 4)) block = 0;
   }
   static_assert(kBhMasteryWords * 4 <= 4096, "the copy is on the stack");
@@ -4207,7 +4487,7 @@ static bh::Kind behaviour_kind(uint8_t* b, uint32_t obj) {
 // 825BDD98 (a map insert): the object manager's active-tree insert when r4 = manager +0xC4; r7 -> {key, handle},
 // once per object after its whole constructor chain
 static void behaviour_obj_insert(const hub::Next& next, void* c, uint8_t* b) {
-  uint32_t m = gc::rd(b, gc::kEntityManager);
+  uint32_t m = gc::global(b, gc::G::entity_manager);
   uint32_t r4 = (uint32_t)reg(c, 4), r7 = (uint32_t)reg(c, 7);
   if (m && r4 == m + 0xC4 && r7) {
     uint32_t obj = gc::entity_of(b, gc::rd(b, r7 + 4));
@@ -4277,7 +4557,7 @@ static void behaviour_late_update(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
   if (p && bh::ev_wants(bh::EV_CAST))
     if (uint32_t s = gc::stats_of(b, p))
-      if (BehaviourMp* m = behaviour_mp_slot(p, true)) m->mp = gc::rdf(b, s + 8);
+      if (BehaviourMp* m = behaviour_mp_slot(p, true)) m->mp = gc::getf(b, gc::F::player_stats_mp, s);
   next(c, b);
 }
 
@@ -4324,25 +4604,32 @@ static void behaviour_cast(const hub::Next& next, void* c, uint8_t* b) {
     uint32_t id = 0;   // (an enemy position record, enemysync.h: kept from a remote player's copy; the game's own
     float x = 0, y = 0;   //  call queues it for sending on the sender's machine)
     bool still = false;
-    if ((gc::rd(b, p + 8) & 2) && gc::rd(b, p + 0x930) != 1 &&
+    if (gc::is_player(b, p) && !gc::local(b, p) &&
         esync::unpack(index, (uint32_t)reg(c, 7), (uint32_t)reg(c, 8), behaviour_f1(c), &id, &x, &y, &still))
       esync::receive(id, bh::g_stage_gen.load(std::memory_order_relaxed), x, y, still, GetTickCount64());
     return next(c, b);
   }
-  if (kind == 11 && sub == 1 && p && bh::ev_wants(bh::EV_NET) && (gc::rd(b, p + 8) & 2))   // (a mod message,
+  if (kind == 11 && sub == 1 && p && !((uint32_t)reg(c, 9) & 0xFFFF) && ((uint32_t)reg(c, 10) & 0xFFFF) == estone::kRecordTag) {
+    uint32_t id = 0, ds = 0;   // (v0.73 a timed stone's record, enemystone.h: from a remote player's copy only)
+    if (gc::is_player(b, p) && !gc::local(b, p) &&
+        estone::unpack(index, (uint32_t)reg(c, 7), (uint32_t)reg(c, 8), &id, &ds))
+      estone::receive(bh::g_stage_gen.load(std::memory_order_relaxed), id, ds, GetTickCount64());
+    return next(c, b);
+  }
+  if (kind == 11 && sub == 1 && p && bh::ev_wants(bh::EV_NET) && gc::is_player(b, p))   // (a mod message,
     bh::ev_net_seen(p, index & 0xFFFF, (uint32_t)reg(c, 9) & 0xFFFF, (uint32_t)reg(c, 10) & 0xFFFF);   //  bh_net.h)
   if (kind == 11 && sub == 1 && p && !((uint32_t)reg(c, 10) & 0xFFFF) && ((uint32_t)reg(c, 9) & 0x8000) &&
-      (gc::rd(b, p + 8) & 2))   // (an engine state record, bh_character.h: a remote host copy's display)
+      gc::is_player(b, p))   // (an engine state record, bh_character.h: a remote host copy's display)
     charhost_record(c, b, p, index & 0xFFFF, (uint32_t)reg(c, 7) & 0xFF, (uint32_t)reg(c, 8) & 0xFF,
                     (uint32_t)reg(c, 9) & 0xFFFF, behaviour_f1(c));
   if (kind == 11 && sub == 1 && p && !((uint32_t)reg(c, 9) & 0xFFFF) && ((uint32_t)reg(c, 10) & 0xFFFF) == bh::kStreamTag &&
-      (gc::rd(b, p + 8) & 2))   // (an engine stream record, v0.68: a remote host copy's frame record)
+      gc::is_player(b, p))   // (an engine stream record, v0.68: a remote host copy's frame record)
     charhost_stream_record(b, p, index & 0xFFFF, (uint32_t)reg(c, 7) & 0xFF, (uint32_t)reg(c, 8) & 0xFF, behaviour_f1(c));
   if (kind == 11 && sub == 1 && p && !((uint32_t)reg(c, 9) & 0xFFFF) && ((uint32_t)reg(c, 10) & 0x8000) &&
-      (gc::rd(b, p + 8) & 2))   // (an engine held record, request 7c: a remote host copy's held attack)
+      gc::is_player(b, p))   // (an engine held record, request 7c: a remote host copy's held attack)
     charhost_held_record(b, p, index & 0xFFFF, (uint32_t)reg(c, 7) & 0xFF, (uint32_t)reg(c, 8) & 0xFF,
                          (uint32_t)reg(c, 10) & 0xFFFF);
-  if (!p || kind < 1 || kind > 11 || (kind == 11 && sub == 1) || !bh::ev_wants(bh::EV_CAST) || !(gc::rd(b, p + 8) & 2))
+  if (!p || kind < 1 || kind > 11 || (kind == 11 && sub == 1) || !bh::ev_wants(bh::EV_CAST) || !gc::is_player(b, p))
     return next(c, b);
   // (the low byte is the skill's level from 1: game test 2026-11-29, Refectio at level 1 read 1 here while the
   //  factory's r9 is 0 and its power -64.1 is skill_power's level 0; the event's level is 0-based, as r9)
@@ -4352,22 +4639,22 @@ static void behaviour_cast(const hub::Next& next, void* c, uint8_t* b) {
   uint8_t ans;
   {
     bh::GameScope scope(c, b);   // (cast handlers may ask the game for a skill's power)
-    ans = bh::ev_cast(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), (int32_t)kind, (int32_t)index, level, &cost);
+    ans = bh::ev_cast(p, bh::owner_of_number(gc::number(b, p)), (int32_t)kind, (int32_t)index, level, &cost);
   }
-  if (ans != bh::CAST_REFUSE && cost > 0 && gc::rd(b, p + 0x930) == 1) {   // (a claim's MP cost: checked and spent
+  if (ans != bh::CAST_REFUSE && cost > 0 && gc::local(b, p)) {   // (a claim's MP cost: checked and spent
     uint32_t s = gc::stats_of(b, p);                                        //  on the owner's machine only, v0.9;
-    float now = s ? gc::rdf(b, s + 8) : 0;                                  //  short of it, the cast is refused)
+    float now = s ? gc::getf(b, gc::F::player_stats_mp, s) : 0;                                  //  short of it, the cast is refused)
     if (!s || !(now >= cost)) ans = bh::CAST_REFUSE;
-    else gc::wrf(b, s + 8, now - cost);
+    else gc::setf(b, gc::F::player_stats_mp, s, now - cost);
   }
   if (cost > 0 && ans != bh::CAST_REFUSE)   // (the claim's cast went ahead: its handlers are told; paid = MP spent here)
-    bh::ev_cast_paid(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), (int32_t)kind, (int32_t)index, level, gc::rd(b, p + 0x930) == 1);
+    bh::ev_cast_paid(p, bh::owner_of_number(gc::number(b, p)), (int32_t)kind, (int32_t)index, level, gc::local(b, p));
   if (ans == bh::CAST_REFUSE) {
-    if (gc::rd(b, p + 0x930) == 1)   // (local: give back what this late update spent)
+    if (gc::local(b, p))   // (local: give back what this late update spent)
       if (BehaviourMp* m = behaviour_mp_slot(p, false))
         if (uint32_t s = gc::stats_of(b, p)) {
-          float now = gc::rdf(b, s + 8);
-          if (m->mp == m->mp && now < m->mp) gc::wrf(b, s + 8, m->mp);
+          float now = gc::getf(b, gc::F::player_stats_mp, s);
+          if (m->mp == m->mp && now < m->mp) gc::setf(b, gc::F::player_stats_mp, s, m->mp);
         }
     return;   // (r3 out is not used by its callers)
   }
@@ -4392,14 +4679,14 @@ static void behaviour_factory(const hub::Next& next, void* c, uint8_t* b) {
       // (r9 = max(it - 1, 0))
       int32_t lv = (int32_t)gc::rd(b, launcher + 0x94) - 1;
       uint32_t flip = gc::rd(b, launcher + 0x58);
-      bh::ev_cast_fire(player, bh::owner_of_number((int32_t)ld32(b, player + 0x938)), (int32_t)gc::rd(b, launcher + 0x8C),
+      bh::ev_cast_fire(player, bh::owner_of_number(gc::number(b, player)), (int32_t)gc::rd(b, launcher + 0x8C),
                        (int32_t)gc::rd(b, launcher + 0x88), lv > 0 ? lv : 0, gc::rdf(b, launcher + 0x48),
                        gc::rdf(b, launcher + 0x4C), flip ? -1 : 1);
       hubcore::wr8(b, launcher + 0x9C, 1);
       reg(c, 3) = 0;
       if (g_bh_handled_logged.fetch_add(1) < 8)
         logf("cast handled: the launcher's skill object not made (player %d, kind %d, index %d, at %.1f, %.1f, flip %u)",
-             (int)ld32(b, player + 0x938), (int)gc::rd(b, launcher + 0x8C), (int)gc::rd(b, launcher + 0x88),
+             (int)gc::number(b, player), (int)gc::rd(b, launcher + 0x8C), (int)gc::rd(b, launcher + 0x88),
              (double)gc::rdf(b, launcher + 0x48), (double)gc::rdf(b, launcher + 0x4C), flip);
       return;
     }
@@ -4430,7 +4717,7 @@ static void behaviour_equip_set(const hub::Next& next, void* c, uint8_t* b) {
   int32_t index = 0;
   int kind = eq && bh::ev_wants(bh::EV_CAST_PRELOAD) ? behaviour_item_kind(item, &index) : 0;
   uint32_t p = kind ? gc::entity_of(b, gc::rd(b, eq + 104)) : 0;
-  if (!p || !(gc::rd(b, p + 8) & 2) || !bh::ev_cast_preload(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), kind, index)) return next(c, b);
+  if (!p || !gc::is_player(b, p) || !bh::ev_cast_preload(p, bh::owner_of_number(gc::number(b, p)), kind, index)) return next(c, b);
   DWORD tid = GetCurrentThreadId();
   std::atomic<DWORD>* mine = nullptr;
   for (auto& x : g_bh_noload) {
@@ -4486,7 +4773,7 @@ static int behaviour_game_owned(uint8_t* b, int type, int index) {
     item = lo + (uint32_t)index;
   }
   if (item >= 0x208B) return -1;   // (82224B48, the game's own count: a byte per id below 0x208B)
-  return hubcore::rd8(b, game + gc::kSaveModel + gc::kSaveInventory + item) >> 4;
+  return gc::get(b, gc::F::save_inventory, gc::save(b), item) >> 4;
 }
 // hod.saved_equip (Dana's request, 2026-12-04): character 1..16's slot 0..14 in this machine's save model, a plain read
 // as behaviour_game_owned's: the loadout word 82224948 writes (save + 0x28 + (character - 1) x 60 + 4 x slot; the
@@ -4496,7 +4783,7 @@ static int behaviour_game_owned(uint8_t* b, int type, int index) {
 static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot) {
   uint32_t game = gc::game_object(b);
   if (!game || character < 1 || character > 16 || slot < 0 || slot > 14) return -1;
-  return gc::rd(b, game + gc::kSaveModel + 0x28 + 60u * (uint32_t)(character - 1) + 4u * (uint32_t)slot);
+  return gc::get(b, gc::F::save_equip, gc::save(b), 60u * (uint32_t)(character - 1) + 4u * (uint32_t)slot);
 }
 // hod.mastery (v0.69): character 1..16's mastery word for index 0..49, a plain read of the block behaviour_mastery
 // copies (82223348's game object + 0x1018 + 0x98E x 4: 16 characters x 50 words; 8245D008 raises the word
@@ -4505,12 +4792,12 @@ static int64_t behaviour_game_saved_equip(uint8_t* b, int character, int slot) {
 static int64_t behaviour_game_saved_mastery(uint8_t* b, int character, int index) {
   uint32_t game = gc::game_object(b);
   if (!game || character < 1 || character > 16 || index < 0 || index >= 50) return -1;
-  return gc::rd(b, game + gc::kSaveModel + 0x98E * 4 + 200u * (uint32_t)(character - 1) + 4u * (uint32_t)index);
+  return gc::get(b, gc::F::save_mastery, gc::save(b), 200u * (uint32_t)(character - 1) + 4u * (uint32_t)index);
 }
 // The character's vt+156 / vt+168 checks (dead / unable: every item path tests both first). A call that fails counts
 // as unable (the event is skipped; the game runs as before)
 static bool behaviour_item_unable(void* c, uint8_t* b, uint32_t p) {
-  uint32_t ch = gc::rd(b, p + 0x924), vt = ch ? gc::rd(b, ch) : 0;
+  uint32_t ch = gc::get(b, gc::F::player_ctrl, p), vt = ch ? gc::rd(b, ch) : 0;
   if (!vt) return true;
   for (uint32_t off : {156u, 168u}) {
     uint32_t fn = gc::rd(b, vt + off);
@@ -4524,7 +4811,7 @@ static bool behaviour_item_unable(void* c, uint8_t* b, uint32_t p) {
 // the unequip at 0, the inventory remove, the use voice 183 and the use motion (not 824490C8: its effect object is
 // tied to base indexes)
 static void behaviour_item_consume(void* c, uint8_t* b, uint32_t p, uint32_t item, int32_t index, bool button) {
-  uint32_t ch = gc::rd(b, p + 0x924);
+  uint32_t ch = gc::get(b, gc::F::player_ctrl, p);
   if (button) {
     uint64_t id = 0, save = 0;
     if (ch) {   // (the character id, char vt+576; 0 without a character object, as the game's r25)
@@ -4534,11 +4821,11 @@ static void behaviour_item_consume(void* c, uint8_t* b, uint32_t p, uint32_t ite
     }
     uint64_t none[1] = {0};
     if (gc::local(b, p) && hub::call(c, b, 0x82223348, none, 0, &save) && (uint32_t)save) {
-      uint32_t sv = (uint32_t)save + 4120, k = (uint32_t)id - 1, at = k + sv + 12984;
-      uint8_t n = hubcore::rd8(b, at);
+      uint32_t sv = gc::save(b), k = (uint32_t)id - 1;
+      uint8_t n = sv ? (uint8_t)gc::get(b, gc::F::save_slot14_count, sv, k) : 0;
       if (n) {
-        if (--n == 0) gc::wr(b, k * 60 + sv + 96, 0);
-        hubcore::wr8(b, at, n);
+        if (--n == 0) gc::set(b, gc::F::save_equip, sv, k * 60 + 4 * 14, 0);
+        gc::set(b, gc::F::save_slot14_count, sv, k, n);
       }
     }
     uint32_t eq = gc::rd(b, p + 0x9C8);
@@ -4581,11 +4868,11 @@ static void behaviour_item_apply(const hub::Next& next, void* c, uint8_t* b) {
   int32_t index = -1;
   if (!eq || behaviour_item_type(b, item, &index) != 13 || index < 0 || index == 62) return next(c, b);
   uint32_t p = gc::entity_of(b, gc::rd(b, eq + 104));
-  if (!p || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || behaviour_item_unable(c, b, p)) return next(c, b);
+  if (!p || !gc::is_player(b, p) || !gc::local(b, p) || behaviour_item_unable(c, b, p)) return next(c, b);
   uint8_t ans;
   {
     bh::GameScope scope(c, b);
-    ans = bh::ev_item_use(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), 13, index, button);
+    ans = bh::ev_item_use(p, bh::owner_of_number(gc::number(b, p)), 13, index, button);
   }
   if (ans == bh::CAST_NATIVE) return next(c, b);
   if (ans == bh::CAST_HANDLED) behaviour_item_consume(c, b, p, item, index, button);
@@ -4594,7 +4881,7 @@ static void behaviour_item_apply(const hub::Next& next, void* c, uint8_t* b) {
 // 82460F40 (before): pickup for message 260 on the owner's machine
 static void behaviour_item_message(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3), msg = (uint32_t)reg(c, 4);
-  if (!p || !msg || (gc::rd(b, msg + 4) & 0x7FFFFFFF) != 260 || !(gc::rd(b, p + 8) & 2)) return next(c, b);
+  if (!p || !msg || (gc::rd(b, msg + 4) & 0x7FFFFFFF) != 260 || !gc::is_player(b, p)) return next(c, b);
   uint64_t none[1] = {0}, first = 0;
   if (!hub::call(c, b, 0x8245CCE8, none, 0, &first) || gc::rd(b, p + 4) != (uint32_t)first ||
       behaviour_item_unable(c, b, p))
@@ -4607,7 +4894,7 @@ static void behaviour_item_message(const hub::Next& next, void* c, uint8_t* b) {
   uint8_t ans;
   {
     bh::GameScope scope(c, b);
-    ans = bh::ev_pickup(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), type, index, gc::rdf(b, p + 0x8EC), gc::rdf(b, p + 0x8F0),
+    ans = bh::ev_pickup(p, bh::owner_of_number(gc::number(b, p)), type, index, gc::getf(b, gc::F::player_centre_x, p), gc::getf(b, gc::F::player_centre_y, p),
                         src);
   }
   if (ans == bh::CAST_NATIVE) return next(c, b);
@@ -4661,7 +4948,7 @@ static bool behaviour_body_frame_drawn(uint8_t* b, uint32_t res, uint32_t f) {
   uint32_t tab = gc::rd(b, res + 0x44), e = tab && hubcore::block_ok(b, tab + 4 * f, 4) ? gc::rd(b, tab + 4 * f) : 0;
   return e && hubcore::block_ok(b, e + 40, 4) && (hubcore::rd8(b, e + 41) << 8 | hubcore::rd8(b, e + 42)) != 0;
 }
-static bool behaviour_draw_when() { return bh::ev_draw_body_wanted(); }
+static bool behaviour_draw_when() { return bh::ev_draw_body_wanted() || bh::g_wants_fill.load(); }   // (v0.72 fills)
 // A body_override value the draw could not use (a frame past that body's count or an empty one, a palette outside 0-255):
 // logged the first time and then at each power of two of the count, per kind (no per-frame lines)
 static void behaviour_body_refused(const char* what, int32_t v, uint32_t limit) {
@@ -4693,13 +4980,13 @@ static bool behaviour_owner_draw_when() {
 // *(player +0x2C)}
 static void behaviour_owner_draw(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
-  bool player = p && (gc::rd(b, p + 8) & 2);
+  bool player = p && gc::is_player(b, p);
   bool art = g_bh_art_on.load(std::memory_order_relaxed) || bh::g_wants_body_art.load(std::memory_order_relaxed);
   if (player && ovl::g_list_have.load(std::memory_order_relaxed)) {   // (the overlay layer's world draws: this camera)
     ovl::Cam oc;
     if (behaviour_overlay_cam(b, &oc)) ovl::cam_capture(oc);
   }
-  int index = player && art ? bh::owner_of_number((int32_t)gc::rd(b, p + 0x938)) : -1;
+  int index = player && art ? bh::owner_of_number(gc::number(b, p)) : -1;
   if (index >= 0) behaviour_art_pass(c, b, p, index, 0);
   uint32_t sprite = player && bh::ev_wants(bh::EV_DRAW_BODY) ? gc::rd(b, p + 0x2C) : 0;
   if (!sprite) {
@@ -4726,7 +5013,11 @@ static void behaviour_frame_draw(const hub::Next& next, void* c, uint8_t* b) {
     for (auto& x : g_bh_body_scope)
       if (x.tid.load(std::memory_order_relaxed) == tid && x.sprite == sprite) sc = &x;
   }
-  if (!sc) return next(c, b);
+  if (!sc) {
+    uint32_t rgb = 0;   // (v0.72: a filled enemy's sprite)
+    if (sprite && behaviour_fill_of(sprite, &rgb)) return behaviour_fill_draw(next, c, b, sprite, rgb);
+    return next(c, b);
+  }
   sc->sprite = 0;   // (once per body draw)
   uint32_t res = gc::rd(b, sprite + 12);
   int32_t frame = (int32_t)(uint32_t)reg(c, 4), pal = hubcore::rd8(b, sprite + 0x55);
@@ -4768,7 +5059,8 @@ static void behaviour_frame_draw(const hub::Next& next, void* c, uint8_t* b) {
     bool got = srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this frame's palette_of drawn with the body's own palette");
     if (got) {
       uint32_t blk = hub::block("behaviour-pal", kBhPalBlock, c, b), manager = gc::rd(b, gc::kResourceManager);
-      BehaviourArtPass pp = {c, b, sprite, -1, {}, 0, {}, {}};
+      std::fill(g_bh_art_res.begin(), g_bh_art_res.end(), 0u);
+      BehaviourArtPass pp = {c, b, sprite, -1, g_bh_art_res.data(), 0, {}, {}};
       uint32_t pv = blk && manager ? behaviour_pal_of(pp, blk, pal_of) : 0;
       copy = pv ? behaviour_pal_res(b, blk, res, pv, manager) : 0;
       ReleaseSRWLockExclusive(&g_bh_art_lk);
@@ -4817,7 +5109,7 @@ static void behaviour_stat_after(uint8_t stat, void* c, uint8_t* b, uint32_t p, 
   uint64_t now = GetTickCount64(), last = s_last[stat].load(std::memory_order_relaxed);
   if (now - last >= 3000 && s_last[stat].compare_exchange_strong(last, now))
     logf("behaviour: %s total of player %d: game %.2f, with modifiers %.2f", kName[stat],
-         (int)(int32_t)ld32(b, p + 0x938), game, v);
+         (int)gc::number(b, p), game, v);
 }
 static void behaviour_str_total(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
@@ -4832,7 +5124,7 @@ template <uint8_t S> static void behaviour_stat_total(const hub::Next& next, voi
   int32_t weapon = S == bh::MS_ATK ? (int32_t)(uint32_t)reg(c, 4) : -1;   // (ATK: the global weapon index it reads)
   next(c, b);
   if (S == bh::MS_LCK && p && bh::g_rules_live[bh::RT_MODIFIER].load(std::memory_order_relaxed) > 0 &&
-      !(gc::rd(b, p + 8) & 2)) {   // (dev check: r3 is expected to be a player object)
+      !gc::is_player(b, p)) {   // (dev check: r3 is expected to be a player object)
     static std::atomic<bool> s_told{false};
     if (!s_told.exchange(true)) logf("behaviour: the LCK getter's r3 %08X is not a player object", (unsigned)p);
     return;
@@ -4912,7 +5204,7 @@ static void behaviour_menu_values(void* c, uint8_t* b, uint32_t character, uint3
     uint64_t none[1] = {0}, eh = 0, id = 0;
     if (!hub::call(c, b, gc::kFnLocalPlayer, none, 0, &eh)) return;
     uint32_t p = gc::entity_of(b, (uint32_t)eh);
-    uint32_t comp = p && gok(b, p + 0x924, 4) ? gc::rd(b, p + 0x924) : 0;
+    uint32_t comp = p && gok(b, p + 0x924, 4) ? gc::get(b, gc::F::player_ctrl, p) : 0;
     uint32_t vt = comp && gok(b, comp, 4) ? gc::rd(b, comp) : 0;
     uint32_t fn = vt && gok(b, vt + 576, 4) ? gc::rd(b, vt + 576) : 0;
     uint64_t self[1] = {comp};
@@ -4970,7 +5262,7 @@ static void behaviour_ability_note(uint32_t owner, uint64_t sig) {
 // The status object's special state (vt+168, the flag 8245ABE8 checks before summing: then no armour counts, and no
 // grant either); true when it can't be asked
 static bool behaviour_ability_special(void* c, uint8_t* b, uint32_t p) {
-  uint32_t st = gc::rd(b, p + 0x924), vt = st && hubcore::block_ok(b, st, 4) ? gc::rd(b, st) : 0;
+  uint32_t st = gc::get(b, gc::F::player_ctrl, p), vt = st && hubcore::block_ok(b, st, 4) ? gc::rd(b, st) : 0;
   if (!vt || !hubcore::block_ok(b, vt + 168, 4)) return true;
   uint64_t a[1] = {st}, r3 = 0;
   if (!hub::call(c, b, gc::rd(b, vt + 168), a, 1, &r3)) return true;
@@ -4981,7 +5273,7 @@ static uint64_t behaviour_ability_player(uint8_t* b, uint32_t eq, uint32_t* owne
   *owner = 0;
   if (!eq || !hubcore::block_ok(b, eq, 108)) return 0;
   uint32_t p = gc::entity_of(b, gc::rd(b, eq + 104));
-  if (!p || !hubcore::block_ok(b, p, 0x9CC) || !(gc::rd(b, p + 8) & 2) || !gc::local(b, p) || gc::rd(b, p + 0x9C8) != eq)
+  if (!p || !hubcore::block_ok(b, p, 0x9CC) || !gc::is_player(b, p) || !gc::local(b, p) || gc::rd(b, p + 0x9C8) != eq)
     return 0;
   *owner = p;
   bh::Kind k = bh::K_NONE;
@@ -5017,7 +5309,7 @@ static void behaviour_ability_sum(const hub::Next& next, void* c, uint8_t* b) {
     uint64_t now = GetTickCount64(), last = s_last.load();
     if (told && now - last >= 3000 && s_last.compare_exchange_strong(last, now))
       logf("behaviour: equipment abilities: %d granted to player %d (object %08X) in the equipment sum", told,
-           (int)(int32_t)ld32(b, owner + 0x938), (unsigned)owner);
+           (int)gc::number(b, owner), (unsigned)owner);
   }
   behaviour_ability_note(owner, sig);
   next(c, b);
@@ -5025,7 +5317,7 @@ static void behaviour_ability_sum(const hub::Next& next, void* c, uint8_t* b) {
 // After a local player's update: the grants changed since the last sum (made, changed, withdrawn, expired, or dropped
 // with the stage): the game sums the equipment again, as after an equip change
 static void behaviour_ability_keep(void* c, uint8_t* b, uint32_t owner) {
-  if (!owner || !hubcore::block_ok(b, owner, 0x9CC) || !(gc::rd(b, owner + 8) & 2) || !gc::local(b, owner)) return;
+  if (!owner || !hubcore::block_ok(b, owner, 0x9CC) || !gc::is_player(b, owner) || !gc::local(b, owner)) return;
   bool live = bh::g_rules_live[bh::RT_MODIFIER].load(std::memory_order_relaxed) > 0;
   uint64_t applied = behaviour_ability_applied(owner), sig = 0;
   if (!live && !applied) return;
@@ -5159,14 +5451,14 @@ static void behaviour_subweapon_cost(const hub::Next& next, void* c, uint8_t* b)
   DWORD err = GetLastError();
   next(c, b);
   if (item < 1 || item > 8331 || !p || !bh::ev_wants(bh::EV_SUBWEAPON_COST) || !hubcore::block_ok(b, p, 0x940) ||
-      !(gc::rd(b, p + 8) & 2) || gc::rd(b, p + 0x930) != 1) {
+      !gc::is_player(b, p) || !gc::local(b, p)) {
     SetLastError(err);
     return;
   }
   uint32_t cost = (uint32_t)reg(c, 3) & 0xFFFF;
   {
     bh::GameScope scope(c, b);   // (its handlers may ask the game for values)
-    if (bh::ev_subweapon_cost(p, bh::owner_of_number((int32_t)ld32(b, p + 0x938)), (int32_t)item, &cost))
+    if (bh::ev_subweapon_cost(p, bh::owner_of_number(gc::number(b, p)), (int32_t)item, &cost))
       reg(c, 3) = (uint64_t)cost;
   }
   SetLastError(err);
@@ -5194,7 +5486,7 @@ static void behaviour_text_lookup(const hub::Next& next, void* c, uint8_t* b) {
 // Character Select's record list (the manager [0x8291D968] +4 / +8, records of 0x328 bytes; word 0 the character
 // number, 1-15) and the select menu's cursor (menu +0x138), as nathan.h's E4 and the game's confirm (82411B40)
 static int32_t behaviour_select_character(uint8_t* b, uint32_t menu) {
-  uint32_t manager = gc::rd(b, 0x8291D968);
+  uint32_t manager = gc::global(b, gc::G::char_table);
   if (!hubcore::block_ok(b, menu + 0x138, 4) || manager < 0x10000 || !hubcore::block_ok(b, manager + 4, 8)) return -1;
   uint32_t index = gc::rd(b, menu + 0x138), first = gc::rd(b, manager + 4), end = gc::rd(b, manager + 8);
   if (first < 0x10000 || end < first || index >= (end - first) / 0x328 || !hubcore::block_ok(b, first + index * 0x328, 4))
@@ -5232,11 +5524,12 @@ static void behaviour_menu_draw(void* c, uint8_t* b, int screen, uint32_t tmpl) 
   last_screen = screen;
   if (!nrows || !tmpl || !g_bh_art_on.load(std::memory_order_relaxed)) return;
   uint32_t gen = bh::g_stage_gen.load(std::memory_order_relaxed);
-  uint32_t used = 0;
-  for (int i = 0; i < nrows; i++)
-    if (rows[i].sprite >= 0 && rows[i].sprite < g_bh_nart) used |= 1u << rows[i].sprite;
   if (!srwwait::srw_for(&g_bh_art_lk, false, g_bh_art_wait, "this frame's menu_draw sprites not drawn")) return;
-  uint32_t manager = gc::rd(b, gc::kResourceManager), res[bh::kMaxSprites] = {};
+  uint32_t* res = g_bh_art_res.data();   // (here: 0 not wanted or not found; a row's sprite wanted: 1 until looked up)
+  std::fill(g_bh_art_res.begin(), g_bh_art_res.end(), 0u);
+  for (int i = 0; i < nrows; i++)
+    if (rows[i].sprite >= 0 && rows[i].sprite < g_bh_nart) res[rows[i].sprite] = 1;
+  uint32_t manager = gc::rd(b, gc::kResourceManager);
   if (!manager || !gc::rd(b, gc::kResourceRegistry)) {
     static volatile LONG told;
     if (!InterlockedExchange(&told, 1))
@@ -5244,9 +5537,12 @@ static void behaviour_menu_draw(void* c, uint8_t* b, int screen, uint32_t tmpl) 
   }
   for (int i = 0; i < g_bh_nart; i++) {   // (the sprites with a row here: loaded, found, told)
     gc::Art& a = g_bh_art[i];
-    if (!(used >> i & 1) || !a.on.load(std::memory_order_relaxed)) continue;
+    if (!res[i] || !a.on.load(std::memory_order_relaxed)) {
+      res[i] = 0;
+      continue;
+    }
     gc::art_keep(a, c, b, tmpl, 0, gen);
-    if (manager && a.found_for == manager) res[i] = gc::art_resource(a, c, b, tmpl);
+    res[i] = gc::art_resource_found(a, c, b, tmpl, gen);
     bh::sprite_set_ready(i, res[i] != 0);
   }
   uint32_t scr = hub::block("behaviour-menu", kBhMenuBlock, c, b);
@@ -5571,8 +5867,8 @@ static void behaviour_martial_rows(void* c, uint8_t* b, uint32_t page) {
       if (text[i] != 1) continue;
       if (glyph < 0) {
         uint64_t a[1] = {0}, g = 0;
-        uint32_t save = hub::call(c, b, kBhFnGameCtx, a, 1, &g) && (uint32_t)g ? (uint32_t)g + 0x1018 : 0;
-        uint8_t button = save && hubcore::block_ok(b, save, 4) ? hubcore::rd8(b, save) : 2;
+        uint32_t save = hub::call(c, b, kBhFnGameCtx, a, 1, &g) && (uint32_t)g ? gc::save(b) : 0;
+        uint8_t button = save && hubcore::block_ok(b, save, 4) ? (uint8_t)gc::get(b, gc::F::save_button_layout, save) : 2;
         glyph = button <= 8 ? kBhButtonGlyph[button] : ' ';
       }
       text[i] = (char)glyph;
@@ -5723,9 +6019,47 @@ static bool behaviour_strike_ours(uint8_t* b, uint32_t col) {
 }
 static bool behaviour_strike_live(uint8_t* b, uint32_t col, float* life) {
   uint32_t owner = gc::entity_of(b, gc::rd(b, col + 0xA4));   // (its handle: +0x194 alone may be stale)
-  if (!owner || owner != gc::rd(b, col + 0x194) || !(gc::rd(b, owner + 8) & 2) || !gc::alive(b, owner))
+  if (!owner || owner != gc::rd(b, col + 0x194) || !gc::is_player(b, owner) || !gc::alive(b, owner))
     return false;
   return bh::strike_live(gc::rd(b, col + 0x184), owner, life);
+}
+// A target strike (G11): re-centred on the target's box and submitted, or false (it waits: no box of the target meets
+// it, or the target is gone); the caller marks it submitted
+static bool behaviour_strike_aim_submit(void* c, uint8_t* b, uint32_t col, uint32_t target) {
+  float x = gc::rdf(b, col + 0x2C), y = gc::rdf(b, col + 0x30), ax, ay;
+  int hw = (int)gc::rd(b, col + 0x1A8), hh = (int)gc::rd(b, col + 0x1AC);
+  if (!behaviour_box_alive(b, target) ||
+      !bhbox::aim(target, x, y, (float)hw, (float)hh, gc::rdf(b, col + 0x1B0), GetTickCount64(), &ax, &ay) ||
+      !gc::in_stage(b, ax, ay))
+    return false;
+  gc::wrf(b, col + 0x2C, ax), gc::wrf(b, col + 0x30, ay);
+  uint64_t args[2] = {col, col + 0x1A0};
+  hub::call(c, b, gc::kFnColliderSubmit, args, 2);
+  return true;
+}
+// +0x10 step of a target strike (r3 collider, f1 seconds; B-strike-submit-race, 2026-12-13): the game's own step
+// (the collider class's +0x10, 82482128: its first call sets the collider up, every call resets the area id +0xAC),
+// then the aim and the submit. The object manager runs every object's +0x10 one by one on scheduler channel +0x20
+// (825BF680 -> 825BEF78), and the enemies' collision queries (823C5098, at the end of their +0x1C think) run later in
+// the parallel channel +0x24 (825BD7D0; 825C2280 chains +0x20 before +0x24; SHOT_MODULE_CONTRACT.md §7 q1,
+// ENEMY_AI.md). The prepare (+0x1C) runs in that same parallel channel, so a submit there was a race with each
+// enemy's query: an enemy whose query ran first never saw the strike's one contact frame (fill_stone, GTC 12:
+// ~35-45% landed per try). The game's own colliders submit in +0x10 too (vt+0x78 from 82482128), as here. The aim
+// reads the box table of the enemies' last registrations (last frame's boxes, as the game's own shots use).
+static void behaviour_strike_step(void* c, uint8_t* b) {
+  uint32_t col = (uint32_t)reg(c, 3);
+  uint32_t native = hubcore::block_ok(b, gc::kColliderVtable, 0x14) ? gc::rd(b, gc::kColliderVtable + 0x10) : 0;
+  if (native) {
+    double f1 = behaviour_f1(c);
+    uint64_t a[1] = {col};
+    hub::call(c, b, native, a, 1, nullptr, &f1);
+  }
+  if (!behaviour_strike_ours(b, col) || hubcore::rd8(b, col + 0x17) || (gc::rd(b, col + 0x18C) & 3)) return;
+  uint32_t target = gc::rd(b, col + 0x19C);
+  float life = .12f;
+  if (!target || !behaviour_strike_live(b, col, &life) || gc::rdf(b, col + 0x188) > life) return;
+  if (!gc::in_stage(b, gc::rdf(b, col + 0x2C), gc::rdf(b, col + 0x30))) return;
+  if (behaviour_strike_aim_submit(c, b, col, target)) gc::wr(b, col + 0x18C, 1);
 }
 // +0x1C prepare (r3 collider, f1 seconds): age it (its life), submit if not yet
 static void behaviour_strike_prepare(void* c, uint8_t* b) {
@@ -5741,18 +6075,15 @@ static void behaviour_strike_prepare(void* c, uint8_t* b) {
   gc::wrf(b, col + 0x188, age);
   if (age > life || !gc::in_stage(b, gc::rdf(b, col + 0x2C), gc::rdf(b, col + 0x30)))
     return hubcore::wr8(b, col + 0x17, 1);
-  if (status & 1) return;   // (submitted when made)
+  if (status & 1) return;   // (submitted when made, or by its +0x10 step)
   if (uint32_t target = gc::rd(b, col + 0x19C)) {   // (G11: re-centred on the target's box, or wait)
-    float x = gc::rdf(b, col + 0x2C), y = gc::rdf(b, col + 0x30), ax, ay;
-    int hw = (int)gc::rd(b, col + 0x1A8), hh = (int)gc::rd(b, col + 0x1AC);
-    if (!behaviour_box_alive(b, target) ||
-        !bhbox::aim(target, x, y, (float)hw, (float)hh, gc::rdf(b, col + 0x1B0), GetTickCount64(), &ax, &ay) ||
-        !gc::in_stage(b, ax, ay))
-      return;
-    gc::wrf(b, col + 0x2C, ax), gc::wrf(b, col + 0x30, ay);
+    uint32_t step = hub::thunk("behaviour", "strike_step");
+    if (step && gc::rd(b, col + gc::kColliderTable + 0x10) == step) return;   // (its +0x10 step submits: no race)
+    if (!behaviour_strike_aim_submit(c, b, col, target)) return;
+  } else {
+    uint64_t args[2] = {col, col + 0x1A0};
+    hub::call(c, b, gc::kFnColliderSubmit, args, 2);
   }
-  uint64_t args[2] = {col, col + 0x1A0};
-  hub::call(c, b, gc::kFnColliderSubmit, args, 2);
   gc::wr(b, col + 0x18C, 1);
 }
 // +0x24 attack (r3 collider): the game's resolve 823C4E00 once; an enemy hurt record met = strike_touched. In the
@@ -5822,7 +6153,7 @@ static void behaviour_hurtbox_shape(const hub::Next& next, void* c, uint8_t* b) 
   uint32_t shape = (uint32_t)reg(c, 3), e = gc::entity_of(b, (uint32_t)reg(c, 6));
   bh::HurtboxPick pk;
   if (!e || !hubcore::guest_object(shape) || !hubcore::block_ok(b, shape, 24) || gc::rd(b, shape + 4) != 1 ||
-      !hubcore::block_ok(b, e, 12) || !(gc::rd(b, e + 8) & 2) || !hubcore::block_ok(b, e + 0x8D4, 8) ||
+      !hubcore::block_ok(b, e, 12) || !gc::is_player(b, e) || !hubcore::block_ok(b, gc::addr_of(b, gc::F::player_x, e), 8) ||
       !bh::hurtbox_for(e, &pk))
     return next(c, b);
   uint32_t ctrl = gc::player_of(b, e);
@@ -5836,7 +6167,7 @@ static void behaviour_hurtbox_shape(const hub::Next& next, void* c, uint8_t* b) 
     l = (std::min)(ax, bx) + dl, r = (std::max)(ax, bx) + dr;
     t = (std::min)(ay, by) + d[1], bt = (std::max)(ay, by) + d[3];
   } else {
-    float fx = gc::rdf(b, e + 0x8D4), fy = gc::rdf(b, e + 0x8D8);
+    float fx = gc::getf(b, gc::F::player_x, e), fy = gc::getf(b, gc::F::player_y, e);
     l = fx + dl, r = fx + dr, t = fy + d[1], bt = fy + d[3];
   }
   if (!(l < r) || !(t < bt) || !std::isfinite(l) || !std::isfinite(r) || !std::isfinite(t) || !std::isfinite(bt) ||
@@ -5865,9 +6196,9 @@ static void behaviour_target_shape(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t caller = (uint32_t)lr_of(c);
   next(c, b);
   if ((uint32_t)reg(c, 3) == 0xFFFFFFFFu || !(flags & 0x1D) || (flags & 2)) return;
-  uint32_t oe = gc::entity_of(b, owner), handle = oe && (gc::rd(b, oe + 8) & 4) ? owner : source;
+  uint32_t oe = gc::entity_of(b, owner), handle = oe && gc::is_enemy(b, oe) ? owner : source;
   uint32_t o = gc::entity_of(b, handle);
-  if (!o || !(gc::rd(b, o + 8) & 4) || (gc::rd(b, o + 8) & 0x1A) || !hubcore::guest_object(shape)) return;
+  if (!o || !gc::is_enemy(b, o) || (gc::get(b, gc::F::entity_kind, o) & 0x1A) || !hubcore::guest_object(shape)) return;
   if ((flags & 8) && bh::g_wants_boxes.load(std::memory_order_relaxed)) {
     float v[6];
     if (int kind = gc::shape_bounds(b, shape, v)) {
@@ -5917,7 +6248,7 @@ static bool behaviour_store_when() { return bh::store_wanted(); }
 // hit_how, ev_pure_hit_keep). It never adds a hit. A table read; returns at once with no hit_filter loaded.
 static int behaviour_hit_class(uint8_t* b, uint32_t handle) {
   if (!handle) return bh::hit_class(false, false, 0);
-  const uint32_t o = hubcore::entity_of(b, handle);
+  const uint32_t o = gc::entity_of(b, handle);
   if (!hubcore::guest_object(o) || !hubcore::block_ok(b, o, 12)) return bh::hit_class(true, false, 0);
   return bh::hit_class(true, true, hubcore::rd(b, o + 8));
 }
@@ -5974,8 +6305,8 @@ static void oneway_walk_check(const hub::Next& next, void* c, uint8_t* b) {
   using namespace collshapes;
   const uint32_t self = (uint32_t)reg(c, 3);
   const bool side = (reg(c, 6) & 0xFF) != 0;
-  const float fx = (float)*(double*)((uint8_t*)c + 0x158), fy = (float)*(double*)((uint8_t*)c + 0x160),
-              fs = (float)*(double*)((uint8_t*)c + 0x168);   // f1 x, f2 y, f3 step
+  const float fx = (float)*(double*)((uint8_t*)c + HOD_CTX_F1), fy = (float)*(double*)((uint8_t*)c + HOD_CTX_F2),
+              fs = (float)*(double*)((uint8_t*)c + HOD_CTX_F3);   // f1 x, f2 y, f3 step
   next(c, b);
   if ((uint32_t)reg(c, 3) == 1) return;   // (already blocked)
   const Table* t = g_table;
@@ -6053,7 +6384,7 @@ static void parse(const hub::Next& next, void* c, uint8_t* b) {
 static void replay(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3), pk = (uint32_t)reg(c, 4);
   int kx = 0, ky = 0;
-  if (p >= 0x10000 && pk >= 0x10000 && gc::rd(b, p + 0x930) == 2 && axes(b, &kx, &ky) && hubcore::block_ok(b, pk, 64)) {
+  if (p >= 0x10000 && pk >= 0x10000 && gc::get(b, gc::F::player_is_local, p) == 2 && axes(b, &kx, &ky) && hubcore::block_ok(b, pk, 64)) {
     widemap::Rx* r = widemap::rx_of(p);
     double rx = gc::rdf(b, p + 2260), ry = gc::rdf(b, p + 2264);
     if (r && r->hint == p) rx = r->hx, ry = r->hy;
@@ -6078,7 +6409,7 @@ static void replay(const hub::Next& next, void* c, uint8_t* b) {
 static void hint(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
   if ((reg(c, 5) & 0xFF) == 11 && (reg(c, 6) & 0xFF) == 1 && !(reg(c, 9) & 0xFFFF) &&
-      (reg(c, 10) & 0xFFFF) == widemap::kHintTag && p >= 0x10000 && gc::rd(b, p + 0x930) == 2) {
+      (reg(c, 10) & 0xFFFF) == widemap::kHintTag && p >= 0x10000 && gc::get(b, gc::F::player_is_local, p) == 2) {
     double x = gc::f1(c), y = widemap::unpack_y((uint32_t)reg(c, 7), (uint32_t)reg(c, 8));
     if (widemap::Rx* r = widemap::rx_of(p); r && std::isfinite(x) && std::fabs(x) < 1e6)
       r->hx = x, r->hy = y, r->hint = p;
@@ -6090,7 +6421,7 @@ static void hint(const hub::Next& next, void* c, uint8_t* b) {
 static void send(const hub::Next& next, void* c, uint8_t* b) {
   uint32_t p = (uint32_t)reg(c, 3);
   next(c, b);
-  if (p < 0x10000 || gc::rd(b, p + 0x930) != 1) return;
+  if (p < 0x10000 || !gc::local(b, p)) return;
   if (g_local.exchange(p) != p) g_tx = {}, g_prev_x = g_prev_y = 0;   // (a new stage's player: start over)
   int kx = 0, ky = 0;
   if (!axes(b, &kx, &ky)) return;
@@ -6305,6 +6636,83 @@ static void module_load(const hub::Next& next, void* c, uint8_t* b) {
 }
 }  // namespace wmap
 
+// dlc-module-reuse (dlcreuse.h, DLC_MODULE_REUSE_DESIGN.md; B-em-dlc-stock-beside-variant): a second drive's load of an
+// official enemy module that is already loaded goes to the loaded path, so the runtime reuses it instead of writing the
+// image over the live one. On without HOD_FEATURES (hodproxy.cpp hub_implied); off when the three wrappers' guest code
+// is not Wrexxial v0.6.0's (TU2): "dlc modules: reuse off (code check)".
+namespace dlcmod {
+static dlcreuse::Table g_t;   // (zero-initialised; the two pointers set at the code check)
+static volatile LONG g_gate;  // 0 not checked, 1 on, 2 off
+static volatile LONG g_nsaid;
+static void log_line(const char* fmt, ...) {
+  char m[512];
+  va_list a;
+  va_start(a, fmt);
+  vsnprintf(m, sizeof m, fmt, a);
+  va_end(a);
+  logf("%s", m);
+}
+static bool has_host_lib(const char* name) {   // harmonyrecomp_<name>.dll next to the exe (case-insensitive file system)
+  wchar_t p[MAX_PATH + 64];
+  DWORD n = GetModuleFileNameW(nullptr, p, MAX_PATH);
+  if (!n || n >= MAX_PATH) return false;
+  while (n && p[n - 1] != L'\\' && p[n - 1] != L'/') n--;
+  p[n] = 0;
+  wcscat_s(p, L"harmonyrecomp_");
+  size_t k = wcslen(p);
+  for (const char* q = name; *q && k < MAX_PATH + 40; q++) p[k++] = (wchar_t)(unsigned char)*q;
+  p[k] = 0;
+  wcscat_s(p, L".dll");
+  const DWORD at = GetFileAttributesW(p);
+  return at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY);
+}
+static const uint32_t kWrappers[] = {0x826565F0, 0x826565A8, 0x82656530};
+static bool on(uint8_t* b) {
+  const LONG g = g_gate;
+  if (g) return g == 1;
+  bool ok = b != nullptr;
+  for (uint32_t w : kWrappers) {
+    const hubmasks::Entry* e = hubmasks::find(w);
+    ok = ok && e && e->gsize && readable(b + w, e->gsize) && collshapes::fnv64(b + w, e->gsize) == e->gfnv;
+  }
+  g_t.log = &log_line;
+  g_t.has_host_lib = &has_host_lib;
+  if (InterlockedCompareExchange(&g_gate, ok ? 1 : 2, 0) == 0)
+    logf(ok ? "dlc modules: reuse on (one official enemy module per name across DLC drives)"
+            : "dlc modules: reuse off (code check: the module load wrappers are not Wrexxial v0.6.0's)");
+  return g_gate == 1;
+}
+// 826565F0 / 826565A8 (r3 the guest path -> r3 the handle, 0 failed)
+static void load(const hub::Next& next, void* c, uint8_t* b) {
+  if (!on(b)) return next(c, b);
+  const uint32_t p = (uint32_t)reg(c, 3);
+  char path[dlcreuse::kMaxPath];
+  int len = 0;
+  bool term = false;
+  if (p >= 0x10000)
+    for (; len < dlcreuse::kMaxPath; len++) {
+      if ((len == 0 || ((p + len) & 0xFFF) == 0) && !readable(b + p + len, 1)) break;
+      if (!(path[len] = (char)b[p + len])) {
+        term = true;
+        break;
+      }
+    }
+  if (!term || len == 0) return next(c, b);   // (unreadable or no terminator within 64 bytes: as is)
+  dlcreuse::around_load(
+      g_t, b + p, path, [&] { return next(c, b), (uint32_t)reg(c, 3); },
+      [](const char* was, int n, const char* to) {   // (the name: after "DLCnn:\dll\enemy\", before ".dll")
+        if (InterlockedIncrement(&g_nsaid) <= 32) logf("dlc modules: %.*s reuses %.*s", n - 21, was + 17, n, to);
+      });
+}
+// 82656530 (r3 the handle -> r3 1 unloaded, 0 failed): one reference per stand-in (its destructor 82251008)
+static void unload(const hub::Next& next, void* c, uint8_t* b) {
+  if (!on(b)) return next(c, b);
+  const uint32_t h = (uint32_t)reg(c, 3);
+  next(c, b);
+  dlcreuse::unloaded(g_t, h);
+}
+}  // namespace dlcmod
+
 static const hub::Spec kSpecs[] = {
 #ifdef HOD_FEATURE_BEHAVIOUR
     {"behaviour", 0x8244FFF8, 0xB60, 0x9C97FCE4040584BCull, 5, &behaviour_player_update, "player update"},
@@ -6343,6 +6751,10 @@ static const hub::Spec kSpecs[] = {
      &behaviour_owner_draw_when},
     {"behaviour", 0x823D2648, 0x32F0, 0x22EE0E6D69576403ull, 5, &behaviour_frame_draw, "sprite frame draw",
      &behaviour_draw_when},
+    {"behaviour", 0x823D5008, 0x28C0, 0x471E2E4C7EC13D9Bull, 5, &behaviour_fill_cell_draw, "sprite cell draw (enemy_fill)",
+     &behaviour_fill_cell_when},
+    {"behaviour", 0x823D5BE8, 0x2AC0, 0x5FA8E90CD3F4BD8Full, 5, &behaviour_fill_cell_draw, "sprite cell draw 2 (enemy_fill)",
+     &behaviour_fill_cell_when},
     {"behaviour", 0x82452658, 0x420, 0xAC47593A9EAD8AB1ull, 5, &behaviour_str_total, "STR total"},
     {"behaviour", 0x824526D0, 0x420, 0x6CC4C5E01F68B257ull, 5, &behaviour_stat_total<bh::MS_INT>, "INT total"},
     {"behaviour", 0x82451AA8, 0x860, 0xA265E2F0B19EE1B2ull, 5, &behaviour_stat_total<bh::MS_DEF>, "physical DEF"},
@@ -6530,6 +6942,11 @@ static const hub::Spec kSpecs[] = {
     // from these two; part "dlc-modules": a refusal here turns off only those)
     {"wide-maps", 0x826565F0, 0x130, 0xAC4D7500B6DD9028ull, 50, &wmap::module_load, "module load (wide maps: DLC rows)", nullptr, "dlc-modules"},
     {"wide-maps", 0x826565A8, 0x130, 0x0D52C89524A4A8A8ull, 50, &wmap::module_load, "module load 2 (wide maps: DLC rows)", nullptr, "dlc-modules"},
+    // one official DLC enemy module across drives (dlcmod above; implied by the proxy: a crash fix, nothing mod-specific;
+    // order 5: outermost, so wmap::module_load sees the path the runtime loads)
+    {"dlc-module-reuse", 0x826565F0, 0x130, 0xAC4D7500B6DD9028ull, 5, &dlcmod::load, "module load (DLC module reuse)"},
+    {"dlc-module-reuse", 0x826565A8, 0x130, 0x0D52C89524A4A8A8ull, 5, &dlcmod::load, "module load 2 (DLC module reuse)"},
+    {"dlc-module-reuse", 0x82656530, 0x100, 0x927FC2A3E3C03611ull, 5, &dlcmod::unload, "module unload (DLC module reuse)"},
     // the collision guard on its own (hubcore.h): booted by the proxy without HOD_FEATURES whenever it registered a game
     // mod's module (Nathan's player module, the CotM shot modules), as Dana's core keeps it on for every mod: a game
     // started without the Mod Loader's Start (Steam, a shortcut) still has those modules' colliders (release review)
@@ -6639,6 +7056,7 @@ static const hub::ThunkSpec kThunks[] = {
 #ifdef HOD_FEATURE_BEHAVIOUR
     {"behaviour", "strike_prepare", &behaviour_strike_prepare},   // (the behaviour mods' strikes: +0x1C)
     {"behaviour", "strike_attack", &behaviour_strike_attack},     // (and +0x24)
+    {"behaviour", "strike_step", &behaviour_strike_step},         // (a target strike's +0x10: B-strike-submit-race)
     {"behaviour", "enemy_think", &behaviour_enemy_think},   // (the declared enemies' module vtable copies: s7 +28)
     {"behaviour", "enemy_setup", &behaviour_enemy_setup},         // (s2 +8: setup field lines)
     {"behaviour", "enemy_activate", &behaviour_enemy_activate},   // (s3 +12: activate field lines)

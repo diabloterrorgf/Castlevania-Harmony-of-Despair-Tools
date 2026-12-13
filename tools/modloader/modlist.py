@@ -154,6 +154,8 @@ def folder_files(folder):
             rel = os.path.relpath(full, folder).replace("\\", "/")
             if rel in NOTES or rel == titlepack.SIDECAR or rel.endswith(".header") or                     (own_enemies and customenemies.generated(rel)):
                 continue
+            if any(rel.startswith("%s/%s/" % (customenemies.MODULES_DIR, p)) for p in customenemies.PRIVATE_PROFILES):
+                continue   # (private modules: _write_pack leaves them out of every pack)
             out.append((rel, full))
     return out
 

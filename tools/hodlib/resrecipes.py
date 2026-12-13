@@ -417,6 +417,8 @@ def carried(kind, p):
     rom-sprite: the pages its fallback reads, by their own names)."""
     if KINDS[kind].get("generic"):
         return _gen(kind).carried(_generic(kind, p))
+    if kind == "host-body-art":   # (its own animations' spec and PNGs, when the character has any: hodlib/moveart.py)
+        return dict(p.get("files") or {})
     return dict(p.get("files", {})) if KINDS[kind].get("carried") else {}
 
 
@@ -489,7 +491,8 @@ CODE_FILES = ("resrecipes.py", "sotn_sprites.py", "sotn_trace.py", "sotn_shieldr
               "rom_art/shield_rod_bank.json", "rom_art/familiar_bank.json", "rom_art/sotn_card_icon.json",
               "romweapon.py", "rom_art/shield_rod_sprite.json", "debug_font_art.py",
               "debug_font_bold.py")
-CODE_FILES += ("hostparts.py",)   # (host-body-art, host-voice-bank)
+CODE_FILES += ("hostparts.py", "moveart.py", "scratch/artpack.py", "scratch/opdfile.py", "scratch/csrcol.py")
+#              (host-body-art, host-voice-bank; moveart and the scratch packer: host-body-art's own animations)
 CODE_FILES += ("../import_music.py",)   # (its built-in MIDI synthesizer renders rom-sound j2me-midi: hodlib/j2me.py)
 # (the old kinds that run rom-sprite, or rom-sound, with canned params: kind -> its file in rom_art/)
 CANNED = {"ooe-refectio-art": "refectio.json", "ooe-arma-custos-art": "arma_custos.json",
@@ -1029,7 +1032,7 @@ def run(kind, p, disc, read, carried_files=None):
     mine = dict(carried_files or {})
     want = set(_gen(kind).carried(_generic(kind, p))) if kind in GENERIC_KINDS else \
         set(KINDS.get(kind, {}).get("carried", ()))
-    if kind == "item-icon-art":   # (its drawings are its params' files: 1 to MAX_ITEM_DRAWINGS)
+    if kind in ("item-icon-art", "host-body-art"):   # (their params' files: drawings; host-body-art's own animations)
         want = set(p.get("files") or ())
     if set(mine) != want:
         raise RecipeError("%s: the mod's own files it reads are %s" % (kind, ", ".join(sorted(want)) or "none"))
@@ -1082,7 +1085,7 @@ def run(kind, p, disc, read, carried_files=None):
         if kind in ("host-body-art", "host-voice-bank"):
             from . import hostparts as hp
             try:
-                return hp.body_art(p, read) if kind == "host-body-art" else hp.voice_banks(p, read)
+                return hp.body_art(p, read, mine) if kind == "host-body-art" else hp.voice_banks(p, read)
             except hp.HostPartsError as e:
                 raise RecipeError("%s: %s" % (kind, e)) from None
         if kind == "module-clone":
@@ -1225,6 +1228,8 @@ def _host_parts_params(kind, p):
     """host-body-art / host-voice-bank params checked (hodlib/hostparts.py)."""
     from . import hostparts as hp
     keys = {"from", "host", "sha256"} if kind == "host-body-art" else {"from", "host", "seat"}
+    if kind == "host-body-art" and isinstance(p, dict) and "files" in p:
+        keys = keys | {"files"}
     if not isinstance(p, dict) or set(p) != keys or p.get("from") not in HOST_CHARACTERS or \
             p.get("host") not in HOST_CHARACTERS:
         raise RecipeError("%s: params are {%s}: from and host each one of %s" % (
@@ -1232,7 +1237,18 @@ def _host_parts_params(kind, p):
     if kind == "host-body-art":
         if not isinstance(p["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", p["sha256"]):
             raise RecipeError("host-body-art: sha256 is the donor body .opd's sha256 (64 lower-case hex digits)")
-        return {"from": p["from"], "host": p["host"], "sha256": p["sha256"]}
+        out = {"from": p["from"], "host": p["host"], "sha256": p["sha256"]}
+        if "files" in p:   # (own animations, hodlib/moveart.py: the spec and one PNG per animation, the mod's files)
+            from . import moveart
+            fl = p["files"]
+            if not isinstance(fl, dict) or moveart.SPEC not in fl or len(fl) > moveart.MAX_ANIMS + 1 or not all(
+                    (n == moveart.SPEC or (n.endswith(".png") and moveart.NAME_RE.match(n[:-4]))) and
+                    isinstance(v, str) and CARRIED_RE.match(v) and not any(x in ("", ".", "..") for x in v.split("/"))
+                    for n, v in fl.items()):
+                raise RecipeError("host-body-art: files is {%s: files/..., <animation name>.png: files/..., ...}" %
+                                  moveart.SPEC)
+            out["files"] = dict(fl)
+        return out
     if not _whole(p["seat"], 12, 15):
         raise RecipeError("host-voice-bank: seat is a character seat, 12 to 15")
     try:

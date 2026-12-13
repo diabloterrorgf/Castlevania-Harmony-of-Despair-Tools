@@ -45,6 +45,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+#include "ctxlayout.h"   // (f0's offset in the register file: HOD_CTX_F0)
 #include <emmintrin.h>
 #include <initializer_list>
 #include <intrin.h>
@@ -728,7 +730,7 @@ inline int32_t scan_body_top(void* c, uint8_t* b, uint32_t lr) {
   uint32_t self = reg ? (uint32_t)R(c, reg) : 0;
   if (self < 0x10000) return INT32_MIN;
   double y;
-  memcpy(&y, (uint8_t*)c + 0x150 + 8 * 31, 8);   // (f31: f0-f31 at 0x150, as the boot self-check lays them out)
+  memcpy(&y, (uint8_t*)c + HOD_CTX_F0 + 8 * 31, 8);   // (f31: f0-f31 from HOD_CTX_F0, ctxlayout.h)
   float s = ((float)y + LF(b, self + 0x984)) + 1.0f;
   if (!(s > -1e6f && s < 1e6f)) return INT32_MIN;   // (not a position: every row counts, as before)
   return (int32_t)floorf(s) - 1;
@@ -882,7 +884,7 @@ inline void set_layer(Run& k, uint32_t cx, uint32_t cy, uint32_t v) { *GA(k.b, k
 
 inline void prime(Run& k, uint8_t* c, uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6) {
   for (int i = 0; i < 32; i++) R(c, i) = 0x0101010101010101ull * (uint64_t)(i + 0x20);
-  for (int i = 0; i < 32; i++) ((uint64_t*)(c + 0x150))[i] = 0x4040000000000000ull + (uint64_t)i;   // (f0-f31)
+  for (int i = 0; i < 32; i++) ((uint64_t*)(c + HOD_CTX_F0))[i] = 0x4040000000000000ull + (uint64_t)i;   // (f0-f31)
   R(c, 1) = kStackTop - 0x400;
   R(c, 3) = r3;
   R(c, 4) = r4;
@@ -918,13 +920,13 @@ inline bool cmp(Run& k, Fn orig, PortFn port, uint64_t r3, uint64_t r4, uint64_t
   else if (k.cell_regs && (R(k.ca, 4) != R(k.cb, 4) || R(k.ca, 5) != R(k.cb, 5))) bad = R(k.ca, 4) != R(k.cb, 4) ? 4 : 5;
   for (int i = 13; bad < 0 && i < 32; i++)
     if (R(k.ca, i) != R(k.cb, i)) bad = i;
-  for (int i = 0; bad < 0 && i < 32; i++)   // f0-f31 (at 0x150); the probes' object paths use f0, f12, f13 as scratch
-    if ((k.cell_regs || (i != 0 && i != 12 && i != 13)) && ((uint64_t*)(k.ca + 0x150))[i] != ((uint64_t*)(k.cb + 0x150))[i])
+  for (int i = 0; bad < 0 && i < 32; i++)   // f0-f31 (from HOD_CTX_F0); the probes' object paths use f0, f12, f13 as scratch
+    if ((k.cell_regs || (i != 0 && i != 12 && i != 13)) && ((uint64_t*)(k.ca + HOD_CTX_F0))[i] != ((uint64_t*)(k.cb + HOD_CTX_F0))[i])
       bad = 200 + i, kind = "an FPR";
   if (bad < 0) return true;
   if (k.why) {
-    unsigned long long ga = bad >= 200 ? ((uint64_t*)(k.ca + 0x150))[bad - 200] : bad == 100 ? outa : bad == 101 ? LR(k.ca) : bad == 102 ? CSR(k.ca) : R(k.ca, bad);
-    unsigned long long pb = bad >= 200 ? ((uint64_t*)(k.cb + 0x150))[bad - 200] : bad == 100 ? outb : bad == 101 ? LR(k.cb) : bad == 102 ? CSR(k.cb) : R(k.cb, bad);
+    unsigned long long ga = bad >= 200 ? ((uint64_t*)(k.ca + HOD_CTX_F0))[bad - 200] : bad == 100 ? outa : bad == 101 ? LR(k.ca) : bad == 102 ? CSR(k.ca) : R(k.ca, bad);
+    unsigned long long pb = bad >= 200 ? ((uint64_t*)(k.cb + HOD_CTX_F0))[bad - 200] : bad == 100 ? outb : bad == 101 ? LR(k.cb) : bad == 102 ? CSR(k.cb) : R(k.cb, bad);
     snprintf(k.why, k.whyn, "%s differs (%s r%d) at r3=%llX r4=%llX r5=%llX r6=%llX: game %llX, port %llX", what, kind,
              bad < 32 ? bad : bad >= 200 ? bad - 200 : 0, (unsigned long long)r3, (unsigned long long)r4, (unsigned long long)r5,
              (unsigned long long)r6, ga, pb);

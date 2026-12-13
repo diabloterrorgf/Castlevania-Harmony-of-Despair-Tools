@@ -4,7 +4,9 @@
 // sub 1, the carrier of bh_net.h: r4 = net id | 0x8000 when still, r7/r8 = y int16 low/high, f1 = x, r9 = 0, r10 = kRecordTag), and a
 // guest's think thunk steers its copy there through the module's velocity (what hod.move writes), after the script's
 // think. The script keeps running on every machine (its shots and strikes reach each machine's own player).
-// This file holds the game-free parts (the role, the tables, packing, the sender's pick, the steering), so
+// The sender is the enemy's owner (T-api-owner-not-host, spec v0.74): the host (no owner table unless g_owner_fn below
+// is set); each other machine steers its copy to the owner's record.
+// This file holds the game-free parts (the role, the owner, the tables, packing, the sender's pick, the steering), so
 // test_enemysync.cpp can run them offline; features.h does the game reads, writes and calls.
 #pragma once
 #include <atomic>
@@ -22,7 +24,7 @@ constexpr int kPerSecond = 120;           // the sender's whole budget (2 a fram
 constexpr int kBurst = 4;
 constexpr uint64_t kMovedMinMs = 100;     // a moving enemy: at most 10 records a second
 constexpr uint64_t kStillMs = 2000;       // a still one: one every 2 s
-constexpr uint64_t kHostLiveMs = 3000;    // the host sends an enemy its think noted in the last 3 s
+constexpr uint64_t kHostLiveMs = 3000;    // the owner sends an enemy its think noted in the last 3 s
 constexpr uint64_t kRecordFreshMs = 2500; // the guest follows a record at most 2.5 s old (a still enemy resends at 2 s)
 constexpr uint64_t kVelPairMs = 1000;     // two records this close give the host's velocity (a busy stage: ~2 a second each)
 constexpr double kMovedPx = 2.0;
@@ -52,7 +54,23 @@ template <class Ask> static int role_of(Ask&& ask) {
   return ask(kFnMemberIsHost, me, &host) && (host & 0xFF) ? ROLE_HOST : ROLE_GUEST;
 }
 
-// The host's side: one entry per net id, noted by the enemy's think
+// Who decides for one enemy (T-api-owner-not-host; spec v0.74 hod.owns). The proxy has no owner table: the host
+// decides for every enemy. A host may set g_owner_fn at boot to an owner table: 1 this PC owns net id `id`, 0 another
+// PC does, -1 not known (the role decides). Called on enemy think threads and the engine's threads: it must not block for long.
+using OwnerFn = int (*)(uint32_t id);
+static std::atomic<OwnerFn> g_owner_fn{nullptr};
+// True when this machine decides for enemy `id` with role `role`: offline (or before the role is known) always; else
+// the owner table's answer when it has one, else the host.
+static inline bool owns(uint32_t id, int role) {
+  if (role == ROLE_OFFLINE) return true;
+  if (OwnerFn f = g_owner_fn.load(std::memory_order_acquire)) {
+    int r = f(id);
+    if (r >= 0) return r != 0;
+  }
+  return role == ROLE_HOST;
+}
+
+// The owner's side (the host on the proxy): one entry per net id, noted by the enemy's think
 struct Tx {
   uint32_t gen;        // the stage generation it was noted in (0: never)
   float x, y;          // its position at the last note
@@ -60,7 +78,7 @@ struct Tx {
   uint64_t noted, sent;
   bool still;          // it didn't move since the note before (the record says so: the guest drops the old velocity)
 };
-// The guest's side: the host's last two records per net id
+// The other machines' side: the owner's last two records per net id
 struct Rx {
   uint32_t gen;
   float x, y, px, py;
@@ -98,7 +116,7 @@ static inline bool unpack(uint32_t r4, uint32_t r7, uint32_t r8, double f1, uint
   return true;
 }
 
-// Host: an `instead` enemy's think noted it (alive, its mod on)
+// Owner: an `instead` enemy's think noted it (alive, its mod on)
 static inline void note(uint32_t id, uint32_t gen, float x, float y, uint64_t now) {
   if (id >= (uint32_t)kMaxId || !(x == x) || !(y == y)) return;
   AcquireSRWLockExclusive(&g_lk);
@@ -111,7 +129,16 @@ static inline void note(uint32_t id, uint32_t gen, float x, float y, uint64_t no
   while ((int)id + 1 > top && !g_tx_top.compare_exchange_weak(top, (int)id + 1)) {}
 }
 
-// Host: which ids to send now (at most `cap`): moved ones last sent >= 100 ms ago first, then ones unsent for 2 s,
+// A machine that no longer owns `id` (its think steers it now): no more records from here for it, so a handoff never
+// leaves two senders (the old owner's last noted position would otherwise go out again within kHostLiveMs)
+static inline void forget(uint32_t id) {
+  if (id >= (uint32_t)kMaxId) return;
+  AcquireSRWLockExclusive(&g_lk);
+  g_tx[id].noted = 0;
+  ReleaseSRWLockExclusive(&g_lk);
+}
+
+// Owner: which ids to send now (at most `cap`): moved ones last sent >= 100 ms ago first, then ones unsent for 2 s,
 // each oldest-sent first; spends the budget and marks them sent. Returns how many, with their positions.
 struct Out {
   uint32_t id;
@@ -147,7 +174,7 @@ static inline int pick(uint32_t gen, uint64_t now, Out* out, int cap) {
   return n;
 }
 
-// Guest: a record seen on a remote player's spawn event
+// Not the owner: a record seen on a remote player's spawn event
 static inline void receive(uint32_t id, uint32_t gen, float x, float y, bool still, uint64_t now) {
   if (id >= (uint32_t)kMaxId) return;
   AcquireSRWLockExclusive(&g_lk);
@@ -157,7 +184,7 @@ static inline void receive(uint32_t id, uint32_t gen, float x, float y, bool sti
   ReleaseSRWLockExclusive(&g_lk);
 }
 
-// Guest: the velocity (px/s) that carries an enemy at (gx, gy) to the host's copy (OE-5), for a frame of dt seconds
+// Not the owner: the velocity (px/s) that carries an enemy at (gx, gy) to the owner's copy (OE-5), for a frame of dt seconds
 // (the gains never step past the target: a snap moves the whole error in one frame, the near gain at most all of it).
 // False: no fresh record
 static inline bool steer(uint32_t id, uint32_t gen, float gx, float gy, uint64_t now, double dt, double* vx, double* vy) {

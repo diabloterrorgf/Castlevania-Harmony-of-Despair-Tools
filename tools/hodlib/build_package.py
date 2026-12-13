@@ -29,7 +29,7 @@ import uuid
 import numpy as np
 from PIL import Image
 
-from . import chapterpack, customenemies, dds, library, music, musicpack, savemusic, txrc
+from . import chapterpack, customenemies, dds, library, music, musicpack, roomids, savemusic, txrc
 from . import tilesets as tilesets_mod
 from .arc import write_arc
 from .stage import Enemy, Gimmick, Hit2, SetFile, Spawner, StageDef
@@ -208,12 +208,12 @@ def shape_table(project):
     once; [] when it has none."""
     out = {}
     rows = project.get("collision_shapes")
-    for r in (rows if isinstance(rows, list) else [])[:256 * 16]:
+    for r in (rows if isinstance(rows, list) else [])[:(roomids.MAX_EDITOR_ROOM + 1) * 16]:
         if not isinstance(r, dict):
             continue
         room, code, mod, shape = r.get("room"), r.get("code"), str(r.get("mod") or "").lower(), r.get("shape")
-        if not (isinstance(room, int) and not isinstance(room, bool) and 0 <= room <= 255 and isinstance(code, int)
-                and not isinstance(code, bool) and code in SHAPE_CODES and _UUID_RE.match(mod)
+        if not (isinstance(room, int) and not isinstance(room, bool) and 0 <= room <= roomids.MAX_EDITOR_ROOM
+                and isinstance(code, int) and not isinstance(code, bool) and code in SHAPE_CODES and _UUID_RE.match(mod)
                 and isinstance(shape, str) and _SHAPE_ID_RE.match(shape)):
             continue
         out.setdefault((room, code), {"room": room, "code": code, "mod": mod, "shape": shape})
@@ -230,6 +230,24 @@ def _shape_mods():
             pass
     return {ELEF_UUID: {"id": COLLISION_SHAPES_MOD, "title": "Enhanced Level Editor Features", "builtin": True,
                         "shapes": set(LEGACY_SHAPES.values())}}
+
+
+def apply_room_ids(project, hit_ed, w, h):
+    """(game cells (u16: game id << 8 | code), the project whose shape table collision_shapes() reads, roomids.Assignment) for the level's cells
+    `hit_ed` (u32, editor room << 8 | code). Up to 255 rooms numbered 255 or less: the cells as they are, the project
+    unchanged. Otherwise the rooms get game ids (roomids.assign) and the shape table is made again in game ids."""
+    rooms2d = (hit_ed >> 8).reshape(h, w)
+    top = int(hit_ed.max(initial=0)) >> 8
+    if top <= roomids.MAX_GAME_ROOMS:
+        return hit_ed.astype("<u2"), project, roomids.Assignment({}, True, set())
+    rows = {(r["room"], r["code"]): (r["mod"], r["shape"]) for r in shape_table(project)}
+    legacy = {c: (ELEF_UUID, s) for c, s in LEGACY_SHAPES.items()}
+    special = roomids.special_rooms(project, rooms2d)
+    asg = roomids.assign(rooms2d, special, roomids.room_shape_keys(hit_ed, rows, legacy))
+    game, table = roomids.to_game(hit_ed, asg.mapping, rows, legacy)
+    project = dict(project)
+    project["collision_shapes"] = table
+    return game, project, asg
 
 
 def collision_shapes(project, hit):
@@ -388,7 +406,7 @@ def minimap_image(hit, w, h, boss_room, more_rooms=()):
 
 
 def more_boss_rooms(v):
-    """A level's boss_rooms_more: room ids 1-255 (a list, or a text "3, 5"), each once, at most 32."""
+    """A level's boss_rooms_more: room numbers 1-65535 (a list, or a text "3, 5"), each once, at most 32."""
     if isinstance(v, str):
         v = re.findall(r"\d+", v)
     out = []
@@ -397,7 +415,7 @@ def more_boss_rooms(v):
             r = int(r)
         except (TypeError, ValueError):
             continue
-        if 1 <= r <= 255 and r not in out:
+        if 1 <= r <= roomids.MAX_EDITOR_ROOM and r not in out:
             out.append(r)
     return out[:32]
 
@@ -603,11 +621,15 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
     n = w * h
     fg = _cells(project.get("fg"), "<u4", n)
     bg = _cells(project.get("bg"), "<u4", n)
-    hit = _cells(project.get("hit"), "<u2", n)
+    hit_ed = roomids.project_hit(project, n)   # (the level's own room numbers: u32 cells, room << 8 | collision)
+    # Room ids: the game's is one byte. A level whose rooms are numbered 255 or less goes out as it is; one with more
+    # rooms gets game ids at export, reused where the game can't tell two rooms apart (roomids.py, ROOM_ID_REUSE.md 2)
+    hit, shape_src, room_assign = apply_room_ids(project, hit_ed, w, h)
+    editor_shapes = project.get("collision_shapes")   # (editor room numbers: the saved project keeps them; the chapter gets game ids)
     # Custom collision shapes (Extended collision's half and quarter blocks among them), run by their game mods'
     # collision_shapes kind. A level uses them only with its setting on; its chapter carries the shape table and needs
     # those mods (Start refuses while one is off). A shape no mod here has is refused.
-    shapes = collision_shapes(project, hit)
+    shapes = collision_shapes(shape_src, hit)
     ext = shapes["cells"]
     if ext and not project.get("collision_ext"):
         raise ValueError("%d cell%s use custom collision shapes (half or quarter blocks, or a mod's shapes) but Extended "
@@ -736,6 +758,9 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
 
     grid = Hit2(w, h, [hit[r * w:(r + 1) * w].tolist() for r in range(h)], [])
     open(os.path.join(dst, "data", "stage", stage + "_hit.hit2"), "wb").write(grid.serialize(recompute_rooms=True))
+    if room_assign is not None and not room_assign.identity:   # (editor room -> game id, for the minimap builder and tools)
+        with open(os.path.join(dst, "data", "stage", stage + "_room_ids.json"), "w", encoding="utf-8") as f:
+            f.write(room_assign.dumps())
 
     # Custom enemies: placed ones get placeholder names here, made real by customenemies.finalize() once the
     # package number is final (below when installing, else by the mod loader's install).
@@ -782,7 +807,7 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
 
     map_name = stage.replace("stage", "map", 1)
     template = [s for s in library.stages() if s.key == "stage00_00"][0].minimap
-    mm, marker = make_minimap(hit, w, h, _num(project, "boss_room", 0), template,
+    mm, marker = make_minimap(hit_ed, w, h, _num(project, "boss_room", 0), template,
                               more_boss_rooms(project.get("boss_rooms_more")))
     open(os.path.join(dst, "data", "stage", map_name + ".dds"), "wb").write(mm)
 
@@ -841,7 +866,12 @@ def _build(project, lib_dir=None, install=True, out_dir=None):
         if install:
             ce_notes += [o["note"] for o in customenemies.finalize(dst, pkg, library.CONTENT)
                          if o.get("note") and o["note"] not in ce_notes]
-    json.dump(project, open(os.path.join(dst, "editor_project.json"), "w"))
+    saved = project
+    if not room_assign.identity:   # (the saved level keeps its own room numbers and their shape table)
+        saved = {k: v for k, v in project.items() if k != "collision_shapes"}
+        if editor_shapes:
+            saved["collision_shapes"] = editor_shapes
+    json.dump(saved, open(os.path.join(dst, "editor_project.json"), "w"))
     if not install:
         open(os.path.join(dst, content_id + ".header"), "wb").write(hdr)
         return {"content_id": content_id, "stage": stage, "path": dst, "chapter": sdef.chapter, "removed": [],

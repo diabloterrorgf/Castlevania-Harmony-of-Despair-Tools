@@ -3311,7 +3311,8 @@ def check(patch, exe_path, game_data=None, chosen=None, allowed=None, packages_r
     if feats and not any(fam in f["families"] for f in feats):
         res["reason"] = "made for %s's build only" % " and ".join(sorted({x.capitalize() for f in feats for x in f["families"]}))
         return res
-    if feats and not exe_bound and not named_build({b["name"]: b for b in patch.m["builds"]}, build):   # (the HoD proxy runs a feature on
+    if feats and not exe_bound and \
+            not named_build({b["name"]: b for b in patch.m["builds"]}, build):   # (the HoD proxy runs a feature on
         # the builds it knows only: on any other its feature stays off, so the mod can't be on there)
         res["reason"] = "made for %s only (the HoD proxy runs it on that build)" % " and ".join(dict.fromkeys(
             (lambda m: "%s v%s" % (m.group(1).capitalize(), m.group(2)) if m else b["name"])(re.match(r"([a-z]+)-v(\d[\d.]*)", b["name"]))
@@ -3559,6 +3560,7 @@ def conflicts(patches):
 # ================================================================ the running game
 
 PROCESS_ALL = 0x0010 | 0x0020 | 0x0008 | 0x0400 | 0x1000 | 0x00100000   # VM read/write/operation, query, sync
+PROCESS_READ = 0x0010 | 0x0400 | 0x1000 | 0x00100000   # VM read, query, sync (no memory writes)
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 if _k32:
     _k32.OpenProcess.restype = wt.HANDLE
@@ -3575,11 +3577,12 @@ if _k32:
 
 
 class Proc:
-    """The game process, opened for reading and writing its memory."""
+    """The game process, opened for reading and writing its memory (write=False: for reading only: write() then
+    refuses)."""
 
-    def __init__(self, pid):
-        self.pid = pid
-        self.h = _k32.OpenProcess(PROCESS_ALL, False, pid)
+    def __init__(self, pid, write=True):
+        self.pid, self.writable = pid, write
+        self.h = _k32.OpenProcess(PROCESS_ALL if write else PROCESS_READ, False, pid)
         if not self.h:
             raise OSError("can't open the game process (error %d)" % ctypes.get_last_error())
         self._base = None
@@ -3634,6 +3637,8 @@ class Proc:
 
     def write(self, addr, data, code=False):
         """Write and read back (page protection opened for the write and put back)."""
+        if not self.writable:
+            raise OSError("the game was opened for reading only")
         old = wt.DWORD()
         prot = 0x40 if code else 0x04   # PAGE_EXECUTE_READWRITE / PAGE_READWRITE
         if not _k32.VirtualProtectEx(self.h, ctypes.c_void_p(addr), len(data), prot, ctypes.byref(old)):

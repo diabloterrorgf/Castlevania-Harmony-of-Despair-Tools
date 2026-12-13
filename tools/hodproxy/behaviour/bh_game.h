@@ -132,6 +132,9 @@ enum PlayerField : uint8_t {
   PF_BOX_BOTTOM, //  not only one at the feet)
   PF_MP_MAX,     // (v0.58) stats +20 + stats +32: every character module's max-MP getter (ctrl +88 -> +32 + +20; the
                  //  MP setter clamps to the same sum); hp_max's pair is +16 + +28 (RESEARCH_BEHAVIOUR_FACTS Q4)
+  PF_BODY_ANIM,  // (v0.75) the body sprite *(+0x2C) +100 (u32): the animation (clip) it plays now, the anim event's
+                 //  `clip` (an own move-art animation: its index after the body's own, e.g. 28 on Simon); the player
+                 //  field "body.anim", readable every update (hod.trace), not only at a change (T-sense-trace-anim)
   PF_EQUIP0,    // the equipment's 15 item words: PF_EQUIP0 + slot
   PF_COUNT = PF_EQUIP0 + 15
 };
@@ -318,6 +321,9 @@ struct GameBridge {
   // 8245D008 raises: save + 0x98E x 4 + (character - 1) x 200 + 4 x index; the index within the skill's item kind);
   // -1 when there is no game object yet. A plain read, as saved_equip
   int64_t (*saved_mastery)(uint8_t* base, int character, int index);
+  // hod.owns (v0.74, T-api-owner-not-host): who decides for the enemy (its stand-in): 1 this machine (offline; the
+  // session's host online), 0 another machine, -1 not an enemy now. Plain reads
+  int (*enemy_owned)(uint8_t* base, uint32_t standin);
 };
 // SOLID_ROOM (the AI view overlay, AI_VIEW_OVERLAY_DESIGN.md): the grid word's room byte (its high byte, as the game's
 // room of a point sub_823C3150 reads it): 0 off the grid or no grid, -1 no stage map; no write
@@ -479,6 +485,10 @@ static bool game_enemy_field(uint32_t standin, int field, double* out) {
     return false;
   *out = v;
   return true;
+}
+static int game_enemy_owned(uint32_t standin) {   // (hod.owns: GameBridge enemy_owned)
+  uint8_t* base = game_read_base();
+  return standin && base && g_game.enemy_owned ? g_game.enemy_owned(base, standin) : -1;
 }
 static bool game_enemy_op(uint32_t standin, int op, double a = 0, double b = 0) {
   uint8_t* base = game_read_base();

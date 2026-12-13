@@ -334,6 +334,223 @@ static void test_strike_touched() {
   g_game = {};
 }
 
+// --- v0.73 hod.strike's status_seconds and v0.72 hod.enemy_fill (bh_strike.h, bh_fill.h): the engine side. The game
+// side (the take in 82246DF0, the end, the record, the draw swap) is features.h's; enemystone.h's table and record are
+// test_enemysync's. The mock game of test_strike_touched; enemy E a K_ENEMY handle of guest 0x7000.
+static const char kFillLua[] = R"(
+  step = 0
+  hod.on('after_update', function(p)
+    if not E then return end
+    step = step + 1
+    local base = {owner = p, x = 100, y = 200, hw = 8, hh = 8, power = 5, life = .1}
+    local function with(t) local s = {} for k, v in pairs(base) do s[k] = v end for k, v in pairs(t) do s[k] = v end return s end
+    if step == 1 then
+      r_set = hod.enemy_fill(E, 0xFF2010, 2)
+      r_again = hod.enemy_fill(E, 0x00FF00, 1.5)
+      e_colour = pcall(hod.enemy_fill, E, 0x1000000, 1)
+      e_neg = pcall(hod.enemy_fill, E, -1, 1)
+      e_frac = pcall(hod.enemy_fill, E, 1.5, 1)
+      e_secs = pcall(hod.enemy_fill, E, 0xFF, 3601)
+      e_nosecs = pcall(hod.enemy_fill, E, 0xFF)
+      e_player = pcall(hod.enemy_fill, p, 0xFF, 1)
+      s_nostone = pcall(hod.strike, with{status_seconds = 2})
+      s_fire = pcall(hod.strike, with{elements = hod.elements.fire, status_seconds = 2})
+      s_small = pcall(hod.strike, with{elements = hod.elements.stone, status_seconds = 0.05})
+      s_big = pcall(hod.strike, with{elements = hod.elements.stone, status_seconds = 3601})
+      s_ally = pcall(hod.strike, with{power = -5, team = 'ally', status_seconds = 2})
+      s_str = pcall(hod.strike, with{elements = hod.elements.stone, status_seconds = 'x'})
+      s_ok = hod.strike(with{elements = hod.elements.stone | hod.elements.slash, status_seconds = 2.5}) ~= nil
+    elseif step == 2 then
+      s_plain = hod.strike(with{elements = hod.elements.stone}) ~= nil
+    elseif step == 3 then
+      r_off = hod.enemy_fill(E, nil)
+      r_zero = hod.enemy_fill(E, 0xFF, 0)
+    elseif step == 4 then
+      r_stale = hod.enemy_fill(E, 0xFF, 1)
+    end
+  end)
+)";
+static void lua_set_enemy(LoadedMod* m, uint64_t h) {
+  if (h) lm_push_handle(m->lua->L, h);
+  else lua_pushnil(m->lua->L);
+  lua_setglobal(m->lua->L, "E");
+}
+static void test_fill_stone() {
+  g_game = {};
+  g_game.field = &st_field;
+  g_game.players = &st_players;
+  g_game.strike = &st_strike;
+  g_wants_fill.store(false);
+  std::string d = mod_dir("fs");
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\n");
+  write_text(d + "\\main.lua", kFillLua);
+  CHECK(run("fs") == 1, "fill/stone: loads");
+  LoadedMod* m = find("fs");
+  if (!m || !m->lua) return;
+  CHECK(g_wants_fill.load() && g_wants_strikes.load(), "fill/stone: the source naming enemy_fill / strike sets the boot flags");
+  ev_stage_start();
+  uint64_t eh = obj_get(0x7000, K_ENEMY);
+  CHECK(eh != 0 && enemy_guest(eh) == 0x7000, "fill/stone: an enemy handle");
+  lua_set_enemy(m, eh);
+  g_nstrikes = 0, g_last_tag = 0;
+  st_update();   // (step 1)
+  CHECK(gint(m, "step") == 1 && lua_getglobal(m->lua->L, "r_set") == LUA_TBOOLEAN && lua_toboolean(m->lua->L, -1),
+        "enemy_fill: true for a live enemy");
+  lua_pop(m->lua->L, 1);
+  FillLive live[8];
+  uint64_t now = now_ms();
+  int n = fill_live(live, 8, now);
+  CHECK(n == 1 && live[0].guest == 0x7000 && live[0].rgb == 0x00FF00, "enemy_fill: one fill, the latest call's colour");
+  if (n != 1 || live[0].rgb != 0x00FF00) printf("--- log (n=%d)\n%s---\n", n, g_log.c_str());
+  CHECK(fill_live(live, 8, now + 1499) == 1 && fill_live(live, 8, now + 1600) == 0, "enemy_fill: the latest call's time");
+  CHECK(gint(m, "e_colour") == 0 && gint(m, "e_neg") == 0 && gint(m, "e_frac") == 0 && gint(m, "e_secs") == 0 &&
+            gint(m, "e_nosecs") == 0 && gint(m, "e_player") == 0,
+        "enemy_fill: colour past 0xFFFFFF / negative / not an integer, seconds past 3600 / missing, a player: errors");
+  CHECK(gint(m, "s_nostone") == 0 && gint(m, "s_fire") == 0 && gint(m, "s_small") == 0 && gint(m, "s_big") == 0 &&
+            gint(m, "s_ally") == 0 && gint(m, "s_str") == 0,
+        "status_seconds: without stone, below 0.1, above 3600, on an ally strike, not a number: errors");
+  lua_getglobal(m->lua->L, "s_ok");
+  CHECK(lua_toboolean(m->lua->L, -1) && g_nstrikes == 1 && g_last_tag, "status_seconds: a stone strike with it is made");
+  lua_pop(m->lua->L, 1);
+  float s = 0;
+  const Mod* sm = nullptr;
+  CHECK(strike_status_of(g_last_tag, &s, &sm) && s == 2.5f && sm == &m->mod, "status_seconds: the strike's tag gives 2.5 s and its mod");
+  CHECK(!strike_status_of(g_last_tag ^ 1, &s, &sm), "status_seconds: a stale tag gives none");
+  m->mod.off.store(true);
+  CHECK(!strike_status_of(g_last_tag, &s, &sm), "status_seconds: none while its mod is off");
+  m->mod.off.store(false);
+  uint32_t timed = g_last_tag;
+  st_update();   // (step 2: a plain stone strike)
+  CHECK(g_nstrikes == 2 && g_last_tag != timed && !strike_status_of(g_last_tag, &s, &sm),
+        "status_seconds: a stone strike without it has none (the game's stone)");
+  // the 64-per-mod limit (direct calls: the mock has no enemies to name), logged once
+  fill_clear();
+  int made = 0;
+  for (int i = 0; i < 70; i++) made += fill_set(m->mod, obj_get(0x8000 + 16 * i, K_ENEMY), 0x123456, 10, now_ms());
+  CHECK(made == kFillsPerMod && logged("limit: enemy_fill"), "enemy_fill: 64 per mod, the limit logged");
+  CHECK(fill_set(m->mod, obj_get(0x8000, K_ENEMY), 0xABCDEF, 10, now_ms()), "enemy_fill: a filled enemy's colour still changes at the limit");
+  m->mod.off.store(true);
+  CHECK(fill_live(live, 8, now_ms()) == 0 && g_fill_n.load() == 0, "enemy_fill: a mod that is off loses its fills");
+  m->mod.off.store(false);
+  fill_set(m->mod, eh, 0x112233, 10, now_ms());
+  st_update();   // (step 3: removed with nil, and with 0 seconds)
+  CHECK(fill_live(live, 8, now_ms()) == 0, "enemy_fill: colour nil removes it");
+  lua_getglobal(m->lua->L, "r_off");
+  lua_getglobal(m->lua->L, "r_zero");
+  CHECK(lua_toboolean(m->lua->L, -2) && lua_toboolean(m->lua->L, -1), "enemy_fill: removal answers true");
+  lua_pop(m->lua->L, 2);
+  fill_set(m->mod, eh, 0x112233, 10, now_ms());
+  ev_stage_end();
+  CHECK(g_fill_n.load() == 0, "enemy_fill: the stage's end clears the fills");
+  ev_stage_start();
+  handle_release(g_handles, obj_forget(0x7000), now_ms());   // (the enemy is gone: its handle stale)
+  st_update();   // (step 4)
+  lua_getglobal(m->lua->L, "r_stale");
+  CHECK(lua_type(m->lua->L, -1) == LUA_TBOOLEAN && !lua_toboolean(m->lua->L, -1), "enemy_fill: false for a stale enemy");
+  lua_pop(m->lua->L, 1);
+  eh = obj_get(0x7000, K_ENEMY);
+  CHECK(fill_set(m->mod, eh, 0x445566, 10, now_ms()) && fill_live(live, 8, now_ms()) == 1, "enemy_fill: set again");
+  handle_release(g_handles, obj_forget(0x7000), now_ms());
+  CHECK(fill_live(live, 8, now_ms()) == 0 && g_fill_n.load() == 0, "enemy_fill: a gone enemy's fill goes at the gather");
+  fill_set(m->mod, obj_get(0x7000, K_ENEMY), 0x445566, 10, now_ms());
+  reset();   // (the mod record goes for good: its fills too)
+  CHECK(g_fill_n.load() == 0, "enemy_fill: a mod freed loses its fills");
+
+  // WASM: enemy_fill and strike_ex
+  std::string w = mod_dir("fw");
+  FILE* f = fopen("out\\fillstone.wasm", "rb");
+  std::vector<uint8_t> buf(65536);
+  size_t nb = f ? fread(buf.data(), 1, buf.size(), f) : 0;
+  if (f) fclose(f);
+  CHECK(nb > 0, "wasm: out\\fillstone.wasm");
+  write_file(w + "\\fs.wasm", buf.data(), nb);
+  write_text(w + "\\behaviour.txt", "api 1\nwasm fs\n");
+  g_wants_fill.store(false);
+  CHECK(run("fw") == 1, "wasm fill/stone: loads");
+  LoadedMod* wm = find("fw");
+  if (!wm || !wm->nwasm) return;
+  CHECK(g_wants_fill.load(), "wasm fill/stone: importing enemy_fill sets the boot flag");
+  ev_stage_start();
+  st_update();   // (the player's handle)
+  uint64_t ph = obj_find(0x1000), e2 = obj_get(0x7100, K_ENEMY);
+  auto call3 = [&](const char* fn, int32_t a, int32_t b2, int32_t c3) {
+    const void* argv[3] = {&a, &b2, &c3};
+    IM3Function fnp = nullptr;
+    GameScope gs(&g_ctx_tag, g_fake_base);
+    if (wm_call(wm->wasm[0], fn, 3, argv, kWasmHandlerUnits, 200, &fnp) != WCALL_OK) return INT32_MIN;
+    int32_t r = 0;
+    const void* rv[1] = {&r};
+    wm_get_results(wm->wasm[0], fnp, 1, rv);
+    return r;
+  };
+  int32_t we = wasm_handle(e2), wp = wasm_handle(ph);
+  CHECK(call3("fill", we, 0x0000FF, 20) == 1 && fill_live(live, 8, now_ms()) == 1 && live[0].rgb == 0xFF,
+        "wasm enemy_fill: set");
+  CHECK(call3("fill", we, -1, 20) == 1 && fill_live(live, 8, now_ms()) == 0, "wasm enemy_fill: colour < 0 removes it");
+  CHECK(call3("fill", we, 0x1000000, 20) == INT32_MIN && wm->mod.off.load(), "wasm enemy_fill: colour past 0xFFFFFF traps");
+  wm->mod.off.store(false);
+  CHECK(call3("fill", wp, 0xFF, 20) == INT32_MIN, "wasm enemy_fill: a player traps");
+  wm->mod.off.store(false);
+  g_nstrikes = 0;
+  CHECK(call3("strike_st", wp, 0x8000, 25) != 0 && g_nstrikes == 1 && strike_status_of(g_last_tag, &s, &sm) && s == 2.5f,
+        "wasm strike_ex: a stone strike with 2.5 s");
+  CHECK(call3("strike_st", wp, 0x8000, 0) != 0 && g_nstrikes == 2 && !strike_status_of(g_last_tag, &s, &sm),
+        "wasm strike_ex: 0 is none");
+  CHECK(call3("strike_st", wp, 0x100, 25) == INT32_MIN && logged("status_seconds is 0 or 0.1-3600 with the stone element"),
+        "wasm strike_ex: status without stone traps");
+  wm->mod.off.store(false);
+  ev_stage_end();
+  reset();
+  g_game = {};
+}
+
+// --- v0.74 hod.owns (bh_net.h, T-api-owner-not-host): the engine side; who owns is features.h's (esync::owns, tested
+// by test_enemysync). The mock answers per guest: 0x7100 this machine, 0x7200 another, anything else gone.
+static int own_mock(uint8_t*, uint32_t g) { return g == 0x7100 ? 1 : g == 0x7200 ? 0 : -1; }
+static const char kOwnsLua[] = R"(
+  hod.on('after_update', function(p)
+    if not E1 then return end
+    o_mine, o_theirs, o_gone = hod.owns(E1), hod.owns(E2), hod.owns(E3)
+    e_player = pcall(hod.owns, p) and 1 or 0
+    e_nil = pcall(hod.owns, nil) and 1 or 0
+    E1 = nil
+  end)
+)";
+static void test_owns() {
+  g_game = {};
+  g_game.field = &st_field;
+  g_game.players = &st_players;
+  std::string d = mod_dir("ow");
+  write_text(d + "\\behaviour.txt", "api 1\nlua main\n");
+  write_text(d + "\\main.lua", kOwnsLua);
+  CHECK(run("ow") == 1, "owns: loads");
+  LoadedMod* m = find("ow");
+  if (!m || !m->lua) return;
+  ev_stage_start();
+  lua_State* L = m->lua->L;
+  const char* names[] = {"E1", "E2", "E3"};
+  const uint32_t guests[] = {0x7100, 0x7200, 0x7300};
+  for (int i = 0; i < 3; i++) lm_push_handle(L, obj_get(guests[i], K_ENEMY)), lua_setglobal(L, names[i]);
+  st_update();   // (no enemy_owned in the bridge: every answer nil)
+  lua_getglobal(L, "o_mine");
+  CHECK(lua_isnil(L, -1), "owns: nil without the game's answer");
+  lua_pop(L, 1);
+  g_game.enemy_owned = &own_mock;
+  for (int i = 0; i < 3; i++) lm_push_handle(L, obj_get(guests[i], K_ENEMY)), lua_setglobal(L, names[i]);
+  st_update();
+  lua_getglobal(L, "o_mine");
+  lua_getglobal(L, "o_theirs");
+  lua_getglobal(L, "o_gone");
+  CHECK(lua_type(L, -3) == LUA_TBOOLEAN && lua_toboolean(L, -3) && lua_type(L, -2) == LUA_TBOOLEAN && !lua_toboolean(L, -2) &&
+            lua_isnil(L, -1),
+        "owns: true for this machine's enemy, false for another's, nil when gone");
+  lua_pop(L, 3);
+  CHECK(gint(m, "e_player") == 0 && gint(m, "e_nil") == 0, "owns: a player or nil: errors");
+  ev_stage_end();
+  reset();
+  g_game = {};
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   thread_init();
@@ -349,6 +566,8 @@ int main() {
   test_example();
   test_strike_touched();
   reset();
+  test_fill_stone();
+  test_owns();
   printf("%d ok, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;
 }

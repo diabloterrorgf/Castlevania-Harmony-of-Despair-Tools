@@ -36,4 +36,25 @@ static inline bool screen_fit_vertex(const ScreenFit& f, double vx, double vy, d
   return std::isfinite(*ox) && std::isfinite(*oy);
 }
 
+// The quads' route (hod.draw_quads, world and space "screen"; B-api-screen-quads-uv-zoom, 2026-12-13) draws the frame
+// at scale 1 and spans each quad over the packet's u / v. For a frame without the resource's rectangle tables
+// 823D2648 writes u / v as the flip table's 0 / 1 (0x821D4808) plus the move m = c / (frame size * 1 * zoom) (c the
+// float at 0x82103838 = 0.5; zoom 1 on render lists 7-10), so the packet spans [m, 1 + m]: half a back buffer pixel of
+// the frame at scale 1, not of the quad as it lands. quad_uv_game_move reads that move back (false: not that span, a
+// frame from the rectangle tables, whose u / v the game does not move by the zoom: keep the packet's)
+static inline bool quad_uv_game_move(double u0, double u1, double v0, double v1, double* mu, double* mv) {
+  if (!(std::fabs((u1 - u0) - 1) < 1e-5 && std::fabs((v1 - v0) - 1) < 1e-5 && u0 >= 0 && v0 >= 0 && u0 < 4 && v0 < 4))
+    return false;
+  *mu = u0, *mv = v0;
+  return true;
+}
+// The move for one quad edge, the game's own rule at the size the quad lands: half a back buffer pixel of it.
+// game_move: the packet's move (c / (frame_px * zoom)); frame_px: the frame's size at scale 1 (the packet vertices'
+// span, the world pixels it would land at); edge: the quad's edge in the same world pixels; span: the u (or v) the
+// edge covers. c / (edge * zoom) * span = game_move * frame_px / edge * span. A degenerate edge or frame: no move
+static inline double quad_uv_move(double game_move, double frame_px, double edge, double span) {
+  double m = game_move * frame_px / edge * std::fabs(span);
+  return (edge > 1e-6 && frame_px > 0 && std::isfinite(m)) ? m : 0;
+}
+
 }  // namespace bh

@@ -24,7 +24,7 @@ MOD_ID = "collision-shapes"          # the built-in game mod that runs them: Enh
 LEGACY_ID = "music-zones"
 LEGACY_UUID = "1970ea17-e4ed-4613-9a06-ca0bbf80bea5"
 COMPUTED = "music-zones"             # its behaviour data file's {"computed": ...} id
-MAX_ZONES = 64                       # per level
+MAX_ZONES = 64                       # per level on the Wrex / proxy route (toolcaps.limit)
 MAX_PX = 0x4000                      # (a stage is at most 255 x 255 cells of 16 px: 4080 px; the game's y field has 14 bits)
 CUE_RE = re.compile(r"^[A-Za-z0-9_]{1,31}\Z")   # (a cue name in bgmNN_def.dat: 32 bytes with its NUL)
 
@@ -33,10 +33,16 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def clean_zones(v, strict=False):
-    """A level's or chapter's music_zones, cleaned: [{"x", "y", "w", "h", "cue"}] (at most MAX_ZONES; a zone with
+def max_zones(exe=None):
+    """How many zones a level may hold on the game at `exe` (None: toolcaps.tool_exe()): toolcaps."""
+    from . import toolcaps
+    return toolcaps.limit("music_zones", exe)
+
+
+def clean_zones(v, strict=False, exe=None):
+    """A level's or chapter's music_zones, cleaned: [{"x", "y", "w", "h", "cue"}] (at most max_zones(exe); a zone with
     bad fields is left out, or with strict=True raises ValueError naming it)."""
-    out = []
+    out, cap = [], max_zones(exe)
     for i, z in enumerate(v if isinstance(v, list) else []):
         why = None
         if not isinstance(z, dict):
@@ -53,16 +59,16 @@ def clean_zones(v, strict=False):
                 raise ValueError("music zone %d %s" % (i + 1, why))
             continue
         out.append({"x": z["x"], "y": z["y"], "w": z["w"], "h": z["h"], "cue": z["cue"]})
-        if len(out) == MAX_ZONES:
-            if strict and len(v) > MAX_ZONES:
-                raise ValueError("a level has at most %d music zones" % MAX_ZONES)
+        if len(out) == cap:
+            if strict and len(v) > cap:
+                raise ValueError("a level has at most %d music zones" % cap)
             break
     return out
 
 
-def project_zones(project, strict=False):
+def project_zones(project, strict=False, exe=None):
     """A level project's music zones (clean_zones; strict: ValueError for a bad one, as the build refuses it)."""
-    return clean_zones(project.get("music_zones") if isinstance(project, dict) else None, strict)
+    return clean_zones(project.get("music_zones") if isinstance(project, dict) else None, strict, exe)
 
 
 def cues(zones):
@@ -70,7 +76,7 @@ def cues(zones):
     return list(dict.fromkeys(z["cue"] for z in zones))
 
 
-def zones_from_content(content_dir):
+def zones_from_content(content_dir, exe=None):
     """{stage name: zones} for the installed packages in content_dir that have music zones: chapters installed by the
     Mod Loader (HoDMod_NN, mod.json "music_zones") and the level editor's installs and Play copies (HoDEditor_NN, the
     level in editor_project.json). A package that can't be read is left out."""
@@ -88,10 +94,10 @@ def zones_from_content(content_dir):
         try:
             if d.startswith("HoDMod_"):
                 with open(os.path.join(full, "mod.json"), encoding="utf-8") as f:
-                    zones = clean_zones(json.load(f).get("music_zones"))
+                    zones = clean_zones(json.load(f).get("music_zones"), exe=exe)
             elif d.startswith("HoDEditor_"):
                 with open(os.path.join(full, "editor_project.json"), encoding="utf-8") as f:
-                    zones = project_zones(json.load(f))
+                    zones = project_zones(json.load(f), exe=exe)
         except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             zones = []
         if zones:
@@ -101,6 +107,6 @@ def zones_from_content(content_dir):
     return out
 
 
-def computed(content_dir):
+def computed(content_dir, exe=None):
     """The data file "zones" of the Music zones game mod for this start: {"stages": {stage name: zones}}."""
-    return {"stages": zones_from_content(content_dir)}
+    return {"stages": zones_from_content(content_dir, exe)}

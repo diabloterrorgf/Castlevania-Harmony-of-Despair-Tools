@@ -152,7 +152,7 @@
     ok('… a row no cell uses is dropped on save', shapesForSave(leg) === null);
     // a damaged table from a file
     ok('a damaged table is cleaned', JSON.stringify(shapesClean([{ room: 1, code: 0x11, mod: MINE.toUpperCase(), shape: 'a' }, { room: 1, code: 0x11, mod: MINE, shape: 'b' },
-      { room: 300, code: 0x11, mod: MINE, shape: 'c' }, { room: 2, code: 0x20, mod: MINE, shape: 'd' }, { room: 3, code: 0x12, mod: 'nope', shape: 'e' }, 7])) ===
+      { room: 70000, code: 0x11, mod: MINE, shape: 'c' }, { room: 2, code: 0x20, mod: MINE, shape: 'd' }, { room: 3, code: 0x12, mod: 'nope', shape: 'e' }, 7])) ===
       JSON.stringify([{ room: 1, code: 0x11, mod: MINE, shape: 'a' }]));
     ok('… and none at all is no key', shapesClean([{ room: 'x' }]) === undefined);
     // Auto rooms with more than 16 shapes in one new room: nothing changes

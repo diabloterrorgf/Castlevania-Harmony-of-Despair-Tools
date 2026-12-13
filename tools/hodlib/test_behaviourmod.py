@@ -694,13 +694,14 @@ def assets_characters():
                     ("a texture with another key", tx1(frames=2)), ("a texture without png", {"textures": [{"id": "a"}]}),
                     ("17 textures", {"textures": [{"id": "t%d" % i, "png": "files/behaviour/a.png"} for i in range(17)]}),
                     ("a texture id twice", {"textures": [{"id": "a", "png": "files/behaviour/a.png"}] * 2}),
-                    ("16 sprites and textures", dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"}
-                                                                     for i in range(16)]))]:
+                    ("%d sprites and textures" % bt.MAX_SPRITES, dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"}
+                                                                     for i in range(bt.MAX_SPRITES)]))]:
         check(refused(lambda x: bt.parse_assets(x, names={"files/behaviour/a.png", "behaviour/a.png",
                                                           "files/behaviour/a.bmp"}) if what != "a texture not in the mod"
                       else bt.parse_assets(x, names=set()), v), "assets refused: " + what)
-    check(bt.parse_assets(dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"} for i in range(15)]),
-                          names={"files/behaviour/a.png"}), "15 sprites and textures fit (one more sprite)")
+    check(bt.parse_assets(dict(tx1(), sprites=[{"id": "s%d" % i, "path": "data/opd/a.opd"} for i in range(bt.MAX_SPRITES - 1)]),
+                          names={"files/behaviour/a.png"}),
+          "%d sprites and textures fit (one more sprite)" % (bt.MAX_SPRITES - 1))
     for what, v in [("an unknown key", {"music": []}), ("a list", []),
                     ("upper case", sp(path="data/opd/A.opd")), ("no data/", sp(path="opd/a.opd")),
                     ("not .opd", sp(path="data/opd/a.dds")), ("dlc: form", sp(path="dlc:07/data/opd/a.opd")),
@@ -709,7 +710,8 @@ def assets_characters():
                     ("a bad id", sp(id="A")), ("5 names", sp(names=["a"] * 5)),
                     ("a name with a space", sp(names=["a b"])), ("a 32-byte name", sp(names=["a" * 32])),
                     ("an unknown sprite key", sp(frames=1)),
-                    ("17 sprites", {"sprites": [{"id": "s%d" % i, "path": "data/opd/a.opd"} for i in range(17)]}),
+                    ("%d sprites" % (bt.MAX_SPRITES + 1),
+                     {"sprites": [{"id": "s%d" % i, "path": "data/opd/a.opd"} for i in range(bt.MAX_SPRITES + 1)]}),
                     ("an id twice", {"sprites": [{"id": "a", "path": "data/opd/a.opd"}] * 2}),
                     ("5 banks", {"sounds": [{"id": "s%d" % i, "bank": "data/sound/a.xsb"} for i in range(5)]}),
                     ("a bank not .xsb", so(bank="data/sound/a.xwb")), ("a bank elsewhere", so(bank="data/se/a.xsb")),

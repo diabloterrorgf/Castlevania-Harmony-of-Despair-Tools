@@ -114,6 +114,12 @@ class Stats(unittest.TestCase):
             with self.assertRaises(enemylib.EnemyLibError, msg=(k, how)):
                 enemylib.variant_stat(k, 10, how)
 
+    def test_resist_status_order(self):
+        # B-em-resist-status-labels: the game tests curse (0x2000) vs record +0x40, stone (0x8000) vs +0x42, poison vs +0x44
+        self.assertEqual(ce.ELEMENTS[8:], ("Curse", "Stone", "Poison"))
+        got = enemylib.variant_resist([0] * 11, {"poison": {"set": 100}, "curse": {"set": -50}, "stone": {"set": 25}})
+        self.assertEqual(got[8:], [-50, 25, 100])
+
     def test_resist(self):
         now = [0, 10, -50] + [0] * 8
         got = enemylib.variant_resist(now, {"fire": {"set": -100}, "1": {"add": 95}, "Pierce": {"add": -80}})

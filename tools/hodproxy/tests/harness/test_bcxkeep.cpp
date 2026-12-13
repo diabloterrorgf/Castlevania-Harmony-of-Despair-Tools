@@ -1,11 +1,13 @@
 // Offline test of which base-game copies keep their baseclones.txt settings (tools/hodproxy/bcxkeep.h;
 // B-em-copy-sound-only-dropped: a copy whose only setting was its own sounds was dropped, so it got the stock factory
-// and its bank was never loaded), plus a source check of hodproxy.cpp: the path a kept sound-only copy takes
+// and its bank was never loaded), plus a source check of hodproxy.cpp and bcx.h (its bcx code, plan 9g): the path a
+// kept sound-only copy takes
 //   - bcx_read_settings drops copies through bcxkeep::kept only;
 //   - bcx_read_sound takes the line whatever the copy's mode (no AI needed);
 //   - bcx_want gives our factory to any copy with settings (no mode or sprites test);
 //   - bcx_think_in loads its bank (bcx_snd_think) before the "no AI" branch, which runs the class's own think.
-// Build: build_bcxkeep.cmd; run from tools\hodproxy\tests\harness (the source check reads ..\..\hodproxy.cpp).
+// Build: build_bcxkeep.cmd; run from tools\hodproxy\tests\harness (the source check reads ..\..\hodproxy.cpp and
+// ..\..\bcx.h).
 #include <cstdio>
 #include <fstream>
 #include <regex>
@@ -80,6 +82,8 @@ static void t_source() {
   if (!f.good()) return;
   std::stringstream ss;
   ss << f.rdbuf();
+  std::ifstream fb("..\\..\\bcx.h", std::ios::binary);   // (bcx_read_settings, bcx_read_sound, bcx_think_in)
+  ss << fb.rdbuf();
   const std::string src = ss.str();
   CHECK(src.find("#include \"bcxkeep.h\"") != std::string::npos);
 

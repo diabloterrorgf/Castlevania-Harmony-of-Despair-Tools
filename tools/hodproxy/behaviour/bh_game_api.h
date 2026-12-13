@@ -66,7 +66,8 @@ static const PlayerFieldName kPlayerFields[] = {{"hp", PF_HP, 0},       {"hp_max
                                                 {"atk", kFieldAtk, 0},   {"weapon_atk", kFieldWeaponAtk, 0},
                                                 {"str", kFieldStr, 0},   {"def", kFieldDef, 0},    {"lck", kFieldLck, 0},
                                                 {"character", PF_CHARACTER, 2},
-                                                {"body.frame", PF_BODY_FRAME, 2}, {"playtime", PF_PLAYTIME, 2},
+                                                {"body.frame", PF_BODY_FRAME, 2}, {"body.anim", PF_BODY_ANIM, 2},
+                                                {"playtime", PF_PLAYTIME, 2},
                                                 {"feet_x", PF_FEET_X, 0}, {"feet_y", PF_FEET_Y, 0},
                                                 {"box_left", PF_BOX_LEFT, 0}, {"box_top", PF_BOX_TOP, 0},
                                                 {"box_right", PF_BOX_RIGHT, 0}, {"box_bottom", PF_BOX_BOTTOM, 0},
@@ -964,13 +965,15 @@ static int handle_field_get(lua_State* L, uint64_t h, const char* key, size_t n,
     lm_charge(L, kGetCost);
     return push_shot_field(L, h, sf, type);
   }
-  if (handle_kind(h) == K_PLAYER && n == 4 && !memcmp(key, "body", 4)) {   // (p.body: {frame = ...}, Familiars G1)
+  if (handle_kind(h) == K_PLAYER && n == 4 && !memcmp(key, "body", 4)) {   // (p.body: {frame = ..., anim = ...}, G1)
     lm_charge(L, kGetCost);
     push_player_field(L, h, PF_BODY_FRAME, 2);
     if (lua_isnil(L, -1)) return 1;
-    lua_createtable(L, 0, 1);
+    lua_createtable(L, 0, 2);
     lua_insert(L, -2);
     lua_setfield(L, -2, "frame");
+    push_player_field(L, h, PF_BODY_ANIM, 2);   // (v0.75; nil when unreadable)
+    lua_setfield(L, -2, "anim");
     return 1;
   }
   int field = handle_kind(h) == K_PLAYER ? player_field_of(key, n, false, &type) : -1;

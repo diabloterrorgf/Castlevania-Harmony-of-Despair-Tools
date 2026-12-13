@@ -1,0 +1,7 @@
+# The features.h definitions test_bh_strike_step.cpp runs (B-strike-submit-race: a target strike's +0x10 step).
+kBhStrikeTag
+behaviour_strike_ours
+behaviour_strike_live
+behaviour_strike_aim_submit
+behaviour_strike_step
+behaviour_strike_prepare

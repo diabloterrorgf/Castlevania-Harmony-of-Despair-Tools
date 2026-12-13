@@ -123,13 +123,13 @@ static void graves_sweep(bool all = false) {
 
 // The hooks a load may ask for, which the proxy installs only at a start
 struct WantSnap {
-  bool strikes, guard, targets, boxes, colview, body_art, history, wclip, items, self_hurt, body, menupal, hurtbox;
+  bool strikes, guard, targets, boxes, colview, body_art, history, wclip, items, self_hurt, body, menupal, hurtbox, fill;
 };
 static WantSnap wants_snap() {
   return {g_wants_strikes.load(), g_wants_guard.load(), g_wants_targets.load(), g_wants_boxes.load(),
           g_wants_colview.load(), g_wants_body_art.load(), g_wants_history.load(), g_wants_wclip.load(),
           g_wants_items.load(),   g_wants_self_hurt.load(), ev_draw_body_wanted(), g_wants_menupal.load(),
-          g_wants_hurtbox.load()};
+          g_wants_hurtbox.load(), g_wants_fill.load()};
 }
 // The first hook the reload asked for that the start did not have (null: none); the flags it set go back
 static const char* wants_new(const WantSnap& a, const WantSnap& b, Mod& m, bool body_before) {
@@ -152,6 +152,7 @@ static const char* wants_new(const WantSnap& a, const WantSnap& b, Mod& m, bool 
   flag(a.menupal, b.menupal, g_wants_menupal, "hod.menu_palette");
   flag(a.self_hurt, b.self_hurt, g_wants_self_hurt, "hod.hurt_self");
   flag(a.hurtbox, b.hurtbox, g_wants_hurtbox, "hod.hurtbox");
+  flag(a.fill, b.fill, g_wants_fill, "hod.enemy_fill");
   if (!a.body && b.body) {
     m.rules.wants_body = body_before;
     if (!what) what = "hod.body_override / the draw_body event";
@@ -215,6 +216,7 @@ static void reload_takeback(Mod& md) {
   menu_items_drop(&md);
   wclip_clear(0, &md);
   anchor_clear(0, &md);
+  fill_clear(&md);   // (bh_fill.h: its enemy fills)
   hurtbox_clear(0, &md);
   isup_clear(0, &md);
   solid_clear(&md);

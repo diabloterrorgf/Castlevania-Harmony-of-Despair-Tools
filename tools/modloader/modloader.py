@@ -90,7 +90,8 @@ def list_stages(pkgs):
 
 
 def top_chapter():
-    """The highest chapter number a mod may be installed as: 99 with a HoD proxy that has the chapters feature, else 32."""
+    """The highest chapter number a mod may be installed as: 99 with a HoD proxy that has the chapters feature, else
+    32."""
     return TOP_CHAPTER if HODMODS.chapters_ready() else MAX_STAGES
 
 
@@ -763,6 +764,11 @@ def _relist(cfg, warnings):
                         "starts" % (gamepaths.dlc_list_path(cfg["exe"]), e))
 
 
+def _runs(fid, cfg):
+    """Whether the chosen game runs feature `fid`: by this tools' HoD proxy (HODMODS.hub_ready)."""
+    return HODMODS.hub_ready(fid)
+
+
 RETIRED_KEEPS = ("refectio", "arma-custos", "shield-rod", "familiars")   # (the compiled glyph, Shield Rod and familiar features, K7)
 
 
@@ -1074,7 +1080,7 @@ def start_setup(cfg, check_needs=True, saved=None, allow_unmet=False):
     builtin = {m["id"]: m["title"] for m in HODMODS.list(cfg) if m.get("builtin") and not m.get("broken")}
     title_notes = titles_sync(cfg)   # (chapters in packages 64-99 named from the titles package: before the list, F4)
     pkgs = packages(cfg)
-    kd = _kinds_plan(act, feats, lambda f: HODMODS.hub_ready(f))   # (engine kinds: the old features translated,
+    kd = _kinds_plan(act, feats, lambda f: _runs(f, cfg))   # (engine kinds: the old features translated,
     # spec v0.28)
     feats = kd["feats"]
     play = [p for p in pkgs if p["kind"] == "editor" and _chapter_info(p).get("id") == chapterpack.EDITOR_TEST_ID]
@@ -1090,7 +1096,7 @@ def start_setup(cfg, check_needs=True, saved=None, allow_unmet=False):
     unmet_note = ("started anyway, as asked: " + needs_text(need, builtin)) if need and check_needs else ""
     if any(kinds.NEED_ALIASES.get(h, h) in {mid for mid, _u, _t, _k in kd["mods"]} for h in wanted):
         wanted = set(wanted) | {"kinds"}   # (a chapter needs a mod that runs as kinds: no start without the proxy)
-    kd = _kinds_tables(cfg, kd, pkgs, lambda f: HODMODS.hub_ready(f))   # (the kind files; refuses without a proxy
+    kd = _kinds_tables(cfg, kd, pkgs, lambda f: _runs(f, cfg))   # (the kind files; refuses without a proxy
     # that reads them)
     feats = kd["feats"]
     # (a busy chapter's object memory: the Bigger sound and object memory game mod on, at least that size)
@@ -1227,11 +1233,11 @@ def start_setup(cfg, check_needs=True, saved=None, allow_unmet=False):
         HODMODS.store_note = ""   # (mod save data: why stores are off this start, hodlib/modstores.py)
         HODMODS.store_newer = []  # (and the mods whose store is from a newer version: Start's summary, §3.4)
         from hodlib import musiczones   # (the installed chapters' music zones: the Music zones mod's data file)
-        hodmods.Mods.music_zones = musiczones.computed(marketplace(cfg)) if "behaviour" in feats else None   # (read by
+        hodmods.Mods.music_zones = musiczones.computed(marketplace(cfg), cfg.get("exe")) if "behaviour" in feats else None   # (read by
         # the classmethod behaviour_mods: on the class, not this instance)
         behaviour = HODMODS.write_behaviour(act, cfg.get("content_root"),
                                             os.path.dirname(gamepaths.game_exe(cfg["exe"])),
-                                            installed) if "behaviour" in feats else ""   # (installed: the computed
+                                            installed, cfg=cfg) if "behaviour" in feats else ""   # (installed: the computed
         # data files, {"computed": feature id}: the host Nathan's dss-text from his package's number)
         kinds.write_files(HODMODS.feature_root(), kd["texts"])   # (every start: no stale table is left to read)
     except OSError as e:
@@ -1257,7 +1263,7 @@ def start_setup(cfg, check_needs=True, saved=None, allow_unmet=False):
         env[overlaystyle.VAR] = ov_style
     if redirects:
         env["HOD_REDIRECTS"] = redirects
-    if high:   # (the chapters feature: no settings file; its store sits beside the game save)
+    if high:   # (the proxy's chapters feature: no settings file; its store sits beside the game save)
         env[hodmod.HUB_VAR] = ",".join([x for x in (env.get(hodmod.HUB_VAR) or "").split(",") if x] + ["chapters"])
     if long_list:   # (stage-list-99: host-side, no settings file; the proxy grows Select a Chapter at its boot)
         env[hodmod.HUB_VAR] = ",".join([x for x in (env.get(hodmod.HUB_VAR) or "").split(",") if x] + ["stage-list-99"])
@@ -3202,7 +3208,9 @@ def current_setup(cfg):
              "game_sha256": modlist.game_hash(p["folder"]), "pack_sha256": None, "_src": None}
         entry = entries.get(info.get("loader_id")) if p["kind"] == "mod" else None
         path = (entry or {}).get("path")
-        if path and os.path.isfile(path):
+        # (an install pack with private modules, chapterpack.holds_private_modules, is never carried as it is: the
+        # list gets a pack made again from the install, which leaves them out)
+        if path and os.path.isfile(path) and not chapterpack.holds_private_modules(path):
             try:
                 h = modlist.pack_hash(path)
             except modlist.ListError:
@@ -3288,8 +3296,8 @@ def _repack(p, header, out):
         # (its own stage time limit, seconds, kept from its install: the Custom time limit game mod sets it)
         **({"time_limit": info["time_limit"]} if chapterpack.stagetime.seconds_ok(info.get("time_limit")) else {}),
         # (its music zones, kept from its install: the Music zones game mod plays them)
-        **({"music_zones": chapterpack.musiczones.clean_zones(info.get("music_zones"))}
-           if chapterpack.musiczones.clean_zones(info.get("music_zones")) else {}),
+        **({"music_zones": chapterpack.musiczones.clean_zones(info.get("music_zones"), exe=(config() or {}).get("exe"))}
+           if chapterpack.musiczones.clean_zones(info.get("music_zones"), exe=(config() or {}).get("exe")) else {}),
         # (its boss rules, kept from its install: Target tags and enemies that must be beaten, hodlib/bossrules.py)
         **({"boss_rules": chapterpack.bossrules_rows(info.get("boss_rules"))}
            if chapterpack.bossrules_rows(info.get("boss_rules")) else {}),
@@ -3342,6 +3350,8 @@ def _list_privacy(title, src):
         mods = os.path.join(src[1]["folder"], customenemies.MODULES_DIR)
         items = []
         for r, _, fs in os.walk(mods):
+            if os.path.basename(r) in customenemies.PRIVATE_PROFILES:   # (never in a pack: chapterpack._write_pack)
+                continue
             for f in fs:
                 if f.lower().endswith((".dll", ".json")):
                     with open(os.path.join(r, f), "rb") as fh:
@@ -3896,7 +3906,7 @@ def stores_api(action, req):
             return {"stores": modstores.list_stores(root, installed, x, versions), "locked": held,
                     "game": modstores.game_running(), "folder": modstores.base(root),
                     "why_off": modstores.check_root(root, os.path.dirname(gamepaths.game_exe(cfg["exe"]))),
-                    "proxy": HODMODS.stores_ready(), "backups": modstores.backups(root),
+                    "proxy": HODMODS.stores_ready(cfg), "backups": modstores.backups(root),
                     "lock_exe": modstores.lock_info(root).get("exe", "")}
         if action == "view":
             status, text = modstores.view(root, u, x, kind, date)
@@ -3908,10 +3918,10 @@ def stores_api(action, req):
         if action == "import_plan":
             versions = {modstores.uuid32(m["uuid"]): m["version"] for m in HODMODS.list(cfg)
                         if not m.get("broken") and m.get("uuid") and isinstance(m.get("version"), int)}
-            return {"plan": modstores.import_plan(root, str(req["from"]), u, x, versions, HODMODS.stores_big())}
+            return {"plan": modstores.import_plan(root, str(req["from"]), u, x, versions, HODMODS.stores_big(cfg))}
         if action == "import":
             return {"result": modstores.import_stores(root, str(req["from"]), u, x, bool(req.get("replace")),
-                                                       big=HODMODS.stores_big())}
+                                                       big=HODMODS.stores_big(cfg))}
         if action == "clear":
             n, bk = modstores.clear(root, u, x)
             return {"cleared": n, "backup": bk}
@@ -4328,8 +4338,13 @@ def _hodmod_packages_sync(cfg, failed):
             raise OSError("the game's %s is missing" % rel)
         return b
     taken = set()
+    # (the installed packages of this sync's mods not made yet, by folder: a package whose file is still in one of them,
+    # e.g. a host character's seat body file when a seat moved, takes that one out first; it is made again below)
+    pending = {have[k]["name"]: have[k] for k in keys if k in have}
     for m, spec in wanted:
         inst = have.get((m["id"], spec["id"]))
+        if inst:
+            pending.pop(inst["name"], None)
         pkg = inst["package"] if inst and inst["package"] <= spec["max_package"] else None
         try:
             spec = hodmod.start_package(spec, (m.get("check") or {}).get("plan"))   # (this start's item numbers in
@@ -4338,6 +4353,7 @@ def _hodmod_packages_sync(cfg, failed):
             spec = modpackage.bench(spec, *bench) if bench else modpackage.reseat(spec, _start_seat(m, spec))   # (this
             # start's seat: its def, art and names)
             res = HODMODS.resources_of(m["patch"])
+
             if pkg is not None:   # (number 0 is a number too)
                 try:
                     files = modpackage.assemble(spec, m["patch"].files, res, pkg, read, mod_id=m["id"])
@@ -4368,6 +4384,11 @@ def _hodmod_packages_sync(cfg, failed):
             if clash and clash[0][1] == "the game":
                 raise modpackage.ModPackageError("it carries %s, a file of the game itself (a package may only add files)"
                                                  % clash[0][0])
+            old = [pending.pop(d) for d in dict.fromkeys(d for _r, d in clash) if d in pending]
+            for o in old:   # (a mod later in this sync: its package is made again below, with this start's files)
+                modpackage.uninstall(mk, hd, o["package"], o["name"])
+            if old:
+                clash = clashes(files, own_name)
             if clash:
                 raise modpackage.ModPackageError("it carries %s, which the installed package %s has too (the game would "
                                                  "read only one of them)" % clash[0])
@@ -4524,7 +4545,7 @@ def host_library_notes(cfg, p):
             notes.append(HOST_CACHED % (who, "player module's host library is", "it") if st == "cached" else
                          HOST_BUILDING % (who, "player module's host library is"))
     notes.extend(icon_sheet_notes(inst))
-    if p.get("profile") == cotmkit.PROFILE:
+    if p.get("profile") in playerhost.profiles():   # (Wrexxial's)
         kits = []   # (the mods whose enemy kit package is installed: (mod, spec, installed package))
         for (mod_id, pkg_id), kit in sorted(inst.items(), key=lambda kv: str(kv[0])):
             mp, spec = HODMODS.kit_of(mod_id)

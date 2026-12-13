@@ -11,7 +11,8 @@ charlotte-triple-jump  two air jumps for Charlotte instead of one: three changes
                      (harmonyrecomp_dllCharlotte.dll; for Wrexxial's builds) turn her double-jump flag into a count
                      (docs/research/CHARLOTTE_TRIPLE_JUMP_WATER.md for water)
 sound-heap           Bigger sound and object memory: a bigger sound heap (32-192 MiB) for longer music, and more object
-                     memory (32, 48 or 64 MiB, stock 24) for busy stages: numbers in the game's boot code
+                     memory (32, 48 or 64 MiB, stock 24) for busy stages, and a bigger file table (8192 records,
+                     stock 2048) for mods' art: numbers in the game's boot code
                      (docs/research/SOUND_HEAP.md, OBJECT_HEAP.md; for Wrexxial's builds)
 collision-shapes     Extended collision: half and quarter blocks (cell codes 0x11-0x16) for the levels that use
                      them, run by the HoD proxy (docs/research/COLLISION_SHAPES.md); no bytes of its own
@@ -579,20 +580,20 @@ def sound_heap():
                           "occurrence": 1, "of": 1, "offset": off, "rva": rvas[wid]}}
               for wid, aob, off, expect, write, what in SOUND_HEAP_WRITES]
     obj_option, obj_group = object_heap_parts()
+    ft_option, ft_group = file_table_parts()
     return {
-        "format": "hodmod", "format_version": 1, "id": "sound-heap", "version": 4,   # (raise it with any change; 2: 256 MiB dropped after the game tests; 3: object memory joined it; 4: tested on the release-tagged build)
+        "format": "hodmod", "format_version": 1, "id": "sound-heap", "version": 5,   # (raise it with any change; 2: 256 MiB dropped after the game tests; 3: object memory joined it; 4: tested on the release-tagged build; 5: the file table joined it, from the HoD proxy)
         "title": "Bigger sound and object memory",
-        "summary": "Two memory limits, each set on its own. Sound (effects, voices, music) shares 16 "
-                   "MiB, so imported music had to be short: this makes it 32 to 192 MiB, the extra all for music. "
-                   "Objects (enemies, gimmicks, blocks, shots, drops) share 24 MiB, and a stage that needs more crashes "
-                   "as it loads: this makes it 32, 48 or 64 MiB, from the PC's own memory. Experimental above 32 MiB "
-                   "of sound and for more objects: tried in single player only. It changes numbers in the game's code "
-                   "as it starts (Wrexxial's builds): start the game from the Mod Loader. Players without it miss such "
-                   "music and crash in such stages.",
+        "summary": "Three memory limits, each set on its own. Sound (effects, voices, music) shares 16 MiB, so "
+                   "imported music had to be short: this makes it 32 to 192 MiB, the extra all for music. Objects "
+                   "(enemies, gimmicks, shots, drops) share 24 MiB, and a stage that needs more crashes as it loads: "
+                   "this makes it 32, 48 or 64 MiB. The game holds 2048 loaded files, and mods' art past that is "
+                   "skipped: this makes it 8192. Experimental above 32 MiB of sound and for more objects. It changes "
+                   "numbers in the game's code as it starts (Wrexxial's builds): start the game from the Mod Loader.",
         "author": "HoD Map Editor", "made_with": MADE_WITH, "online": "safe", "needs": ["code-patch"],
-        "touches": ["sound-heap-size", "object-heap-size"],
+        "touches": ["sound-heap-size", "object-heap-size", "file-table-size"],
         "options": [{"id": "size", "label": "Sound memory", "default": "32",
-                     "choices": [{"value": str(m), "label": sound_heap_label(m)} for m in SOUND_HEAP_MIB]}, obj_option],
+                     "choices": [{"value": str(m), "label": sound_heap_label(m)} for m in SOUND_HEAP_MIB]}, obj_option, ft_option],
         "builds": [{"name": b, "family": "wrexxial", "tested": b in SOUND_HEAP_TESTED} for b in SOUND_HEAP_BUILDS],
         "groups": [{"id": "sound-heap", "when": "early", "families": ["wrexxial"], "writes": writes,
                     # (the heap descriptor's size, in zero-filled data: the boot code stores it just before it
@@ -602,7 +603,7 @@ def sound_heap():
                     "late_if_set": {"guest": "0x8291E35C", "size": 4, "what": "its sound memory", "equals": "size",
                                     "then_nonzero": "0x8291E358",
                                     "fail": "the game could not get that much sound memory, so it has no sound (or hangs while starting): "
-                                            "choose a smaller size and start the game again"}}, obj_group],
+                                            "choose a smaller size and start the game again"}}, obj_group, ft_group],
     }
 
 
@@ -669,6 +670,68 @@ def object_heap_parts():
                              "then_nonzero": "0x%X" % (OBJECT_HEAP_GUEST + 0x24),
                              "fail": "the game could not get that much object memory, so it will crash: choose a "
                                      "smaller size and start the game again"}}
+    return option, group
+
+
+# ---------------------------------------------------------------- file table (part of sound-heap): room for mod art
+# The game keeps every file it has loaded (sprites, collision, sounds, data) in one table, gc::kFileManager at
+# 0x8291D9E8, made once by the boot setup sub_82221030 with a fixed count (`li r4, 0x800` at 0x822210EC, read only by
+# its constructor sub_825B45E0: records found by s32 index and two growing hash maps, nothing compares with 0x800). With
+# none free sub_825B5568 writes record -1, so the behaviour engine's guard (bh_art.h) skips mod sprites near the end.
+# Both record vectors (0x34 + 0x90 bytes a record) come from heap A (kt_dlheap 0x8291A148, allocator slot +0x20), made
+# 4 MiB by sub_82220BD8 (`lis r4, 0x40` at 0x82220E04; the same heap constructor as the object heap, CRT malloc, not
+# the 512 MiB pool). 8192 records take 1.53 MiB (stock 392 KiB), so heap A goes to 8 MiB: both writes or neither (a
+# bigger count without the bigger heap could fail its allocation). sub_82221030 calls sub_82220BD8 first, so heap A is
+# made before the table: the group's late check is heap A's size field. (T-api-file-table-raise.)
+FILE_TABLE_STOCK = 2048
+FILE_TABLE_NEW = 8192
+FILE_TABLE_HEAP_A = 0x8291A148      # (the heap object: +0x0C its size, +0x24 its base, both zero until the ctor sets them)
+FILE_TABLE_WRITES = [
+    # (id, guest function, pattern, offset, expect, write, what). In the game's order: heap A is made first.
+    ("heap-a", 0x82220BD8, "48 c7 47 20 00 00 40 00 48 c7 07 48 a1 91 82", 4, "00004000", (8 << 20).to_bytes(4, "little").hex(),
+     "heap A size (guest r4 at 0x82220E04, where the file table's records live): 4 MiB -> 8 MiB"),
+    ("records", 0x82221030, "48 c7 47 20 00 08 00 00 b8 f4 10 22 82", 4, "00080000", FILE_TABLE_NEW.to_bytes(4, "little").hex(),
+     "file table records (guest r4 at 0x822210EC, sub_825B45E0's count): 2048 -> 8192"),
+]
+FILE_TABLE_BUILDS = TRIPLE_BUILDS
+# (offline only so far, game check owed: C-api-sprite-total, kit work/hodsense_1206/kits/sprite_total.json; the mod's
+# "tested" flags are its sound and object memory's)
+
+
+def file_table_parts():
+    """The file table part of the sound-heap mod: its option ("files": 2048, the game's, writes nothing; 8192, the
+    default, writes both) and its group."""
+    rvas = {wid: {} for wid, *_ in FILE_TABLE_WRITES}
+    for build, rel in FILE_TABLE_BUILDS.items():
+        path = os.path.join(ROOT, rel)
+        if not os.path.isfile(path):
+            print("  (no %s here: no offset for it, its patterns still find the places)" % build)
+            continue
+        e = Exe(path)
+        for wid, func, aob, off, expect, _write, _what in FILE_TABLE_WRITES:
+            hits = e.find(hodmod._aob(aob, wid), *e.func_bounds(func))
+            assert len(hits) == 1, (build, wid, len(hits))
+            rva = hits[0] + off
+            assert e.read(rva, 4) == bytes.fromhex(expect), (build, wid)
+            rvas[wid][build] = "0x%X" % rva
+    writes = [{"id": wid, "what": what, "expect": expect, "write": {"files=%d" % FILE_TABLE_NEW: write},
+               "target": {"kind": "host-func", "guest_func": "0x%X" % func, "aob": aob.replace(" ", ""),
+                          "occurrence": 1, "of": 1, "offset": off, "rva": rvas[wid]}}
+              for wid, func, aob, off, expect, write, what in FILE_TABLE_WRITES]
+    option = {"id": "files", "label": "File table", "default": str(FILE_TABLE_NEW),
+              "choices": [{"value": str(FILE_TABLE_STOCK), "label": "%d files: the game's own (mod art past it is skipped)"
+                           % FILE_TABLE_STOCK},
+                          {"value": str(FILE_TABLE_NEW), "label": "%d files: room for mods' art (4 MiB more PC memory)"
+                           % FILE_TABLE_NEW}]}
+    group = {"id": "file-table", "when": "early", "families": ["wrexxial"], "writes": writes,
+             # (heap A's size field, zero in the xex image: its ctor sets it before the table is made, so once it is
+             # set both writes come too late; no "equals": little-endian immediate, big-endian field. The base, +0x24,
+             # stays 0 when the game could not get the memory.)
+             "late_if_set": {"guest": "0x%X" % (FILE_TABLE_HEAP_A + 0x0C), "size": 4,
+                             "what": "its file table",
+                             "then_nonzero": "0x%X" % (FILE_TABLE_HEAP_A + 0x24),
+                             "fail": "the game could not get the file table's memory, so it will crash: choose 2048 "
+                                     "files and start the game again"}}
     return option, group
 
 
