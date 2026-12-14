@@ -19,6 +19,8 @@ if os.name == "nt":
     _k32.TerminateProcess.argtypes = (wt.HANDLE, wt.UINT)
     _k32.CloseHandle.argtypes = (wt.HANDLE,)
     _k32.QueryFullProcessImageNameW.argtypes = (wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+    _k32.GetExitCodeProcess.argtypes = (wt.HANDLE, ctypes.POINTER(wt.DWORD))
+    _k32.GetProcessTimes.argtypes = (wt.HANDLE,) + (ctypes.POINTER(wt.FILETIME),) * 4
 
     class _Entry(ctypes.Structure):
         _fields_ = [("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
@@ -123,6 +125,36 @@ def image_path(pid):
     try:
         return os.readlink("/proc/%d/exe" % pid)
     except OSError:
+        return None
+
+
+def running_since(pid):
+    """When the running process `pid` started, as a number that stays the same for its whole life and differs for a
+    later process given the same id (Windows: its creation time in seconds since 1970; Linux: its start in clock ticks
+    after boot, from /proc), or None: no such process running, or it can't be read (access denied)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if os.name == "nt":
+        h = _open(pid, 0x1000)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            code = wt.DWORD()
+            if not _k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:   # (STILL_ACTIVE)
+                return None
+            t = [wt.FILETIME() for _ in range(4)]
+            if not _k32.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
+                return None
+            return round(((t[0].dwHighDateTime << 32) | t[0].dwLowDateTime) / 1e7 - 11644473600.0, 3)
+        finally:
+            _close(h)
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            s = f.read()
+        return float(s[s.rindex(")") + 2:].split()[19])   # (field 22, starttime; the name in parentheses may hold spaces)
+    except (OSError, ValueError, IndexError):
         return None
 
 

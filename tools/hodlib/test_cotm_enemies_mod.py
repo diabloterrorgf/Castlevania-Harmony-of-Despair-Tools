@@ -260,6 +260,75 @@ def pending_checks(tmp):
         cotmkit.targets, cotmkit.extra, playerhost.runtime_of, playerhost.usable_with = saved
 
 
+def kit_loop_guard(tmp):
+    """cotmkit.ensure with a build the check refuses (B-loader-host-rebuild-loop, 0.10.1: 0.10.0 refused every build,
+    so each Start built the kit's modules again): a module is built once per run for the same module file, module code,
+    runtime build and builder, then said instead of built again; a game update (another runtime build) may build it
+    again."""
+    root = os.path.join(tmp, "kitloop")
+    rt = os.path.join(root, "game", "rexruntime.dll")
+
+    def runtime(ts):
+        b = bytearray(0x400)
+        b[0:2], b[0x80:0x84] = b"MZ", b"PE\0\0"
+        struct.pack_into("<I", b, 0x3C, 0x80)
+        struct.pack_into("<I", b, 0x80 + 8, ts)
+        struct.pack_into("<I", b, 0x80 + 24 + 56, 0x00D3F000)
+        os.makedirs(os.path.dirname(rt), exist_ok=True)
+        with open(rt, "wb") as f:
+            f.write(bytes(b))
+    runtime(0x6AF0C52D)
+    pkg = os.path.join(root, "pkg")
+    xex = os.path.join(pkg, "dll", "shot", "dllshotPWorm.dll")
+    os.makedirs(os.path.dirname(xex))
+    with open(xex, "wb") as f:
+        f.write(b"XEX2 dllshotPWorm")
+    tg = [("dllshotPWorm", xex, os.path.join(pkg, "hodmods", "wrexxial"), True)]
+    built = []
+
+    def build_module(prof, name, src, out_dir, extra=None, log=print, spec=None):
+        built.append(name)
+        with open(os.path.join(out_dir, "harmonyrecomp_%s.dll" % name), "wb") as f:
+            f.write(b"MZ built for another game")
+        with open(os.path.join(out_dir, "%s.wrexxial.json" % name), "w") as f:
+            json.dump({"name": name}, f)
+        return {"image_base": "0x%08X" % spec["slot"], "guest_path": "dll/shot/%s.dll" % name.lower()}
+
+    def settle():
+        for _ in range(250):
+            if not any(j["state"] == "running" for j in cotmkit.job_states().values()):
+                return
+            time.sleep(0.02)
+    saved = (cotmkit.targets, cotmkit.extra, playerhost.runtime_of, playerhost.usable_with, playerhost.builder,
+             mc.build_module)
+    try:
+        cotmkit.targets = lambda folder, store=None, spec=None, prof=None: list(tg)
+        cotmkit.extra = lambda name, spec=None: None
+        playerhost.runtime_of = lambda exe: rt
+        playerhost.usable_with = lambda lib, runtime: (
+            "it was built for another version of the game's runtime (1 functions missing)"
+            if open(lib, "rb").read(8) == b"MZ built" else "")
+        playerhost.builder = lambda fresh=False, prof=None: ({"source": "kit", "tag": "v0.6.0"}, "")
+        mc.build_module = build_module
+        looks = []
+        for _ in range(4):   # (Start after Start)
+            looks.append(cotmkit.ensure(pkg, "game.exe", cache=os.path.join(root, "cache")))
+            settle()
+        check(built == ["dllshotPWorm"], "a kit module the check refuses is built once per run (%s)" % built)
+        check(looks[0]["state"] == "building" and looks[1]["state"] == "failed"
+              and "does not load with the game's runtime" in looks[1]["text"], "the next look: failed, and why (%s)"
+              % looks[1]["text"])
+        check(all(x["state"] == "failed" and "is not built again" in x["text"] and "functions missing" in x["text"]
+                  for x in looks[2:]), "every look after it: said, never built again (%s)" % looks[2]["text"])
+        runtime(0x6B100000)   # (a game update)
+        r = cotmkit.ensure(pkg, "game.exe", cache=os.path.join(root, "cache"))
+        settle()
+        check(r["state"] == "building" and len(built) == 2, "after a game update it may be built again (once)")
+    finally:
+        (cotmkit.targets, cotmkit.extra, playerhost.runtime_of, playerhost.usable_with, playerhost.builder,
+         mc.build_module) = saved
+
+
 def dana_tables(t, spells):
     """Dana's soul and spell tables (transcribed, never run: poison_worm_soul.soul_table, cerberus_soul.soul_row /
     soul_table / spell_table, skeleton_bomber_soul.soul_row / add_to_package) from DLC 04's tables, with the port's text
@@ -527,6 +596,7 @@ def main():
         slot_checks(tmp)
         status_checks(tmp)
         pending_checks(tmp)
+        kit_loop_guard(tmp)
         real(tmp)
         scripted_build(tmp)
     finally:

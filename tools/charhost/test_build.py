@@ -346,12 +346,79 @@ def status_checks():
         g.close()
 
 
+# ------------------------------------------------------------------------------------------------ the rebuild loop
+def v091_host(folder, seat):
+    """Seat `seat`'s character host as a 0.9.1 install placed it: the clone, its library (a real PE that loads) and its
+    description (0.9.1's keys; its host key from tools of another build steps' digest)."""
+    sc = pm.seat_constants(seat)
+    clone = b"XEX2 host clone %d (0.9.1)" % seat
+    write(os.path.join(folder, "data", "player", "dllTest%d.dll" % seat), clone)
+    d = os.path.join(folder, "hodmods", "wrexxial")
+    write(os.path.join(d, sc["library"]), TP.real_pe({"rexruntime.dll": ["rex_a"]}, ts=0x6A000000))
+    ep.approve_files([os.path.join(d, sc["library"])])
+    info = dict(TP.v091_description(hashlib.sha256(clone).hexdigest(), TP.OLD_DIGEST), name=sc["name"], seat=seat,
+                guest_path=sc["guest_path"], pe_name=sc["pe_name"], library=sc["library"],
+                image_base="0x%08X" % sc["image_base"], modules_line=sc["modules_line"], host="simon",
+                template_sha256=SIMON["module"]["sha256"], host_key="f" * 64)
+    write(ph._info_path(folder, seat), json.dumps(info))
+
+
+def host_rebuild_loop():
+    """B-loader-host-rebuild-loop as the tester had it (M-308 Gunner on Simon's host, seat 14), with real PE files and
+    the real readers: 0.9.1's host and new tools: exactly one build, then ready, Start after Start (0.10.0 refused each
+    build and built it again); the sync lists it."""
+    if not ep.can_read_pe():
+        print("skip  the host rebuild loop with real PE files (no pefile in this Python)")
+        return
+    g = TP.Game()
+    st = Stubs()
+    stamps = iter(range(0x6B000001, 0x6B000100))
+    builds = []
+
+    def fake_build(src, runtime, mod=None, cache=None, work=None, log=print, profile=None, extra=None, seat=12,
+                   id_vtable=None, host=None):
+        builds.append(seat)
+        with open(src, "rb") as f:
+            guest = f.read()
+        d = host_entry(g, seat, guest=guest, lib=TP.real_pe({"rexruntime.dll": ["rex_a"]}, ts=next(stamps)),
+                       stamp=ph.runtime_key(g.rt))
+        with open(os.path.join(d, ph.ENTRY), encoding="utf-8") as f:
+            return d, json.load(f)
+    try:
+        seats_proxy(g)
+        ep._imports, ep._exports = TP.REAL_PE_READERS
+        ep._IMPORTS.clear()
+        write(g.rt, TP.real_pe(exports=["rex_a", "rex_b"]))
+        ph.builder = lambda fresh=False: ({"source": "root", "tag": None}, "")
+        ph.build = fake_build
+        folder = package(g, 62)
+        v091_host(folder, 14)
+        hb = {"host": "simon", "character": U, "seat": 14}
+        hk = ph.host_info(SIMON, 14)["host_key"]
+        check(ph.placed(folder, g.rt, seat=14) and not ph.placed_host(folder, g.rt, hk, 14),
+              "0.9.1's host is read (in place, its library loads), with another tools version's host key")
+        states, done = [], []
+        for _ in range(4):   # (Start after Start)
+            states.append(ph.ensure_host(folder, hb, g.exe, g.market, cache=g.cache,
+                                         then=lambda s, m: done.append(s))["state"])
+            TP._settle(lambda: ph.host_job(hk))
+        check(states == ["building", "ready", "ready", "ready"] and builds == [14] and done == ["done"],
+              "exactly one build, then ready (%s, builds %s; 0.10.0: building every time)" % (states, builds))
+        p = ep.plan(g.exe, g.market)
+        check([i["seat"] for _, i, _ in p["player_modules"]] == [14] and not p["problems"],
+              "... and the sync lists it with seat 14's line (%s)" % p["problems"])
+    finally:
+        st.close()
+        g.close()
+
+
 if __name__ == "__main__":
     reader_and_key()
     hosts()
     cache_and_place()
     ensure_checks()
     status_checks()
+    host_rebuild_loop()
     real_clone()
     print("\n%s" % ("all passed" if not FAILS else "%d FAILED" % len(FAILS)))
     sys.exit(1 if FAILS else 0)

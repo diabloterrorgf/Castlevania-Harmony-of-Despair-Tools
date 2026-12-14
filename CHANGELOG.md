@@ -3,6 +3,13 @@
 What changed in each version of the HoD Level Editor and Mod Loader. The newest version is at the top; changes not
 in a release yet are under "Unreleased". The release package carries this file as CHANGELOG.txt.
 
+## 0.10.1-SUPERALPHA (2026-12-14)
+
+### Fixed
+- **Start works again with player modules, character hosts and enemy modules** (2026-12-14; tested offline only, with real library files; the game check is owed, C-loader-host-rebuild-once; B-loader-host-rebuild-loop): 0.10.0 read every host library built on this PC as "damaged or built for another recomp" (a fault in how it read their import tables). So Start never started the game with a character on a host (such as Sonia Belmont or M-308 Gunner) or a player module: it built the module again every minute, forever. The CotM enemies' kit modules could not be built ("does not load with the game's runtime"), and levels with cloned enemies had their modules left out of the game's list. Libraries are read right again. A module is now built at most once per session for the same module file, tools, game version and clone kit: a new build that is still refused is said, with why, instead of being built again. After updating from 0.9.1 or 0.10.0, Start builds each player module, character host and kit module once more (a few minutes each).
+- **A build left unfinished by a closed Mod Loader no longer blocks Start** (2026-12-14; tested offline only): a build folder's busy mark now names the process that builds, so a mark whose process is gone is cleared at once (0.10.0 waited 3 hours: "another build is using ... (its _building mark is fresh)"). A mark left by 0.10.0 counts for 5 minutes. A build running in another Mod Loader still keeps its folder.
+- **A game mod's kit shot modules say what to do** (2026-12-14): a kit shot module that can't be used (such as one of the CotM enemies' seven) now says the Mod Loader builds it again on this PC when you press Start or Apply, not "its author must build it again"; a kit whose modules are due for a build after a tools or game update says Start or Apply builds them.
+
 ## 0.10.0-SUPERALPHA (2026-12-13)
 
 ### Tested since 0.9.1

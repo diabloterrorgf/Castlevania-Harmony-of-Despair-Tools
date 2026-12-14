@@ -4492,8 +4492,9 @@ def _one_enemy_kit(cfg, m, kit, mk, notes, failed, read):
 
 HOST_CACHED = "%s: its %s built on this PC already (in the cache): Start puts %s in place"
 HOST_BUILDING = "%s: its %s being built on this PC (a few minutes, once per game version): Start waits for it"
-COTM_UNBUILT = ("%s has enemy game modules with no host library built for them on this PC yet (the Mod "
-                "Loader builds them when its game mod is turned on): its enemies can't be played until then")
+COTM_UNBUILT = ("%s has enemy game modules whose host libraries are not built on this PC for these tools and this game "
+                "yet (after a tools or game update too): the Mod Loader builds them when you press Start or Apply (a "
+                "few minutes each; clone building must be set up), and its enemies can't be played until then")
 _COTM_PENDING = {"key": None, "t": 0.0, "val": None}
 
 

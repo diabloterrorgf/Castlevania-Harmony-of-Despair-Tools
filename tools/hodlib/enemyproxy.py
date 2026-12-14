@@ -210,7 +210,9 @@ def can_read_pe():
 
 def _imports(path, prefix="rexruntime"):
     """{runtime dll: [symbol]} the module DLL itself imports (its import table, not what its JSON says), cached.
-    prefix: which dlls count (IMPORT_PREFIX)."""
+    prefix: which dlls count (IMPORT_PREFIX). None: not a PE file (damaged). An error of the call itself is raised,
+    never taken for a damaged file: 0.10.0 called a one-argument runtime_imports with two, and every module of every
+    package read as damaged (B-loader-host-rebuild-loop)."""
     key = (_stat_key(path), prefix)
     if key not in _IMPORTS:
         from .enemymodule import runtime_imports
@@ -221,6 +223,8 @@ def _imports(path, prefix="rexruntime"):
         except OSError:
             raise
         except Exception as e:  # noqa: BLE001  (not a PE file: damaged)
+            if e.__traceback__ is not None and e.__traceback__.tb_next is None:
+                raise   # (raised in this frame, by the call itself (a wrong signature): a fault of these tools)
             if "access" in str(e).lower():
                 raise OSError("%s could not be read (%s)" % (path, e))
             v = None
@@ -918,6 +922,12 @@ def _bc_note(bc):
     return BASE_CLONE_NOTE % ", ".join(names[:3] + (["..."] if len(names) > 3 else []))
 
 
+# What plan() tells of a game mod's kit shot module that can't be used, in place of "its author must build it again":
+# its host library is built on this PC by the Mod Loader (hodlib/cotmkit.py), which builds it again at Start or Apply.
+KIT_BUILT_HERE = ("the Mod Loader builds it again on this PC when you press Start or Apply (a few minutes; clone "
+                  "building must be set up: the Enemy Maker's Set up clone building…)")
+
+
 # A cloned enemy's module built from other AI engine sources than these tools' (enemymodule.engine_version, recorded in
 # its JSON; none before 0.1.1; older or newer tools alike: a hash tells no order): it still runs, with the AI rules it
 # was built with. Said by Install, Play, the Mod Loader (plan's
@@ -1053,6 +1063,12 @@ def plan(exe, market):
                                    % (who, slot, slots[slot], d))
             continue
         why = unusable_why(who, lib)
+        if why and info.get("shot") and not is_own_shot_name(info["name"]):   # (a game mod's kit shot module: its
+            # host library is built on this PC by the Mod Loader, hodlib/cotmkit.py, never by the mod's author)
+            why = why.replace("install its level again with one of them", "press Start or Apply in the Mod Loader "
+                                                                          "(it puts it in place again)") \
+                .replace("install its level again", "press Start or Apply in the Mod Loader") \
+                .replace("its author must build it again", KIT_BUILT_HERE)
         if why:
             told[(d, gp)] = (slot, why)
             continue

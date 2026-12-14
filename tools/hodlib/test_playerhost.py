@@ -637,7 +637,8 @@ def pending_checks():
                     cotmkit.pending = lambda *a, st=st, **k: st
                     ml._COTM_PENDING["key"] = None
                     probs, notes = ml.host_library_notes(cfg, p)
-                    got = (sum("enemy game modules with no host library" in x for x in probs),
+                    got = (sum("enemy game modules whose host libraries are not built" in x and "Start or Apply" in x
+                               for x in probs),
                            sum("HoDGameMod_23" in x for x in notes))
                     check(got == want, "loader, CotM kit modules %s: %d problem(s), %d note(s) (%s)"
                           % (st, want[0], want[1], probs + notes))
@@ -1091,6 +1092,283 @@ def official_templates():
               % (name, rep["lis"], rep["words"], vt, was, size))
 
 
+# ------------------------------------------------------------------------------------------------ real PE files, the loop
+# B-loader-host-rebuild-loop (0.10.1): 0.10.0's enemymodule.runtime_imports took one argument and enemyproxy._imports
+# passed two; the TypeError was taken for a damaged file, so every library read as "damaged or built for another
+# recomp" and the Mod Loader built each player module and character host again after every build. Game() fakes the
+# import and export readers, which hid it: these checks read real PE files with the real readers.
+REAL_PE_READERS = (ep._imports, ep._exports)
+OLD_DIGEST = "874e7c36" + "5" * 56   # (another tools version's build steps' digest: 0.9.1's began 874e7c36)
+
+
+def real_pe(imports=None, exports=None, ts=0x6AF0C52D, image_size=0x00D3F000):
+    """A small but real PE32+ DLL, as pefile reads it (enemymodule.runtime_imports, export_names, runtime_stamp): an
+    import table of `imports` ({dll: [symbol]}) and an export table of `exports` ([name]) in one section at RVA 0x1000;
+    TimeDateStamp `ts` (two links of one library differ only there), SizeOfImage `image_size`."""
+    rva0, data = 0x1000, bytearray()
+
+    def put(b, align=1):
+        while len(data) % align:
+            data.append(0)
+        at = rva0 + len(data)
+        data.extend(b)
+        return at
+    imp = exp = (0, 0)
+    if imports:
+        names = {d: put(d.encode() + b"\0", 2) for d in imports}
+        hints = {(d, s): put(b"\0\0" + s.encode() + b"\0", 2) for d in imports for s in imports[d]}
+        thunks = {d: [put(b"".join(struct.pack("<Q", hints[(d, s)]) for s in imports[d]) + bytes(8), 8)
+                      for _ in range(2)] for d in imports}   # (the lookup table and the address table)
+        desc = b"".join(struct.pack("<IIIII", thunks[d][0], 0, 0, names[d], thunks[d][1]) for d in imports) + bytes(20)
+        imp = (put(desc, 4), len(desc))
+    if exports:
+        names = [put(n.encode() + b"\0") for n in sorted(exports)]
+        own = put(b"rexruntime.dll\0")
+        funcs = put(struct.pack("<%dI" % len(names), *[rva0] * len(names)), 4)
+        ptrs = put(struct.pack("<%dI" % len(names), *names), 4)
+        ords = put(struct.pack("<%dH" % len(names), *range(len(names))), 2)
+        d = struct.pack("<IIHHIIIIIII", 0, ts, 0, 0, own, 1, len(names), len(names), funcs, ptrs, ords)
+        exp = (put(d, 4), len(d))
+    raw = (len(data) + 0x1FF) & ~0x1FF
+    h = bytearray(0x200)
+    h[0:2] = b"MZ"
+    struct.pack_into("<I", h, 0x3C, 0x40)
+    h[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", h, 0x44, 0x8664, 1, ts, 0, 0, 0xF0, 0x2022)   # (AMD64, one section, a DLL)
+    o = 0x58   # (the PE32+ optional header)
+    struct.pack_into("<HBBIIIII", h, o, 0x20B, 14, 0, 0, raw, 0, 0, rva0)
+    struct.pack_into("<QII", h, o + 24, 0x180000000, 0x1000, 0x200)
+    struct.pack_into("<HHHHHHIIII", h, o + 40, 6, 0, 0, 0, 6, 0, 0, max(image_size, 0x2000), 0x200, 0)
+    struct.pack_into("<HHQQQQII", h, o + 68, 2, 0x160, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+    struct.pack_into("<IIII", h, o + 112, exp[0], exp[1], imp[0], imp[1])
+    h[o + 0xF0:o + 0xF8] = b".rdata\0\0"
+    struct.pack_into("<IIIIIIHHI", h, o + 0xF8, max(len(data), 1), rva0, raw, 0x200, 0, 0, 0, 0, 0x40000040)
+    return bytes(h) + bytes(data) + bytes(raw - len(data))
+
+
+def real_tables():
+    """The import and export tables of real PE files with the real readers (nothing faked)."""
+    if not ep.can_read_pe():
+        print("skip  real PE files (no pefile in this Python)")
+        return
+    from hodlib import enemymodule as em
+    tmp = tempfile.mkdtemp(prefix="playerhost_pe_")
+    saved = (ep._imports, ep._exports)
+    try:
+        ep._imports, ep._exports = REAL_PE_READERS
+        ep._IMPORTS.clear()
+        rt = os.path.join(tmp, "rexruntime.dll")
+        write(rt, real_pe(exports=["rex_a", "rex_b"]))
+        lib = os.path.join(tmp, "lib.dll")
+        write(lib, real_pe({"rexruntime.dll": ["rex_a"], "KERNEL32.dll": ["Sleep"]}))
+        check(em.runtime_imports(lib) == em.runtime_imports(lib, "rexruntime") == {"rexruntime.dll": ["rex_a"]},
+              "enemymodule.runtime_imports: a real library's runtime imports, with or without the prefix argument")
+        check(ep._imports(lib) == {"rexruntime.dll": ["rex_a"]},
+              "enemyproxy._imports reads them (0.10.0: None, every library 'damaged')")
+        check({"rex_a", "rex_b"} <= em.export_names(rt) and ph.runtime_key(rt) == "6AF0C52D00D3F000",
+              "the runtime's exports and its build (the tester's stamp 6AF0C52D 00D3F000)")
+        check(ph.usable_with(lib, rt) == "", "usable_with: a library whose imports the runtime exports loads (%r)"
+              % ph.usable_with(lib, rt))
+        more = os.path.join(tmp, "more.dll")
+        write(more, real_pe({"rexruntime.dll": ["rex_a", "rex_gone"]}))
+        check("another version of the game's runtime (1 functions missing)" in ph.usable_with(more, rt),
+              "... one that needs a function the runtime lacks is refused (%s)" % ph.usable_with(more, rt))
+        other = os.path.join(tmp, "dojutsu.dll")
+        write(other, real_pe({"rexruntimerd.dll": ["rex_a"]}))
+        check("damaged or built for another recomp" in ph.usable_with(other, rt), "... one of another recomp is refused")
+        bad = os.path.join(tmp, "bad.dll")
+        write(bad, b"MZ but no PE after it" * 8)
+        check("damaged" in ph.usable_with(bad, rt), "... a damaged file is refused")
+        real_ri = em.runtime_imports
+        em.runtime_imports = lambda dll: real_ri(dll)   # (0.10.0's one-argument form against _imports' two)
+        ep._IMPORTS.clear()
+        try:
+            ep._imports(lib)
+            check(False, "a call of runtime_imports that fails in itself is raised (it was taken for a damaged file)")
+        except TypeError:
+            check(True, "a call of runtime_imports that fails in itself is raised, never taken for a damaged file")
+        finally:
+            em.runtime_imports = real_ri
+            ep._IMPORTS.clear()
+    finally:
+        ep._imports, ep._exports = saved
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def v091_description(dll_sha, extra_sha):
+    """Seat 12's description as a 0.9.1 install placed it (playermodule.build's keys, then playerhost.place's):
+    extra_sha256, runtime_stamp, runtime_check "checked"; no kit_xex_sha256, engine or layout (an enemy kit module's
+    own keys, hodlib/cotmkit.py, read only for those)."""
+    sc = pm.seat_constants(12)
+    return {"name": sc["name"], "seat": 12, "profile": "wrexxial", "source": "kit", "guest_path": sc["guest_path"],
+            "pe_name": sc["pe_name"], "library": sc["library"], "image_base": "0x%08X" % sc["image_base"],
+            "image_size": "0x80000", "text": ["0x836D0000", "0x1BED4"], "code_size": "0x1BED4",
+            "code_range": ["0x836D0000", "0x836FBED4"], "table_base": "0x83740000", "table_end": "0x83790000",
+            "table_alloc_end": "0x837A0000", "thunk_pool": "0x836EBED4", "thunk_margin": 75, "functions": [],
+            "extra_sources": [], "runtime_imports": {"rexruntime.dll": ["rex_a"]}, "runtime_checked": "rexruntime.dll",
+            "runtime_check": "checked", "runtime_stamp": ["6AF0C52D", "00D3F000"], "id_function": "0x836E4018",
+            "id_was": 12, "modules_line": sc["modules_line"], "seconds": {"total": 53.0},
+            "dll_sha256": dll_sha, "extra_sha256": extra_sha}
+
+
+def _settle(state_of):
+    for _ in range(250):
+        if (state_of() or {}).get("state") != "running":
+            return
+        time.sleep(0.02)
+
+
+def rebuild_loop():
+    """A package whose library a 0.9.1 install placed, and new tools (another build steps' digest), with real PE files
+    and the real readers: exactly one build, then ready, Start after Start; a library these tools placed: ready, no
+    build. 0.10.0 built it again after every build, forever."""
+    if not ep.can_read_pe():
+        print("skip  the rebuild loop with real PE files (no pefile in this Python)")
+        return
+    g = Game()
+    built = []
+    stamps = iter(range(0x6B000001, 0x6B000100))
+
+    def fake_build(profile, dll_path, out_dir, image_base=pm.IMAGE_BASE, runtime=None, work=None,
+                   allow_unchecked_runtime=False, log=print):
+        built.append(dll_path)
+        write(os.path.join(out_dir, pm.LIBRARY), real_pe({"rexruntime.dll": ["rex_a"]}, ts=next(stamps)))
+        info = {"name": pm.NAME, "guest_path": pm.GUEST_PATH, "pe_name": pm.PE_NAME, "library": pm.LIBRARY,
+                "image_base": "0x%08X" % image_base, "modules_line": pm.MODULES_LINE, "runtime_check": "checked"}
+        write(os.path.join(out_dir, "%s.%s.json" % (pm.NAME, profile)), json.dumps(info))
+        return info
+    try:
+        ep._imports, ep._exports = REAL_PE_READERS
+        ep._IMPORTS.clear()
+        write(g.rt, real_pe(exports=["rex_a", "rex_b"]))
+        pm.build = fake_build
+        ph.builder = lambda fresh=False: ({"source": "kit", "tag": "v0.6.0"}, "")
+        work = os.path.join(g.root, "work")
+        folder = g.package(60)
+        sha = ep._sha(os.path.join(folder, "data", "player", "dllTest12.dll"))
+        d = os.path.join(folder, "hodmods", "wrexxial")
+        write(os.path.join(d, pm.LIBRARY), real_pe({"rexruntime.dll": ["rex_a"]}, ts=0x6A000000))
+        ep.approve_files([os.path.join(d, pm.LIBRARY)])
+        write(os.path.join(d, "dllTest12.wrexxial.json"), json.dumps(v091_description(sha, OLD_DIGEST)))
+        check(ph.placed(folder, g.rt) and not ph.placed(folder, g.rt, ph.extra_digest(None)),
+              "0.9.1's description is read: in place, but built by tools of another digest")
+        p = ep.plan(g.exe, g.market)
+        check(len(p["player_modules"]) == 1 and not p["problems"],
+              "the sync lists 0.9.1's library (no 'damaged': %s)" % p["problems"])
+        states, then = [], []
+        for _ in range(4):   # (Start after Start, as the Mod Loader's start asks)
+            states.append(ph.ensure(folder, GOOD, g.exe, cache=g.cache, work=work,
+                                    then=lambda s, m: then.append(s))["state"])
+            _settle(lambda: ph.job(sha))
+        check(states == ["building", "ready", "ready", "ready"] and len(built) == 1 and then == ["done"],
+              "exactly one build, then ready (%s, %d builds; 0.10.0: building every time)" % (states, len(built)))
+        check(ph.placed(folder, g.rt, ph.extra_digest(None)), "... in place for these tools")
+        p = ep.plan(g.exe, g.market)
+        check(len(p["player_modules"]) == 1 and not p["problems"], "... and listed by the sync (%s)" % p["problems"])
+        second = g.package(61)
+        ph.place(second, ph.find(g.rt, sha, cache=g.cache, extra_sha=ph.extra_digest(None)), sha)
+        r = ph.ensure(second, GOOD, g.exe, cache=g.cache, work=work)
+        check(r["state"] == "ready" and len(built) == 1, "a library these tools placed (0.10.x's keys): ready, no build")
+    finally:
+        g.close()
+
+
+def loop_guard():
+    """However a finished build comes out refused, it is made once per run for the same inputs: the next looks say
+    why instead of building it again (a game update, another runtime build, may build it again)."""
+    g = Game()
+    built = []
+
+    def fake_build(profile, dll_path, out_dir, image_base=pm.IMAGE_BASE, runtime=None, work=None,
+                   allow_unchecked_runtime=False, log=print):
+        built.append(dll_path)
+        write(os.path.join(out_dir, pm.LIBRARY), b"MZ built for another game")
+        write(os.path.join(out_dir, "%s.%s.json" % (pm.NAME, profile)), json.dumps({"name": pm.NAME}))
+        return {}
+    try:
+        pm.build = fake_build
+        ph.builder = lambda fresh=False: ({"source": "kit", "tag": "v0.6.0"}, "")
+        ep._imports = lambda p: {"rexruntime.dll": ["rex_a", "rex_gone"]} if open(p, "rb").read(8) == b"MZ built" \
+            else {"rexruntime.dll": ["rex_a"]}
+        work = os.path.join(g.root, "work")
+        folder = g.package(57, dll=b"XEX2 a module this kit builds wrong")
+        sha = ep._sha(os.path.join(folder, "data", "player", "dllTest12.dll"))
+        looks, then = [], []
+        for _ in range(4):
+            r = ph.ensure(folder, GOOD, g.exe, cache=g.cache, work=work, then=lambda s, m: then.append((s, m)))
+            looks.append((r["state"], r["text"]))
+            _settle(lambda: ph.job(sha))
+        check(len(built) == 1, "a build the check refuses is made once per run (%d builds)" % len(built))
+        check(then and then[0][0] == "failed" and "does not load with the game in use either" in then[0][1]
+              and "functions missing" in then[0][1], "its build ends as failed, with why (%s)" % (then,))
+        check(looks[0][0] == "building" and looks[1][0] == "failed" and "functions missing" in looks[1][1],
+              "the next look: failed, and why (%s)" % looks[1][1])
+        check(all(s == "failed" and "is not built again" in t and "functions missing" in t for s, t in looks[2:]),
+              "every look after it: said, never built again (%s)" % looks[2][1])
+        check(not ph.placed(folder, g.rt), "nothing refused is put in place")
+        write(g.rt, fake_pe(0x6B100000, 0x00D50000))   # (a game update: another runtime build)
+        ep._SHA.clear()
+        r = ph.ensure(folder, GOOD, g.exe, cache=g.cache, work=work)
+        _settle(lambda: ph.job(sha))
+        check(r["state"] == "building" and len(built) == 2, "after a game update it may be built again (once)")
+        # a build the check takes, but that the next look still can't find or see in place (a fault elsewhere, as
+        # 0.10.0's was): never built again either
+        ep._imports = lambda p: {"rexruntime.dll": ["rex_a"]}
+        real_find, real_approve = ph.find, ep.approve_files
+        ph.find = lambda *a, **k: None
+        ep.approve_files = lambda paths, names=None: None   # (never let in: never in place)
+        try:
+            other = g.package(56, dll=b"XEX2 a module the cache never gives back")
+            sha2 = ep._sha(os.path.join(other, "data", "player", "dllTest12.dll"))
+            looks = []
+            for _ in range(3):
+                looks.append(ph.ensure(other, GOOD, g.exe, cache=g.cache, work=work))
+                _settle(lambda: ph.job(sha2))
+            check(len(built) == 3 and looks[-1]["state"] == "failed" and "is not taken" in looks[-1]["text"],
+                  "a build the next look can't find is not built again either (%s)" % looks[-1]["text"])
+        finally:
+            ph.find, ep.approve_files = real_find, real_approve
+    finally:
+        g.close()
+
+
+def kit_shot_words():
+    """enemyproxy.plan's words for a game mod's kit shot module that can't be used: its host library is built on this
+    PC by the Mod Loader (hodlib/cotmkit.py), so Start or Apply builds it again; never "its author must build it
+    again" (0.10.0 said so of the seven of Dana's CotM enemies). An enemy's own shot module keeps the author's words."""
+    from hodlib import moduleclone
+    g = Game()
+    try:
+        def mod(folder, name, base, imports):
+            lib = os.path.join(g.market, folder, "hodmods", "wrexxial", "harmonyrecomp_%s.dll" % name)
+            write(lib, b"MZ " + name.encode())
+            ep.approve_files([lib])
+            g.imports[os.path.normcase(os.path.abspath(lib))] = {"rexruntime.dll": imports}
+            return (os.path.join(g.market, folder), {
+                "name": name, "profile": "wrexxial", "image_base": base, "guest_path": "dll/shot/%s.dll" % name.lower(),
+                "pe_name": name.lower() + ".dll", "library": "harmonyrecomp_%s.dll" % name, "imports": imports,
+                "engine": None, "xex_sha256": None, "shot": True}, lib)
+        kit = mod("HoDGameMod_61", "dllshotPWorm", moduleclone.MODULES["dllshotPWorm"]["slot"], ["rex_a", "rex_gone"])
+        own = mod("HoDMod_40", "dllshotAbcde", 0x8A100000, ["rex_gone"])
+        ep.package_modules = lambda market, prof: [kit, own]
+        p = ep.plan(g.exe, g.market)
+        said = [x for x in p["problems"] if "dllshotPWorm" in x]
+        check(len(said) == 1 and "functions missing" in said[0] and "Start or Apply" in said[0]
+              and "its author" not in said[0], "a kit shot module for another runtime: Start or Apply builds it again "
+                                               "(%s)" % said)
+        said = [x for x in p["problems"] if "dllshotAbcde" in x]
+        check(len(said) == 1 and "its author must build it again" in said[0], "an enemy's own shot module: its author's")
+        os.remove(os.path.join(g.root, "approved.json"))
+        g.imports.clear()
+        p = ep.plan(g.exe, g.market)
+        said = [x for x in p["problems"] if "dllshotPWorm" in x]
+        check(len(said) == 1 and "press Start or Apply in the Mod Loader (it puts it in place again)" in said[0],
+              "a kit shot module not let in: Start or Apply puts it in place again (%s)" % said)
+    finally:
+        ep.package_modules = g.saved[-1]
+        g.close()
+
+
 if __name__ == "__main__":
     seats()
     official_templates()
@@ -1103,6 +1381,10 @@ if __name__ == "__main__":
     release_without_code()
     pending_checks()
     loader_scan()
+    real_tables()
+    rebuild_loop()
+    loop_guard()
+    kit_shot_words()
     if "--quick" not in sys.argv:
         real_build()
     print("\n%s" % ("all passed" if not FAILS else "%d FAILED" % len(FAILS)))

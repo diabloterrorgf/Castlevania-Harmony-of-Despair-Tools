@@ -41,8 +41,10 @@ player's own copy of a template's official module, made by tools/charhost/build.
 (seat, template): hosts_of_mod, ensure_host, pending_host, status (the "character hosts" section).
 
 Builds take minutes, so ensure() runs them in the background (one per module file at a time) and says "building";
-the Mod Loader's start waits for "ready". Without a usable cached library and without a builder the mod's status is
-"needs-clone-building" (status()): the Enemy Maker's Set up clone building… (KIT_URL) makes the kit.
+the Mod Loader's start waits for "ready". A build is made at most once per run for the same inputs: one the check
+refuses is said, never built again in that run (the loop guard, _again; 0.10.0 built a refused one forever).
+Without a usable cached library and without a builder the mod's status is "needs-clone-building" (status()): the
+Enemy Maker's Set up clone building… (KIT_URL) makes the kit.
 """
 import hashlib
 import json
@@ -585,11 +587,64 @@ def job(dll_sha, extra_sha=None, seat=12):
         return {k: v for k, v in j.items() if k != "thread"} if j else None
 
 
+# The loop guard (B-loader-host-rebuild-loop: 0.10.0 read every library as damaged, so each finished build was refused
+# and Start built it again every minute, forever): a build is made at most once per run for the same inputs (its job
+# key: module file, module code, seat or host key) with the same game runtime build and builder. The build is checked
+# as ensure() checks the cache (usable_with) as soon as it ends; one that is refused, or that the next ensure() still
+# can't find in the cache, is said instead of built again.
+_MADE = {}   # (job key, runtime build, builder source, builder tag) -> (its cache folder, why it was refused or "")
+AGAIN = ("%s was built on this PC in this session, but that build can't be used (%s), so it is not built again: "
+         "check that clone building is set up for the game in use (the Enemy Maker's Set up clone building…), then "
+         "close and start the Mod Loader again")
+REFUSED = "the new build does not load with the game in use either (%s)"
+
+
+def _made(jkey, cached, why=""):
+    """Record the build `cached` (folder, entry) of job `jkey` (why: the check's refusal, "" for none)."""
+    e = cached[1]
+    with _JLOCK:
+        _MADE[(jkey, e.get("runtime"), e.get("source"), e.get("tag"))] = (cached[0], why)
+
+
+def _again(jkey, runtime, prof, library):
+    """Why job `jkey` must not be built again in this run with the builder `prof` (a build of the same inputs was
+    made in this run and refused: its check's reason, or, its build still in the cache, why that build isn't taken),
+    or "" (none made, or its build was taken out of the cache since: a new one may be made). `library`: the cache
+    folder's library file name."""
+    with _JLOCK:
+        hit = _MADE.get((jkey, runtime_key(runtime), (prof or {}).get("source"), (prof or {}).get("tag")))
+    if not hit:
+        return ""
+    folder, why = hit
+    if why:
+        return why
+    if not os.path.isdir(folder):
+        return ""
+    try:
+        return usable_with(os.path.join(folder, library), runtime) or (
+            "its build in the cache, %s, is not taken" % os.path.basename(folder))
+    except OSError:   # (can't be read now: no sign the build is refused, so a new one may be made)
+        return ""
+    except Exception as e:  # noqa: BLE001  (a message: whatever else the check raises)
+        return "its build in the cache can't be checked: %s" % e
+
+
+def _check_made(jkey, cached, runtime, library):
+    """After a build: record it (_made) and check its library as find() would (usable_with). Raises PlayerHostError
+    (REFUSED) when the check refuses it: never put in place, never built again this run (_again)."""
+    _made(jkey, cached)
+    why = usable_with(os.path.join(cached[0], library), runtime)
+    if why:
+        _made(jkey, cached, why)
+        raise PlayerHostError(REFUSED % why)
+
+
 def _run(jkey, dll_sha, src, runtime, folder, mod, then, cache, work, extra, seat=12):
     msg, state = "", "done"
     try:
         with _BUILD_LOCK:
             cached = build(src, runtime, mod=mod, cache=cache, work=work, log=lambda s: None, extra=extra, seat=seat)
+        _check_made(jkey, cached, runtime, playermodule.seat_constants(seat)["library"])
         if folder and os.path.isdir(os.path.join(folder, "000info")):   # (still installed, checked again right before)
             try:
                 place(folder, cached, dll_sha)
@@ -615,8 +670,9 @@ def ensure(folder, pm, exe, mod=None, then=None, cache=None, work=None, package_
     """The host library of the installed package `folder`'s player module `pm` in place -> {"state", "text"}
     (mod: (mod id, version); package_id: the package's id in the mod, for its module code's headers):
     "ready" (placed, now or before), "building" (started in the background, or running: then(state, msg) is called
-    when it ends), "failed" (the last build failed: the next call tries again), "needs-kit" (nothing cached and no way
-    to build it here) or "unusable" (no Wrexxial game, no module file)."""
+    when it ends), "failed" (the last build failed: the next call tries again; or a build of the same inputs made in
+    this run was refused: never built again in this run, _again), "needs-kit" (nothing cached and no way to build it
+    here) or "unusable" (no Wrexxial game, no module file)."""
     from . import enemyproxy
     runtime = runtime_of(exe)
     if not runtime:
@@ -652,6 +708,9 @@ def ensure(folder, pm, exe, mod=None, then=None, cache=None, work=None, package_
     prof, why = builder_for(runtime, fresh=True)
     if not prof:
         return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, _hint(why))}
+    again = _again(jkey, runtime, prof, playermodule.seat_constants(seat)["library"])
+    if again:
+        return {"state": "failed", "text": AGAIN % ("its player module", again)}
     os.makedirs(cache or CACHE, exist_ok=True)   # (the module file as it was when its build started; a .tmp- name)
     src = os.path.join(cache or CACHE, "input.tmp-%s.dll" % uuid.uuid4().hex[:8])
     shutil.copyfile(dll, src)
@@ -962,6 +1021,7 @@ def _run_host(jkey, t, source, seat, info, runtime, folder, mod, then, cache, wo
                 f.write(xex)
             cached = build(src, runtime, mod=mod, cache=cache, work=work, log=lambda s: None, seat=seat,
                            id_vtable=int(str(t["module"]["vtable_rva"]), 0), host=info)
+        _check_made(jkey, cached, runtime, playermodule.seat_constants(seat)["library"])
         if folder and os.path.isdir(os.path.join(folder, "000info")):
             try:
                 place_host(folder, cached)
@@ -1044,6 +1104,9 @@ def ensure_host(folder, hb, exe, content_dir, mod=None, then=None, cache=None, w
     prof, why = builder_for(runtime, fresh=True)
     if not prof:
         return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, _hint(why))}
+    again = _again(jkey, runtime, prof, playermodule.seat_constants(seat)["library"])
+    if again:
+        return {"state": "failed", "text": AGAIN % ("its character host", again)}
     with _JLOCK:
         if (_JOBS.get(jkey) or {}).get("state") == "running":   # (started by another call meanwhile)
             return building

@@ -490,8 +490,13 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
         info = _moduleclone().build_module(prof, name, src, tmp, extra=ext, log=log, spec=spec.module(name))
         os.remove(src)
         lib = os.path.join(tmp, "harmonyrecomp_%s.dll" % name)
+        key = _made_key(name, _sha(data), xs, playerhost.runtime_key(runtime), profile)
+        with _JLOCK:
+            _MADE[key] = (None, "")   # (made; its check below, and its cache folder once it is there)
         why = playerhost.usable_with(lib, runtime)
         if why:
+            with _JLOCK:
+                _MADE[key] = (None, why)
             raise CotmKitError("the host library of %s does not load with the game's runtime: %s" % (name, why))
         entry = {"name": name, "xex_sha256": _sha(data), "extra_sha256": xs, "library_sha256": playerhost._sha_file(lib),
                  "profile": prof,
@@ -502,10 +507,42 @@ def build(name, xex, runtime, cache=None, log=print, profile=None, ext=None, spe
         if os.path.isdir(final):
             shutil.rmtree(final, ignore_errors=True)
         os.replace(tmp, final)
+        with _JLOCK:
+            _MADE[key] = (final, "")
     finally:
         if os.path.isdir(tmp):
             shutil.rmtree(tmp, ignore_errors=True)
     return final, entry
+
+
+# The loop guard, as playerhost's (B-loader-host-rebuild-loop): a module's host library is built at most once per run
+# for the same module file, module code, game runtime build and builder; a build the check refused, or one still in
+# the cache that the next ensure() can't find, is said (playerhost.AGAIN) instead of built again.
+_MADE = {}   # _made_key -> (its cache folder, or None before it is there; why the check refused it, or "")
+
+
+def _made_key(name, xex_sha, xs, runtime_key, profile):
+    return (name, xex_sha, xs, runtime_key, (profile or {}).get("source"), (profile or {}).get("tag"))
+
+
+def _again(name, xex_sha, xs, runtime, profile):
+    """Why the module `name` must not be built again in this run with the builder `profile` ("" when it may)."""
+    with _JLOCK:
+        hit = _MADE.get(_made_key(name, xex_sha, xs, playerhost.runtime_key(runtime), profile))
+    if not hit:
+        return ""
+    folder, why = hit
+    if why:
+        return why
+    if not folder or not os.path.isdir(folder):
+        return ""
+    try:
+        return playerhost.usable_with(os.path.join(folder, "harmonyrecomp_%s.dll" % name), runtime) or (
+            "its build in the cache, %s, is not taken" % os.path.basename(folder))
+    except OSError:   # (can't be read now: no sign the build is refused, so a new one may be made)
+        return ""
+    except Exception as e:  # noqa: BLE001  (a message: whatever else the check raises)
+        return "its build in the cache can't be checked: %s" % e
 
 
 def place(cached, name, xex, out_dir, approve):
@@ -566,8 +603,8 @@ def _run(jkey, todo, runtime, then, cache, spec=None):
 def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
     """The host libraries of the kit's modules in place -> {"state", "text"}: "ready", "building" (started in the
     background, or running: then(state, msg) is called when it ends), "failed" (the last build failed: the next call
-    tries again), "needs-kit" (no cached build and no builder here) or "unusable" (no Wrexxial game, a module file
-    missing)."""
+    tries again; or a build of the same inputs made in this run was refused: never built again in this run, _again),
+    "needs-kit" (no cached build and no builder here) or "unusable" (no Wrexxial game, a module file missing)."""
     spec = spec or cotm_spec()
     runtime = playerhost.runtime_of(exe)
     if not runtime:
@@ -604,6 +641,10 @@ def ensure(package_folder, exe, then=None, store=None, cache=None, spec=None):
     prof, why = playerhost.builder_for(runtime, fresh=True)
     if not prof:
         return {"state": "needs-kit", "text": "needs clone building (%s)%s" % (why, playerhost._hint(why))}
+    for name, xex, _out_dir, _approve, _ext, xs in todo:   # (a build of the same inputs refused in this run: said)
+        again = _again(name, playerhost._sha_file(xex), xs, runtime, prof)
+        if again:
+            return {"state": "failed", "text": playerhost.AGAIN % ("the enemy kit's game module %s" % name, again)}
     cache = cache or HOSTS
     os.makedirs(cache, exist_ok=True)
     jobs = []
