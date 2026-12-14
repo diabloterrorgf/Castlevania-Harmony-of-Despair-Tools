@@ -962,15 +962,17 @@ def engine_version():
     return h.hexdigest()[:12]
 
 
-def runtime_imports(dll):
-    """{runtime dll name: [imported symbol]} of a built module (what it needs from rexruntime)."""
+def runtime_imports(dll, prefix="rexruntime"):
+    """{runtime dll name: [imported symbol]} of a built module (what it needs from rexruntime). prefix: which imported
+    dlls count (enemyproxy._imports passes it: enemyproxy.IMPORT_PREFIX; 0.10.0 had this one-argument form against
+    that two-argument call, so every module read as damaged: B-loader-host-rebuild-loop)."""
     import pefile
     pe = _pe(dll)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
     out = {}
     for d in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
         n = d.dll.decode()
-        if n.lower().startswith("rexruntime"):
+        if n.lower().startswith(prefix):
             out[n] = sorted(i.name.decode() for i in d.imports if i.name)
     pe.close()
     return out

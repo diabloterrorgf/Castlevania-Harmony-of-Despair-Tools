@@ -53,6 +53,7 @@ import re
 import shutil
 import struct
 import subprocess
+import threading
 import time
 
 from . import charseats, enemymodule, library
@@ -534,16 +535,77 @@ def _game_runtime(p, runtime=None):
     return rt if exe and os.path.isfile(rt) else None
 
 
+# The busy mark (enemymodule.BUSY) in a build folder names the build's process: {"pid", "process_started" (its start,
+# procs.running_since), "made"}. A build killed with its program (the Mod Loader closed during a background build: its
+# thread dies with it) leaves the mark behind; _busy() tells such a mark from a build that runs now, so the next build
+# goes ahead at once instead of waiting hours (0.10.0: "its _building mark is fresh" for a 31-minute-old mark).
+BUSY_MINUTES = 30       # (a mark older than this never counts: a player module build takes minutes, and each of
+#                         its steps renews the mark)
+BUSY_OLD_MINUTES = 5    # (a mark without a process id, from tools before 0.10.1: no build of theirs runs from this
+#                         folder after an update; it counts this long only)
+_MINE = set()           # (the build folders this process is building in now: normcase absolute paths)
+_MINE_LOCK = threading.Lock()
+
+
+def _norm(work):
+    return os.path.normcase(os.path.abspath(work))
+
+
+def _mark(work):
+    """Put the busy mark into the build folder `work` for this process."""
+    from . import procs
+    with _MINE_LOCK:
+        _MINE.add(_norm(work))
+    pid = os.getpid()
+    with open(os.path.join(work, enemymodule.BUSY), "w", encoding="utf-8") as f:
+        json.dump({"pid": pid, "process_started": procs.running_since(pid), "made": time.time()}, f)
+
+
 def _busy(work):
-    """True while another build may be using the build folder `work`: its busy mark (enemymodule.BUSY) is younger
-    than enemymodule.BUSY_HOURS (a build killed mid-way leaves the mark; it stops counting after BUSY_HOURS)."""
+    """The build that may be using the build folder `work` now -> {"pid": its process id (None: an older tools'
+    mark), "minutes": the mark's age}, or None: no busy mark, or a stale one: its process is gone, or that id is
+    another process's now (another start time), or it is this process's id and no build of this process is in the
+    folder (an earlier process had the id); older than BUSY_MINUTES; without a process id, older than
+    BUSY_OLD_MINUTES. A process that is there but can't be read (another user's) counts as the build's."""
+    from . import procs
+    p = os.path.join(work, enemymodule.BUSY)
     try:
-        return time.time() - os.path.getmtime(os.path.join(work, enemymodule.BUSY)) < enemymodule.BUSY_HOURS * 3600
+        with open(p, "rb") as f:
+            raw = f.read(4096)
+        made = os.path.getmtime(p)
     except OSError:
-        return False
+        return None
+    try:
+        rec = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        rec = None
+    rec = rec if isinstance(rec, dict) else {}
+    pid, since = rec.get("pid"), rec.get("process_started")
+    if isinstance(rec.get("made"), (int, float)) and not isinstance(rec.get("made"), bool):
+        made = rec["made"]
+    minutes = (time.time() - made) / 60.0
+    busy = {"pid": pid, "minutes": minutes}
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0):
+        return dict(busy, pid=None) if minutes < BUSY_OLD_MINUTES else None
+    if not isinstance(since, (int, float)) or isinstance(since, bool):
+        since = None
+    if pid == os.getpid():   # (this process: busy while one of its builds is in the folder, whatever its age)
+        with _MINE_LOCK:
+            mine = _norm(work) in _MINE
+        now = procs.running_since(pid)
+        return busy if mine and (since is None or now is None or abs(now - since) < 1) else None
+    if minutes >= BUSY_MINUTES:
+        return None
+    now = procs.running_since(pid)
+    if now is None:   # (not running, or not readable: the process list tells them apart)
+        listed = {x for x, _name in procs.processes()}
+        return None if listed and pid not in listed else busy
+    return None if since is not None and abs(now - since) >= 1 else busy
 
 
 def _unmark(work):
+    with _MINE_LOCK:
+        _MINE.discard(_norm(work))
     try:
         os.remove(os.path.join(work, enemymodule.BUSY))
     except OSError:
@@ -564,11 +626,11 @@ def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, 
     and the json then says the check was skipped. `image_base`: the seat's base (BASES; another is refused). The
     module's id function (found through its vtable at RVA `id_vtable`, patch_id) is patched to answer the seat in the
     bytes codegen reads, and listed for codegen (seat_functions). `work`: the build folder (default
-    work/player_modules/<profile>/dllTest<seat>): refused while another build's busy mark in it is fresh, else emptied
-    first; removed after a successful build (the outputs are in out_dir, which may not lie inside it); kept after a
-    failed one with its logs (codegen.log, compile_<source>.log, link.log) and without the busy mark, so the next
-    build may empty it. `extra`: module code compiled over the generated functions (tools/nathanmodule's
-    nathanmodule.extra(): Nathan's DSS), a dict of "sources" (C++ files, each compiled with the reference module's
+    work/player_modules/<profile>/dllTest<seat>): refused while another build uses it (its busy mark names a process
+    that runs: _busy), else emptied first; removed after a successful build (the outputs are in out_dir, which may not
+    lie inside it); kept after a failed one with its logs (codegen.log, compile_<source>.log, link.log) and without
+    the busy mark, so the next build may empty it. `extra`: module code compiled over the generated functions
+    (tools/nathanmodule's nathanmodule.extra(): Nathan's DSS), a dict of "sources" (C++ files, each compiled with the reference module's
     flags), "includes" (folders added for them), "header_define" (the macro naming the module's generated header,
     as -D<name>="<header>"), "functions" ((address, what) pairs codegen must make too, checked as FUNCTIONS) and
     "patch" (a function (xex, image_base) -> the module bytes codegen reads). Returns the description, also written
@@ -617,19 +679,17 @@ def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, 
     if _inside(out_dir, work):
         raise PlayerModuleError("the output folder %s lies inside the build folder %s (which is emptied)"
                                 % (out_dir, work))
-    if os.path.isdir(work):
-        if _busy(work):
-            raise PlayerModuleError("another build is using %s (its %s mark is fresh); wait for it, or remove the "
-                                    "mark if no build is running" % (work, enemymodule.BUSY))
-        shutil.rmtree(work, ignore_errors=True)
-        if os.path.exists(work):
-            raise PlayerModuleError("could not empty the build folder %s (a file in it is in use)" % work)
-    os.makedirs(work)
-    with open(os.path.join(work, enemymodule.BUSY), "w") as f:
-        f.write("building")
+    _claim(work)
+
+    def step(text):   # (each step's line also renews the busy mark: BUSY_MINUTES counts from the last step)
+        try:
+            _mark(work)
+        except OSError:
+            pass
+        log(text)
     try:
         info = _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, text_size, margin, table,
-                         table_end, table_alloc, rt, times, log, extra or {}, sc, secs, id_vtable)
+                         table_end, table_alloc, rt, times, step, extra or {}, sc, secs, id_vtable)
         info["seconds"] = dict(times, total=round(time.time() - t0, 1))
         with open(os.path.join(out_dir, sc["name"] + "." + profile + ".json"), "w", newline="\n") as f:
             json.dump(info, f, indent=1)
@@ -637,9 +697,27 @@ def build(profile, dll_path, out_dir, image_base=None, runtime=None, work=None, 
         _unmark(work)   # (kept with its logs; not busy any more, so the next build empties it)
         raise
     shutil.rmtree(work, ignore_errors=True)   # (the outputs are in out_dir)
-    if os.path.exists(work):
-        _unmark(work)
+    _unmark(work)
     return info
+
+
+def _claim(work):
+    """Make the build folder `work` this build's: refused while another build uses it (_busy), else emptied (a stale
+    mark and a failed build's logs go with it) and marked (_mark)."""
+    if os.path.isdir(work):
+        who = _busy(work)
+        if who and who["pid"] is not None:
+            raise PlayerModuleError("another build (process %d, started %d minutes ago) is using %s: wait for it to "
+                                    "end, then try again" % (who["pid"], who["minutes"], work))
+        if who:
+            raise PlayerModuleError("another build may be using %s: an older version of the tools marked it busy %d "
+                                    "minutes ago (its %s mark names no process), which counts for %d minutes: try "
+                                    "again then" % (work, who["minutes"], enemymodule.BUSY, BUSY_OLD_MINUTES))
+        shutil.rmtree(work, ignore_errors=True)
+        if os.path.exists(work):
+            raise PlayerModuleError("could not empty the build folder %s (a file in it is in use)" % work)
+    os.makedirs(work)
+    _mark(work)
 
 
 def _build_in(work, p, profile, xex, out_dir, image_base, image_size, text_va, text_size, margin, table, table_end,

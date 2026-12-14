@@ -217,6 +217,72 @@ def refusals():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def busy_marks():
+    """The build folder's busy mark names its process (0.10.1): a mark left by a build killed with its program (the
+    Mod Loader closed during a background build) is stale at once, so the next build goes ahead (0.10.0 refused for
+    3 hours: "its _building mark is fresh" for a 31-minute-old mark); a build that runs in another process, or in this
+    one, keeps its folder."""
+    import json
+    import subprocess
+    import time
+    from hodlib import enemymodule, procs
+    tmp = tempfile.mkdtemp(prefix="pm_busy_")
+    sleeper = None
+    try:
+        work = os.path.join(tmp, "loader_work", "dllTest14")
+        mark = os.path.join(work, enemymodule.BUSY)
+        os.makedirs(work)
+        check(pm._busy(work) is None, "no mark: not busy")
+        write(mark, "building")   # (0.10.0's mark: no process)
+        b = pm._busy(work)
+        check(b and b["pid"] is None, "an older tools' mark just made: busy (for %d minutes)" % pm.BUSY_OLD_MINUTES)
+        raises(lambda: pm._claim(work), "... and _claim waits for it", "older version of the tools")
+        old = time.time() - 31 * 60
+        os.utime(mark, (old, old))
+        check(pm._busy(work) is None, "an older tools' mark 31 minutes old (the tester's): stale")
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        write(mark, json.dumps({"pid": gone.pid, "process_started": 1.0, "made": time.time()}))
+        check(pm._busy(work) is None, "a fresh mark whose process is gone (closed or killed mid-build): stale")
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        since = None
+        for _ in range(100):
+            since = procs.running_since(sleeper.pid)
+            if since:
+                break
+            time.sleep(0.05)
+        write(mark, json.dumps({"pid": sleeper.pid, "process_started": since, "made": time.time()}))
+        b = pm._busy(work)
+        check(b and b["pid"] == sleeper.pid, "a mark of a process that runs: busy (a real build elsewhere)")
+        raises(lambda: pm._claim(work), "... _claim refuses its folder", "another build (process %d" % sleeper.pid)
+        check(os.path.isfile(mark), "... and leaves it alone")
+        write(mark, json.dumps({"pid": sleeper.pid, "process_started": since - 100, "made": time.time()}))
+        check(pm._busy(work) is None, "that id with another start time (an earlier process had the id): stale")
+        write(mark, json.dumps({"pid": sleeper.pid, "process_started": since,
+                                "made": time.time() - (pm.BUSY_MINUTES + 1) * 60}))
+        check(pm._busy(work) is None, "a running process's mark older than %d minutes: stale" % pm.BUSY_MINUTES)
+        write(mark, json.dumps({"pid": os.getpid(), "process_started": procs.running_since(os.getpid()),
+                                "made": time.time()}))
+        check(pm._busy(work) is None, "this process's id, no build of this process in the folder: stale")
+        write(os.path.join(work, "codegen.log"), "a failed build's log")
+        pm._claim(work)
+        with open(mark, encoding="utf-8") as f:
+            rec = json.load(f)
+        check(rec.get("pid") == os.getpid() and rec.get("process_started") and
+              not os.path.exists(os.path.join(work, "codegen.log")),
+              "_claim: a stale folder emptied and marked for this build (%s)" % rec)
+        b = pm._busy(work)
+        check(b and b["pid"] == os.getpid(), "this process's own build in the folder: busy (another thread waits)")
+        raises(lambda: pm._claim(work), "... _claim refuses it", "another build (process %d" % os.getpid())
+        pm._unmark(work)
+        check(pm._busy(work) is None and not os.path.exists(mark), "_unmark: the mark gone, not busy")
+    finally:
+        if sleeper is not None:
+            sleeper.kill()
+            sleeper.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def build():
     from hodlib import enemymodule, library, xexclone
     why = enemymodule.available("wrexxial")
@@ -257,6 +323,7 @@ if __name__ == "__main__":
     checkout()
     sections()
     refusals()
+    busy_marks()
     if "--build" in sys.argv:
         build()
     print("\n%s" % ("all passed" if not FAILS else "%d FAILED" % len(FAILS)))
